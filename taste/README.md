@@ -135,6 +135,32 @@ Each callback owns its policy and can report a path of observed steps.
 A missing path means no telemetry, not free inference. Inspect failures
 separately from known misses, extra flags and disagreements.
 
+## Local topic experiments
+
+Bind text inputs and topic lists with `Store.local`. The host authenticates
+policy changes. Capture, review, export, learning, fixed fallback and
+owner selection are separate permissions. See [Experiment](experiment.mli).
+
+After review **commits**, schedule `after_review` on a bounded local worker.
+Supply at most 256 selected stamps, including pending and excluded rows.
+Use the original source version 1 and stable family identity. Attest the
+first position at which each exact review and projection was available;
+use None for incomplete history. A cutoff includes all ties in training.
+Never substitute a later review. New evaluations need fresh later families.
+
+Repeat an identical schedule safely. If the worker died, first establish
+that it stopped, then call `resume` with its snapshot ID. There are at most
+three worker attempts. Reuse checkpointed parameters and repeat only pure
+scoring after an interrupted fit. For abandoned, unconsumed reservations,
+list `reservations` and `cancel` by ID. Never free a consumed family.
+
+Use `status` for read-only aggregate results. The host separately calls
+`dispatch` with the ready key and a local idempotent sink. Deduplicate by
+key durably before returning true. Retry at most twice on interruption
+or Retry, never from a status read. Newer work or withdrawal suppresses
+stale delivery. Selection is a separate, explicit owner decision; always
+use `predict` for a fresh permission check, never cache parameters.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.

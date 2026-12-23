@@ -25,6 +25,8 @@ type report = {
 }
 type error = No_test_cases | Invalid_snapshot
 
+val valid_set : string list -> string list -> bool
+
 (** Pure paired comparison. The host freezes one row per item, supplying
     exact source boundary keys and current reuse authority. Never pair
     by ordinal. Missing run is None, not an abstention. Outcomes are

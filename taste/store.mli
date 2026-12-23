@@ -1,7 +1,7 @@
 (** One dedicated SQLite file per resolved host profile. Never pass a
     business database. Use one handle per writer and close it after use. *)
 type t
-type error =
+type error = Sql.error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
   | Conflict | Invalid | Storage | Stale | Deleted | Forbidden
 
@@ -49,6 +49,10 @@ type ('i, 'c, 'p, 'a) example = {
     domain values, including vocabulary membership and projection keys. *)
 val bind : t -> Descriptor.t -> ('i, 'c, 'p, 'a) Preview.bindings ->
   (('i, 'c, 'p, 'a) bound, error) result
+
+(** Handle to this profile's local topic experiments, not permission. *)
+type local = Sql.local
+val local : (string, 'c, string list, string list) bound -> local
 
 (** Bind to the first position covered by the new policy. The host
     supplies durable, monotonically advancing boundaries and current

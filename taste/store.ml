@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L | 10L | 11L | 12L | 13L | 14L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -118,7 +118,7 @@ let migrate db version =
                         AND s.revision=a.revision AND s.run_id IS a.run_id);
     PRAGMA user_version = 7;
   |} in
-  if version >= 8L then Ok () else
+  let* () = if version >= 8L then Ok () else
   exec db {|
     CREATE TABLE receipts(
       name TEXT NOT NULL, version INTEGER NOT NULL, submission_id TEXT NOT NULL,
@@ -126,6 +126,105 @@ let migrate db version =
       assessment INTEGER NOT NULL UNIQUE REFERENCES assessments ON DELETE CASCADE,
       assessed_at INTEGER NOT NULL, PRIMARY KEY(name,version,submission_id));
     PRAGMA user_version = 8;
+  |} in
+  let* () = if version >= 9L then Ok () else
+  exec db {|
+    CREATE TABLE learning(
+      name TEXT NOT NULL, version INTEGER NOT NULL, epoch INTEGER NOT NULL,
+      enabled INTEGER NOT NULL, PRIMARY KEY(name,version),
+      FOREIGN KEY(name,version) REFERENCES definitions(name,version));
+    CREATE TABLE experiments(
+      snapshot TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+      name TEXT NOT NULL, version INTEGER NOT NULL, epoch INTEGER NOT NULL,
+      selection TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(name,version,epoch,selection),
+      FOREIGN KEY(name,version) REFERENCES learning(name,version));
+    CREATE TABLE experiment_items(
+      snapshot TEXT NOT NULL REFERENCES experiments(snapshot) ON DELETE CASCADE,
+      item TEXT NOT NULL, family TEXT NOT NULL, training INTEGER NOT NULL,
+      PRIMARY KEY(snapshot,item));
+    CREATE INDEX contributed ON experiment_items(item);
+    CREATE INDEX used_for_fit ON experiment_items(family,training);
+    CREATE TABLE holdouts(
+      name TEXT NOT NULL, family TEXT NOT NULL,
+      snapshot TEXT NOT NULL REFERENCES experiments(snapshot) ON DELETE CASCADE,
+      PRIMARY KEY(name,family));
+    CREATE INDEX reserved_by ON holdouts(snapshot);
+    PRAGMA user_version = 9;
+  |} in
+  let* () = if version >= 10L then Ok () else
+  exec db {|
+    CREATE TABLE reports(
+      snapshot TEXT PRIMARY KEY NOT NULL REFERENCES experiments(snapshot),
+      algorithm TEXT NOT NULL, parameters TEXT NOT NULL, summary TEXT NOT NULL);
+    CREATE TABLE live_topics(
+      name TEXT NOT NULL, version INTEGER NOT NULL,
+      snapshot TEXT NOT NULL UNIQUE REFERENCES reports(snapshot),
+      PRIMARY KEY(name,version));
+    PRAGMA user_version = 10;
+  |} in
+  let* () = if version >= 11L then Ok () else
+  exec db {|
+    ALTER TABLE experiments ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version = 11;
+  |} in
+  let* () = if version >= 12L then Ok () else
+  exec db {|
+    CREATE TABLE fixed_rules(
+      name TEXT NOT NULL, version INTEGER NOT NULL, rule TEXT NOT NULL,
+      PRIMARY KEY(name,version), FOREIGN KEY(name,version) REFERENCES definitions(name,version));
+    CREATE TRIGGER disable_live AFTER UPDATE OF parameters ON reports
+    WHEN new.parameters='' BEGIN
+      DELETE FROM live_topics WHERE snapshot=new.snapshot;
+    END;
+    PRAGMA user_version = 12;
+  |} in
+  let* () = if version >= 13L then Ok () else
+  exec db {|
+    ALTER TABLE experiments ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;
+    UPDATE experiments SET attempted=rowid;
+    CREATE INDEX last_attempt ON experiments(name,version,attempted);
+    PRAGMA user_version = 13;
+  |} in
+  if version >= 14L then Ok () else
+  exec db {|
+    ALTER TABLE experiments ADD COLUMN checkpoint TEXT;
+    ALTER TABLE experiments ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE reports ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0;
+    DROP TRIGGER IF EXISTS revoke_learning;
+    DROP TRIGGER IF EXISTS invalidate_review;
+    DROP TRIGGER IF EXISTS invalidate_run;
+    DROP TRIGGER IF EXISTS invalidate_deleted;
+    DROP TRIGGER IF EXISTS invalidate_split;
+    CREATE TRIGGER invalidate_parameters AFTER UPDATE OF checkpoint ON experiments
+    WHEN new.checkpoint='' BEGIN
+      UPDATE reports SET parameters='' WHERE snapshot=new.snapshot;
+    END;
+    CREATE TRIGGER clear_checkpoint AFTER INSERT ON reports BEGIN
+      UPDATE experiments SET checkpoint=NULL WHERE snapshot=new.snapshot;
+    END;
+    CREATE TRIGGER revoke_learning AFTER UPDATE OF epoch ON learning BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiments WHERE name=new.name AND version=new.version);
+    END;
+    CREATE TRIGGER invalidate_review AFTER INSERT ON reviews BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiment_items WHERE item=new.item);
+    END;
+    CREATE TRIGGER invalidate_run AFTER INSERT ON runs BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiment_items WHERE item=new.item);
+    END;
+    CREATE TRIGGER invalidate_deleted BEFORE DELETE ON items BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiment_items WHERE item=old.id);
+    END;
+    CREATE TRIGGER invalidate_split AFTER INSERT ON members BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT d.snapshot FROM experiment_items d JOIN items i ON i.id=d.item
+         WHERE i.event_id=new.event_id);
+    END;
+    PRAGMA user_version = 14;
   |}
 
 let dedicated_file path =
@@ -233,6 +332,10 @@ let bind store (draft : Descriptor.t) bindings =
   if saved <> Some draft || Preview.mismatch draft bindings <> None ||
      not (List.mem draft.event bindings.events)
   then Error Invalid else Ok { store; draft; bindings }
+
+type local = Sql.local
+let local b : local =
+  {db=b.store.db; name=b.draft.name; version=b.draft.version; labels=b.draft.vocabulary.labels}
 
 let scope b = [text b.draft.name; int b.draft.version]
 

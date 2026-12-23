@@ -38,16 +38,21 @@ let write db sql params =
   let* result = rows db sql params in
   if result = [] then Ok () else Error Storage
 
-let transaction ?(read_only=false) db f =
-  let* () = exec db (if read_only then "BEGIN" else "BEGIN IMMEDIATE") in
+type local = { db : db; name : string; version : int; labels : string list }
+
+let transaction_with ~error ?(read_only=false) db f =
+  let run sql = Result.map_error error (exec db sql) in
+  let* () = run (if read_only then "BEGIN" else "BEGIN IMMEDIATE") in
   let finish = function
     | Error e -> ignore (exec db "ROLLBACK"); Error e
     | Ok _ as result -> result
   in
   match f () with
-  | Ok value -> finish (let+ () = exec db "COMMIT" in value)
+  | Ok value -> finish (let+ () = run "COMMIT" in value)
   | Error _ as e -> finish e
   | exception exn -> ignore (exec db "ROLLBACK"); raise exn
+
+let transaction ?read_only db f = transaction_with ~error:Fun.id ?read_only db f
 
 let traverse f xs =
   let rec loop acc = function

@@ -29,9 +29,9 @@ let install ~env root =
   let package = lib / "bp3" in
   let public = package / "taste" in
   let expected = [".private/bp3__Json_decode"; ".private/bp3__Layout"; ".private/bp3__Sql";
-                  ".private/bp3__Value"; ".private/bp3__Wire"; "bp3"; "bp3__";
+                  ".private/bp3__Topic_model"; ".private/bp3__Value"; ".private/bp3__Wire"; "bp3"; "bp3__";
                   "bp3__Agent"; "bp3__Attention"; "bp3__Compare"; "bp3__Descriptor";
-                  "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
+                  "bp3__Evals"; "bp3__Experiment"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
     |> List.filter (String.starts_with ~prefix:" (name ") in
@@ -116,11 +116,12 @@ let preview ~env dir =
 
 let profile ~env dir =
   copy (fixtures / "profile_example.ml") (dir / "profile_example.ml");
+  copy (fixtures / "experiment_example.ml") (dir / "experiment_example.ml");
   let file = dir / "dune" in
   write file (read file ^ {|
 (executable
  (name profile_example)
- (modules profile_example)
+ (modules profile_example experiment_example)
  (libraries bp3.taste))
 |});
   let* _ = dune ~env dir "build" ["profile_example.exe"] in
