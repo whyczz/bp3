@@ -68,6 +68,7 @@ let memo phase =
 
 let () =
   memo Sys.argv.(1);
+  Experiment_example.run Sys.argv.(1);
   let path p = Filename.concat (Sys.getcwd ()) (p ^ ".sqlite") in
   let at p = with_profile (path p) p in
   match Sys.argv.(1) with

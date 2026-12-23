@@ -395,3 +395,31 @@ let status t =
     let* newest,execution = execution t enabled in
     let+ latest = latest t newest in
     {enabled;execution;latest})
+
+let allow_fixed t ~allowed =
+  transaction t.db (fun () ->
+    if allowed then execute t "INSERT OR REPLACE INTO fixed_rules VALUES(?,?,?)"
+      (scope t @ [text Topic_model.rule])
+    else execute t "DELETE FROM fixed_rules WHERE name=? AND version=?" (scope t))
+
+let fallback t words =
+  let+ rules = query t "SELECT rule FROM fixed_rules WHERE name=? AND version=?" (scope t) in
+  if rules=[[|text Topic_model.rule|]] then Topic_model.fixed t.labels words else Store.Abstain
+
+let predict t input =
+  let words = Topic_model.tokens input in
+  transaction_with ~error:database ~read_only:true t.db (fun () ->
+    let* live = query t "SELECT snapshot FROM live_topics WHERE name=? AND version=?" (scope t) in
+    match live with
+    | [] -> fallback t words
+    | [[|TEXT key|]] ->
+        let* valid = current t key in
+        if not valid then fallback t words else
+        let* data = query t "SELECT parameters FROM reports WHERE snapshot=? AND algorithm=?"
+            [text key;text Topic_model.version] in
+        (match data with
+         | [[|TEXT raw|]] when raw<>"" ->
+             let+ model = Topic_model.decode t.labels raw |> Result.map_error database in
+             Topic_model.predict t.labels model words
+         | _ -> fallback t words)
+    | _ -> Error (Database Storage))

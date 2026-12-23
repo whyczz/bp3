@@ -116,11 +116,12 @@ let preview ~env dir =
 
 let profile ~env dir =
   copy (fixtures / "profile_example.ml") (dir / "profile_example.ml");
+  copy (fixtures / "experiment_example.ml") (dir / "experiment_example.ml");
   let file = dir / "dune" in
   write file (read file ^ {|
 (executable
  (name profile_example)
- (modules profile_example)
+ (modules profile_example experiment_example)
  (libraries bp3.taste))
 |});
   let* _ = dune ~env dir "build" ["profile_example.exe"] in

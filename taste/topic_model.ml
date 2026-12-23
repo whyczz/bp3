@@ -35,6 +35,22 @@ let encode model =
     `List [`String word;`Int total;`List (List.map (fun n -> `Int n) hits)] in
   Yojson.Safe.to_string (`List (List.map entry (Words.bindings model)))
 
+let decode labels raw =
+  let open Sql in
+  let entry = function
+    | `List [`String word;`Int total;`List hits]
+      when total>0 && total<=256 && List.length hits=List.length labels ->
+        let+ counts = traverse (function
+          | `Int n when n>=0 && n<=total -> Ok n | _ -> Error Storage) hits in
+        word,(total,counts)
+    | _ -> Error Storage in
+  match Yojson.Safe.from_string raw with
+  | `List words when List.length words<=256 ->
+      let* rows = traverse entry words in
+      let model = Words.of_list rows in
+      if encode model=raw then Ok model else Error Storage
+  | _ | exception Yojson.Json_error _ -> Error Storage
+
 (* Each column counts documents tagged with one label, in the immutable
    descriptor order. The vocabulary never sees test words. *)
 let fit labels examples =

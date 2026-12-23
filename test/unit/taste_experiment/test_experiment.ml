@@ -266,7 +266,48 @@ let facts path b other =
   ok (authorize u ~enabled:false);
   assert (observe ()={enabled=false;execution=Idle;latest=Stale result})
 
+let live path b other =
+  let train,_,s,c = prepared b in
+  let t = local b and u = local other in
+  let ask t = ok (predict t "setup") in
+  ok (publish t c);
+  assert (ask t=Abstain);
+  ok (promote t s (Owner_selected (id s)));
+  let second = ok (reserve u ~cutoff:10 [row other "early" 2;row other "late" 18]) in
+  ok (publish u (ok (fit u second)));
+  assert (ask t=Proposed ["trade"]);
+  ignore (review other train.stamp Withdraw);
+  assert (snd (receipts path)=[] && ask t=Abstain);
+  reopen path (fun _ fresh -> assert (ask fresh=Abstain));
+  let revised = List.find (fun x -> x.source.family="train") (ok (examples other)) in
+  ignore (granted other revised ["trade"] 2);
+  assert (publish t c=Error Stale_evidence);
+  assert (promote t s (Owner_selected (id s))=Error Stale_evidence);
+  ok (allow_fixed u ~allowed:true);
+  assert (ask t=Proposed ["unknown"]);
+  ok (promote t second (Owner_selected (id second)));
+  assert (ask u=Proposed ["trade"]);
+  ok (authorize u ~enabled:false);
+  ok (authorize u ~enabled:true);
+  assert (snd (receipts path)=[] && ask t=Proposed ["unknown"]);
+  ok (allow_fixed t ~allowed:false);
+  assert (ask u=Abstain)
+
+let invalidate change path b other =
+  let train,_,s,c = prepared b in
+  let t = local b in
+  ok (publish t c);
+  ok (promote t s (Owner_selected (id s)));
+  change other train.stamp;
+  assert (snd (receipts path)=[] && predict t "setup"=Ok Abstain)
+
 let () =
+  fixture live;
+  fixture (invalidate (fun b _ -> ok (delete_family b ~family:"test")));
+  fixture (invalidate (fun b stamp -> ok (replay_expected b stamp ~predictor:"again" Abstain)));
+  fixture (invalidate (fun b stamp ->
+    ignore (ok (replace_expected b ~event:"train:1" ~boundary:1 stamp
+      [{input="new";key="split";context=""}]))));
   fixture facts;
   fixture selection;
   List.iter (fun before ->

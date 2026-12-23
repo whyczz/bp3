@@ -74,3 +74,9 @@ type facts = { enabled : bool; execution : execution; latest : freshness }
     invalid dependency makes the prior result stale, not absent. *)
 val failed : Store.local -> snapshot -> (unit,error) result
 val status : Store.local -> (facts,error) result
+
+(** Independent host permission for the fixed rule. No implicit fallback.
+    Always call [predict] for a new decision, including on a cached handle.
+    The current pointer and evidence are checked before reading parameters. *)
+val allow_fixed : Store.local -> allowed:bool -> (unit,error) result
+val predict : Store.local -> string -> (string list Store.prediction,error) result
