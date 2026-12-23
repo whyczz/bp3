@@ -1283,6 +1283,13 @@ out_m98=$(bp warden 2026-12-13-qmutant98 --no-sessions)
 assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-m-blocked"))' <<< "$out_m98" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-m-survived" and .evidence_ref == "ledger:node-m-survived:c1")' <<< "$out_m98" >/dev/null
 
+printf 'warden commits: ok (%s assertions)\n' "$checks"
+}
+
+# Keep the session timing cases and their sleeps off the commit audit's
+# timeline. No earlier quest or transcript belongs to these map probes.
+audit_maps() {
+warden_setup
 # 26. Ticket #96: bp3 warden <map-slug> and human-log <map-slug> with recursive child-quest scope, statusline discovery, and E_CONFLICT
 mkdir -p docs/maps/pred-term docs/quests/child-q1 "$work/pi_map"
 cat > docs/quests/child-q1/quest.json <<'EOF'
@@ -1812,10 +1819,12 @@ printf 'warden tests: ok (%s assertions)\n' "$checks"
 audit_sessions & audit_sessions_pid=$!
 audit_planning & audit_planning_pid=$!
 audit_commits & audit_commits_pid=$!
+audit_maps & audit_maps_pid=$!
 audit_cycles & audit_cycles_pid=$!
 status=0
 wait "$audit_sessions_pid" || status=1
 wait "$audit_planning_pid" || status=1
 wait "$audit_commits_pid" || status=1
+wait "$audit_maps_pid" || status=1
 wait "$audit_cycles_pid" || status=1
 exit "$status"

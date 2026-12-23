@@ -696,6 +696,13 @@ expect "q9 npart upgraded tokens_in=500 roles=2" "500 2" \
 out9c=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9")
 expect "q9 third rescrape idempotent" "0 14" "$(jq -r '.nodes.npart | "\(.written) \(.skipped)"' <<< "$out9c")"
 
+printf 'metrics specialist joins: ok (%s assertions)\n' "$n"
+}
+
+audit_cycles() {
+metrics_setup
+mkdir -p "$work/empty-cl" "$work/empty-agy"
+
 # --- Ticket #134: human resume --commit <rb> split brief stays brief_verbatim under metrics scrape (same-second safe) ---
 pi10="$work/pi10"
 q c q10 >/dev/null
@@ -808,8 +815,10 @@ echo "metrics tests: ok ($n assertions)"
 audit_windows & audit_windows_pid=$!
 audit_verbatim & audit_verbatim_pid=$!
 audit_briefs & audit_briefs_pid=$!
+audit_cycles & audit_cycles_pid=$!
 status=0
 wait "$audit_windows_pid" || status=1
 wait "$audit_verbatim_pid" || status=1
 wait "$audit_briefs_pid" || status=1
+wait "$audit_cycles_pid" || status=1
 exit "$status"
