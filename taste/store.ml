@@ -547,7 +547,7 @@ let projection b ~event =
         let+ items = traverse (read_example b) data in
         boundary,items)
 
-let replace_expected b ~event ~boundary expected items =
+let replace_expected ?also b ~event ~boundary expected items =
   if boundary < 1 || boundary = max_int || items = [] then Error Invalid else
   let* fields = traverse (encode_item b) items in
   let keys = List.map (fun i -> i.key) items in
@@ -556,6 +556,7 @@ let replace_expected b ~event ~boundary expected items =
   let db = b.store.db and next = boundary + 1 in
   transaction db (fun () ->
     let* () = check_stamp b expected in
+    let* () = match also with None -> Ok () | Some other -> check_stamp b other in
     let* parent = rows db {|
       SELECT e.id FROM events e JOIN current_items i ON i.event_id=e.id
       WHERE e.name=? AND e.version=? AND e.event=? AND i.boundary=? AND i.id=?|}
@@ -646,3 +647,22 @@ let suggest b ~authorized ~valid_edit ~at ~assignment_id ~submission_id a =
   Fun.protect ~finally:(fun () -> Sqlite3.busy_timeout db 0) (fun () ->
     let+ () = transaction db (fun () -> submit b ~at ~assignment_id ~submission_id a fields) in
     {submission_id;assignment_id;disposition=a.disposition})
+
+let triage b =
+  let* data = rows b.store.db {|
+    SELECT i.id,i.evidence,r.assessed_at,s.revision,s.run_id,s.judge,s.policy,
+           s.disposition,s.reason,s.suggestion
+    FROM receipts r JOIN assessments s ON r.assessment=s.id
+    JOIN current_items i ON i.id=s.item
+    WHERE r.name=? AND r.version=?
+      AND s.run_id IS (SELECT max(id) FROM runs WHERE item=s.item)
+      AND s.revision=coalesce((SELECT max(revision) FROM reviews WHERE item=s.item),0)
+    ORDER BY r.assessed_at DESC,s.id DESC|} (scope b) in
+  traverse (function
+    | [|Sqlite3.Data.TEXT id; INT generation; INT time; rev; run; judge; policy; d; why; edit|] ->
+        let* evidence = number generation in
+        let* at = number time in
+        let+ assessment = read_assessment b.bindings.answer id evidence
+          [|rev;run;judge;policy;d;why;edit|] in
+        assessment,at
+    | _ -> Error Storage) data

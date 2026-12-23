@@ -236,3 +236,42 @@ let () =
   let malformed = judge "bad" (fun _ ->
     {decision=Some Store.Routine;reason="bad";path=[trace "local" Deferred None]}) in
   assert (run ~alternative:malformed inputs = Error Invalid_snapshot)
+
+let () =
+  let open Attention in
+  let sample i disposition reason =
+    let displayed = {stamp with item_id=string_of_int i} in
+    {(advice displayed) with disposition;reason},i in
+  let week = List.init 700 (fun i -> sample i Routine "routine") in
+  let observations = week @ [sample 3 Uncertain "label";sample 4 Cannot_judge "split";
+    sample 6 Cannot_judge "split";sample 7 Flagged "other"] in
+  let project as_of = digest ~as_of ~max_age:20 ~limit:2 ~samples:3 ~seed:7 observations in
+  let d = project 700 in
+  assert (List.length d.attention=2 && List.length d.spots=3 && project 700=d);
+  assert ((project 800).spots=[] && (project 800).attention=d.attention);
+  assert (List.for_all (fun g -> g.focus.at>=680 && g.focus.disposition=Routine) d.spots);
+  let g = List.hd d.attention in
+  assert (g.focus.disposition=Cannot_judge && g.count=2);
+  let row stamp = {stamp;original="remove and defer";proposal="bp3";suggestion="split";answer="pending"} in
+  let card target = {parent="M";boundary=1;rows=[row stamp;row target]} in
+  List.iter (fun columns ->
+    let text = render ~columns g (card g.focus.target) Browse in
+    assert (String.contains text '>' && String.contains text 'M');
+    assert (String.split_on_char '\n' text |> List.for_all (fun s -> String.length s<=columns)))
+    [18;110];
+  assert (step (Editing (Relabel "")) (Char 'q')=Stay (Editing (Relabel "q")));
+  assert (step (Editing (Split "4")) Esc=Stay Browse);
+  assert (step (Confirm Merge_next) Esc=Stay Browse);
+  let visit keys save =
+    let keys = ref keys in
+    let read () = match !keys with [] -> None | k::rest -> keys:=rest; Some k in
+    run d ~load:(fun stamp -> Ok (card stamp)) ~save ~read ~display:ignore ~columns:20 in
+  assert (visit [Char 'x';Char 't';Char 'e';Char 'x';Esc;Char 'q']
+    (fun _ _ _ -> assert false) = Ok ());
+  assert (visit [Char 's';Char '4';Enter;Char 'y']
+    (fun _ target change ->
+      assert (target=g.focus.target && change=Split "4"); Error Stale) = Error Stale);
+  assert (visit [Char 'm';Char 'y']
+    (fun _ _ change -> assert (change=Merge_next);Ok ()) = Ok ());
+  assert (visit [Char 'e';Char 'a';Enter;Char 'y']
+    (fun _ _ change -> assert (change=Relabel "a");Ok ()) = Ok ())

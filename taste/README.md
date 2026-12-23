@@ -113,6 +113,15 @@ schema-8 receipt survives a lost acknowledgement. Changed content conflicts;
 another submission for closed work is stale. Deleting the family removes
 its receipts. Neither a successful flag nor a routine result saves a label.
 
+## Review one row
+
+Use [Attention](attention.mli) with `Store.triage` on the authorized host.
+Group recurring flags and show inability to judge first. Routine samples
+expire by age at read time and never count as flags. Only y on the
+confirmation screen reaches the save callback. Redirected review refuses
+before loading evidence. For a merge pass the adjacent displayed stamp as
+`~also` to guard against a concurrent change to that child.
+
 ## Offline topic comparison
 
 Freeze one [Compare](compare.mli) row per reviewed or pending message.

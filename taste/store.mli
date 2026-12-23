@@ -94,7 +94,7 @@ val save_expected : ('i, 'c, 'p, 'a) bound -> stamp ->
     current siblings in this source event and Taste version are reused. *)
 val projection : ('i, 'c, 'p, 'a) bound -> event:string ->
   (int * ('i, 'c, 'p, 'a) example list, error) result
-val replace_expected : ('i, 'c, 'p, 'a) bound -> event:string -> boundary:int ->
+val replace_expected : ?also:stamp -> ('i, 'c, 'p, 'a) bound -> event:string -> boundary:int ->
   stamp -> ('i, 'c) item list -> (int, error) result
 
 type ('i,'c,'p) work = {
@@ -119,3 +119,7 @@ type receipt = { submission_id : string; assignment_id : string; disposition : d
 val suggest : ('i,'c,'p,'a) bound -> authorized:bool -> valid_edit:('a -> bool) ->
   at:int -> assignment_id:string -> submission_id:string -> 'a assessment ->
   (receipt, error) result
+
+(** Current receipt-backed assessments and their local observation times.
+    Superseded stamps and deleted items never enter this projection. *)
+val triage : ('i,'c,'p,'a) bound -> (('a assessment * int) list,error) result

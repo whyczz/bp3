@@ -33,8 +33,41 @@ let suggest b (r:_ Agent.request) =
         "data",`Assoc ["receipt",`String receipt.submission_id;
                        "disposition",`String disposition]]))
 
+let read () = match input_char stdin with
+  | '\r' | '\n' -> Some Review.Enter
+  | '\027' -> Some Esc
+  | '\008' | '\127' -> Some Backspace
+  | '\004' | exception End_of_file -> None
+  | ch -> Some (Char ch)
+
+let review () =
+  let session () = at (fun b ->
+    Attention.run (Memo.inbox b) ~load:(Memo.load b) ~save:(Memo.save b)
+      ~display:(fun s -> print_endline s;flush stdout) ~read ~columns:40) in
+  match Attention.terminal session with
+  | Error Not_interactive -> fail (2,"E_NOT_INTERACTIVE")
+  | Ok (Error Stale) -> fail (1,"E_STALE_REVIEW")
+  | Ok (Ok ()) -> ()
+  | _ -> fail (2,"E_INVALID_SUGGESTION")
+  | exception Sys.Break -> exit 130
+
+let interrupt () =
+  let before = Unix.tcgetattr Unix.stdin in
+  let raise_signal () =
+    let mode = Unix.tcgetattr Unix.stdin in
+    assert (not (mode.c_echo || mode.c_icanon));
+    Unix.kill (Unix.getpid ()) Sys.sigint in
+  (match Attention.terminal raise_signal with
+   | exception Sys.Break -> ()
+   | _ -> failwith "expected interrupt");
+  assert (before = Unix.tcgetattr Unix.stdin);
+  print_endline "review: interrupted tty restored"
+
 let () =
   match Array.to_list Sys.argv with
+  | [_;"rehearse"] -> Memo.rehearse ()
+  | [_;"interrupt"] -> interrupt ()
+  | [_;"taste";"review";"topics"] -> review ()
   | [_;"fixture"] -> at (fun b ->
       Memo.ok (Store.activate b ~authorized:true ~at:1);
       assert (Store.record b Memo.source [{key="0:5";input="squat";context="M"}] = Ok Created))

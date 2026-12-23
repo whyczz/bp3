@@ -7,4 +7,5 @@ module Taste = struct
   module Store = Store
   module Agent = Agent
   module Compare = Compare
+  module Attention = Attention
 end

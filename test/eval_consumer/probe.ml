@@ -28,9 +28,9 @@ let install ~env root =
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
   let public = package / "taste" in
-  let expected = [".private/bp3__Json_decode"; ".private/bp3__Sql";
+  let expected = [".private/bp3__Json_decode"; ".private/bp3__Layout"; ".private/bp3__Sql";
                   ".private/bp3__Value"; ".private/bp3__Wire"; "bp3"; "bp3__";
-                  "bp3__Agent"; "bp3__Compare"; "bp3__Descriptor";
+                  "bp3__Agent"; "bp3__Attention"; "bp3__Compare"; "bp3__Descriptor";
                   "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
@@ -147,6 +147,19 @@ let native ~env dir =
   let* _ = dune ~env dir "build" ["native.exe"] in
   let exe = "./_build/default/native.exe" in
   let next () = run ~env dir [exe;"taste";"next";"topics";"--format";"json"] in
+  let* refusal = run ~env ~expected:2 dir [exe;"taste";"review";"topics"] in
+  if not (contains refusal "E_NOT_INTERACTIVE") || Sys.file_exists (dir / "native.sqlite")
+  then Error "redirected review accessed evidence" else
+  let* review = run ~env dir [exe;"rehearse"] in
+  print_string review;
+  let* os = run ~env dir ["uname"] in
+  let tty = if String.trim os = "Darwin" then ["script";"-q";"/dev/null";exe;"interrupt"]
+    else ["script";"-qec";exe ^ " interrupt";"/dev/null"] in
+  let* interrupted = In_channel.with_open_bin "/dev/null" (fun ch ->
+    run ~env ~input:(Unix.descr_of_in_channel ch) dir tty) in
+  if not (contains interrupted "review: interrupted tty restored")
+  then Error "missing tty restoration proof" else
+  let () = print_endline "review: interrupted tty restored" in
   let* _ = run ~env dir [exe;"fixture"] in
   let* first = next () in
   let pipe raw expected =
