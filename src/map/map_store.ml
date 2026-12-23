@@ -196,9 +196,14 @@ let target_branch root =
   let* default =
     if master <> None then Ok "master" else if main <> None then Ok "main"
     else
-      let cwd = Repo_store.resolve_main_root root in
-      let+ name = git_read cwd "HEAD" ["branch"; "--show-current"] in
-      String.trim name in
+      let* names = git_read root "branches"
+          ["for-each-ref"; "--format=%(refname:strip=2)"; "refs/heads/"] in
+      let independent name = name <> "" && not (List.exists (fun prefix ->
+        String.starts_with ~prefix name) ["map/";"quest/";"draft/"]) in
+      match List.filter independent (String.split_on_char '\n' names) with
+      | [name] -> Ok name
+      | _ -> cli_error Names.e_invalid_config (`Assoc [])
+          "No unique independent default branch for map policy" 1 in
   let* head = fresh_tip ~root default in
   let* manifest = optional_blob root head Layout.manifest_file in
   let bad msg = cli_error Names.e_invalid_config (`Assoc []) msg 1 in
@@ -206,7 +211,8 @@ let target_branch root =
   let* trusted = match manifest with
     | None -> Ok default
     | Some raw -> (match Backpack.parse raw with Ok cfg -> Ok (target cfg) | Error e -> bad e) in
-  match Backpack.load_opt root with
+  if String.starts_with ~prefix:"map/" trusted then bad "A map branch cannot approve itself"
+  else match Backpack.load_opt root with
   | Error msg -> bad msg
   | Ok (Some cfg) when target cfg <> trusted -> bad "Release target differs from committed configuration"
   | Ok _ -> Ok trusted

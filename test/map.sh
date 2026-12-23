@@ -1110,8 +1110,24 @@ done
     "$bin" harness desk prepare --map pin | jq -e '.ok' >/dev/null
     "$bin" harness desk release --map pin >/dev/null
     git branch -d map/pin >/dev/null
-    git branch -m master
+    git switch -qc map/pin
+    jq 'del(.release)' backpack.json > new && mv new backpack.json
+    git commit -qam redirect
+    export BP3_DB="$work/redirect.sqlite"
+    git switch -q trunk
+    jq '.tracks[0].id="integration" | .quests[0].track="integration"' "$mapfile" > new
+    mv new "$mapfile" && git commit -qam review
+    git switch -q map/pin
+    rc=0; out=$("$bin" map start pin) || rc=$?
+    [ "$rc" -ne 0 ] || fail "candidate approved itself"
+    jq -e '.error.code=="E_INVALID_SPEC" or .error.code=="E_INVALID_CONFIG"' <<<"$out" >/dev/null
+    "$bin" map r pin | jq -e '.map_events==[]' >/dev/null
+    git switch -q trunk
+    git branch -D map/pin >/dev/null
     git revert --no-edit HEAD >/dev/null
+    git branch -m master
+    git restore --source=HEAD~3 backpack.json
+    git commit -qam "restore manifest"
   )
   git branch old
   "$bin" map start pin --reason '{"kind":"policy","v":1}' >/dev/null
