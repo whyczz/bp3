@@ -162,40 +162,71 @@ let policy_of_events slug events =
        | _ -> invalid slug "Invalid integration policy opening")
   | _ -> invalid slug "Conflicting integration policy openings"
 
-let fresh_tip branch =
-  match git_out ["show-ref"; "--verify"; "--hash"; "refs/heads/" ^ branch] with
-  | sha, 0 -> Some sha
-  | _ -> None
+let git_read root path args =
+  Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git
+    ~cwd:root ~path args
 
-let target_branch root =
-  match Backpack.load_opt (Repo_store.resolve_main_root root) with
-  | Ok (Some {release_target=Some target; _}) -> target
-  | _ -> if fresh_tip "master" <> None then "master" else "main"
+let fresh_tip ~root branch =
+  let name = "refs/heads/" ^ branch in
+  let* out = git_read root name ["for-each-ref"; "--format=%(refname) %(objectname)"; name] in
+  match String.split_on_char '\n' out |> List.find_opt (String.starts_with ~prefix:(name ^ " ")) with
+  | None -> Ok None
+  | Some line ->
+      match String.split_on_char ' ' line with
+      | [_; sha] when Code_lookup_io.object_id sha -> Ok (Some sha)
+      | _ -> invalid branch "Invalid branch tip"
 
 let blob ~root ~commit path =
   Code_lookup_io.read_blob ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git
     ~root ~commit path
 
+let optional_blob root revision path =
+  match revision with
+  | None -> Ok None
+  | Some commit ->
+      let* entry = git_read root path ["ls-tree"; "-z"; commit; "--"; path] in
+      if entry = "" then Ok None
+      else let+ file = blob ~root ~commit path in Some file.bytes
+
+(* Read configuration from the committed default branch, never from the
+   candidate. A checkout override is not a change to the approval root. *)
+let target_branch root =
+  let* master = fresh_tip ~root "master" in
+  let default = if master <> None then "master" else "main" in
+  let* head = fresh_tip ~root default in
+  let* manifest = optional_blob root head Layout.manifest_file in
+  let bad msg = cli_error Names.e_invalid_config (`Assoc []) msg 1 in
+  let target (cfg:Backpack.t) = Option.value cfg.release_target ~default in
+  let* trusted = match manifest with
+    | None -> Ok default
+    | Some raw -> (match Backpack.parse raw with Ok cfg -> Ok (target cfg) | Error e -> bad e) in
+  match Backpack.load_opt root with
+  | Error msg -> bad msg
+  | Ok (Some cfg) when target cfg <> trusted -> bad "Release target differs from committed configuration"
+  | Ok _ -> Ok trusted
+
 let policy_book slug bytes =
   match Quest_map.parse_string bytes with
   | Ok spec when spec.id = slug ->
       (match Quest_map.integration_terminal spec with
-       | Ok terminal -> Ok (spec, terminal)
+       | Ok terminal -> Ok (Some (spec, terminal))
        | Error msg -> invalid slug msg)
-  | _ -> invalid slug "Invalid integration map Book"
+  | _ ->
+      (* Legacy desk metadata predates the full Book format. *)
+      let ordinary = function
+        | `Assoc fields -> List.assoc_opt "id" fields <> Some (`String "integration")
+        | _ -> false in
+      match Yojson.Safe.from_string bytes with
+      | `Assoc fields when List.assoc_opt "map" fields = Some (`String slug)
+          && not (List.mem_assoc "id" fields) &&
+          (match List.assoc_opt "tracks" fields with
+           | Some (`List ts) -> List.for_all ordinary ts | _ -> false) -> Ok None
+      | _ | exception Yojson.Json_error _ -> invalid slug "Invalid integration map Book"
 
 let map_at ~root slug revision =
   let path = Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file in
-  match revision with
-  | None -> Ok None
-  | Some commit ->
-      match git_out ["ls-tree"; commit; "--"; path] with
-      | "", 0 -> Ok None
-      | _, 0 ->
-          let* file = blob ~root ~commit path in
-          let+ book = policy_book slug file.bytes in
-          Some book
-      | _ -> invalid slug "Cannot inspect map revision"
+  let* bytes = optional_blob root revision path in
+  match bytes with None -> Ok None | Some raw -> policy_book slug raw
 
 let select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin =
   let terminal = function Some (_, Some _) -> true | _ -> false in
@@ -215,21 +246,22 @@ let select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_
       invalid slug "Missing approved integration map"
   | _ -> Ok None
 
-let resolve_policy ?(preparing=false) ~root ~slug ~branch ~allow_pin events =
+let resolve_policy ?base ~root ~slug ~branch ~allow_pin events =
   let* pin = policy_of_events slug events in
-  let target = target_branch root in
-  let tip = fresh_tip target in
+  let* target = target_branch root in
+  let* tip = fresh_tip ~root target in
   let* approved = map_at ~root slug tip in
   let canonical = Layout.map_branch slug in
-  let source = fresh_tip canonical in
-  let* candidate = map_at ~root slug source in
+  let* source = fresh_tip ~root canonical in
+  let revision = match source with Some _ -> source | None -> base in
+  let* candidate = map_at ~root slug revision in
   let path = Filename.concat root (Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file) in
   let* checkout =
     if Sys.file_exists path then
       let* bytes = read_file_r path in
-      let+ book = policy_book slug bytes in Some book
+      policy_book slug bytes
     else Ok None in
-  let candidate = if source = None && (preparing || (allow_pin && pin = None)) then checkout else candidate in
+  let candidate = if revision = None && allow_pin && pin = None then checkout else candidate in
   let* policy = select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin in
   if policy <> None && branch <> canonical then invalid slug "Use the canonical integration branch"
   else Ok policy
@@ -257,15 +289,17 @@ let illegal_map_edge_r ~slug ~status ~edge =
        (Quest_map.map_status_to_string status))
     1
 
-let check_can_start ~root ~slug : (unit, cli_err) result =
+let check_can_start ~root ~slug ~base =
   let* existing = get_map ~root slug in
   match existing with
   | Some r when r.mr_status = Quest_map.Map_landed || r.mr_status = Quest_map.Map_canceled ->
       illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
   | _ ->
       let* events = list_events ~root slug in
-      let+ _ = resolve_policy ~preparing:true ~root ~slug ~branch:(Layout.map_branch slug)
-          ~allow_pin:(existing = None) events in ()
+      let branch = Layout.map_branch slug in
+      let* source = fresh_tip ~root branch in
+      let* _ = resolve_policy ~base ~root ~slug ~branch ~allow_pin:(existing = None) events in
+      Ok (source = None)
 
 let start_map ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
@@ -274,7 +308,8 @@ let start_map ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, 
       let* policy = resolve_policy ~root ~slug ~branch ~allow_pin:(explicit || row = None) events in
       match row with
       | Some r when r.mr_status = Quest_map.Map_active ->
-          if policy <> None && (r.mr_branch <> branch || fresh_tip branch = None) then
+          let* source = fresh_tip ~root branch in
+          if policy <> None && (r.mr_branch <> branch || source = None) then
             invalid slug "Bootstrap requires the recorded map branch"
           else (
             pin_in db ~repo_id ~slug ~wave:r.mr_current_wave events policy;

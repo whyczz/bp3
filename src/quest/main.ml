@@ -1916,11 +1916,24 @@ let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk list [--quest <quest>] [--all] [--format json|table|list]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
-let precheck_map_hooks_for_desk rest =
-  match rest with
-  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      unwrap_cli_result (Map_store.check_can_start ~root:(current_root ()) ~slug)
-  | _ -> ()
+let prepare_map_desk ~root slug flags =
+  let open Syntax.Result_syntax in
+  let* base = Worktree.parse_opt_base_flag ~label:"prepare --map" flags in
+  let refname = Option.value base ~default:"HEAD" in
+  let* commit = Quest_map_io.resolve_commit_r refname in
+  let* new_branch = Map_store.check_can_start ~root ~slug ~base:commit in
+  let branch = Layout.map_branch slug in
+  let* desk = Worktree.do_prepare_map ~base:commit slug in
+  match Map_store.start_if_needed ~root ~slug ~branch with
+  | Ok () -> Ok desk
+  | Error refusal ->
+      let* tip = Map_store.fresh_tip ~root branch in
+      if tip <> Some commit || Util.get_bool desk "existing" false then Error refusal
+      else
+        let* _ = Worktree.do_release_map slug false in
+        if new_branch && not (git_ok ["update-ref"; "-d"; "refs/heads/" ^ branch; commit]) then
+          cli_error Names.e_worktree desk "Map branch changed during cleanup" 1
+        else Error refusal
 
 let record_map_hooks_for_desk rest =
   let root = current_root () in
@@ -1929,15 +1942,16 @@ let record_map_hooks_for_desk rest =
     | _ :: tl -> find_base tl
     | [] -> None in
   match rest with
-  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      unwrap_cli_result (Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug))
   | "prepare" :: "--quest" :: quest :: flags when valid_slug quest ->
       maybe_record_map_quest_started ~root ~quest (find_base flags)
   | _ -> ()
 
 let run_worktree_cmd rest =
-  precheck_map_hooks_for_desk rest;
   match rest with
+  | "prepare" :: "--map" :: slug :: flags when valid_slug slug ->
+      let v = unwrap_cli_result (prepare_map_desk ~root:(current_root ()) slug flags) in
+      print_verdict ~fmt:"json" v;
+      0
   | "list" :: lrest ->
       let (fmt, v) = Worktree.run_list lrest in
       (match fmt with

@@ -1088,4 +1088,45 @@ for bad_m in \
   echo "$out_bm" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "$bad_m expected E_USAGE: $out_bm"
 done
 
+# Pin a legacy activation once; neither the checkout nor --base owns policy.
+(
+  export HOME="$work/pin-home" BP3_DB="$work/pin.sqlite" BP3_DESKS_DIR="$work/pin-desks"
+  mkdir -p "$HOME" "$work/pin/docs/maps/pin"
+  cd "$work/pin"
+  export BP3_ROOT="$PWD"
+  git init -q -b master
+  git config user.email test@example.org
+  git config user.name Tester
+  printf '%s\n' '{"version":1,"repo":"pin","lifecycle":"alpha"}' > backpack.json
+  mapfile=docs/maps/pin/map.json
+  printf '%s\n' '{"version":1,"id":"pin","title":"Pin","context":"c","status":"proposed","tldr":"t","tracks":[{"id":"old","title":"Old"}],"quests":[{"slug":"finish","summary":"s","track":"old","owns":["src/"]}]}' > "$mapfile"
+  git add . && git commit -qm legacy
+  git branch old
+  "$bin" map start pin --reason '{"kind":"policy","v":1}' >/dev/null
+  jq '.tracks[0].id="integration" | .quests[0].track="integration"' "$mapfile" > new
+  mv new "$mapfile"
+  git commit -qam approved
+  deny_pin() {
+    local out rc=0 expected=$1
+    shift
+    out=$("$bin" "$@") || rc=$?
+    [ "$rc" -ne 0 ] || fail "unexpected success: $out"
+    jq -e --arg e "$expected" '.error.code==$e' <<<"$out" >/dev/null || fail "expected $expected: $out"
+  }
+  deny_pin E_INVALID_SPEC map cancel pin --reason unpinned
+  git show old:"$mapfile" > "$mapfile"
+  jq '.release.target="old"' backpack.json > new && mv new backpack.json
+  deny_pin E_INVALID_CONFIG map start pin
+  git restore .
+  "$bin" map start pin >/dev/null 2>&1 && fail "bootstrap without source"
+  git branch map/pin
+  "$bin" map start pin >/dev/null
+  "$bin" map start pin >/dev/null
+  "$bin" map r pin | jq -e '[.map_events[].edge]==["start","wave_start"]' >/dev/null
+  git branch -d map/pin >/dev/null
+  deny_pin E_INVALID_SPEC harness desk prepare --map pin --base old
+  ! git show-ref --verify --quiet refs/heads/map/pin || fail "residual branch"
+  [ "$(git worktree list --porcelain | grep -c '^worktree ')" = 1 ] || fail "residual desk"
+  "$bin" harness desk list | jq -e '.worktrees==[]' >/dev/null
+)
 echo "map suite: ok"
