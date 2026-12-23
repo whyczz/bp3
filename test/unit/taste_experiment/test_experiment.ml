@@ -395,6 +395,23 @@ let schedule path b other =
   assert (Hashtbl.length sink=1 && receipts path=([key],[]));
   assert (dispatch u key ~sink:(fun _ -> assert false)=Ok Already_delivered)
 
+let out_of_order path b other =
+  let train,_,_,a = prepared b in
+  let t = local b and u = local other in
+  let earlier = (report a).snapshot_id in
+  let newer = match ok (after_review u ~cutoff:10 [train;row other "newer" 24]) with
+    | Published key -> key | _ -> failwith "expected newer report" in
+  assert (dispatch u newer ~sink:(fun _ -> false)=Ok Retry);
+  ok (publish t a);
+  reopen path (fun _ fresh ->
+    (match (ok (status fresh)).latest with
+     | Ready r -> assert (r.key=newer)
+     | _ -> failwith "late publication displaced the newer job");
+    assert (resume fresh newer=Ok (Unchanged newer));
+    assert (dispatch fresh earlier ~sink:(fun _ -> assert false)=Ok Suppressed);
+    assert (dispatch fresh newer ~sink:(fun r -> r.key=newer)=Ok Acknowledged);
+    assert (dispatch t newer ~sink:(fun _ -> assert false)=Ok Already_delivered))
+
 let notified path b other =
   let t = local b in
   let train = row b "early" 3 and test = row other "recent" 16 in
@@ -421,6 +438,7 @@ let bounded path b _ =
 
 let () =
   fixture schedule;
+  fixture out_of_order;
   fixture notified;
   fixture bounded;
   fixture older_retry;

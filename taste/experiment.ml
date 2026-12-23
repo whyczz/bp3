@@ -435,7 +435,7 @@ let execution t enabled =
 let latest t newest =
   let* reports = query t {|
     SELECT r.snapshot,r.algorithm,r.summary FROM reports r JOIN experiments e USING(snapshot)
-    WHERE e.name=? AND e.version=? ORDER BY r.rowid DESC LIMIT 1|} (scope t) in
+    WHERE e.name=? AND e.version=? ORDER BY e.attempted DESC LIMIT 1|} (scope t) in
   match reports with
   | [] -> Ok Absent
   | [[|TEXT key;TEXT algorithm;TEXT raw|]] ->
