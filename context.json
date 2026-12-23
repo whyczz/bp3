@@ -1745,6 +1745,16 @@
           "severity": "major",
           "enforcement": "design",
           "example": "Pass ~db_path and ~domains explicitly into pure checks instead of reading Sys.getenv_opt or probing globals mid-pipeline"
+        },
+        {
+          "id": "craft.in-process-unit-tests",
+          "scope": "tests",
+          "when": "Adding or expanding tests for domain logic, parsers, FSM transitions, SQLite stores, static skill/doc invariants, or CLI dispatch matrices",
+          "prefer": "Compiled in-process OCaml OUnit2 tests under test/unit/*.ml (running inside dune test with zero subprocess forks, using pure-FS stubs or Bp3_cli.run_captured) and thin <=150-line black-box CLI/git/PTY smoke scripts in test/*.sh",
+          "avoid": "Stuffing edge-case assertion matrices, static markdown grep loops, or hundreds of ./bin/bp3 + jq subprocess forks into test/*.sh or spawning git init inside test/unit/*.ml when a pure-FS stub suffices",
+          "severity": "major",
+          "enforcement": "grader",
+          "example": "Test FSM, SQLite, and CLI edge-case matrices in test/unit/*.ml; keep test/*.sh to a thin binary-boundary smoke fixture"
         }
       ]
     }

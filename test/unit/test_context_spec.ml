@@ -179,7 +179,10 @@ let case_validation_refusals _ =
   expect_err "checked invalid date" (Context_spec.parse_string bad_date);
   let with_lc = Str.global_replace (Str.regexp_string {|"version": 1,|}) {|"version": 1, "lifecycle": "alpha",|} sample_context in
   expect_err "lifecycle must live in backpack.json" (Context_spec.parse_string with_lc);
-  (* Craft chapter validation: bad scope, unknown key, namespace collision with grading *)
+  (* Craft chapter validation: tests scope accepted, bad scope rejected, unknown key, namespace collision with grading *)
+  let tests_scope = Str.global_replace (Str.regexp_string {|"scope": "data"|}) {|"scope": "tests"|} sample_context in
+  let doc_tests = expect_ok (Context_spec.parse_string ~expected_repo:"demo" tests_scope) in
+  assert_equal "tests" (List.hd (Option.get doc_tests.craft).crc_rules).cr_scope;
   let bad_scope = Str.global_replace (Str.regexp_string {|"scope": "data"|}) {|"scope": "bogus"|} sample_context in
   expect_err "scope invalid: bogus" (Context_spec.parse_string bad_scope);
   let bad_key = Str.global_replace (Str.regexp_string {|"avoid": "Mutable errs refs"|}) {|"avoid": "Mutable errs refs", "extra": 1|} sample_context in
@@ -261,7 +264,27 @@ let case_bp3_real_context_json_matches_backpack _ =
             r.cr_id = "craft.explicit-over-implicit"
             && r.cr_scope = "design"
             && r.cr_severity = "major"
-            && r.cr_enforcement = "design") cr.crc_rules));
+            && r.cr_enforcement = "design") cr.crc_rules);
+       assert_bool "has in-process-unit-tests grader craft rule"
+         (List.exists (fun (r : Context_spec.craft_rule) ->
+            r.cr_id = "craft.in-process-unit-tests"
+            && r.cr_scope = "tests"
+            && r.cr_severity = "major"
+            && r.cr_enforcement = "grader") cr.crc_rules);
+       let ctx_raw =
+         let ic = open_in "../../context.json" in
+         Fun.protect ~finally:(fun () -> close_in ic)
+           (fun () -> really_input_string ic (in_channel_length ic)) in
+       let craft_brief =
+         Brief.render ~role:Backpack.Craft
+           { Brief.quest = "q1"; node = "n1"; cycle = 1;
+             commit = "abc1234def5678abc1234def5678abc1234def56";
+             quest_json = None; context_json = Some ctx_raw;
+             gate = None; has_receipt = true; has_red_first = true;
+             lifecycle = None; lifecycle_note = None; blast_radius = None;
+             docs = [ "context.json" ]; prev = None; resume_baseline = None; others = [] } in
+       assert_bool "Brief.render ~role:Craft includes craft.in-process-unit-tests"
+         (has craft_brief "craft.in-process-unit-tests"));
   (match doc.claims with
    | None -> assert_failure "bp3 context.json missing claims chapter"
    | Some cl ->

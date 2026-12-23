@@ -108,7 +108,7 @@ type t = {
 let valid_severities = [ "critical"; "major"; "minor" ]
 let valid_scopes = [ "stack"; "design"; "code"; "grade"; "release" ]
 let valid_enforcements = [ "deterministic"; "grader"; "owner_signoff" ]
-let valid_craft_scopes = [ "design"; "data"; "state"; "functions"; "errors"; "modules" ]
+let valid_craft_scopes = [ "design"; "data"; "state"; "functions"; "errors"; "modules"; "tests" ]
 let valid_craft_severities = [ "major"; "minor" ]
 let valid_craft_enforcements = [ "design"; "grader"; "deterministic" ]
 
