@@ -207,8 +207,11 @@ let pi_matches_prefix d pref =
   && String.ends_with ~suffix:"--" d
   && String.length d > String.length pref + 2
 
+let pi_sessions_base () =
+  Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".pi/agent/sessions"
+
 let default_pi_dirs () =
-  let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".pi/agent/sessions" in
+  let base = pi_sessions_base () in
   let roots = candidate_roots (main_root ()) in
   let centrals = repo_desk_roots () in
   let ours d =
@@ -292,13 +295,40 @@ let pi_files dir =
    |> List.map (Filename.concat dir),
    ws)
 
-(* a pi session's run key: its header id, else the id in its file name
-   (<ts>_<id>.jsonl) *)
+let stem_of_jsonl path =
+  let b = Filename.basename path in
+  if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b
+
+let pi_sid_of_path path =
+  let b = stem_of_jsonl path in
+  match String.index_opt b '_' with
+  | Some i when i + 1 < String.length b -> String.sub b (i + 1) (String.length b - i - 1)
+  | _ -> b
+
+(* Shared Pi session id helper: header id, else the id in its file name (<ts>_<id>.jsonl). *)
+let pi_session_id path (tx : Pi_tx.tx) =
+  if tx.session <> "" then tx.session else pi_sid_of_path path
+
 let pi_run_of_path path (tx : Pi_tx.tx) =
-  if tx.session <> "" then "pi:" ^ tx.session
+  "pi:" ^ pi_session_id path tx
+
+(* Targeted cross-directory lookup of missing ledger-bound Pi session files under
+   ~/.pi/agent/sessions/*/ strictly by filename pi_sid_of_path (Ticket #149). *)
+let bound_pi_session_files ~missing_sids =
+  if missing_sids = [] then ([], [])
   else
-    let b = Filename.chop_suffix (Filename.basename path) ".jsonl" in
-    "pi:" ^ (match String.index_opt b '_' with Some i -> String.sub b (i + 1) (String.length b - i - 1) | None -> b)
+    let base = pi_sessions_base () in
+    let (subdirs, top_ws) = probe_dir_entries base in
+    let (hits_rev, sub_ws_rev) =
+      List.fold_left (fun (acc_f, acc_w) sub ->
+          let dir = Filename.concat base sub in
+          let (fs, ws) = pi_files dir in
+          let matched =
+            List.filter (fun p -> List.mem (pi_sid_of_path p) missing_sids) fs in
+          (List.rev_append matched acc_f, List.rev_append ws acc_w))
+        ([], []) subdirs in
+    (List.sort_uniq String.compare (List.rev hits_rev),
+     dedup_warnings (top_ws @ List.rev sub_ws_rev))
 
 let subagent_files dir =
   let (sessions, top_ws) = probe_dir_entries dir in
@@ -321,10 +351,12 @@ let agent_of_path path (tx : Claude_tx.tx) =
   else let b = Filename.chop_suffix (Filename.basename path) ".jsonl" in
     if String.starts_with ~prefix:"agent-" b then String.sub b 6 (String.length b - 6) else b
 
+let claude_session_id path (tx : Claude_tx.tx) =
+  if tx.session <> "" then tx.session
+  else Filename.basename (Filename.dirname (Filename.dirname path))
+
 let run_of_path path (tx : Claude_tx.tx) =
-  let session = if tx.session <> "" then tx.session
-    else Filename.basename (Filename.dirname (Filename.dirname path)) in
-  "claude:" ^ session ^ "/" ^ agent_of_path path tx
+  "claude:" ^ claude_session_id path tx ^ "/" ^ agent_of_path path tx
 
 (* The harness report for one subagent file lives in the parent
    session file beside the session's folder. Its key is the agent id
@@ -523,15 +555,34 @@ let grader_timestamps = function
   | Pi (_, tx) -> (tx.first_ts, tx.last_ts)
   | Agy (_, tx) -> (tx.first_ts, tx.last_ts)
 
+let grader_session_id = function
+  | Pi (path, tx) ->
+      let sid = pi_session_id path tx in
+      if sid <> "" then Some sid else None
+  | Agy (_, tx) -> if tx.conv_id <> "" then Some tx.conv_id else None
+  | Claude (path, tx) ->
+      let sid = claude_session_id path tx in
+      if sid <> "" && sid <> "." && sid <> "/" then Some sid else None
+
 let is_clean_empty_verdict = function
   | Pi (_, tx) -> Result.is_ok (Pi_tx.check_integrity tx) && not (Pi_tx.has_verdict_output tx)
   | Claude _ | Agy _ -> false
 
+type verify_err = {
+  ve_skipped : int;
+  ve_reason : string;
+  ve_step : int option;
+  ve_tool_call_id : string option;
+}
+
 let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
+  let err ?step ?tool_call_id skipped reason =
+    Error { ve_skipped = skipped; ve_reason = reason;
+            ve_step = step; ve_tool_call_id = tool_call_id } in
   let verify_digest skipped_lines prompt v =
     match check_stub_digest ~role ~brief_i prompt with
     | Ok () -> Ok v
-    | Error reason -> Error (skipped_lines, reason) in
+    | Error reason -> err skipped_lines reason in
   match g with
   | Claude (path, tx) ->
       let cost = Claude_tx.cost tx and run = run_of_path path tx in
@@ -539,24 +590,29 @@ let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
       (match report_for path tx with
        | Some r ->
            let cut = covered r in
-           if cut.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           if cut.bad_usage > 0 then err tx.skipped_lines "bad_usage"
            else if not (Claude_tx.agrees (Claude_tx.cost cut) r) then
-             Error (tx.skipped_lines, "report_mismatch")
+             err tx.skipped_lines "report_mismatch"
            else
              verify_digest tx.skipped_lines tx.first_prompt
                (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
                   ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Checked
                   ~skipped_lines:tx.skipped_lines)
        | None ->
-           if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           if tx.bad_usage > 0 then err tx.skipped_lines "bad_usage"
            else
              verify_digest tx.skipped_lines tx.first_prompt
                (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
                   ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Unchecked
                   ~skipped_lines:tx.skipped_lines))
   | Pi (path, tx) ->
-      (match Pi_tx.check_integrity tx with
-       | Error reason -> Error (tx.skipped_lines, reason)
+      (match Pi_tx.integrity_detail tx with
+       | Error (Pi_tx.Bad_usage { step }) ->
+           let step = if step > 0 then Some step else None in
+           err ?step tx.skipped_lines "bad_usage"
+       | Error (Pi_tx.Missing_tool_result { tool_call_id; step }) ->
+           let step = if step > 0 then Some step else None in
+           err ?step ~tool_call_id tx.skipped_lines "missing_tool_result"
        | Ok () ->
            let cost = Pi_tx.cost tx and run = pi_run_of_path path tx in
            verify_digest tx.skipped_lines tx.first_prompt
@@ -564,8 +620,8 @@ let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
                 ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked
                 ~skipped_lines:tx.skipped_lines))
   | Agy (path, tx) ->
-      if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
-      else if tx.msgs = [] then Error (tx.skipped_lines, "report_mismatch")
+      if tx.bad_usage > 0 then err tx.skipped_lines "bad_usage"
+      else if tx.msgs = [] then err tx.skipped_lines "report_mismatch"
       else
         let cost = Agy_tx.cost tx and run = "agy:" ^ tx.conv_id in
         verify_digest tx.skipped_lines tx.first_prompt
@@ -635,7 +691,17 @@ let expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle ~commit =
     else explicit_node_lane_for_cycle ~quest ~node ~commit in
   Metrics.expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical
 
-let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
+let diagnose_near_miss ~node ~role ~expected_roles (sp : Metrics.grade_span) all_graders =
+  let mk ~reason ?g () =
+    let (rj_attempt, rj_digest) =
+      match g with
+      | Some g -> extract_attempt_and_digest (grader_prompt g)
+      | None -> (None, None) in
+    { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+      rj_status = "unmeasured"; rj_claimants = 0;
+      rj_reason = Some reason; rj_attempt; rj_digest;
+      rj_session = Option.bind g grader_session_id;
+      rj_step = None; rj_tool_call_id = None } in
   let same_role =
     List.filter (fun g -> grader_role ~node ~cycle:sp.g_cycle g = role) all_graders in
   let time_miss =
@@ -646,9 +712,7 @@ let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
         && not (Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at))
       same_role in
   match time_miss with
-  | Some g ->
-      let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
-      (Some "time_window", att, dig)
+  | Some g -> mk ~reason:"time_window" ~g ()
   | None ->
       let commit_miss =
         List.find_opt (fun g ->
@@ -659,10 +723,21 @@ let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
             && not (Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit))
           same_role in
       (match commit_miss with
-       | Some g ->
-           let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
-           (Some "commit_mismatch", att, dig)
-       | None -> (None, None, None))
+       | Some g -> mk ~reason:"commit_mismatch" ~g ()
+       | None ->
+           let role_miss =
+             List.find_opt (fun g ->
+                 let prompt = grader_prompt g in
+                 let (first_ts, last_ts) = grader_timestamps g in
+                 let g_role = grader_role ~node ~cycle:sp.g_cycle g in
+                 g_role <> role
+                 && not (List.mem g_role expected_roles)
+                 && Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit
+                 && Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at)
+               all_graders in
+           (match role_miss with
+            | Some g -> mk ~reason:"role_mismatch" ~g ()
+            | None -> mk ~reason:"missing_transcript" ()))
 
 let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
@@ -687,31 +762,39 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
                   let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
                   { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
                     rj_status = "empty_verdict"; rj_claimants = 1;
-                    rj_reason = None; rj_attempt; rj_digest } :: acc)
+                    rj_reason = None; rj_attempt; rj_digest;
+                    rj_session = grader_session_id g;
+                    rj_step = None; rj_tool_call_id = None } :: acc)
                 i_acc clean_empty in
             match substantive_or_bad with
             | [] ->
-                let (rj_reason, rj_attempt, rj_digest) =
-                  if clean_empty <> [] then (None, None, None)
-                  else diagnose_near_miss ~node ~role sp all_graders in
-                let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "unmeasured"; rj_claimants = 0;
-                           rj_reason; rj_attempt; rj_digest } in
+                let rj =
+                  if clean_empty <> [] then
+                    { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                      rj_status = "unmeasured"; rj_claimants = 0;
+                      rj_reason = None; rj_attempt = None; rj_digest = None;
+                      rj_session = None; rj_step = None; rj_tool_call_id = None }
+                  else
+                    diagnose_near_miss ~node ~role ~expected_roles:span_expected sp all_graders in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
             | [ g ] -> (
                 let brief_i = Lazy.force brief_i_lazy in
                 match verify_one_grader ~role ~brief_i node sp g with
                 | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
-                | Error (sl, reason) ->
+                | Error ve ->
                     let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
                     let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
                                rj_status = "mismatched"; rj_claimants = 1;
-                               rj_reason = Some reason; rj_attempt; rj_digest } in
-                    (v_acc, rj :: i_acc, sl_acc + sl, true, amb_acc))
+                               rj_reason = Some ve.ve_reason; rj_attempt; rj_digest;
+                               rj_session = grader_session_id g;
+                               rj_step = ve.ve_step;
+                               rj_tool_call_id = ve.ve_tool_call_id } in
+                    (v_acc, rj :: i_acc, sl_acc + ve.ve_skipped, true, amb_acc))
             | gs ->
                 let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
                            rj_status = "ambiguous"; rj_claimants = List.length gs;
-                           rj_reason = None; rj_attempt = None; rj_digest = None } in
+                           rj_reason = None; rj_attempt = None; rj_digest = None;
+                           rj_session = None; rj_step = None; rj_tool_call_id = None } in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
           ([], [], 0, false, false) roles_to_check in
       let vrs = List.rev vrs_rev in
@@ -772,14 +855,7 @@ let session_key = function
 let session_id_of = function
   | Claude_s (_, s) -> s.s_id
   | Agy_s (_, tx) -> tx.conv_id
-  | Pi_s (path, tx) ->
-      if tx.session <> "" then tx.session
-      else
-        let b = Filename.basename path in
-        let stem = if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b in
-        (match String.index_opt stem '_' with
-         | Some i when i + 1 < String.length stem -> String.sub stem (i + 1) (String.length stem - i - 1)
-         | _ -> stem)
+  | Pi_s (path, tx) -> pi_session_id path tx
 
 let session_overlaps ~from ~upto = function
   | Pi_s (_, px) -> Pi_tx.overlaps ~from ~upto px
@@ -821,6 +897,13 @@ let match_author_sessions ~quest ~node ~(sp : Metrics.author_span) ~from ~upto ~
             |> List.fold_left (fun acc step -> (s, Some step) :: acc) regular
         | _ -> regular in
       List.concat_map claims sessions
+
+let diagnose_author_miss ~(sp : Metrics.author_span) sessions =
+  match sp.a_session_id with
+  | None -> "unbound"
+  | Some sid ->
+      if List.exists (fun s -> session_id_of s = sid) sessions then "time_window"
+      else "session_not_found"
 
 (* Every handoff of the quest, in time order, finds the one session
    that cast it; each session's windows are then assigned together so
@@ -873,7 +956,8 @@ let author_pass q all sessions =
       { t0 with handoffs = t0.handoffs + t.handoffs; authored = t0.authored + t.authored;
                 author_missing = t0.author_missing + t.author_missing;
                 author_ambiguous = t0.author_ambiguous + t.author_ambiguous;
-                author_bad_usage = t0.author_bad_usage + t.author_bad_usage }) in
+                author_bad_usage = t0.author_bad_usage + t.author_bad_usage;
+                author_joins = t0.author_joins @ t.author_joins }) in
   let emit_author n (sp : Metrics.author_span) ~run ~path (c : Tx.cost) ~t_wall ~t_active ~t_tool events user_steps =
     let mkf m v = { Metrics.metric = "author." ^ m; quest = q; node = n; cycle = sp.a_cycle;
                     run; model = c.model; value = v; at = sp.a_upto;
@@ -886,41 +970,59 @@ let author_pass q all sessions =
        mk "tokens_cache_read" c.tokens_cache_read; mk "tokens_cache_write" c.tokens_cache_write;
        mkf "wall_s" t_wall; mkf "active_s" t_active; mkf "tool_s" t_tool;
        mk "tool_errors" c.tool_errors; mk "turns" c.turns ], [ tr ]) in
+  let mk_aj (sp : Metrics.author_span) ~status ~reason ~claimants =
+    { Metrics.aj_cycle = sp.a_cycle; aj_status = status; aj_reason = reason;
+      aj_claimants = claimants; aj_session = sp.a_session_id } in
+  let add_single_miss n (sp : Metrics.author_span) one ~bad =
+    if bad then
+      add n ([], [], { one with author_bad_usage = 1;
+                       author_joins = [ mk_aj sp ~status:"bad_usage" ~reason:None ~claimants:1 ] })
+    else
+      add n ([], [], { one with author_missing = 1;
+                       author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some "empty_window") ~claimants:1 ] }) in
   List.iter (fun (n, (sp : Metrics.author_span), ss) ->
       let one = { Metrics.zero with handoffs = 1 } in
       match ss with
-      | [] -> add n ([], [], { one with author_missing = 1 })
-      | _ :: _ :: _ -> add n ([], [], { one with author_ambiguous = 1 })
+      | [] ->
+          let reason =
+            match Tx.seconds sp.a_from, Tx.seconds sp.a_upto with
+            | Some _, Some _ -> diagnose_author_miss ~sp sessions
+            | _ -> if sp.a_session_id = None then "unbound" else "time_window" in
+          add n ([], [], { one with author_missing = 1;
+                           author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some reason) ~claimants:0 ] })
+      | _ :: _ :: _ as gs ->
+          add n ([], [], { one with author_ambiguous = 1;
+                           author_joins = [ mk_aj sp ~status:"ambiguous" ~reason:None ~claimants:(List.length gs) ] })
       | [ Claude_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, cs, (w : Claude_tx.window_spend)) = Hashtbl.find assigned_c key in
-          if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else
-          if w.w_msgs = [] then add n ([], [], { one with author_missing = 1 }) else
-          let c = Claude_tx.author_cost ~tool_errors:w.w_errors w.w_msgs w.w_tools in
-          let tm = Claude_tx.window_times cs ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
-          let batch, trs = emit_author n sp ~run:("claude:" ^ cs.s_id) ~path c
-            ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
-          add n (batch, trs, { one with authored = 1 })
+          if w.w_bad > 0 || w.w_msgs = [] then add_single_miss n sp one ~bad:(w.w_bad > 0)
+          else
+            let c = Claude_tx.author_cost ~tool_errors:w.w_errors w.w_msgs w.w_tools in
+            let tm = Claude_tx.window_times cs ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
+            let batch, trs = emit_author n sp ~run:("claude:" ^ cs.s_id) ~path c
+              ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+            add n (batch, trs, { one with authored = 1 })
       | [ Agy_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, ax, (w : Agy_tx.window_spend)) = Hashtbl.find assigned_a key in
-          if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else
-          if w.w_msgs = [] then add n ([], [], { one with author_missing = 1 }) else
-          let c = Agy_tx.author_cost w.w_msgs w.w_tools w.w_errors in
-          let tm = Agy_tx.window_times ax ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
-          let batch, trs = emit_author n sp ~run:("agy:" ^ ax.conv_id) ~path c
-            ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
-          add n (batch, trs, { one with authored = 1 })
+          if w.w_bad > 0 || w.w_msgs = [] then add_single_miss n sp one ~bad:(w.w_bad > 0)
+          else
+            let c = Agy_tx.author_cost w.w_msgs w.w_tools w.w_errors in
+            let tm = Agy_tx.window_times ax ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
+            let batch, trs = emit_author n sp ~run:("agy:" ^ ax.conv_id) ~path c
+              ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+            add n (batch, trs, { one with authored = 1 })
       | [ Pi_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, px, (w : Pi_tx.window_spend)) = Hashtbl.find assigned_p key in
-          if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else
-          if w.w_entries = [] then add n ([], [], { one with author_missing = 1 }) else
-          let c = Pi_tx.author_cost w.w_entries w.w_tools w.w_errors in
-          let tm = Pi_tx.window_times px ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
-          let batch, trs = emit_author n sp ~run:(pi_run_of_path path px) ~path c
-            ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
-          add n (batch, trs, { one with authored = 1 })) found;
+          if w.w_bad > 0 || w.w_entries = [] then add_single_miss n sp one ~bad:(w.w_bad > 0)
+          else
+            let c = Pi_tx.author_cost w.w_entries w.w_tools w.w_errors in
+            let tm = Pi_tx.window_times px ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
+            let batch, trs = emit_author n sp ~run:(pi_run_of_path path px) ~path c
+              ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+            add n (batch, trs, { one with authored = 1 })) found;
   out
 
 let collect_dir_files f dirs =
@@ -941,16 +1043,6 @@ type session_file = {
 }
 
 let file_mtime p = try (Unix.stat p).Unix.st_mtime with Unix.Unix_error _ -> 0.
-
-let stem_of_jsonl path =
-  let b = Filename.basename path in
-  if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b
-
-let pi_sid_of_path path =
-  let b = stem_of_jsonl path in
-  match String.index_opt b '_' with
-  | Some i when i + 1 < String.length b -> String.sub b (i + 1) (String.length b - i - 1)
-  | _ -> b
 
 let list_all_session_files_in ~ds ~pds ~ads =
   let (agy_pairs, w_agy) = collect_dir_files agy_files ads in
@@ -999,7 +1091,16 @@ let find_session_file_in ~sid ~ds ~pds ~ads =
 
 let find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
   let (files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
-  (pick_session_file ~sid files, ws)
+  match pick_session_file ~sid files with
+  | Some _ as hit -> (hit, ws)
+  | None when pi_dirs = [] && sid <> "" && sid <> "latest" ->
+      let (hits, extra_ws) = bound_pi_session_files ~missing_sids:[ sid ] in
+      let sf_opt =
+        match hits with
+        | p :: _ -> Some { sf_sid = pi_sid_of_path p; sf_harness = "pi"; sf_path = p; sf_mtime = file_mtime p }
+        | [] -> None in
+      (sf_opt, dedup_warnings (ws @ extra_ws))
+  | None -> (None, ws)
 
 let read_full_text_opt path =
   let full = Filename.concat (Filename.dirname path) "transcript_full.jsonl" in
@@ -1034,7 +1135,7 @@ let load_session_human_turns ?(dirs = []) ?(pi_dirs = []) ?(agy_dirs = []) ~sess
         if is_cold_subagent_turns turns then ([], ws)
         else (turns, ws)
 
-let load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs =
+let load_all_inputs ?(bound_pi_fallback = false) ~edges ~dirs ~pi_dirs ~agy_dirs () =
   let min_mtime =
     let stamps = List.concat_map (fun (_, es) -> List.filter_map (fun (e : Metrics.edge) -> Tx.seconds e.e_ts) es) edges in
     match stamps with [] -> None | x :: xs -> Some (List.fold_left Float.min x xs) in
@@ -1042,9 +1143,22 @@ let load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs =
      W_TRANSCRIPT_UNREADABLE warnings are never dropped on 0-grade quests. *)
   let (agy_paths, w_agy) = collect_dir_files (agy_files ?min_mtime) agy_dirs in
   let (sub_paths, w_sub) = collect_dir_files subagent_files dirs in
-  let (pi_paths, w_pi) = collect_dir_files pi_files pi_dirs in
+  let (base_pi_paths, w_pi) = collect_dir_files pi_files pi_dirs in
+  let (extra_pi_paths, w_pi_extra) =
+    if not bound_pi_fallback then ([], [])
+    else
+      let needed_sids =
+        edges
+        |> List.concat_map (fun (_, es) ->
+               List.filter_map (fun (e : Metrics.edge) ->
+                   if e.e_edge = "handoff" then e.e_session_id else None) es)
+        |> List.sort_uniq String.compare in
+      let loaded_sids = List.map pi_sid_of_path base_pi_paths in
+      let missing_sids = List.filter (fun s -> not (List.mem s loaded_sids)) needed_sids in
+      bound_pi_session_files ~missing_sids in
+  let pi_paths = List.sort_uniq String.compare (base_pi_paths @ extra_pi_paths) in
   let (main_paths, w_main) = collect_dir_files main_files dirs in
-  let warnings = dedup_warnings (w_agy @ w_sub @ w_pi @ w_main) in
+  let warnings = dedup_warnings (w_agy @ w_sub @ w_pi @ w_pi_extra @ w_main) in
   let agy_parsed = lazy (
     List.map (fun ((_, path) as pair) -> (path, parse_agy_file pair)) agy_paths) in
   let pi_parsed = lazy (
@@ -1060,11 +1174,12 @@ let load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs =
   (graders, sessions, warnings)
 
 (* Reusable read-only trace join for Warden Layer 2 (zero writes). *)
-let joined_traces q ~dirs ~pi_dirs ~agy_dirs =
+let joined_traces ?(bound_pi_fallback = false) q ~dirs ~pi_dirs ~agy_dirs =
   let nodes = Store.list_nodes q in
   let edges = List.map (fun n -> (n, Metrics.edges_of_text (node_text q n))) nodes in
   let all = List.concat_map (fun (n, es) -> List.map (fun e -> (n, e)) es) edges in
-  let graders, sessions, warnings = load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs in
+  let graders, sessions, warnings =
+    load_all_inputs ~bound_pi_fallback ~edges ~dirs ~pi_dirs ~agy_dirs () in
   let authors = author_pass q all sessions in
   let traces =
     List.concat_map (fun (node, es) ->
@@ -1074,11 +1189,12 @@ let joined_traces q ~dirs ~pi_dirs ~agy_dirs =
       edges in
   (traces, warnings)
 
-let scrape q ~dirs ~pi_dirs ?(agy_dirs = []) () =
+let scrape ?(bound_pi_fallback = false) q ~dirs ~pi_dirs ?(agy_dirs = []) () =
   let nodes = Store.list_nodes q in
   let edges = List.map (fun n -> (n, Metrics.edges_of_text (node_text q n))) nodes in
   let all = List.concat_map (fun (n, es) -> List.map (fun e -> (n, e)) es) edges in
-  let graders, sessions, warnings = load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs in
+  let graders, sessions, warnings =
+    load_all_inputs ~bound_pi_fallback ~edges ~dirs ~pi_dirs ~agy_dirs () in
   let authors = author_pass q all sessions in
   let res =
     List.map (fun (node, es) ->
@@ -1088,7 +1204,8 @@ let scrape q ~dirs ~pi_dirs ?(agy_dirs = []) () =
         let written, skipped = if batch = [] then (0, 0) else append q node batch in
         (node, { gt with written; skipped; handoffs = at.handoffs; authored = at.authored;
                          author_missing = at.author_missing; author_ambiguous = at.author_ambiguous;
-                         author_bad_usage = at.author_bad_usage }))
+                         author_bad_usage = at.author_bad_usage;
+                         author_joins = at.author_joins }))
       edges in
   (res, warnings)
 
@@ -1189,8 +1306,9 @@ let view q =
                  | v -> v)) nodes)) ]
 
 let scrape_view q ~dirs ~pi_dirs ?(agy_dirs = []) () =
+  let bound_pi_fallback = (pi_dirs = []) in
   let (ds, pds, ads, dir_ws) = resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
-  let (res, scan_ws) = scrape q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads () in
+  let (res, scan_ws) = scrape ~bound_pi_fallback q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads () in
   let warnings = dedup_warnings (dir_ws @ scan_ws) in
   let warnings_field =
     if warnings = [] then []

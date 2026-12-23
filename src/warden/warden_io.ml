@@ -785,13 +785,11 @@ let load_human_log_target target ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_d
   (sessions, interactions, truncated, ws)
 
 let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
-  let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
   if sid <> "latest" then
-    let picked =
-      Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf))
-        (Metrics_io.pick_session_file ~sid files) in
-    (picked, ws)
+    let (sf_opt, ws) = Metrics_io.find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+    (Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf)) sf_opt, ws)
   else
+    let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
     let sorted =
       List.sort
         (fun (a : Metrics_io.session_file) (b : Metrics_io.session_file) ->
@@ -1051,7 +1049,7 @@ let bound_author_traces ~quest (traces : Tx.joined_trace list) =
           { tr with jt_user_steps = bounded })
       traces
 
-let load_quest q ~resolved =
+let load_quest ?(bound_pi_fallback = false) q ~resolved =
   let has_ledger = Store.fold_quest q <> None in
   let quest_spec = load_quest_spec_opt q in
   let nodes =
@@ -1085,7 +1083,8 @@ let load_quest q ~resolved =
     | Some (ds, pds, ads) ->
         if not has_ledger then ([], [])
         else
-          let (raw_traces, ws) = Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
+          let (raw_traces, ws) =
+            Metrics_io.joined_traces ~bound_pi_fallback q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
           (bound_author_traces ~quest:q raw_traces, ws) in
   let scratchpad_gotchas =
     Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
@@ -1184,8 +1183,8 @@ let load_map m ~resolved =
   } in
   (qe, Some ht_count, ws)
 
-let load_target ~resolved = function
-  | `Quest q -> load_quest q ~resolved
+let load_target ~bound_pi_fallback ~resolved = function
+  | `Quest q -> load_quest ~bound_pi_fallback q ~resolved
   | `Map m -> load_map m ~resolved
 
 let load_parallel_waves ~root ~active =
@@ -1354,12 +1353,13 @@ let load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let active = active_quests () in
   let parallel_waves = load_parallel_waves ~root:(current_root ()) ~active in
   let stacked_edges = load_stacked_edges ~root:(current_root ()) ~active in
+  let bound_pi_fallback = (pi_dirs = []) in
   let (resolved, dir_ws) =
     if no_sessions then (None, [])
     else
       let (ds, pds, ads, ws) = Metrics_io.resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
       (Some (ds, pds, ads), ws) in
-  let loaded = List.map (load_target ~resolved) targets in
+  let loaded = List.map (load_target ~bound_pi_fallback ~resolved) targets in
   let q_evs = List.map (fun (qe, _, _) -> qe) loaded in
   let map_ht_count =
     List.fold_left (fun acc (_, c_opt, _) -> acc + Option.value c_opt ~default:0) 0 loaded in

@@ -42,7 +42,7 @@ let case_a_pi_session_reads_into_the_claude_cost_record _ =
   assert_equal ~printer:Fun.id "Grade nd at abc1234." tx.first_prompt;
   assert_equal ~printer:Fun.id "2026-11-21T12:00:01.000Z" tx.first_ts;
   assert_equal ~printer:Fun.id "2026-11-21T12:00:43.500Z" tx.last_ts;
-  assert_equal [ "t1" ] tx.tool_calls;
+  assert_equal [ ("t1", 4) ] tx.tool_calls;
   let c = Pi_tx.cost tx in
   let i = string_of_int in
   assert_equal ~printer:string_of_float 42.5 c.wall_s;
@@ -641,9 +641,12 @@ let case_pi_check_integrity_and_has_verdict_output _ =
   let bad_u = Pi_tx.parse (Gen.text (swap 6 (assistant ~id:"a2" ~ts:"2026-11-21T12:00:43.500Z"
     ~u:(usage ~total:999 (120, 5, 0, 0)) (120, 5, 0, 0)) grader)) in
   assert_equal (Error "bad_usage") (Pi_tx.check_integrity bad_u);
+  assert_equal (Error (Pi_tx.Bad_usage { step = 7 })) (Pi_tx.integrity_detail bad_u);
   assert_bool "self_checks wraps check_integrity (bad_usage)" (not (Pi_tx.self_checks bad_u));
   let unpaired = Pi_tx.parse (Gen.text (List.filteri (fun j _ -> j <> 4) grader)) in
   assert_equal (Error "missing_tool_result") (Pi_tx.check_integrity unpaired);
+  assert_equal (Error (Pi_tx.Missing_tool_result { tool_call_id = "t1"; step = 4 }))
+    (Pi_tx.integrity_detail unpaired);
   assert_bool "self_checks wraps check_integrity (missing_tool_result)" (not (Pi_tx.self_checks unpaired));
   (* Empty-verdict runs: zero assistant messages or blank/toolCall-only assistant content *)
   let no_ast = Pi_tx.parse (Gen.text [ header "e0"; user ~ts:"2026-11-21T12:00:01.000Z" "Grade nd at abc1234." ]) in
@@ -715,29 +718,64 @@ let case_session_bound_codemode_handoffs _ =
   let samples_b, _, tally_b = Hashtbl.find res_both "n2" in
   assert_equal ~msg:"desk a authored" ~printer:string_of_int 1 tally_a.authored;
   assert_equal ~msg:"desk a missing" ~printer:string_of_int 0 tally_a.author_missing;
+  assert_equal [] tally_a.author_joins;
+  (match Metrics.tally_json tally_a with
+   | `Assoc fs ->
+       assert_bool "author_joins omitted when empty" (not (List.mem_assoc "author_joins" fs));
+       assert_equal 17 (List.length fs)
+   | _ -> assert_failure "expected tally_json object");
   assert_bool "desk a tokens_in=111"
     (List.exists (fun (m : Metrics.sample) -> m.metric = "author.tokens_in" && m.value = 111. && m.run = "pi:pi-desk-a") samples_a);
   assert_equal ~msg:"desk b authored" ~printer:string_of_int 1 tally_b.authored;
   assert_bool "desk b tokens_in=222"
     (List.exists (fun (m : Metrics.sample) -> m.metric = "author.tokens_in" && m.value = 222. && m.run = "pi:pi-desk-b") samples_b);
-  (* 3. Removing bound session yields author_missing = 1 with ZERO fallback onto overlapping peer *)
+  (* 3. Removing bound session yields author_missing = 1 with ZERO fallback + reason=session_not_found *)
   let res_removed = Metrics_io.author_pass "q-par" par_edges [ peer_legacy_cast ] in
   let samples_miss, _, tally_miss = Hashtbl.find res_removed "n1" in
   assert_equal ~msg:"missing bound session stays author_missing=1" ~printer:string_of_int 1 tally_miss.author_missing;
   assert_equal ~msg:"no fallback authored=0" ~printer:string_of_int 0 tally_miss.authored;
   assert_equal [] samples_miss;
-  (* 4. Bound session outside time window does not match *)
+  assert_equal [ { Metrics.aj_cycle = 1; aj_status = "missing"; aj_reason = Some "session_not_found";
+                   aj_claimants = 0; aj_session = Some "pi-desk-a" } ] tally_miss.author_joins;
+  (* 4. Bound session outside time window does not match -> reason=time_window *)
   let sess_a_late = make_opaque_cm_session ~sid:"pi-desk-a" ~ts_start:"30" ~ts_call:"35" ~ts_res:"40" ~tokens_in:111 in
   let _, _, tally_late = Hashtbl.find (Metrics_io.author_pass "q-par" par_edges [ sess_a_late ]) "n1" in
   assert_equal ~msg:"non-overlapping bound session stays author_missing=1" ~printer:string_of_int 1 tally_late.author_missing;
-  (* 5. Negative unbound (session_id = None) with two opaque adjacent sessions stays author_missing *)
+  assert_equal [ { Metrics.aj_cycle = 1; aj_status = "missing"; aj_reason = Some "time_window";
+                   aj_claimants = 0; aj_session = Some "pi-desk-a" } ] tally_late.author_joins;
+  (* 4b. Bound session overlapping window with zero usage entries -> reason=empty_window, claimants=1 *)
+  let sess_a_empty =
+    Metrics_io.Pi_s ("pi-desk-a.jsonl", Pi_tx.parse (Gen.text [ header "pi-desk-a"; user ~ts:(at "05") "work" ])) in
+  let _, _, tally_empty = Hashtbl.find (Metrics_io.author_pass "q-par" par_edges [ sess_a_empty ]) "n1" in
+  assert_equal 1 tally_empty.author_missing;
+  assert_equal [ { Metrics.aj_cycle = 1; aj_status = "missing"; aj_reason = Some "empty_window";
+                   aj_claimants = 1; aj_session = Some "pi-desk-a" } ] tally_empty.author_joins;
+  (* 4c. Bound session with bad_usage inside window -> status=bad_usage, reason omitted *)
+  let sess_a_bad =
+    let bad_call =
+      msg ~id:"a_bad" ~ts:(at "05") [
+        ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+        ("content", `List [ `Assoc [ ("type", s "text"); ("text", s "oops") ] ]);
+        ("usage", `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                           ("cacheWrite", `Int 0); ("totalTokens", `Int 999) ]) ] in
+    Metrics_io.Pi_s ("pi-desk-a.jsonl", Pi_tx.parse (Gen.text [ header "pi-desk-a"; user ~ts:(at "01") "work"; bad_call ])) in
+  let _, _, tally_bad = Hashtbl.find (Metrics_io.author_pass "q-par" par_edges [ sess_a_bad ]) "n1" in
+  assert_equal 1 tally_bad.author_bad_usage;
+  assert_equal [ { Metrics.aj_cycle = 1; aj_status = "bad_usage"; aj_reason = None;
+                   aj_claimants = 1; aj_session = Some "pi-desk-a" } ] tally_bad.author_joins;
+  (match Metrics.author_join_to_json (List.hd tally_bad.author_joins) with
+   | `Assoc fs -> assert_bool "bad_usage omits redundant reason" (not (List.mem_assoc "reason" fs))
+   | _ -> assert_failure "expected author_join object");
+  (* 5. Negative unbound (session_id = None) with two opaque adjacent sessions stays author_missing -> reason=unbound *)
   let unbound_edges = [
     mk_edge "n1" "00" "create" None;
     mk_edge "n1" "10" "handoff" (Some sha1);
   ] in
   let _, _, tally_unbound = Hashtbl.find (Metrics_io.author_pass "q-par" unbound_edges [ sess_a; sess_b ]) "n1" in
   assert_equal ~msg:"unbound opaque sessions stay author_missing=1" ~printer:string_of_int 1 tally_unbound.author_missing;
-  (* Unbound with two legacy-matching sessions stays author_ambiguous = 1 *)
+  assert_equal [ { Metrics.aj_cycle = 1; aj_status = "missing"; aj_reason = Some "unbound";
+                   aj_claimants = 0; aj_session = None } ] tally_unbound.author_joins;
+  (* Unbound with two legacy-matching sessions stays author_ambiguous = 1, reason omitted *)
   let peer_legacy_2 =
     let call =
       msg ~id:"a_peer2" ~ts:(at "06") [
@@ -751,7 +789,9 @@ let case_session_bound_codemode_handoffs _ =
     Metrics_io.Pi_s ("pi-desk-c.jsonl", Pi_tx.parse (Gen.text [ header "pi-desk-c"; user ~ts:(at "01") "work"; call; res ])) in
   let _, _, tally_ambig =
     Hashtbl.find (Metrics_io.author_pass "q-par" unbound_edges [ peer_legacy_cast; peer_legacy_2 ]) "n1" in
-  assert_equal ~msg:"unbound competing legacy casts stay author_ambiguous=1" ~printer:string_of_int 1 tally_ambig.author_ambiguous
+  assert_equal ~msg:"unbound competing legacy casts stay author_ambiguous=1" ~printer:string_of_int 1 tally_ambig.author_ambiguous;
+  assert_equal [ { Metrics.aj_cycle = 1; aj_status = "ambiguous"; aj_reason = None;
+                   aj_claimants = 2; aj_session = None } ] tally_ambig.author_joins
 
 let () =
   run_test_tt_main

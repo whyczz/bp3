@@ -906,7 +906,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 0 t_mis_only.self_checked;
   assert_bool "mismatched buckets add up" (Metrics.buckets_add_up t_mis_only);
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
-                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None } ]
+                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None;
+                   rj_session = Some "c_bad"; rj_step = None; rj_tool_call_id = None } ]
     t_mis_only.role_joins;
   (* Partial verification: correctness verifies while craft fails verify -> correctness written + craft mismatched role_join *)
   let s_part_mis, _, t_part_mis =
@@ -916,7 +917,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 0 t_part_mis.mismatched;
   assert_bool "partial mismatch buckets add up" (Metrics.buckets_add_up t_part_mis);
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
-                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None } ]
+                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None;
+                   rj_session = Some "c_bad"; rj_step = None; rj_tool_call_id = None } ]
     t_part_mis.role_joins;
   (* Duplicate same-role claimant alone -> whole span ambiguous; with verified correctness -> partial recovery + role_join *)
   let g_craft_dup = mk_agy_grader ~conv_id:"c2_dup" ~prompt:p_craft ~first_ts:(at "10:00:16") ~last_ts:(at "10:01:10") () in
@@ -926,7 +928,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_amb_only.ambiguous;
   assert_bool "ambiguous-only buckets add up" (Metrics.buckets_add_up t_amb_only);
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+                   rj_reason = None; rj_attempt = None; rj_digest = None;
+                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
     t_amb_only.role_joins;
   let s_part_amb, _, t_part_amb =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
@@ -935,7 +938,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 0 t_part_amb.ambiguous;
   assert_bool "partial ambiguous buckets add up" (Metrics.buckets_add_up t_part_amb);
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+                   rj_reason = None; rj_attempt = None; rj_digest = None;
+                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
     t_part_amb.role_joins;
   (* Mixed harness: unchecked Claude + self_checked Agy -> unchecked; edited brief counted *)
   let claude_tx = Claude_tx.parse (String.concat "\n" [
@@ -989,7 +993,8 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   assert_equal 1 t_part.self_checked;
   assert_bool "partial unmeasured buckets add up" (Metrics.buckets_add_up t_part);
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+                   rj_reason = Some "missing_transcript"; rj_attempt = None; rj_digest = None;
+                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
     t_part.role_joins;
   (match Metrics.tally_json t_part with
    | `Assoc fs ->
@@ -1520,7 +1525,8 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
   (* c1 expects [correctness; craft] -> craft unmeasured; c2 is mechanical_delta -> 0 spurious craft unmeasured *)
   assert_equal 2 tally.self_checked;
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+                   rj_reason = Some "missing_transcript"; rj_attempt = None; rj_digest = None;
+                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
     tally.role_joins;
   (* node_view filters grade.role.* out of cycles[c].grade and surfaces coverage on all cycles including 0-grade cycle 3 *)
   let cov_by_cycle = [
@@ -1620,18 +1626,33 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
     Metrics_io.Pi ("/tmp/" ^ sid ^ ".jsonl", Pi_tx.parse (Gen.text (hdr :: usr :: body))) in
   let run_with ?(expected = [ "craft" ]) gs =
     Metrics_io.grade_pass_with ~expected_roles:expected ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy gs) in
-  (* 2. Every mismatch reason: bad_usage, missing_tool_result, digest_mismatch, report_mismatch, time_window, commit_mismatch *)
+  (* 2. Every mismatch reason: bad_usage, missing_tool_result, digest_mismatch, report_mismatch, time_window, commit_mismatch, missing_transcript, role_mismatch *)
   let _, _, t_bu = run_with [ mk_pi_grader ~sid:"p-bu" ~prompt:valid_stub_a1 ~bad_usage:true () ] in
   assert_equal 1 t_bu.mismatched;
-  assert_equal (Some "bad_usage") (List.hd t_bu.role_joins).rj_reason;
-  assert_equal (Some 1) (List.hd t_bu.role_joins).rj_attempt;
+  let rj_bu = List.hd t_bu.role_joins in
+  assert_equal (Some "bad_usage") rj_bu.rj_reason;
+  assert_equal (Some 1) rj_bu.rj_attempt;
+  assert_equal (Some "p-bu") rj_bu.rj_session;
+  assert_equal (Some 3) rj_bu.rj_step;
+  assert_equal None rj_bu.rj_tool_call_id;
   let _, _, t_mtr = run_with [ mk_pi_grader ~sid:"p-mtr" ~prompt:valid_stub_a1 ~unpaired_tool:true () ] in
   assert_equal 1 t_mtr.mismatched;
-  assert_equal (Some "missing_tool_result") (List.hd t_mtr.role_joins).rj_reason;
+  let rj_mtr = List.hd t_mtr.role_joins in
+  assert_equal (Some "missing_tool_result") rj_mtr.rj_reason;
+  assert_equal (Some "p-mtr") rj_mtr.rj_session;
+  assert_equal (Some 3) rj_mtr.rj_step;
+  assert_equal (Some "tc1") rj_mtr.rj_tool_call_id;
+  (match Metrics.role_join_to_json rj_mtr with
+   | `Assoc fs ->
+       assert_equal (Some (`String "p-mtr")) (List.assoc_opt "session_id" fs);
+       assert_equal (Some (`Int 3)) (List.assoc_opt "step" fs);
+       assert_equal (Some (`String "tc1")) (List.assoc_opt "tool_call_id" fs)
+   | _ -> assert_failure "expected role_join JSON for missing_tool_result");
   let _, _, t_dig = run_with [ mk_pi_grader ~sid:"p-dig" ~prompt:bad_stub () ] in
   assert_equal 1 t_dig.mismatched;
   assert_equal (Some "digest_mismatch") (List.hd t_dig.role_joins).rj_reason;
   assert_equal (Some bad_digest) (List.hd t_dig.role_joins).rj_digest;
+  assert_equal (Some "p-dig") (List.hd t_dig.role_joins).rj_session;
   let agy_empty = Metrics_io.Agy ("/tmp/ag-e.jsonl",
     Agy_tx.parse ~conv_id:"ag-e" (jline [
       ("step_index", `Int 0); ("type", `String "SYSTEM_MESSAGE");
@@ -1639,15 +1660,37 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
   let _, _, t_rep = run_with [ agy_empty ] in
   assert_equal 1 t_rep.mismatched;
   assert_equal (Some "report_mismatch") (List.hd t_rep.role_joins).rj_reason;
+  assert_equal (Some "ag-e") (List.hd t_rep.role_joins).rj_session;
   let _, _, t_tw = run_with [ mk_pi_grader ~sid:"p-late" ~prompt:valid_stub_a1 ~ts0:"10:00:10" ~ts1:"10:12:00" () ] in
   assert_equal 1 t_tw.owner_graded;
   assert_equal "unmeasured" (List.hd t_tw.role_joins).rj_status;
   assert_equal (Some "time_window") (List.hd t_tw.role_joins).rj_reason;
   assert_equal (Some 1) (List.hd t_tw.role_joins).rj_attempt;
+  assert_equal (Some "p-late") (List.hd t_tw.role_joins).rj_session;
   let wrong_commit_prompt = Printf.sprintf "Grade n1 [craft] at %s in quest q1, cycle 1." (String.sub other_sha 0 7) in
   let _, _, t_cm = run_with [ mk_pi_grader ~sid:"p-cm" ~prompt:wrong_commit_prompt () ] in
   assert_equal "unmeasured" (List.hd t_cm.role_joins).rj_status;
   assert_equal (Some "commit_mismatch") (List.hd t_cm.role_joins).rj_reason;
+  assert_equal (Some "p-cm") (List.hd t_cm.role_joins).rj_session;
+  (* Missing transcript on micro-lane expected=[correctness] emits missing_transcript without session_id/step/tool_call_id *)
+  let _, _, t_mt = run_with ~expected:[ "correctness" ] [] in
+  assert_equal 1 t_mt.owner_graded;
+  let rj_mt = List.hd t_mt.role_joins in
+  assert_equal "unmeasured" rj_mt.rj_status;
+  assert_equal (Some "missing_transcript") rj_mt.rj_reason;
+  assert_equal None rj_mt.rj_session;
+  (match Metrics.role_join_to_json rj_mt with
+   | `Assoc fs ->
+       assert_bool "missing_transcript omits session_id" (not (List.mem_assoc "session_id" fs));
+       assert_bool "missing_transcript omits step" (not (List.mem_assoc "step" fs));
+       assert_bool "missing_transcript omits tool_call_id" (not (List.mem_assoc "tool_call_id" fs))
+   | _ -> assert_failure "expected role_join JSON for missing_transcript");
+  (* Unexpected extra-role transcript on micro-lane expected=[correctness] classifies correctness as role_mismatch *)
+  let _, _, t_rm = run_with ~expected:[ "correctness" ] [ mk_pi_grader ~sid:"p-wrong-role" ~prompt:valid_stub_a1 () ] in
+  let rj_rm = List.find (fun (rj : Metrics.role_join) -> rj.rj_role = "correctness") t_rm.role_joins in
+  assert_equal "unmeasured" rj_rm.rj_status;
+  assert_equal (Some "role_mismatch") rj_rm.rj_reason;
+  assert_equal (Some "p-wrong-role") rj_rm.rj_session;
   (* 3. Delayed Pi wait recovery: long stall inside window finishes before graded_at -> joins cleanly *)
   let s_del, _, t_del = run_with [ mk_pi_grader ~sid:"p-del" ~prompt:valid_stub_a1
     ~ts0:"10:00:10" ~stall_ts:(Some "10:00:20") ~ts1:"10:05:20" () ] in

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-pi-metrics-attribution",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Harden Pi cross-directory author attribution, micro-lane grading, and role-join diagnostics",
   "tldr": "Resolve bound Pi author sessions across launch directories, distinguish missing vs mismatched micro-lane grader transcripts, and surface missing tool-call ID/step/session in role_joins.",
@@ -27,15 +27,10 @@
         "mode": "full",
         "summary": "Entry and exit passes examined pi_tx.ml, tx.ml, metrics.ml, metrics_io.ml, warden_io.ml, test/metrics.sh, test/pi-metrics.sh, and test/unit/test_metrics.ml. Handoff already stores sanitized PI_SESSION_ID in ledger e_session_id; scrape_view and Warden_io.load resolve dirs before calling scrape/joined_traces -> load_all_inputs so cross-dir fallback must be gated by explicit ~bound_pi_fallback:(pi_dirs = []); Pi_tx.parse already computes 1-based step for toolCall and add_usage; test/metrics.sh:453-475 pins default_pi_dirs and line 647 asserts has(\"role_joins\")==false when grades are clean; test/unit/test_metrics.ml:908-1523 has 6 role_join literals and pins tally_json key count (17/18 when optional lists are empty).",
         "files_read": [
-          "src/quest/pi_tx.ml",
-          "src/quest/tx.ml",
-          "src/quest/metrics.ml",
-          "src/quest/metrics_io.ml",
-          "src/warden/warden_io.ml",
-          "test/metrics.sh",
-          "test/pi-metrics.sh",
-          "test/unit/test_metrics.ml",
-          "test/unit/test_pi_tx.ml"
+          "src/quest/pi_tx.ml", "src/quest/tx.ml", "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml", "src/warden/warden_io.ml",
+          "test/metrics.sh", "test/pi-metrics.sh",
+          "test/unit/test_metrics.ml", "test/unit/test_pi_tx.ml"
         ],
         "sota_refs": [
           {
@@ -135,13 +130,11 @@
       ],
       "pseudocode": [
         "def bound_pi_session_files(missing_sids):",
-        "    if not missing_sids: return [], []",
-        "    hits = []",
+        "    if not missing_sids: return [], []", "    hits = []",
         "    for subdir in list_subdirs(HOME / '.pi/agent/sessions'):",
         "        for f in list_jsonl(subdir):",
         "            if pi_sid_of_path(f) in missing_sids: hits.append(f)",
-        "    return hits, warnings",
-        "",
+        "    return hits, warnings", "",
         "def classify_author(sp, from_ts, upto_ts, matched_sessions, all_sessions, assigned):",
         "    if matched_sessions == []:",
         "        reason = 'unbound' if sp.a_session_id is None else (",
@@ -152,9 +145,7 @@
         "    w = assigned[key]",
         "    if w.bad > 0: return BadUsage(AuthorJoin(sp.cycle, 'bad_usage', None, 1, sp.a_session_id))",
         "    if w.entries == []: return Missing(AuthorJoin(sp.cycle, 'missing', 'empty_window', 1, sp.a_session_id))",
-        "    return Authored(w)",
-        "",
-        "def integrity_detail(tx):",
+        "    return Authored(w)", "", "def integrity_detail(tx):",
         "    if tx.bad_usages != []: return Err(BadUsage(step=tx.bad_usages[0].step))",
         "    for (cid, step) in tx.tool_calls:",
         "        if cid not in tx.tool_results: return Err(MissingToolResult(tool_call_id=cid, step=step))",
@@ -311,8 +302,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft"
+        "context.json#chapters.rules", "context.json#chapters.craft"
       ]
     },
     "nodes": [
@@ -335,12 +325,9 @@
           ],
           "done_when": "Cross-directory bound Pi author sessions attribute cleanly without relaxing identity checks, unmatched author handoffs report explicit reasons in optional author_joins[], and make check-full passes.",
           "trace": [
-            "src/quest/metrics.ml",
-            "src/quest/metrics_io.ml",
-            "src/warden/warden_io.ml",
-            "test/pi-metrics.sh",
-            "test/unit/test_metrics.ml",
-            "#149"
+            "src/quest/metrics.ml", "src/quest/metrics_io.ml",
+            "src/warden/warden_io.ml", "test/pi-metrics.sh",
+            "test/unit/test_metrics.ml", "#149"
           ]
         }
       },
@@ -364,13 +351,9 @@
           ],
           "done_when": "Pi role_joins reports missing tool_call_id, step, and session_id on missing_tool_result while preserving exit 1, micro-lane delayed completion and missing vs mismatched transcripts are explicitly diagnosed and fixture-tested, and make check-full passes.",
           "trace": [
-            "src/quest/pi_tx.ml",
-            "src/quest/metrics.ml",
-            "src/quest/metrics_io.ml",
-            "test/unit/test_metrics.ml",
-            "test/pi-metrics.sh",
-            "#150",
-            "#152"
+            "src/quest/pi_tx.ml", "src/quest/metrics.ml",
+            "src/quest/metrics_io.ml", "test/unit/test_metrics.ml",
+            "test/pi-metrics.sh", "#150", "#152"
           ]
         }
       }
