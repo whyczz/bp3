@@ -1,6 +1,6 @@
 open OUnit2
-open Bp3.Evals
-open Bp3.Export
+open Bp3.Taste.Evals
+open Bp3.Taste.Export
 
 let approved format id answer =
   let run = { case_id = Case_id id; run_id = Run_id "r1"; prediction = "plan" } in

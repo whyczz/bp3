@@ -21,7 +21,7 @@ module Routing = struct
 end
 
 open Routing
-module Grade = Bp3.Evals.Make (Routing)
+module Grade = Bp3.Taste.Evals.Make (Routing)
 
 let reference (got : prediction) (want : answer option) =
   let strings xs = `List (List.map (fun s -> `String s) xs) in
@@ -46,7 +46,7 @@ let reference (got : prediction) (want : answer option) =
 let reason = function Routes -> "routes" | Unmatched -> "unmatched" | Tags -> "tags"
 
 let result = function
-  | Bp3.Evals.Pending -> "pending", []
+  | Bp3.Taste.Evals.Pending -> "pending", []
   | Pass -> "pass", []
   | Fail (first, rest) -> "fail", List.map reason (first :: rest)
 

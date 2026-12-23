@@ -18,30 +18,30 @@ let install ~env root =
   let producer = root / "producer" and prefix = root / "prefix" in
   Unix.mkdir producer 0o700;
   copy "dune-project" (producer / "dune-project");
-  copy "evals" (producer / "evals");
+  copy "taste" (producer / "taste");
   let* _ = dune ~env producer "build" ["@install"] in
   let* _ = dune ~env producer "install" ["--prefix"; prefix; "bp3"] in
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
-  let public = package / "evals" in
-  let expected = ["bp3"; "bp3__Evals"; "bp3__Export"; "bp3__Review"]
+  let public = package / "taste" in
+  let expected = ["bp3"; "bp3__"; "bp3__Evals"; "bp3__Export"; "bp3__Review"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
     |> List.filter (String.starts_with ~prefix:" (name ") in
-  if libraries <> [" (name bp3.evals)"] || List.sort String.compare (interfaces lib) <> expected
+  if libraries <> [" (name bp3.taste)"] || List.sort String.compare (interfaces lib) <> expected
      || Unix.realpath public <> public
-  then Error "expected only bp3.evals and its four installed interfaces"
+  then Error "expected only bp3.taste and its five installed interfaces"
   else Ok (lib, public)
 
 (* Compile the guide's actual Dune stanza, not a copy of the instructions. *)
 let guide_block language =
   let fence = Str.regexp_string ("```" ^ language ^ "\n") in
-  match Str.split fence (read "evals/README.md") with
+  match Str.split fence (read "taste/README.md") with
   | [_; body] ->
       (match Str.search_forward (Str.regexp_string "\n```") body 0 with
        | len -> String.sub body 0 len ^ "\n"
        | exception Not_found -> failwith "unterminated guide example")
-  | _ -> failwith ("expected one " ^ language ^ " block in evals/README.md")
+  | _ -> failwith ("expected one " ^ language ^ " block in taste/README.md")
 
 let consumer dir =
   Unix.mkdir dir 0o700;
@@ -59,7 +59,7 @@ let reject name expected = function
 let without_prefix ~env dir =
   consumer dir;
   dune ~env dir "build" ["example.exe"]
-  |> reject "without-prefix" ["Library \"bp3.evals\" not found"]
+  |> reject "without-prefix" ["Library \"bp3.taste\" not found"]
 
 let positive ~env dir public =
   consumer dir;
@@ -83,9 +83,10 @@ let negatives ~env dir public =
     run ~env dir ["ocamlc"; "-color"; "never"; "-I"; public; "-i"; file]
     |> reject name (file :: expected)
   in
-  let* () = check "helper" ["Unbound value"; "Bp3.Evals.verdict_of_differences"] in
+  let* () = check "old_path" ["Unbound module"; "Bp3.Evals"] in
+  let* () = check "helper" ["Unbound value"; "Bp3.Taste.Evals.verdict_of_differences"] in
   let* () = check "answer" ["Numbers.prediction"; "expected of type"; "Numbers.answer"] in
-  let* () = check "batch" ["private type"; "Bp3.Export.batch"] in
+  let* () = check "batch" ["private type"; "Bp3.Taste.Export.batch"] in
   check "encoder" ["Not_granted"; "encoder_error"]
 
 type mode = Routine | Parity of string
@@ -96,6 +97,11 @@ let proof mode root =
   let* lib, public = stage "install" (fun () -> install ~env root) in
   let* () = stage "isolation" (fun () -> without_prefix ~env (root / "negative")) in
   let env = ("OCAMLPATH=" ^ lib) :: env and dir = root / "positive" in
+  let legacy = root / "legacy" in
+  consumer legacy;
+  write (legacy / "dune") "(executable (name example) (libraries bp3.evals))\n";
+  let* () = dune ~env legacy "build" ["example.exe"]
+    |> reject "old-link" ["Library \"bp3.evals\" not found"] in
   let* () = stage "example" (fun () -> positive ~env dir public) in
   let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
   match mode with

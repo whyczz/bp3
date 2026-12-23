@@ -482,6 +482,12 @@
           "who": "owner",
           "owner_words": "Yes — sign bp3.evals and run Wave 1",
           "signed": "Public OCaml library `bp3.evals` in package `bp3` (repo-owned `evals/`, typed `.mli` interfaces, no new third-party runtime dependency or command). Wave 1: `2026-12-19-eval-cases` only. Does not authorize Cap changes, package publication to a registry or a release."
+        },
+        {
+          "date": "2026-12-22",
+          "who": "owner",
+          "owner_words": "Approved bp3.taste library surface; proceed with Wave 1",
+          "signed": "Replace the public OCaml library `bp3.evals` with `bp3.taste` in package `bp3` and move the breaking module paths under `Bp3.Taste`, without an alias. Library only; no CLI or other approvals."
         }
       ]
     },

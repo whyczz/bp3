@@ -1,5 +1,5 @@
 open OUnit2
-open Bp3.Evals
+open Bp3.Taste.Evals
 
 module Labels = struct
   type prediction = string list

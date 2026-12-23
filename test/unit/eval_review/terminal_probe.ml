@@ -1,6 +1,6 @@
 (* Standalone child only; run under a disposable tty, never in runtest. *)
-open Bp3.Evals
-open Bp3.Review
+open Bp3.Taste.Evals
+open Bp3.Taste.Review
 
 let read_key () =
   match input_char stdin with
