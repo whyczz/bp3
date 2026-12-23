@@ -30,6 +30,13 @@ let approved b family at =
       (Save (["trade"],Some {purpose=Local_training;preview}))) in
   {stamp;available_at=Some at}
 
+(* A sink keyed by material snapshot, durable independently of the store. *)
+let deliver r =
+  let path = "notice-" ^ r.key in
+  if not (Sys.file_exists path) then
+    Out_channel.with_open_bin path (fun ch -> output_string ch r.key);
+  true
+
 let run = function
   | "create" ->
       with_store (fun b t ->
@@ -37,16 +44,28 @@ let run = function
         let cohort = [approved b "earlier" 1;approved b "later" 12] in
         ok (authorize t ~enabled:true);
         let s = ok (reserve t ~cutoff:10 cohort) in
-        ok (publish t (ok (fit t s)));
+        ignore (ok (fit t s));
+        (* Drop the scored value, then resume using only the snapshot ID. *)
+        assert (resume t (id s)=Ok (Published (id s)));
+        assert (after_review t ~cutoff:10 cohort=Ok (Unchanged (id s)));
+        assert (dispatch t (id s) ~sink:(fun r -> ignore (deliver r); false)=Ok Retry);
         assert (predict t "setup"=Ok Abstain);
         ok (promote t s (Owner_selected (id s))))
   | "restart" ->
       with_store (fun b t ->
+        let key = match (ok (status t)).latest with
+          | Ready r -> r.key | _ -> failwith "expected published result" in
+        assert (resume t key=Ok (Unchanged key));
+        assert (dispatch t key ~sink:deliver=Ok Acknowledged);
+        assert (dispatch t key ~sink:(fun _ -> assert false)=Ok Already_delivered);
+        let notices = Sys.readdir "." |> Array.to_list
+          |> List.filter (String.starts_with ~prefix:"notice-") in
+        assert (notices=["notice-" ^ key]);
         assert (predict t "setup"=Ok (Proposed ["trade"]));
         let x = List.hd (snd (ok (projection b ~event:"earlier"))) in
         ignore (ok (save_expected b x.stamp ~valid_answer:(fun _ -> false)
           ~preview:(fun _ _ _ _ -> None) Withdraw));
         assert (predict t "setup"=Ok Abstain));
       with_store (fun _ t -> assert (predict t "setup"=Ok Abstain));
-      print_endline "synthetic: selected trade -> withdraw -> restart abstains"
+      print_endline "synthetic: one report and notice; selected trade -> withdraw -> restart abstains"
   | _ -> failwith "unknown phase"

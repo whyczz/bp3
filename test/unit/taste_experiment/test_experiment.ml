@@ -118,27 +118,37 @@ let recovery consumed =
       else assert (id (ok attempt) <> key)))
 
 (* Open independent connections, then release both writers at one barrier. *)
+let attempt t cutoff cohort =
+  match reserve t ~cutoff cohort with
+  | Ok _ -> 0
+  | Error (Database Busy | Wait No_fresh_holdout) -> 1
+  | Error _ -> failwith "unexpected contention result"
+
+let send fd = assert (Unix.write_substring fd "!" 0 1 = 1); Unix.close fd
+let wait fd = assert (Unix.read fd (Bytes.create 1) 0 1 = 1); Unix.close fd
+
+(* macOS SQLite cannot safely open a connection between fork and exec. *)
+let () =
+  match Sys.argv with
+  | [|_; "contend"; path|] ->
+      exit (reopen path (fun b t ->
+        let cohort = ok (examples b) |> List.map (fun (x:(_,_,_,_) example) ->
+          {stamp=x.stamp;available_at=x.source.position}) in
+        assert (List.length cohort=2);
+        send Unix.stdout; wait Unix.stdin; attempt t 8 cohort))
+  | _ -> ()
+
 let contend path b _ =
   let t = local b in
   ok (authorize t ~enabled:true);
   let train = row b "early" 1 and held = row b "later" 15 in
-  let attempt t cutoff =
-    match reserve t ~cutoff [train;held] with
-    | Ok _ -> 0
-    | Error (Database Busy | Wait No_fresh_holdout) -> 1
-    | Error _ -> failwith "unexpected contention result" in
-  let ready,signal = Unix.pipe () and start,go = Unix.pipe () in
-  let send fd = assert (Unix.write_substring fd "!" 0 1 = 1); Unix.close fd in
-  let wait fd = assert (Unix.read fd (Bytes.create 1) 0 1 = 1); Unix.close fd in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close ready; Unix.close go;
-      Unix._exit (reopen path (fun _ u -> send signal; wait start; attempt u 8))
-  | child ->
-      Unix.close signal; Unix.close start; wait ready; send go;
-      let result = attempt t 10 in
-      assert (snd (Unix.waitpid [] child) = Unix.WEXITED (1-result));
-      assert (List.length (ok (reservations t)) = 1)
+  let ready,signal = Unix.pipe ~cloexec:true () and start,go = Unix.pipe ~cloexec:true () in
+  let exe = Sys.executable_name in
+  let child = Unix.create_process exe [|exe;"contend";path|] start signal Unix.stderr in
+  Unix.close signal; Unix.close start; wait ready; send go;
+  let result = attempt t 10 [train;held] in
+  assert (snd (Unix.waitpid [] child) = Unix.WEXITED (1-result));
+  assert (List.length (ok (reservations t)) = 1)
 
 let benchmark changed =
   let path = Filename.temp_file "topics" ".sqlite" in
@@ -335,7 +345,84 @@ let malformed path b _ =
         [["missing",1,1,null,"m",1,1,1,1,true],["broken"]]]'|}));
   assert (status (local b)=Error (Database Storage))
 
+exception Interrupted
+
+let schedule path b other =
+  let t = local b and u = local other in
+  let train = row b "source" 2 and test = row b "later" 17 in
+  let cohort = [train;test] in
+  let run t = after_review t ~cutoff:10 cohort in
+  assert (run t=Error (Wait Disabled));
+  ok (authorize u ~enabled:true);
+  assert (after_review t ~cutoff:10 [train]=Error (Wait Insufficient_families));
+  assert (reservations t=Ok [] && receipts path=([],[]));
+  (* Kill the first attempt between scoring and publication. The checkpoint
+     survives; reject any fresh fit or extra report on replay. *)
+  let sql stmt =
+    let db = Sqlite3.db_open path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db))
+      (fun () -> Sqlite3.Rc.check (Sqlite3.exec db stmt)) in
+  sql {|
+    CREATE TRIGGER interrupt BEFORE INSERT ON reports BEGIN
+      SELECT raise(ABORT,'interrupted');
+    END|};
+  assert (run t=Error (Database Conflict));
+  let key = match (ok (status u)).execution with Failed key -> key | _ -> failwith "failure" in
+  assert (run u=Ok (Interrupted_job key));
+  assert (receipts path=([],[]));
+  sql {|
+    DROP TRIGGER interrupt;
+    CREATE TRIGGER no_refit BEFORE UPDATE OF checkpoint ON experiments
+    WHEN new.checkpoint IS NOT NULL AND new.checkpoint<>'' BEGIN
+      SELECT raise(ABORT,'unexpected fit');
+    END|};
+  reopen path (fun _ fresh -> assert (resume fresh key=Ok (Published key)));
+  assert (run u=Ok (Unchanged key));
+  assert (resume t key=Ok (Unchanged key));
+  assert (receipts path=([key],[]));
+  let sink = Hashtbl.create 1 in
+  let deliver r =
+    assert (r.key=key);
+    Hashtbl.replace sink r.key r.comparisons; true in
+  assert (dispatch t key ~sink:(fun _ -> false)=Ok Retry);
+  (match dispatch t key ~sink:(fun r ->
+       (* This independent review would block under a dispatch write lock. *)
+       ignore (row other "unrelated" 22);
+       ignore (deliver r); raise Interrupted) with
+   | exception Interrupted -> ()
+   | _ -> failwith "missing crash");
+  reopen path (fun _ fresh -> assert (dispatch fresh key ~sink:deliver=Ok Acknowledged));
+  assert (Hashtbl.length sink=1 && receipts path=([key],[]));
+  assert (dispatch u key ~sink:(fun _ -> assert false)=Ok Already_delivered)
+
+let notified path b other =
+  let t = local b in
+  let train = row b "early" 3 and test = row other "recent" 16 in
+  ok (authorize t ~enabled:true);
+  let key = match ok (after_review t ~cutoff:10 [train;test]) with
+    | Published key -> key | _ -> failwith "expected report" in
+  assert (receipts path=([key],[]) && predict t "setup"=Ok Abstain);
+  assert (dispatch t key ~sink:(fun _ -> false)=Ok Retry);
+  ignore (review other test.stamp Withdraw);
+  assert (dispatch t key ~sink:(fun _ -> assert false)=Ok Suppressed);
+  assert (resume t key=Error Stale_evidence)
+
+let bounded path b _ =
+  let t = local b in
+  ok (authorize t ~enabled:true);
+  let bad = granted b (List.hd (capture b "bad" 1 ["invalid"])) ["not-a-topic"] 1 in
+  let test = row b "later" 14 in
+  assert (after_review t ~cutoff:10 [bad;test]=Error Invalid_selection);
+  let key = match (ok (status t)).execution with Failed k -> k | _ -> failwith "failed" in
+  assert (resume t key=Error Invalid_selection);
+  assert (resume t key=Error Invalid_selection);
+  assert (resume t key=Error (Wait Retries_exhausted));
+  assert (receipts path=([],[]))
+
 let () =
+  fixture schedule;
+  fixture notified;
+  fixture bounded;
   fixture older_retry;
   fixture malformed;
   fixture live;

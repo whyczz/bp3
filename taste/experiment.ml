@@ -2,7 +2,7 @@ open Sql
 open Sqlite3.Data
 
 type selection = { stamp : Store.stamp; available_at : int option }
-type wait = Disabled | Insufficient_families | No_fresh_holdout
+type wait = Disabled | Insufficient_families | No_fresh_holdout | Retries_exhausted
 type error = Wait of wait | Stale_evidence | Revoked_authority | Invalid_selection
            | Database of Store.error
 type split = {
@@ -118,7 +118,16 @@ let claim t key family =
   | Error (Database Conflict) -> Error (Wait No_fresh_holdout)
   | result -> result
 
-let reserve t ~cutoff cohort =
+(* Creation order is not attempt order: an older job can resume
+   after another report. Never advance a published job on replay. *)
+let started t key =
+  execute t {|
+    UPDATE experiments SET failed=0,attempted=(
+      SELECT max(attempted)+1 FROM experiments WHERE name=? AND version=?)
+    WHERE snapshot=? AND NOT EXISTS (
+      SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|} (scope t @ [text key])
+
+let freeze ~scheduled t ~cutoff cohort =
   if cutoff < 0 || List.length cohort > 256 then Error Invalid_selection else
   transaction t.db (fun () ->
     let* active = authority t in
@@ -148,13 +157,7 @@ let reserve t ~cutoff cohort =
           [text t.name;text family] in
       if prior=[] then Ok () else Error (Wait No_fresh_holdout))
       (families members split.train) in
-    (* Creation order is not attempt order: an older job can resume
-       after another report. Never advance a published job on replay. *)
-    let* () = execute t {|
-      UPDATE experiments SET failed=0,attempted=(
-        SELECT max(attempted)+1 FROM experiments WHERE name=? AND version=?)
-      WHERE snapshot=? AND NOT EXISTS (
-        SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|} (scope t @ [text key]) in
+    let* () = if scheduled && existing<>[] then Ok () else started t key in
     let+ () = if existing<>[] then Ok () else
       let* _ = traverse (claim t key) (families members split.test) in
       let+ _ = members |> List.filter (fun m -> List.mem (item m) (split.train @ split.test))
@@ -163,6 +166,8 @@ let reserve t ~cutoff cohort =
             [text key;text (item m);text m.family;int (Bool.to_int (List.mem (item m) split.train))]) in
       () in
     {key;epoch;selection;members;split})
+
+let reserve t ~cutoff cohort = freeze ~scheduled:false t ~cutoff cohort
 
 let check t s =
   let* active = authority t in
@@ -263,11 +268,34 @@ let benchmark labels s examples model tests =
   let guesses = List.map (fun (key,(_,_,_,guess)) -> key,guess) results in
   {snapshot=s;model;labels;guesses;report}
 
+(* Commit the train-only parameters before opening the answer set. A
+   restart can repeat pure scoring but does not refit a completed model. *)
+let trained t s examples =
+  let* cached = transaction_with ~error:database ~read_only:true t.db (fun () ->
+    let* _ = check t s in
+    query t {|
+      SELECT coalesce(r.parameters,e.checkpoint) FROM experiments e
+      LEFT JOIN reports r USING(snapshot) WHERE e.snapshot=?|} [text s.key]) in
+  match cached with
+  | [[|TEXT ""|]] -> Error Stale_evidence
+  | [[|TEXT raw|]] -> Topic_model.decode t.labels raw |> Result.map_error database
+  | [[|NULL|]] ->
+      let model = Topic_model.fit t.labels examples in
+      let parameters = Topic_model.encode model in
+      let+ () = transaction t.db (fun () ->
+        let* _ = check t s in
+        execute t {|
+          UPDATE experiments SET checkpoint=? WHERE snapshot=? AND checkpoint IS NULL
+          AND NOT EXISTS (SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|}
+          [text parameters;text s.key]) in
+      model
+  | _ -> Error (Database Storage)
+
 let fit t s =
   let* () = consume t s in
   let* train = load t s s.split.train in
   let examples = List.map (fun (_,(input,answer)) -> Topic_model.tokens input,answer) train in
-  let model = Topic_model.fit t.labels examples in
+  let* model = trained t s examples in
   let* tests = load t s s.split.test in
   benchmark t.labels s examples model tests
 
@@ -288,7 +316,7 @@ let publish t c =
     let* prior = query t "SELECT snapshot,algorithm,parameters,summary FROM reports WHERE snapshot=?"
         [text s.key] in
     match prior with
-    | [] -> execute t "INSERT INTO reports VALUES(?,?,?,?)" args
+    | [] -> execute t "INSERT INTO reports(snapshot,algorithm,parameters,summary) VALUES(?,?,?,?)" args
     | [row] when Array.to_list row=args -> Ok ()
     | _ -> Error Invalid_selection)
 
@@ -451,3 +479,70 @@ let predict t input =
              Topic_model.predict t.labels model words
          | _ -> fallback t words)
     | _ -> Error (Database Storage))
+
+type progress = Published of string | Unchanged of string | In_progress of string | Interrupted_job of string
+type delivery = Acknowledged | Already_delivered | Retry | Suppressed
+
+type work = Skip of progress | Exhausted | Compute of snapshot
+
+let acquire t key ~retry =
+  transaction t.db (fun () ->
+    let* s = restore t key in
+    let* state = query t {|
+      SELECT e.attempts,e.failed,r.snapshot FROM experiments e LEFT JOIN reports r USING(snapshot)
+      WHERE e.snapshot=?|} [text key] in
+    match state with
+    | [[|_;_;TEXT _|]] -> Ok (Skip (Unchanged key))
+    | [[|INT n;INT failed;NULL|]] when n>0L && not retry ->
+        Ok (Skip (if failed=1L then Interrupted_job key else In_progress key))
+    | [[|INT n;_;NULL|]] when n>=3L ->
+        let+ () = execute t "UPDATE experiments SET failed=1 WHERE snapshot=?" [text key] in
+        Exhausted
+    | [[|INT _;_;NULL|]] ->
+        let* () = started t key in
+        let+ () = execute t "UPDATE experiments SET attempts=attempts+1 WHERE snapshot=?" [text key] in
+        Compute s
+    | _ -> Error (Database Storage))
+
+let run t key ~retry =
+  let* work = acquire t key ~retry in
+  match work with
+  | Skip progress -> Ok progress
+  | Exhausted -> Error (Wait Retries_exhausted)
+  | Compute s ->
+      match Result.bind (fit t s) (publish t) with
+      | Ok () -> Ok (Published key)
+      | Error reason ->
+          let* () = failed t s in
+          Error reason
+
+let after_review t ~cutoff cohort =
+  let* s = freeze ~scheduled:true t ~cutoff cohort in
+  run t s.key ~retry:false
+
+let resume t key = run t key ~retry:true
+
+(* Snapshot identity is the notification identity. Default delivered=0 is
+   part of the report insert. Never hold the writer lock over host code. *)
+let dispatch t key ~sink =
+  let* pending = transaction_with ~error:database ~read_only:true t.db (fun () ->
+    let* active = authority t in
+    let* newest,_ = execution t (Option.is_some active) in
+    let* result = latest t newest in
+    match result with
+    | Ready r when r.key=key ->
+        let* receipt = query t "SELECT delivered FROM reports WHERE snapshot=?" [text key] in
+        (match receipt with
+         | [[|INT 0L|]] -> Ok (Either.Right r)
+         | [[|INT 1L|]] -> Ok (Either.Left Already_delivered)
+         | _ -> Error (Database Storage))
+    | _ -> Ok (Either.Left Suppressed)) in
+  match pending with
+  | Either.Left state -> Ok state
+  | Either.Right r ->
+      if not (sink r) then Ok Retry else
+      transaction t.db (fun () ->
+        let* valid = current t key in
+        if not valid then Ok Suppressed else
+        let+ () = execute t "UPDATE reports SET delivered=1 WHERE snapshot=?" [text key] in
+        Acknowledged)

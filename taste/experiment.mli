@@ -3,7 +3,7 @@
     [available_at] is the first position at which the exact source, split,
     review and grant were all available. None means incomplete history. *)
 type selection = { stamp : Store.stamp; available_at : int option }
-type wait = Disabled | Insufficient_families | No_fresh_holdout
+type wait = Disabled | Insufficient_families | No_fresh_holdout | Retries_exhausted
 type error = Wait of wait | Stale_evidence | Revoked_authority | Invalid_selection
            | Database of Store.error
 type split = {
@@ -80,3 +80,19 @@ val status : Store.local -> (facts,error) result
     The current pointer and evidence are checked before reading parameters. *)
 val allow_fixed : Store.local -> allowed:bool -> (unit,error) result
 val predict : Store.local -> string -> (string list Store.prediction,error) result
+
+type progress = Published of string | Unchanged of string | In_progress of string | Interrupted_job of string
+type delivery = Acknowledged | Already_delivered | Retry | Suppressed
+
+(** Invoke from a bounded host worker after review commit, not inside save.
+    One attempt per call, at most three per snapshot. Duplicate schedules
+    never take over running work. Only [resume] a known interrupted worker
+    (the host must first establish that the previous worker stopped). *)
+val after_review : Store.local -> cutoff:int -> selection list -> (progress,error) result
+val resume : Store.local -> string -> (progress,error) result
+
+(** Separate post-publication callback. The local sink must deduplicate
+    by [result_summary.key], the material snapshot ID. Return true only
+    after durable acceptance. One attempt; bound retries in the host.
+    The sink runs outside any transaction and may be replayed after a crash. *)
+val dispatch : Store.local -> string -> sink:(result_summary -> bool) -> (delivery,error) result

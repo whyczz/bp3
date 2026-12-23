@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L | 10L | 11L | 12L | 13L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L | 10L | 11L | 12L | 13L | 14L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -177,35 +177,54 @@ let migrate db version =
     WHEN new.parameters='' BEGIN
       DELETE FROM live_topics WHERE snapshot=new.snapshot;
     END;
-    CREATE TRIGGER revoke_learning AFTER UPDATE OF epoch ON learning BEGIN
-      UPDATE reports SET parameters='' WHERE snapshot IN
-        (SELECT snapshot FROM experiments WHERE name=new.name AND version=new.version);
-    END;
-    CREATE TRIGGER invalidate_review AFTER INSERT ON reviews BEGIN
-      UPDATE reports SET parameters='' WHERE snapshot IN
-        (SELECT snapshot FROM experiment_items WHERE item=new.item);
-    END;
-    CREATE TRIGGER invalidate_run AFTER INSERT ON runs BEGIN
-      UPDATE reports SET parameters='' WHERE snapshot IN
-        (SELECT snapshot FROM experiment_items WHERE item=new.item);
-    END;
-    CREATE TRIGGER invalidate_deleted BEFORE DELETE ON items BEGIN
-      UPDATE reports SET parameters='' WHERE snapshot IN
-        (SELECT snapshot FROM experiment_items WHERE item=old.id);
-    END;
-    CREATE TRIGGER invalidate_split AFTER INSERT ON members BEGIN
-      UPDATE reports SET parameters='' WHERE snapshot IN
-        (SELECT d.snapshot FROM experiment_items d JOIN items i ON i.id=d.item
-         WHERE i.event_id=new.event_id);
-    END;
     PRAGMA user_version = 12;
   |} in
-  if version >= 13L then Ok () else
+  let* () = if version >= 13L then Ok () else
   exec db {|
     ALTER TABLE experiments ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;
     UPDATE experiments SET attempted=rowid;
     CREATE INDEX last_attempt ON experiments(name,version,attempted);
     PRAGMA user_version = 13;
+  |} in
+  if version >= 14L then Ok () else
+  exec db {|
+    ALTER TABLE experiments ADD COLUMN checkpoint TEXT;
+    ALTER TABLE experiments ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE reports ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0;
+    DROP TRIGGER IF EXISTS revoke_learning;
+    DROP TRIGGER IF EXISTS invalidate_review;
+    DROP TRIGGER IF EXISTS invalidate_run;
+    DROP TRIGGER IF EXISTS invalidate_deleted;
+    DROP TRIGGER IF EXISTS invalidate_split;
+    CREATE TRIGGER invalidate_parameters AFTER UPDATE OF checkpoint ON experiments
+    WHEN new.checkpoint='' BEGIN
+      UPDATE reports SET parameters='' WHERE snapshot=new.snapshot;
+    END;
+    CREATE TRIGGER clear_checkpoint AFTER INSERT ON reports BEGIN
+      UPDATE experiments SET checkpoint=NULL WHERE snapshot=new.snapshot;
+    END;
+    CREATE TRIGGER revoke_learning AFTER UPDATE OF epoch ON learning BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiments WHERE name=new.name AND version=new.version);
+    END;
+    CREATE TRIGGER invalidate_review AFTER INSERT ON reviews BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiment_items WHERE item=new.item);
+    END;
+    CREATE TRIGGER invalidate_run AFTER INSERT ON runs BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiment_items WHERE item=new.item);
+    END;
+    CREATE TRIGGER invalidate_deleted BEFORE DELETE ON items BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT snapshot FROM experiment_items WHERE item=old.id);
+    END;
+    CREATE TRIGGER invalidate_split AFTER INSERT ON members BEGIN
+      UPDATE experiments SET checkpoint='' WHERE snapshot IN
+        (SELECT d.snapshot FROM experiment_items d JOIN items i ON i.id=d.item
+         WHERE i.event_id=new.event_id);
+    END;
+    PRAGMA user_version = 14;
   |}
 
 let dedicated_file path =
