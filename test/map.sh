@@ -1112,6 +1112,18 @@ done
       git switch -q trunk
       "$bin" map start pin | jq -e '.idempotent' >/dev/null
       "$bin" map cancel pin --reason ordinary >/dev/null
+      export BP3_DB="$work/managed.sqlite"
+      git switch -qc map/upstream
+      jq '.tracks[0].id="integration" | .quests[0].track="integration"' "$mapfile" > new
+      mv new "$mapfile" && git commit -qam upstream
+      git switch -q trunk
+      jq '.release.target="map/upstream"' backpack.json > new && mv new backpack.json
+      if "$bin" map start pin; then fail "managed checkout target accepted"; fi
+      git commit -qam "managed target"
+      if "$bin" map start pin; then fail "managed committed target accepted"; fi
+      "$bin" map r pin | jq -e '.map_events==[]' >/dev/null
+      git revert --no-edit HEAD >/dev/null
+      git branch -D map/upstream >/dev/null
       export BP3_DB="$work/ambiguous.sqlite"
       git branch -D topic >/dev/null
       jq '.tracks[0].id="integration" | .quests[0].track="integration"' "$mapfile" > new

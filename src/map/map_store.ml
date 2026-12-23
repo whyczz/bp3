@@ -219,7 +219,12 @@ let custom_default root =
   match List.sort_uniq compare targets, branches with
   | [Some target], _ when List.mem target branches -> Ok (Default target)
   | [None], [name] -> Ok (Default name)
-  | _ -> Ok (Ambiguous heads)
+  | [None], _ ->
+      (match Backpack.load_opt root with
+       | Ok None | Ok (Some {release_target=None; _}) -> Ok (Ambiguous heads)
+       | Ok (Some _) -> bad_config "Checkout cannot select an ambiguous approval root"
+       | Error msg -> bad_config msg)
+  | _ -> bad_config "Conflicting, missing or managed approval target"
 
 let approval_root root =
   let* master = fresh_tip ~root "master" in
