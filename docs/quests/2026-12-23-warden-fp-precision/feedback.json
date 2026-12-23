@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "quest": "2026-12-23-warden-fp-precision",
+  "date": "2026-12-23",
+  "human_feedback": [
+    "Owner asked to group the four Warden false-positive tickets (#156, #157, #161, #162) into a quest, auto-red-ink it, and induct it end to end."
+  ],
+  "warden_summary": {
+    "counts": {
+      "total": 3,
+      "by_layer": {
+        "git": 2,
+        "session": 1
+      },
+      "by_rule": {
+        "multi_active_quest": 1,
+        "grade_inversion": 1,
+        "context_bloat": 1
+      }
+    },
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule": "multi_active_quest",
+        "severity": "major",
+        "classification": "FP (sibling map)",
+        "evidence_ref": "repo:docs/quests",
+        "notes": "Sibling active quests belong to the parallel engineering-blueprints map."
+      },
+      {
+        "rule": "grade_inversion",
+        "severity": "major",
+        "classification": "TP (fast author commit vs full cold receipt)",
+        "evidence_ref": "metrics:node-vacuous-1-scope-findings-and-strip-fix",
+        "notes": "vacuous.1 ran 2 cold full check-full receipts plus adversarial mktemp probes (367s total) against fast 157s author edits."
+      },
+      {
+        "rule": "context_bloat",
+        "severity": "minor",
+        "classification": "TP",
+        "evidence_ref": "tx:7a598221-6ab6-47a8-927d-82c95ed5660b#step:2110",
+        "notes": "Chaining this quest onto a session that already shipped v0.69.0, v0.69.1, and v0.70.0 crossed 400k tokens (472k) on receipts.1."
+      }
+    ]
+  },
+  "human_involvement": {
+    "sessions": [
+      "7a598221-6ab6-47a8-927d-82c95ed5660b",
+      "209b5230-a110-4e79-a4c3-d41e125f3c75"
+    ],
+    "patterns": [
+      "Zero mid-quest human interruptions (human-log interactions: 0) across all 3 nodes."
+    ]
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Apply minor grader follow-ups: multi-line indented FIX sub-bullets, shared pure Warden.parse_numstat_entries + Hashtbl.of_seq, and Claude_tx te_err_sig unit assertions",
+      "evidence_refs": [
+        "grade:node-vacuous-1-scope-findings-and-strip-fix:c2",
+        "grade:node-retry-1-group-tool-loops-by-failure-signature:c1",
+        "grade:node-receipts-1-classify-additive-inert-post-land-receipts:c1"
+      ],
+      "target_files": [
+        "src/warden/warden.ml",
+        "src/warden/warden_io.ml",
+        "test/unit/test_warden.ml"
+      ],
+      "disposition": "applied f7a5ac2f"
+    },
+    {
+      "rank": 2,
+      "title": "Refactor Tx.normalize_volatile token matchers and plug_tool_retry_loop mutable ref/Hashtbl into smaller top-level pure folds",
+      "evidence_refs": [
+        "grade:node-retry-1-group-tool-loops-by-failure-signature:c1"
+      ],
+      "target_files": [
+        "src/quest/tx.ml",
+        "src/warden/warden.ml"
+      ],
+      "disposition": "skipped (non-blocking minor style polish; owner-disposed)"
+    }
+  ]
+}
