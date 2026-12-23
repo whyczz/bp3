@@ -1,0 +1,551 @@
+{
+  "version": 1,
+  "quest": "2026-12-23-contention-aware-grading",
+  "status": "proposed",
+  "date": "2026-12-23",
+  "title": "Contention-aware grading: separate host load from latency regressions",
+  "tldr": "Adjudicate pinned quiet-runner latency checks as pass, fail, or inconclusive under verified external host contention, with owner-bound deferral and rerun tracking.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [
+    139
+  ],
+  "chapters": {
+    "shape": {
+      "problem": "Shared workstations run concurrent agents, OCaml builds, and browsers during independent grading. A raw latency breach on a saturated host cannot separate a slow candidate from missing CPU headroom, and a quiet preflight check alone misses external contention that begins mid-run (observed in predictor 2026-12-13-research-journal commit c2baa21: static loopback GET p95 jumped from 0.64 ms at ~45% idle to 67.14 ms at 0% idle).",
+      "goal": "Pin quiet-runner headroom and contemporaneous control rules on eligible latency checks in Blueprint, add an orthogonal pure adjudication layer (pass, fail, or inconclusive) in Workload_evidence without rewriting raw observations, and support either a fresh quiet rerun or an explicit owner-approved deferral bound to revision, check, and evidence digest across grading, map integration, and Warden.",
+      "demo": [
+        "$ dune exec --root . test/unit/test_workload.exe -> proves quiet latency regression fails, busy-host pass stays pass, pre-run and mid-run external contention adjudicate inconclusive (?), self-induced saturation fails, and scan/CPU/recovery/malformed telemetry never earn an exemption",
+        "$ ./test/grade-evidence.sh -> inconclusive latency refuses bare ship with E_INCONCLUSIVE, refuses yolo deferral with E_HUMAN_REQUIRED, accepts owner e defer (bound to revision/check/evidence), and discharges the open obligation on e rerun",
+        "$ ./test/map.sh && ./test/warden.sh -> unresolved deferrals and failed reruns surface in map rollups, release --map --dry-run blockers, and bp3 warden without ever counting deferred checks as verified"
+      ],
+      "success_picture": [
+        "Every raw observation and status reason (Passing, Missing, Noisy, Failing) stays intact; adjudication is a pure derived decision that never hides breaches or loosens pinned budgets.",
+        "Confirmed external host contention or bounded runner unavailability yields inconclusive (?) strictly for eligible quiet-runner latency checks, while any correctness, safety, scan/work, resource, saturation, runtime-deadline, or malformed-proof failure still blocks shipping.",
+        "No automatic retry-until-green, sample pooling, or dropped failures exist; every deferral is explicit, owner-authorized, revision-bound, and visibly owed at grade, integration, and Warden until discharged by a qualifying quiet rerun or superseded commit."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited master alongside active map/engineering-blueprints@0e4fc717 (Blueprint, Workload, Workload_evidence) and in-flight quest/grader-diligence@da444589 (Grade_evidence, Store, Store_db, Main), plus predictor 2026-12-13-research-journal evidence/runner.json. This quest sequences after engineering-blueprints lands on master and directly extends its alpha schema without legacy shims. Entry passes: codebase-spirit b0d8e430-3ead-4591-b19d-5453d23347b0, external-sota 3e8e1983-67f4-44ad-b5a3-486854c2a284, simplifier a0109048-d42e-4f6d-9d67-c7a1f1ee8f0b.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "docs/maps/engineering-blueprints/map.json",
+          "docs/quests/workload-proof/quest.json",
+          "docs/quests/grader-diligence/quest.json",
+          "docs/quests/integrated-review/quest.json",
+          "src/quest/store.ml",
+          "src/quest/main.ml",
+          "src/quest/brief.ml",
+          "src/map/quest_map.ml",
+          "src/warden/warden.ml",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-map/SKILL.md",
+          "skills/induct-human-in-loop/SKILL.md",
+          "skills/using-bp3/SKILL.md",
+          "skills/warden/SKILL.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://raw.githubusercontent.com/google/benchmark/main/docs/reducing_variance.md",
+            "takeaway": "Pin runner conditions rather than treating every slowdown or CPU scaling shift as external contention."
+          },
+          {
+            "source": "https://raw.githubusercontent.com/google/benchmark/main/docs/user_guide.md",
+            "takeaway": "Use predetermined interleaved baseline/candidate cohorts and contemporaneous controls; do not pool or selectively drop attempts."
+          },
+          {
+            "source": "https://docs.kernel.org/accounting/psi.html",
+            "takeaway": "Measure host pressure deltas over each cohort window rather than relying on a single preflight snapshot."
+          },
+          {
+            "source": "https://docs.kernel.org/admin-guide/cgroup-v2.html",
+            "takeaway": "Separate effective runner capacity and self CPU usage from external host contention so self-saturation never masquerades as external load."
+          }
+        ],
+        "constraints_challenged": [
+          "A busy host alone does not prove external contention; require both before/during host CPU headroom and self-vs-external CPU attribution plus a paired contemporaneous control.",
+          "Noisy is not synonymous with inconclusive; keep raw observation reasons orthogonal from pure adjudication and separate from owner deferral.",
+          "Do not add a second deferral database, background runner daemon, or OS-specific C telemetry binding; keep pure adjudication in OCaml over caller-supplied raw telemetry receipts and project open obligations directly from ledger_events."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Optional quiet_runner policy on Blueprint.check (strictly for metric.name = Latency and workload.phase <> Saturation), included in definition_digest and compare_review",
+        "Structured before/during cohort host headroom, self-vs-external CPU accounting, paired contemporaneous control observations, and bounded runner_unavailable preflight receipts in Workload_evidence",
+        "One shared pure adjudicator (Verified_pass | Confirmed_fail | Inconclusive of External_contention | Runner_unavailable) in Workload_evidence preserving Passing/Missing/Noisy/Failing reasons verbatim",
+        "Grade_evidence aggregate refusal (E_INCONCLUSIVE), owner-gated bp3 q <quest> n <node> e defer edge, and bp3 q <quest> n <node> e rerun obligation discharge edge backed by ledger_events",
+        "Read-only projection of outstanding_deferrals[] and failed reruns across bp3 q r, bp3 map r/wave, bp3 release --map --dry-run/release, and bp3 warden",
+        "Dedicated skills node updating induct-quest, induct-map, induct-human-in-loop, using-bp3, warden, and test/skills.sh"
+      ],
+      "out": [
+        "Automatic retry-until-green loops, cross-attempt sample pooling, best-of-N selection, or dropping failed observations",
+        "Contention exemptions for correctness, safety, scan/work bounds (logical_scans, physical_reads, buffers), CPU, peak_rss, throughput, recovery_time, saturation-phase checks, malformed evidence, or unsubstantiated claims",
+        "Permanent background benchmark daemon, new SQLite table, new top-level CLI door, or new compiled C/native OS telemetry dependency",
+        "Changing pinned performance budgets or migrating predictor's host-side runner script"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Blueprint snapshot check declaration: optional quiet_runner object { min_idle_ratio, max_self_cpu_ratio, min_external_cpu_ratio, control_id, max_control_ratio, min_preflight_samples } permitted only when metric.name == \"latency\" and workload.phase != \"saturation\"",
+        "Workload evidence cohort telemetry in measurements.json: runner_status (\"completed\" | \"unavailable\"), per-cohort before/during host_window { start_ms, end_ms, ncpu, idle_ratio, self_cpu_ms, psi_some_delta? }, paired contemporaneous control { control_id, reference_ms, observed_ms }, and for runner_status == \"unavailable\" at least min_preflight_samples timestamped preflight windows",
+        "Grade door: bp3 q <quest> n <node> e grade --evidence FILE [--release-desk <run_id>] --reason \"...\"",
+        "Deferral door (owner-gated): BP3_DECIDER=human (or human-lgtm-from-llm-session after explicit owner LGTM in-session) bp3 q <quest> n <node> e defer --evidence FILE --checks <component/check,...> [--release-desk <run_id>] --reason \"...\"",
+        "Rerun discharge door (on landed node with open deferral): bp3 q <quest> n <node> e rerun --evidence FILE --reason \"...\""
+      ],
+      "outputs": [
+        "Workload_evidence.check_result preserves reasons: [Passing|Missing|Noisy|Failing] unchanged and adds adjudication: \"pass\" | \"fail\" | \"inconclusive\" (badge \"?\"), inconclusive_reason: \"external_contention\" | \"runner_unavailable\" | null, and raw cohort_telemetry summary",
+        "e grade --evidence FILE when only eligible quiet-runner latency checks are inconclusive returns exit 1 with E_INCONCLUSIVE and structured facts: { binding_id, revision, evidence_digest, inconclusive_checks: [{ quest, component, check, definition_digest, reason, reasons, breaches }], options: [\"quiet_rerun\", \"owner_defer\"] }",
+        "e defer consumes the prepared grade attempt atomically, transitions handed_off -> landed with verification: \"deferred\" (never \"pass\"), and appends bound deferral records to ledger_events",
+        "e rerun validates fresh quiet Workload_evidence at the bound revision and definition_digest, discharging matching open obligations on Verified_pass or recording rerun_failed on Confirmed_fail (never dropping failed attempts)",
+        "bp3 q r, bp3 q <q> n <n> r, bp3 map r, bp3 map wave, bp3 release --map --dry-run, and bp3 warden project outstanding_deferrals[] and workloads_verified from ledger_events"
+      ],
+      "error_codes": [
+        "E_INCONCLUSIVE (exit 1): every non-exempt check and role challenge passed, but one or more eligible quiet-runner latency checks adjudicated inconclusive (?); caller must either prepare a fresh quiet rerun attempt or obtain explicit owner e defer",
+        "E_HUMAN_REQUIRED (exit 1): e defer invoked without BP3_DECIDER=human or human-lgtm-from-llm-session (refuses human-approved-llm-yolo and unset)",
+        "E_INVALID_SPEC (exit 1): quiet_runner declared on non-latency or saturation check, malformed/missing/unsubstantiated headroom or control telemetry, e defer attempted when any non-exempt failure exists or checks list does not exactly match inconclusive_checks",
+        "E_COMMIT_MISMATCH (exit 1): e defer or e rerun evidence revision or definition_digest disagrees with bound node commit or open obligation",
+        "E_NOT_READY (exit 1): bp3 release --map attempted while unresolved outstanding_deferrals or rerun_failed obligations exist",
+        "E_USAGE (exit 2): missing --reason, --evidence, or --checks on e defer, or malformed flag values"
+      ]
+    },
+    "design": {
+      "summary": "Keep measurement facts, pure contention adjudication, and owner deferral strictly separate across three orthogonal layers. One pure adjudicator in Workload_evidence drives Grade_evidence, Quest_map, and Warden; ledger_events remains the sole source of truth for deferrals and rerun discharges.",
+      "data_models": [
+        "Blueprint.quiet_runner = { min_idle_ratio : float; max_self_cpu_ratio : float; min_external_cpu_ratio : float; control_id : string; max_control_ratio : float; min_preflight_samples : int } (strict bounds: ratios in (0.0, 1.0], max_control_ratio > 1.0, min_preflight_samples >= 2)",
+        "Workload_evidence.host_window = { start_ms : int; end_ms : int; ncpu : int; idle_ratio : float; self_cpu_ms : float; psi_some_delta : float option } with derived pure external_cpu_ratio = max 0.0 ((1.0 -. idle_ratio) -. self_cpu_ratio) where self_cpu_ratio = self_cpu_ms /. (float_of_int (end_ms - start_ms) *. float_of_int ncpu)",
+        "Workload_evidence.control_sample = { control_id : string; reference_ms : float; observed_ms : float }",
+        "Workload_evidence.cohort_telemetry = Completed of { before : host_window; during : host_window; control : control_sample } | Unavailable of { preflight : host_window list }",
+        "Workload_evidence.adjudication = Verified_pass | Confirmed_fail | Inconclusive of (External_contention | Runner_unavailable)",
+        "Store.deferral_record = { quest : string; node : string; component : string; check : string; revision : string; definition_digest : string; binding_id : string; evidence_digest : string; reason : string; decider : string; ts : string; status : Open | Discharged of string | Rerun_failed of string }"
+      ],
+      "state_machine": [
+        "Per-check pure adjudication: (1) invalid_proof or telemetry validation error -> rejected before adjudication; (2) reasons = [Passing] -> Verified_pass (even on a busy host); (3) quiet_runner = None OR metric.name <> Latency OR workload.phase = Saturation -> Confirmed_fail; (4) Completed telemetry with reasons containing Failing/Noisy (and not Missing): if (before.idle_ratio < min_idle_ratio || during.idle_ratio < min_idle_ratio || control.observed_ms /. control.reference_ms > max_control_ratio) && during_or_before_external_cpu_ratio >= min_external_cpu_ratio && max(before.self_cpu_ratio, during.self_cpu_ratio) <= max_self_cpu_ratio -> Inconclusive External_contention, else Confirmed_fail; (5) Unavailable telemetry with >= min_preflight_samples valid contiguous windows all showing idle_ratio < min_idle_ratio && external_cpu_ratio >= min_external_cpu_ratio && self_cpu_ratio <= max_self_cpu_ratio and 0 pairs -> Inconclusive Runner_unavailable, else Confirmed_fail.",
+        "Node grade/deferral FSM: todo --handoff--> handed_off; handed_off --e grade (all pass)--> landed (verification: pass); handed_off --e grade (hard fail)--> todo/blocked (verification: fail); handed_off --e grade (inconclusive only)--> refused E_INCONCLUSIVE (stays handed_off); handed_off --e defer (owner, inconclusive only)--> landed (verification: deferred, opens deferral_record per check); landed --e rerun (quiet pass)--> landed (discharges matching open deferral_records, updates verification when zero open remain); landed --e rerun (quiet fail)--> landed (marks deferral_record Rerun_failed, blocks map release, flags Critical in Warden until superseded by a new graded commit)."
+      ],
+      "functions": [
+        "Blueprint.decode_quiet_runner : quiet_runner Json_decode.t — strict Applicative decoder enforcing ratio bounds and Latency + non-Saturation eligibility; folded into Workload.definition_digest and Blueprint.compare_review.",
+        "Workload_evidence.validate_telemetry : Blueprint.check -> cohort_telemetry -> (unit, string list) result — verifies window ordering (end_ms > start_ms), cohort coverage, control_id match, positive reference_ms, ncpu >= 1, finite self_cpu_ratio <= 1.0, and min_preflight_samples on Unavailable.",
+        "Workload_evidence.adjudicate_check : Blueprint.check -> check_result -> cohort_telemetry option -> adjudication — sole pure classifier across the entire repo.",
+        "Grade_evidence.aggregate : returns Ok (Ship | Needs_fix | Inconclusive_only of check_result list) | Error (Owner_class | Invalid_proof); hard failures always dominate inconclusive latency.",
+        "Store.outstanding_deferrals : ledger_event list -> deferral_record list — single pure fold over ledger_events projecting Open and Rerun_failed obligations, invalidated automatically on any new revision handoff for the node.",
+        "Quest_map.map_deferrals & Warden.check_deferrals — thin read-only consumers calling Store.outstanding_deferrals with zero duplicated classifiers or secondary state."
+      ],
+      "layout": [
+        "src/quest/blueprint.ml — quiet_runner policy type, strict Json_decode parser, eligibility guard, and review diff integration",
+        "src/quest/workload.ml — include quiet_runner policy hash in definition_digest",
+        "src/quest/workload_evidence.ml — cohort_telemetry decoders, self-vs-external CPU math, pure adjudicate_check, and preserved reasons",
+        "src/quest/grade_evidence.ml — Inconclusive_only aggregate outcome, telemetry support verification, and deferral check-set matching",
+        "src/quest/store.ml, src/quest/store_db.ml, src/quest/cli.ml, src/quest/main.ml, src/quest/render.ml — E_INCONCLUSIVE refusal, owner-gated e defer, e rerun discharge, and outstanding_deferrals projection",
+        "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_release_io.ml, src/warden/warden.ml, src/warden/warden_io.ml — integration, release gate, and Warden audit projection",
+        "skills/{induct-quest,induct-map,induct-human-in-loop,using-bp3,warden}/SKILL.md + test/skills.sh — dedicated skills node"
+      ],
+      "names": [
+        "quiet_runner: optional Blueprint check policy specifying headroom and control thresholds for environment-sensitive latency checks",
+        "adjudication: pure per-check outcome (pass | fail | inconclusive) layered over unchanged raw observation reasons",
+        "inconclusive_reason: external_contention | runner_unavailable (why an eligible latency check could not be judged)",
+        "E_INCONCLUSIVE: exit-1 refusal code when only eligible quiet-runner latency checks are inconclusive",
+        "e defer: owner-gated bp3 q edge consuming an inconclusive grade attempt and recording bound rerun obligations",
+        "e rerun: bp3 q edge on a landed node discharging open deferral obligations from a fresh quiet measurement attempt",
+        "outstanding_deferrals: ledger-projected list of Open or Rerun_failed deferral obligations across q r, map r/wave, release, and warden"
+      ],
+      "concepts": [
+        "Three-plane separation: Observations (immutable raw pairs + reasons), Adjudication (pure pass/fail/inconclusive classification), and Authorization (explicit owner deferral bound to revision/check/evidence).",
+        "Self-vs-external CPU attribution: separating benchmark process CPU consumption (self_cpu_ratio) from competing host load (external_cpu_ratio = max(0, (1 - idle_ratio) - self_cpu_ratio)) so workload-induced saturation is never excused.",
+        "Rerun obligation: a revision-bound, check-bound debt recorded on e defer that prevents deferred checks from counting as verified until discharged by e rerun or superseded by a fresh graded commit."
+      ],
+      "pseudocode": [
+        "def adjudicate(check: BlueprintCheck, res: CheckResult, tel: CohortTelemetry | None) -> Adjudication:",
+        "    if res.reasons == ['Passing']: return 'pass'                 # busy-host pass stays pass",
+        "    qr = check.quiet_runner",
+        "    if qr is None or check.metric.name != 'latency' or check.workload.phase == 'saturation':",
+        "        return 'fail'                                            # non-exempt check never inconclusive",
+        "    if tel is None: return 'fail'                                # missing attribution cannot exempt",
+        "    if tel.kind == 'unavailable' and valid_preflight_unavailable(qr, tel.preflight):",
+        "        return ('inconclusive', 'runner_unavailable')",
+        "    if tel.kind == 'completed' and 'Missing' not in res.reasons and external_contention_proven(qr, tel):",
+        "        return ('inconclusive', 'external_contention')",
+        "    return 'fail'",
+        "",
+        "def aggregate_grade(hard_failures: list[str], checks: list[AdjudicatedCheck]) -> GradeOutcome:",
+        "    if hard_failures or any(c.adj == 'fail' for c in checks): return 'needs_fix'",
+        "    inc = [c for c in checks if c.adj == 'inconclusive']",
+        "    if inc: return ('inconclusive_only', inc)                    # E_INCONCLUSIVE -> quiet rerun or owner e defer",
+        "    return 'ship'"
+      ],
+      "diagrams": [
+        {
+          "title": "Three-plane contention-aware grading flow",
+          "format": "ascii",
+          "lines": [
+            "raw pairs + before/during headroom + paired control",
+            "        |",
+            "        v  (Plane 1: immutable facts)",
+            "reasons: [Passing | Missing | Noisy | Failing]",
+            "        |",
+            "        v  (Plane 2: pure Workload_evidence.adjudicate_check)",
+            "  +-----+--------------------+-----------------------+",
+            "  |                          |                       |",
+            "  v                          v                       v",
+            "Verified_pass         Confirmed_fail           Inconclusive (?)",
+            "(busy pass OK)     (quiet breach, self-sat,   (external contention",
+            "                    non-latency, bad proof)    or runner unavailable)",
+            "  |                          |                       |",
+            "  v                          v                       v",
+            "e grade -> ship       e grade -> needs_fix    E_INCONCLUSIVE (exit 1)",
+            "                                                /               \\",
+            "                                   fresh quiet attempt     owner e defer",
+            "                                   (no auto retry)      (BP3_DECIDER=human)",
+            "                                                                  |",
+            "                                                                  v",
+            "                                                      landed (verification: deferred)",
+            "                                                      outstanding_deferrals[] -> q/map/warden",
+            "                                                                  |",
+            "                                                                  v",
+            "                                                         e rerun (quiet pass -> discharged;",
+            "                                                                  quiet fail -> rerun_failed)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Rewrite Workload_evidence.status by replacing Failing/Noisy with an Inconclusive reason",
+          "why_rejected": "Destroys raw measurement facts and conflates observation with classification; violates Ticket #139 ('Preserve Missing/Noisy/Failing reasons; add an adjudication, not a rewrite of observations')."
+        },
+        {
+          "option": "Auto-retry failing latency checks in a loop until the host goes quiet",
+          "why_rejected": "Rewards variance shopping, drops failed runs, and violates Ticket #139 ('No automatic retry-until-green, pooling or dropped failures')."
+        },
+        {
+          "option": "Store deferrals in a new SQLite deferrals table or mutable sidecar JSON file",
+          "why_rejected": "Creates a second source of truth outside ledger_events and violates AGENTS.md ('Ledger is truth') and craft.simple-made-easy-density."
+        },
+        {
+          "option": "Use a preflight-only idle snapshot or raw host load average without self-CPU accounting and paired control",
+          "why_rejected": "Preflight-only misses contention starting mid-run (as shown in predictor runner.json), and host load alone cannot distinguish workload-induced saturation from competing external builds."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Contention begins mid-run after a quiet preflight check",
+          "mitigation": "Require both before and during host_window telemetry per cohort plus paired control; either window breaching min_idle_ratio with proven external_cpu_ratio and bounded self_cpu_ratio triggers Inconclusive External_contention."
+        },
+        {
+          "scenario": "Workload intentionally saturates CPU and tries to blame host contention",
+          "mitigation": "Compute self_cpu_ratio from raw process CPU ticks and require self_cpu_ratio <= max_self_cpu_ratio AND external_cpu_ratio >= min_external_cpu_ratio, plus forbid quiet_runner on phase == Saturation."
+        },
+        {
+          "scenario": "Inconclusive latency masks a simultaneous correctness bug, scan-budget breach, or quiet regression on another check",
+          "mitigation": "Evaluate all roles, gates, and checks independently; any non-exempt failure or Confirmed_fail check dominates aggregate_grade and refuses e defer with E_INVALID_SPEC."
+        },
+        {
+          "scenario": "Deferral silently carries over to a later commit or masquerades as verified at map release",
+          "mitigation": "Bind every deferral_record to exact (revision, component, check, definition_digest, binding_id, evidence_digest); invalidate on any new node handoff and fail closed with E_NOT_READY on bp3 release --map while obligations remain Open or Rerun_failed."
+        },
+        {
+          "scenario": "Caller supplies malformed, zero-duration, uncorroborated, or stale telemetry to forge inconclusive",
+          "mitigation": "Validate window timestamps, cohort span, control_id, finite ratios, and SHA-256 retained digests strictly via Applicative Json_decode; any telemetry defect yields invalid_proof and refuses exemption."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Preserve observations, add pure adjudication",
+        "before": "Workload_evidence.satisfied requires reasons = [Passing] for every check; any breach or noise fails grading immediately.",
+        "after": "Keep Passing/Missing/Noisy/Failing verbatim and add an orthogonal pure adjudication (Verified_pass | Confirmed_fail | Inconclusive) shared by Grade_evidence, Quest_map, and Warden.",
+        "owner_words": "Preserve Missing/Noisy/Failing reasons; add an adjudication, not a rewrite of observations.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "No auto-retry or silent deferral",
+        "before": "Busy workstations cause repeated blind retries or ad-hoc human workarounds outside ledger tracking.",
+        "after": "Refuse ship with E_INCONCLUSIVE; offer either an explicit fresh quiet rerun attempt or owner-gated e defer bound to revision/check/evidence with visible rerun obligations until discharged via e rerun.",
+        "owner_words": "Offer quiet rerun or explicit owner-approved deferral bound to revision/check/evidence, visible at grade, integration and Warden with outstanding rerun obligation until resolved. Never auto-approve or count deferred as verified.",
+        "date": "2026-12-19"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "constraints-signoff",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Verify no new language, library, daemon, or top-level CLI surface is introduced.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Uses only signed OCaml stdlib/yojson/unix/sqlite3/ounit2 + bash and existing bp3 q / bp3 map / bp3 warden / bp3 release doors (adding only e defer and e rerun edges on bp3 q). Pure OCaml validates caller-supplied raw telemetry with zero native OS bindings."
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Compare against standard benchmark CI practices (dedicated perf runners or automatic retry loops).",
+          "evidence": "context.json#chapters.claims; Google Benchmark user guide; Linux PSI/cgroup v2",
+          "disposition": "settled",
+          "resolution": "Ticket #139 explicitly forbids a permanent dedicated worker and automatic retry-until-green on shared workstations. Paired before/during headroom + self-vs-external CPU attribution + contemporaneous control + owner-bound deferral solves shared-host noise without weakening budgets or dropping failures."
+        },
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Do not duplicate contention classification or deferral state across grade, map, and Warden.",
+          "evidence": "Entry pass simplifier a0109048-d42e-4f6d-9d67-c7a1f1ee8f0b",
+          "disposition": "settled",
+          "resolution": "One pure adjudicator in Workload_evidence and one pure Store.outstanding_deferrals fold over ledger_events; Grade_evidence, Quest_map, and Warden share them read-only."
+        },
+        {
+          "id": "simplifier.cut",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Cut automatic retries, cross-attempt pooling, and general-purpose per-metric waiver switches.",
+          "evidence": "Entry pass simplifier a0109048-d42e-4f6d-9d67-c7a1f1ee8f0b",
+          "disposition": "settled",
+          "resolution": "Strict eligibility predicate (quiet_runner declared AND metric.name = Latency AND workload.phase <> Saturation); every attempt stays intact and separate."
+        },
+        {
+          "id": "codebase-spirit.baseline",
+          "rule_id": "codebase-spirit.baseline",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Blueprint, Workload_evidence, and Grade_evidence live on active map/engineering-blueprints and quest/grader-diligence, not yet on master.",
+          "evidence": "Entry pass codebase-spirit b0d8e430-3ead-4591-b19d-5453d23347b0",
+          "disposition": "settled",
+          "resolution": "Explicitly sequenced after engineering-blueprints lands on master; node acceptance targets the real modules verified on map/engineering-blueprints@0e4fc717 and quest/grader-diligence@da444589."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-policy-1-pin-quiet-runner",
+        "node": "policy.1",
+        "title": "pin-quiet-runner",
+        "tldr": "Pin quiet-runner headroom and control thresholds on Blueprint latency checks.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add optional quiet_runner policy to Blueprint.check using strict Applicative Json_decode. Permit quiet_runner strictly when metric.name = Latency and workload.phase <> Saturation; fold quiet_runner into Workload.definition_digest and Blueprint.compare_review so policy edits require re-review.",
+        "output": "src/quest/blueprint.ml, src/quest/workload.ml, test/unit/test_workload.ml, test/unit/test_chapter.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Optional Blueprint check.quiet_runner object { min_idle_ratio, max_self_cpu_ratio, min_external_cpu_ratio, control_id, max_control_ratio, min_preflight_samples }"
+            ],
+            "outputs": [
+              "Decoded Blueprint.quiet_runner included in Workload.definition_digest and Blueprint.compare_review changed_scopes"
+            ],
+            "error_codes": [
+              "E_INVALID_SPEC on non-latency or saturation quiet_runner, out-of-range ratios, max_control_ratio <= 1.0, or min_preflight_samples < 2"
+            ]
+          }
+        },
+        "acceptance": {
+          "objective": "Reject invalid or non-latency quiet_runner policies and change definition_digest whenever quiet_runner thresholds change.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe",
+            "dune exec --root . test/unit/test_chapter.exe"
+          ],
+          "done_when": "Unit tests fail today without quiet_runner support and pass once Blueprint accepts valid latency quiet_runner pins, rejects quiet_runner on cpu/logical_scans/recovery_time/saturation checks and bad bounds, updates definition_digest on threshold edits, and triggers compare_review.review_required.",
+          "trace": [
+            "Ticket #139",
+            "src/quest/blueprint.ml",
+            "src/quest/workload.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-adjudicate-1-classify-contention",
+        "node": "adjudicate.1",
+        "title": "classify-contention",
+        "tldr": "Adjudicate quiet regressions, busy passes, mid-run contention, and unavailable runners.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-policy-1-pin-quiet-runner"
+        ],
+        "intent": "Extend Workload_evidence with strict cohort_telemetry (before/during host_window, self_cpu_ms, ncpu, optional psi_some_delta, paired control_sample, or bounded Unavailable preflight samples) and one pure adjudicate_check function. Preserve Passing/Missing/Noisy/Failing reasons verbatim; derive Verified_pass, Confirmed_fail, or Inconclusive (External_contention | Runner_unavailable).",
+        "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Paired raw samples plus per-cohort before/during host_window and paired control_sample (or Unavailable preflight windows) matched to approved quiet_runner policy"
+            ],
+            "outputs": [
+              "Workload_evidence.check_result keeping raw reasons[] intact alongside adjudication and inconclusive_reason"
+            ],
+            "error_codes": [
+              "invalid_proof defects on missing/malformed/out-of-range/uncorroborated telemetry or control_id mismatch"
+            ]
+          }
+        },
+        "acceptance": {
+          "objective": "Prove all required attribution scenarios purely without rewriting raw observations or weakening non-exempt checks.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe"
+          ],
+          "done_when": "Unit tests prove: (1) quiet latency regression -> Failing + Confirmed_fail; (2) busy-host passing run -> Passing + Verified_pass; (3) competing external build before run -> Failing/Noisy + Inconclusive External_contention; (4) quiet preflight with contention starting mid-run -> Inconclusive External_contention; (5) bounded unavailable quiet runner -> Inconclusive Runner_unavailable; (6) workload-induced self-saturation -> Confirmed_fail; (7) non-latency/scan/CPU/recovery/malformed telemetry -> never Inconclusive.",
+          "trace": [
+            "Ticket #139",
+            "predictor 2026-12-13-research-journal/evidence/runner.json",
+            "src/quest/workload_evidence.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-defer-1-record-grade-deferral",
+        "node": "defer.1",
+        "title": "record-grade-deferral",
+        "tldr": "Refuse inconclusive grades, enforce owner-bound e defer, and discharge via e rerun.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-adjudicate-1-classify-contention"
+        ],
+        "intent": "Integrate Workload_evidence.adjudication into Grade_evidence.aggregate and the bp3 q ledger doors. Refuse ship on inconclusive-only latency with E_INCONCLUSIVE; ensure any mixed hard failure (correctness, gate, scan/work, quiet regression, malformed proof) yields needs_fix/invalid_proof and blocks deferral. Implement owner-gated e defer (refuses yolo with E_HUMAN_REQUIRED, binds deferral to revision/check/definition_digest/binding_id/evidence_digest, transitions handed_off -> landed with verification: deferred), e rerun on landed nodes to discharge open obligations (or mark rerun_failed on quiet failure), and Store.outstanding_deferrals projection in bp3 q r / bp3 q <q> n <n> r.",
+        "output": "src/quest/grade_evidence.ml, src/quest/store.ml, src/quest/store_db.ml, src/quest/cli.ml, src/quest/main.ml, src/quest/render.ml, test/unit/test_store.ml, test/grade-evidence.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "e grade --evidence FILE, owner-gated e defer --evidence FILE --checks <c1,c2> [--release-desk <run_id>] --reason \"...\", and e rerun --evidence FILE --reason \"...\""
+            ],
+            "outputs": [
+              "E_INCONCLUSIVE refusal payload with options [quiet_rerun, owner_defer]; atomic ledger_events deferral and rerun records; outstanding_deferrals[] in q r and n r"
+            ],
+            "error_codes": [
+              "E_INCONCLUSIVE (1), E_HUMAN_REQUIRED (1), E_INVALID_SPEC (1), E_COMMIT_MISMATCH (1), E_USAGE (2)"
+            ]
+          }
+        },
+        "acceptance": {
+          "objective": "Prove inconclusive latency cannot ship silently, mixed hard failures cannot be deferred, deferrals require human authorization and bind to exact revision/evidence, and quiet reruns discharge or fail closed.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_store.exe",
+            "./test/grade-evidence.sh"
+          ],
+          "done_when": "Unit and E2E fixtures prove: E_INCONCLUSIVE on inconclusive-only packet; mixed hard failure + inconclusive refuses e defer; human-approved-llm-yolo e defer refuses E_HUMAN_REQUIRED; owner e defer consumes attempt atomically and records verification: deferred + outstanding_deferrals; new handoff invalidates prior deferral; quiet passing e rerun discharges obligation; quiet failing e rerun records rerun_failed without dropping prior attempts.",
+          "trace": [
+            "Ticket #139",
+            "src/quest/grade_evidence.ml",
+            "src/quest/store.ml",
+            "src/quest/main.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-surface-1-project-map-deferrals",
+        "node": "surface.1",
+        "title": "project-map-deferrals",
+        "tldr": "Surface outstanding deferrals and failed reruns in map rollups and release gates.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-defer-1-record-grade-deferral"
+        ],
+        "intent": "Consume Store.outstanding_deferrals read-only across Quest_map (bp3 map r, bp3 map wave) and Map_release_io (bp3 release --map --dry-run and real release). Never count deferred checks as verified (workloads_verified: false while any obligation is Open or Rerun_failed); fail closed with E_NOT_READY on bp3 release --map until obligations are discharged by e rerun or superseded by a fresh graded commit.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_release_io.ml, test/unit/test_map.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Prove deferred latency obligations remain visible in map integration and block unverified map release.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_map.exe",
+            "./test/map.sh"
+          ],
+          "done_when": "Map rollups and release --map --dry-run surface identical outstanding_deferrals[] from ledger_events, report workloads_verified: false while any obligation is Open or Rerun_failed, refuse bp3 release --map with E_NOT_READY, and clear the blocker once e rerun passes quietly.",
+          "trace": [
+            "Ticket #139",
+            "src/map/quest_map.ml",
+            "src/map/map_release_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-surface-2-audit-warden-deferrals",
+        "node": "surface.2",
+        "title": "audit-warden-deferrals",
+        "tldr": "Audit open deferrals and failed quiet reruns read-only in bp3 warden.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-defer-1-record-grade-deferral"
+        ],
+        "intent": "Consume Store.outstanding_deferrals read-only in Warden (bp3 warden) without duplicating contention classification or state. Emit outstanding_deferrals[] alongside planned_gates, keep Open obligations visible as non-verified rerun debt, and emit a Critical deferral_rerun_failed finding whenever a quiet rerun fails.",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "acceptance": {
+          "objective": "Prove Warden reports open deferrals and flags failed quiet reruns as Critical from ledger_events.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_warden.exe",
+            "./test/warden.sh"
+          ],
+          "done_when": "bp3 warden reports outstanding_deferrals[] matching bp3 q r, does not treat Open deferrals as verified passes, flags Rerun_failed obligations as Critical deferral_rerun_failed, and clears obligations once discharged by a passing quiet e rerun.",
+          "trace": [
+            "Ticket #139",
+            "src/warden/warden.ml",
+            "src/warden/warden_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-contention-grading",
+        "node": "skills.1",
+        "title": "document-contention-grading",
+        "tldr": "Document inconclusive latency, quiet rerun, and owner deferral in induct and warden skills.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-surface-1-project-map-deferrals",
+          "node-surface-2-audit-warden-deferrals"
+        ],
+        "intent": "Update skills/induct-quest/SKILL.md, skills/induct-map/SKILL.md, skills/induct-human-in-loop/SKILL.md, skills/using-bp3/SKILL.md, skills/warden/SKILL.md, and test/skills.sh (zero src/ or scripts/ edits). Teach E_INCONCLUSIVE handling (no auto-retry loops, park for quiet rerun or explicit owner e defer with paste-safe command), e rerun obligation discharge, and Warden/map outstanding_deferrals[] reporting.",
+        "output": "skills/induct-quest/SKILL.md, skills/induct-map/SKILL.md, skills/induct-human-in-loop/SKILL.md, skills/using-bp3/SKILL.md, skills/warden/SKILL.md, test/skills.sh",
+        "acceptance": {
+          "objective": "Ensure all rendered global and local skills reflect the exact contention-aware grading, deferral, and rerun contract.",
+          "prove_by": [
+            "./test/skills.sh",
+            "make check-full"
+          ],
+          "done_when": "All 5 skill sources and rendered harness installs pass test/skills.sh asserting E_INCONCLUSIVE, e defer, e rerun, outstanding_deferrals, and zero automatic retry-until-green instructions.",
+          "trace": [
+            "Ticket #139",
+            "skills/induct-quest/SKILL.md",
+            "skills/induct-map/SKILL.md",
+            "skills/warden/SKILL.md"
+          ]
+        }
+      }
+    ]
+  },
+  "blast_radius": {
+    "surfaces": [
+      "src/quest/blueprint.ml",
+      "src/quest/workload.ml",
+      "src/quest/workload_evidence.ml",
+      "src/quest/grade_evidence.ml",
+      "src/quest/store.ml",
+      "src/quest/store_db.ml",
+      "src/quest/cli.ml",
+      "src/quest/main.ml",
+      "src/quest/render.ml",
+      "src/map/quest_map.ml",
+      "src/map/quest_map_io.ml",
+      "src/map/map_release_io.ml",
+      "src/warden/warden.ml",
+      "src/warden/warden_io.ml",
+      "skills/induct-quest/SKILL.md",
+      "skills/induct-map/SKILL.md",
+      "skills/induct-human-in-loop/SKILL.md",
+      "skills/using-bp3/SKILL.md",
+      "skills/warden/SKILL.md"
+    ],
+    "backwards_compat": "Checks without quiet_runner keep existing strict pass/fail semantics. Existing ledger_events remain readable; new defer and rerun events append without altering historical revisions or schemas.",
+    "rollback": "Revert the quest commit and reinstall skills together without deleting ledger_events. Any open deferral obligations on reverted revisions remain visible in ledger history and require fresh quiet verification before release."
+  }
+}
