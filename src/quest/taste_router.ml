@@ -59,7 +59,7 @@ let show_compare fmt name data =
       print_string (Db.format_table ("repo" :: keys) [name :: List.map (cell data) keys])
   | _ -> print_json ["repo", json_str name; "data", data]
 
-let aggregate ~canceled ~invoke fmt providers =
+let aggregate ~canceled ~invoke providers =
   let rec gather acc = function
     | _ when canceled () -> Taste_router_wire.failure Names.e_provider_failed
     | [] -> Ok (List.rev acc)
@@ -70,7 +70,7 @@ let aggregate ~canceled ~invoke fmt providers =
   if rows <> [] && List.for_all (fun (_,r) -> Result.is_error r) rows then
     cli_error Names.e_provider_failed (`Assoc ["providers", `List (List.map status_row rows)])
       "All Taste providers unavailable." 1
-  else Ok (show_status fmt rows)
+  else Ok rows
 
 let route ~home repos fmt cmd =
   let verify p () = Taste_router_binding.verify ~home repos p in
@@ -80,8 +80,10 @@ let route ~home repos fmt cmd =
   | List ->
       let+ rows = providers repos in list fmt rows
   | All ->
-      let* rows = providers repos in
-      Taste_router_process.with_cancellation (fun canceled -> aggregate ~canceled ~invoke fmt rows)
+      let* hosts = providers repos in
+      let+ rows = Taste_router_process.with_cancellation (fun canceled ->
+        aggregate ~canceled ~invoke hosts) in
+      show_status fmt rows
   | Target (name, request) ->
       let* p = resolve repos name request in
       match request with

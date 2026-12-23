@@ -270,10 +270,11 @@ esac
 after=$(stty -g)
 [[ $after == "$before" ]] || { printf '%s\n%s\n' "$before" "$after" >modes; exit 81; }
 printf 'restored:%s\n' "$rc"
+: >restored
 SH
 terminal() {
   local mode=$1 input=$2 expected=$3 name=$4
-  rm -f "$HOME/foreground" diagnostics
+  rm -f "$HOME/foreground" diagnostics restored
   : >"$HOME/launches"
   echo "$mode" >"$HOME/$name.mode"
   # The private answer belongs to the native PTY, not the confirmation prompt.
@@ -283,7 +284,12 @@ terminal() {
       for ((i=0;i<200;i++)); do [[ -s $HOME/foreground ]] && break; sleep 0.02; done
       printf 'synthetic\n'
     fi
-    sleep 0.4
+    # Keep input open until the supervising shell has verified restoration.
+    # A fixed delay can hang up a busy PTY before the host reaches stty.
+    for ((i=0;i<250;i++)); do
+      [[ ! -e restored ]] || break
+      sleep 0.02
+    done
   } | script -q /dev/null bash ./terminal "$bin" "$mode" "$name" >terminal.out ||
     fail "$mode PTY exit $? $(<terminal.out) $(if [[ -f modes ]]; then cat modes; fi)"
   grep -q "restored:$expected" terminal.out || fail "$mode terminal state/exit: $(<terminal.out)"
