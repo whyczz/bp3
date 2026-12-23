@@ -353,7 +353,27 @@ let case_plug_4_vacuous_test_bounce _ =
     [ "FINDINGS:\n1. [major] vacuous mutant survived after deleting guard.";
       "FINDINGS:\n1. [major] frontier mutant survived because output assertion only checked length.";
       "FINDINGS:\n1. [major] mutant not killed when error branch was inverted.";
-      "FINDINGS:\n1. [major] test fails to kill mutant on boundary condition." ]
+      "FINDINGS:\n1. [major] test fails to kill mutant on boundary condition." ];
+  (* Ticket #156 & #161 negative fixtures: production vacuous predicates, FIX mutant advice, cross-finding pairing *)
+  List.iter (fun reason ->
+      let fs = Warden.run (mk_ev [ mk_quest ~nodes:[ mk reason ] () ]) in
+      assert_bool ("ticket #156/#161 should not fire: " ^ reason)
+        (not (has_rule "vacuous_test_bounce" fs)))
+    [ "FINDINGS:\n1. [major] decoder every check succeeds vacuously on an empty array (missing parent citations).";
+      "FINDINGS:\n1. [major] validator guard is tautological when input list is empty.";
+      "FINDINGS:\n1. [major] A rehashed manifest escapes the typed boundary (production Not_found). FIX: add a mutant test covering rehashed manifests.";
+      "FINDINGS:\n1. [major] Rehashed manifest escapes typed boundary. Suggested fix: add a mutant probe.";
+      "FINDINGS:\n1. [major] Stale cache keeps a surviving projection after reset.\n2. [minor] Consider checking mutants on the report loader.";
+      "FINDINGS: 1. [major] Stale cache keeps a surviving projection; 2. [minor] Advise checking mutants on parser." ];
+  (* Ticket #156 & #161 paired positive fixtures: real weak tests & mutant escapes MUST still fire *)
+  List.iter (fun reason ->
+      let fs = Warden.run (mk_ev [ mk_quest ~nodes:[ mk reason ] () ]) in
+      assert_bool ("ticket #156/#161 should fire: " ^ reason)
+        (has_rule "vacuous_test_bounce" fs))
+    [ "FINDINGS:\n1. [major] test assertion succeeds vacuously on an empty array.";
+      "FINDINGS:\n1. [major] unit suite check is tautological when fixtures are empty.";
+      "FINDINGS:\n1. [major] mutant escaped: explicitly changing both forbidden databases still passed. FIX: assert both DBs reject writes.";
+      "FINDINGS:\n1. [major] real production bug in parser.\n2. [major] test_report.ml mutant survived when guard was deleted." ]
 
 let case_plug_5_grade_inversion _ =
   (* below 180s floor: 170s vs 50s (3.4x) does NOT fire *)

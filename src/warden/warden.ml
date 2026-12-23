@@ -583,25 +583,163 @@ let plug_minor_only_bounce ev =
               else None) (grade_entries_with_cycle ne.ne_entries)) qe.qe_nodes) ev.ev_quests
 
 (* 4. vacuous_test_bounce: needs_fix mentioning vacuous/tautological/can't-fail
-   tests or explicit mutant-survival/unkilled findings (never bare "mutant" or
-   unscoped "*_kill" process-cleanup bugs). *)
-let weakness_terms = [ "can't fail"; "cannot fail"; "stays green"; "vacuous"; "tautolog" ]
+   tests or explicit mutant-survival/unkilled findings (never bare "mutant",
+   unscoped "*_kill" process-cleanup bugs, production vacuous-predicate bugs
+   (#156), FIX-clause mutant suggestions (#161), or cross-finding pairings). *)
+let unconditional_weakness_terms = [ "can't fail"; "cannot fail"; "stays green" ]
 
-let mutant_failure_cues = [
-  "surviv"; "not killed"; "unkilled"; "escape";
+let test_scoped_weakness_terms = [ "vacuous"; "tautolog" ]
+
+let explicit_mutant_kill_cues = [
+  "surviv"; "not killed"; "unkilled";
   "killed 0/"; "0/1";
   "fails to kill"; "does not kill"; "doesn't kill"; "did not kill";
   "never fail";
 ]
 
-let find_vacuous_signal scope =
-  match List.find_opt (contains_ci scope) weakness_terms with
+let test_subject_words = [
+  "test"; "tests"; "testing"; "tested";
+  "assert"; "asserts"; "assertion"; "assertions"; "asserting";
+  "fixture"; "fixtures"; "suite"; "suites"; "spec"; "specs";
+  "probe"; "probes";
+]
+
+let test_subject_substrings = [
+  "test_"; "_test."; ".test."; "test/"; "tests/";
+  "expect("; "assert_";
+  "still passed"; "still passes"; "passes even"; "passed even";
+  "passes when"; "passed when"; "pass when"; "without failing"; "never fail";
+]
+
+let fix_clause_headers = [
+  "suggested fix:"; "remediation:"; "recommendation:"; "fix:";
+]
+
+let is_ascii_word_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '_'
+
+let matches_at s i prefix =
+  let plen = String.length prefix in
+  let slen = String.length s in
+  if i + plen > slen then false
+  else
+    let rec go j =
+      if j = plen then true
+      else if s.[i + j] <> prefix.[j] then false
+      else go (j + 1) in
+    go 0
+
+let strip_fix_clause item =
+  let n = String.length item in
+  let lower = String.lowercase_ascii item in
+  let rec scan i =
+    if i >= n then item
+    else if i > 0 && is_ascii_word_char item.[i - 1] then scan (i + 1)
+    else if List.exists (matches_at lower i) fix_clause_headers then
+      String.sub item 0 i
+    else scan (i + 1) in
+  scan 0
+
+let has_test_subject body =
+  let lower = String.lowercase_ascii body in
+  List.exists (Tx.has_word lower) test_subject_words
+  || List.exists (contains_ci lower) test_subject_substrings
+
+let split_finding_items scope =
+  let n = String.length scope in
+  let lower = String.lowercase_ascii scope in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_hws c = c = ' ' || c = '\t' in
+  let is_line_start i =
+    let rec back j =
+      if j <= 0 then true
+      else if is_hws scope.[j - 1] then back (j - 1)
+      else scope.[j - 1] = '\n' || scope.[j - 1] = '\r' in
+    back i in
+  let is_sep_boundary i =
+    let rec back j =
+      if j <= 0 then true
+      else if is_hws scope.[j - 1] then back (j - 1)
+      else match scope.[j - 1] with '\n' | '\r' | ';' | '|' -> true | _ -> false in
+    back i in
+  let numbered_prefix_end i =
+    let rec digits j = if j < n && is_digit scope.[j] then digits (j + 1) else j in
+    let j = digits i in
+    if j > i && j + 1 < n && scope.[j] = '.' && is_hws scope.[j + 1] then Some (j + 2)
+    else None in
+  let bullet_prefix_end i =
+    if i + 1 < n && (scope.[i] = '-' || scope.[i] = '*') && is_hws scope.[i + 1] then Some (i + 2)
+    else None in
+  let severity_tag_len i =
+    if matches_at lower i "[critical]" then Some 10
+    else if matches_at lower i "[major]" then Some 7
+    else if matches_at lower i "[minor]" then Some 7
+    else None in
+  let is_item_start i =
+    if i = 0 then None
+    else if is_sep_boundary i then
+      match numbered_prefix_end i with
+      | Some e -> Some e
+      | None ->
+          if is_line_start i then
+            match bullet_prefix_end i with
+            | Some e -> Some e
+            | None -> (match severity_tag_len i with Some l -> Some (i + l) | None -> None)
+          else (match severity_tag_len i with Some l -> Some (i + l) | None -> None)
+    else None in
+  let skip_prefix_sev i =
+    let rec ws j = if j < n && is_hws scope.[j] then ws (j + 1) else j in
+    let j = ws i in
+    match severity_tag_len j with Some l -> j + l | None -> j in
+  let rec scan i cur_start acc =
+    if i >= n then
+      let piece = String.trim (String.sub scope cur_start (n - cur_start)) in
+      let out = if piece = "" then acc else piece :: acc in
+      List.rev out
+    else if i + 2 < n && scope.[i] = ' ' && scope.[i + 1] = '|' && scope.[i + 2] = ' ' then
+      let piece = String.trim (String.sub scope cur_start (i - cur_start)) in
+      let acc = if piece = "" then acc else piece :: acc in
+      scan (i + 3) (i + 3) acc
+    else
+      match is_item_start i with
+      | Some next_i ->
+          let piece = String.trim (String.sub scope cur_start (i - cur_start)) in
+          let acc = if piece = "" then acc else piece :: acc in
+          let advance = skip_prefix_sev next_i in
+          scan advance i acc
+      | None -> scan (i + 1) cur_start acc in
+  let start_i =
+    match numbered_prefix_end 0 with
+    | Some e -> skip_prefix_sev e
+    | None ->
+        (match bullet_prefix_end 0 with
+         | Some e -> skip_prefix_sev e
+         | None -> (match severity_tag_len 0 with Some l -> l | None -> 0)) in
+  match scan start_i 0 [] with
+  | [] -> [ scope ]
+  | items -> items
+
+let find_vacuous_signal_in_item item =
+  let body = strip_fix_clause item in
+  match List.find_opt (contains_ci body) unconditional_weakness_terms with
   | Some term -> Some term
   | None ->
-      if contains_ci scope "mutant" then
-        Option.map (fun cue -> "mutant:" ^ cue)
-          (List.find_opt (contains_ci scope) mutant_failure_cues)
-      else None
+      (match List.find_opt (contains_ci body) test_scoped_weakness_terms with
+       | Some term when has_test_subject body -> Some term
+       | _ ->
+           let lower = String.lowercase_ascii body in
+           if Tx.has_word lower "mutant" || Tx.has_word lower "mutants" then
+             match List.find_opt (contains_ci body) explicit_mutant_kill_cues with
+             | Some cue -> Some ("mutant:" ^ cue)
+             | None ->
+                 if contains_ci body "escape" && has_test_subject body then
+                   Some "mutant:escape"
+                 else None
+           else None)
+
+let find_vacuous_signal scope =
+  List.find_map find_vacuous_signal_in_item (split_finding_items scope)
 
 type section_kind = Findings | Other
 
@@ -617,10 +755,6 @@ let verdict_section_headers = [
   ("checked:", Other);
   ("gate:", Other);
 ]
-
-let is_ascii_word_char c =
-  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-  || (c >= '0' && c <= '9') || c = '_'
 
 let ends_with_severity_tag lower k =
   let check tag =
@@ -645,17 +779,6 @@ let is_all_caps_slice s i len =
       let c = s.[j] in
       if c >= 'a' && c <= 'z' then false else go (j + 1) in
   go i
-
-let matches_at s i prefix =
-  let plen = String.length prefix in
-  let slen = String.length s in
-  if i + plen > slen then false
-  else
-    let rec go j =
-      if j = plen then true
-      else if s.[i + j] <> prefix.[j] then false
-      else go (j + 1) in
-    go 0
 
 (* Extract negative FINDINGS text from structured grader verdict reasons.
    - If FINDINGS: header(s) appear, join only their spans (excluding CHECKED:,
