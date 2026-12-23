@@ -587,10 +587,13 @@ let resolve_commit_in ~root ref_ =
   let s = String.trim ref_ in
   if s = "" then None
   else
-    let out, code =
-      run_capture [ "git"; "-C"; root; "rev-parse"; "--verify"; "-q"; s ^ "^{commit}" ]
-    in
-    if code = 0 && out <> "" then Some out else None
+    match Gitx.resolve_commit_fast ~root s with
+    | `Resolved opt -> opt
+    | `Fallback ->
+        let out, code =
+          run_capture [ "git"; "-C"; root; "rev-parse"; "--verify"; "-q"; s ^ "^{commit}" ]
+        in
+        if code = 0 && out <> "" then Some out else None
 
 let quest_intro_commit ~root ~quest =
   let out, code =

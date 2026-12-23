@@ -622,12 +622,7 @@ let extract_session_action ~command ~file_path =
 let canon_path p = try Unix.realpath p with Unix.Unix_error _ -> p
 
 let bp3_common_dir_of gate_root =
-  match run_capture [ "git"; "-C"; gate_root; "rev-parse"; "--git-common-dir" ] with
-  | (raw, 0) when raw <> "" ->
-      let abs =
-        if Filename.is_relative raw then Filename.concat gate_root raw else raw in
-      Some (Filename.concat (canon_path abs) "bp3")
-  | _ -> None
+  Option.map (fun d -> Filename.concat d "bp3") (Git_discover.common_dir gate_root)
 
 let session_to_statusline_dir_of gate_root =
   Option.map (fun d -> Filename.concat d Layout.session_to_statusline_subdir) (bp3_common_dir_of gate_root)
@@ -994,9 +989,9 @@ type binding = {
 }
 
 let registry_path () =
-  match git_out ["rev-parse"; "--absolute-git-dir"] with
-  | (out, 0) when out <> "" -> Filename.concat out "bp3-run-registry.json"
-  | _ -> Filename.concat (Filename.concat (current_root ()) ".git") "bp3-run-registry.json"
+  match Git_discover.git_dir (current_root ()) with
+  | Some gd -> Filename.concat gd "bp3-run-registry.json"
+  | None -> Filename.concat (Filename.concat (current_root ()) ".git") "bp3-run-registry.json"
 
 let binding_to_json b =
   (b.session_id, `Assoc [
@@ -1105,9 +1100,7 @@ let payload_cwd ?(fallback = "") j =
 
 let resolve_gate_root raw =
   if raw <> "" && Sys.file_exists raw then
-    match run_capture [ "git"; "-C"; raw; "rev-parse"; "--show-toplevel" ] with
-    | (top, 0) when top <> "" -> top
-    | _ -> raw
+    Option.value (Git_discover.toplevel raw) ~default:raw
   else raw
 
 let is_bp3_repo gate_root =
@@ -1118,11 +1111,9 @@ let is_bp3_repo gate_root =
             with Sys_error _ -> false)))
 
 let is_host_git_repo gate_root =
-  let inside, c1 = run_capture [ "git"; "-C"; gate_root; "rev-parse"; "--is-inside-work-tree" ] in
-  if c1 <> 0 || inside <> "true" then false
-  else
-    run_status [ "git"; "-C"; gate_root; "ls-files"; "--error-unmatch"; "--";
-                 Layout.engine_src; "bin/bp3" ] <> 0
+  match Git_discover.discover gate_root with
+  | None -> false
+  | Some info -> Db.detect_mode_fs info.Git_discover.toplevel <> "self"
 
 let detect_legacy_local_skills gate_root =
   if gate_root = "" || not (is_host_git_repo gate_root) then []

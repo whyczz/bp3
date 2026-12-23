@@ -78,19 +78,10 @@ let read_json_object_file path =
       | _ -> Error ("invalid JSON object in " ^ path)
     with Sys_error _ | Yojson.Json_error _ -> Error ("invalid JSON object in " ^ path)
 
-let git_toplevel dir =
-  let (out, code) = Gitx.run_capture [ "git"; "-C"; dir; "rev-parse"; "--show-toplevel" ] in
-  let s = String.trim out in
-  if code = 0 && s <> "" then Some s else None
-
-let is_git_repo dir =
-  let (_, code) = Gitx.run_capture [ "git"; "-C"; dir; "rev-parse"; "--git-common-dir" ] in
-  code = 0
-
-let repo_mode target =
-  let (_, code) =
-    Gitx.run_capture [ "git"; "-C"; target; "ls-files"; "--error-unmatch"; "--"; Layout.engine_src; "bin/bp3" ] in
-  if code = 0 then "self" else "host"
+let mode_of_dir target =
+  match Git_discover.discover target with
+  | Some info -> Db.detect_mode_fs info.Git_discover.toplevel
+  | None -> "host"
 
 let global_home () =
   match getenv_nonempty "BP3_GLOBAL_HOME" with
@@ -148,9 +139,9 @@ let resolve_target_root paths =
   | Some t -> t
   | None ->
       let cwd = Sys.getcwd () in
-      let cwd_top = git_toplevel cwd in
+      let cwd_top = Git_discover.toplevel cwd in
       let base_root = match paths.self_root with Some r -> r | None -> exe_root () in
-      let src_top = git_toplevel base_root in
+      let src_top = Git_discover.toplevel base_root in
       let has_repo_skills = is_dir (Filename.concat base_root "skills") in
       if has_repo_skills && (src_top = None || cwd_top = src_top) then base_root
       else match cwd_top with
@@ -275,7 +266,7 @@ let run_install argv =
           ("", "global")
         end else begin
           let t = resolve_target_root paths in
-          let m = repo_mode t in
+          let m = mode_of_dir t in
           Printf.printf "mode: %s (derived from %s: tracked %s + bin/bp3)\n%!" m t Layout.engine_src;
           (t, m)
         end in
@@ -373,7 +364,7 @@ let run_install argv =
             (* 4. Completions delivery (skipped on --global). *)
             if not global_only then deliver_completions paths;
             (* 5. Auto-register target git repo in bp3.sqlite (fail-fast, skipped on --global or ephemeral /tmp on default DB). *)
-            if (not global_only) && is_git_repo target then
+            if (not global_only) && Git_discover.is_git_dir target then
               try ignore (Repo_store.auto_register ~path:target ()); 0
               with Db.Error (code, json) ->
                 Printf.eprintf "%s\n%!" (Yojson.Safe.to_string json);
@@ -397,7 +388,7 @@ let run_check argv =
       let paths = resolve_paths () in
       let ghome = global_home () in
       let target = resolve_target_root paths in
-      let mode = repo_mode target in
+      let mode = mode_of_dir target in
       let release_tag = current_release_tag paths in
       let checked = ref 0 in
       let stale = ref [] in
@@ -447,7 +438,7 @@ let run_prune_local argv =
   | Ok () ->
       let paths = resolve_paths () in
       let target = resolve_target_root paths in
-      let mode = repo_mode target in
+      let mode = mode_of_dir target in
       let keep_skills = if mode = "self" then Skills.dev_skills else [] in
       let pruned_skills = ref [] in
       let pruned_hooks = ref [] in

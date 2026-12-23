@@ -424,10 +424,7 @@ let git_common_dir () =
   match !common_dir_cache with
   | Some v -> v
   | None ->
-      let out, code = git_out ["rev-parse"; "--git-common-dir"] in
-      let v =
-        if code <> 0 || out = "" then None
-        else Some (if Filename.is_relative out then Filename.concat !root_ref out else out) in
+      let v = Git_discover.common_dir !root_ref in
       common_dir_cache := Some v; v
 
 let cache_epoch = ref 0
@@ -458,8 +455,9 @@ let resolve_git_root () =
   | Some r when r <> "" -> ()
   | _ ->
       let cwd = Sys.getcwd () in
-      let out, code = run_capture [ "git"; "-C"; cwd; "rev-parse"; "--show-toplevel" ] in
-      if code = 0 && out <> "" then set_root out
+      (match Git_discover.toplevel cwd with
+       | Some top -> set_root top
+       | None -> ())
 
 let git_show ref_ path =
   let key = ref_ ^ ":" ^ path in
@@ -470,12 +468,36 @@ let git_show ref_ path =
       let v = if code = 0 then Some out else None in
       Hashtbl.replace show_cache key v; v
 
+let resolve_commit_fast ~root refname =
+  match Git_discover.discover root with
+  | None -> `Fallback
+  | Some info ->
+      if refname = "HEAD" then
+        (match Git_discover.read_head info with
+         | Some (Git_discover.Branch (_, Some sha))
+         | Some (Git_discover.Detached sha) -> `Resolved (Some sha)
+         | Some (Git_discover.Branch (_, None)) -> `Resolved None
+         | None -> `Fallback)
+      else if String.starts_with ~prefix:"refs/heads/" refname
+              || String.starts_with ~prefix:"refs/remotes/" refname then
+        (match Git_discover.resolve_ref info refname with
+         | Some sha -> `Resolved (Some sha)
+         | None ->
+             if Sys.file_exists (Filename.concat info.common_dir "reftable") then `Fallback
+             else `Resolved None)
+      else `Fallback
+
 let ref_tip refname =
   match Hashtbl.find_opt tip_cache refname with
   | Some v -> v
   | None ->
-      let out, code = git_out ["rev-parse"; "--verify"; "-q"; refname ^ "^{commit}"] in
-      let v = if code = 0 && out <> "" then Some out else None in
+      let v =
+        match resolve_commit_fast ~root:!root_ref refname with
+        | `Resolved opt -> opt
+        | `Fallback ->
+            let out, code = git_out ["rev-parse"; "--verify"; "-q"; refname ^ "^{commit}"] in
+            if code = 0 && out <> "" then Some out else None
+      in
       Hashtbl.replace tip_cache refname v; v
 
 let resolve_commit sha = ref_tip sha
@@ -498,8 +520,9 @@ let is_ancestor a b = git_ok ["merge-base"; "--is-ancestor"; a; b]
    its tool script are both tracked here); host = bp3 is a tool
    in a repo that carries neither. Flags lie; derivation cannot. *)
 let repo_mode () =
-  if git_ok ["ls-files"; "--error-unmatch"; "--"; Layout.engine_src; "bin/bp3"]
-  then "self" else "host"
+  match Git_discover.discover !root_ref with
+  | Some info -> Db.detect_mode_fs info.Git_discover.toplevel
+  | None -> "host"
 
 let mode_flag_usage =
   "mode is derived from the repo (tracked src/quest + bin/bp3), \

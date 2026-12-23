@@ -14,22 +14,14 @@ let with_temp_dir f =
   in
   Fun.protect ~finally:(fun () -> rm_rf d) (fun () -> f d)
 
+let write_file path content =
+  Db.mkdir_p (Filename.dirname path);
+  let oc = open_out path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
+
 let init_git_repo dir =
-  Unix.mkdir dir 0o755;
-  let _, c1 = Repo_store.run_git_capture dir [ "init"; "-q"; "-b"; "master" ] in
-  assert_equal ~printer:string_of_int 0 c1;
-  let _, c2 = Repo_store.run_git_capture dir [ "config"; "user.email"; "t@t.t" ] in
-  assert_equal ~printer:string_of_int 0 c2;
-  let _, c3 = Repo_store.run_git_capture dir [ "config"; "user.name"; "t" ] in
-  assert_equal ~printer:string_of_int 0 c3;
-  let f = Filename.concat dir "README.md" in
-  let oc = open_out f in
-  output_string oc "hi\n";
-  close_out oc;
-  let _, c4 = Repo_store.run_git_capture dir [ "add"; "." ] in
-  assert_equal ~printer:string_of_int 0 c4;
-  let _, c5 = Repo_store.run_git_capture dir [ "commit"; "-qm"; "init" ] in
-  assert_equal ~printer:string_of_int 0 c5
+  write_file (Filename.concat dir ".git/HEAD") "ref: refs/heads/master\n";
+  write_file (Filename.concat dir "README.md") "hi\n"
 
 let capture_stdout f =
   let r, w = Unix.pipe () in

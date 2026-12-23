@@ -1174,14 +1174,14 @@ type release_deploy_summary = {
 }
 
 let ensure_repo_record ?db_path ~install_root (cfg : Backpack.t) : (int * string, cli_err) result =
-  let canon_root = Repo_store.canon install_root in
+  let canon_root = Git_discover.canonicalize install_root in
   try
     let r =
       Db.with_db ?path:db_path (fun db ->
           match Repo_store.find_by_path_in db canon_root with
           | Some existing -> existing
           | None ->
-              let mode = Repo_store.detect_mode canon_root in
+              let mode = Db.detect_mode_fs canon_root in
               let ts = Db.now_ts () in
               Db.with_tx_immediate db (fun db ->
                   Repo_store.upsert_in db ~root_path:canon_root ~mode ~name:cfg.repo ~ts ())) in

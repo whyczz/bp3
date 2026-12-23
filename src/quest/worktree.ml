@@ -178,24 +178,23 @@ type inspection = {
 let inspect_info path : (inspection, cli_err) result =
   let abs = abs_path path in
   let* () = if Sys.file_exists abs then Ok () else cli_not_found "worktree" path in
-  let top, code = git_in abs ["rev-parse"; "--show-toplevel"] in
+  let* info =
+    match Git_discover.discover abs with
+    | Some i -> Ok i
+    | None ->
+        cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
+          "Path is not a git worktree." 2 in
   let* () =
-    if code = 0 && top <> "" then Ok ()
-    else cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
-           "Path is not a git worktree." 2 in
-  let* () =
-    if canon top = canon abs then Ok ()
+    if info.Git_discover.toplevel = canon abs then Ok ()
     else cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
            "Path is not a worktree root." 2 in
-  let br, bcode = git_in abs ["symbolic-ref"; "--quiet"; "--short"; "HEAD"] in
   let* (ref_, detached) =
-    if bcode = 0 && br <> "" then Ok (br, false)
-    else
-      let sha, scode = git_in abs ["rev-parse"; "HEAD"] in
-      if scode <> 0 || sha = "" then
+    match Git_discover.read_head info with
+    | Some (Git_discover.Branch (br, _)) -> Ok (br, false)
+    | Some (Git_discover.Detached sha) -> Ok (sha, true)
+    | None ->
         cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
-          "Worktree has no readable HEAD." 2
-      else Ok (sha, true) in
+          "Worktree has no readable HEAD." 2 in
   let status, _ = git_in abs ["status"; "--porcelain"] in
   let lines = List.filter (fun l -> String.trim l <> "")
     (String.split_on_char '\n' status) in
@@ -689,13 +688,22 @@ let release_record r force =
 (* Delete local [branch] via `git branch -d` (never -D) only when it exists,
    is merged into [target] (or [assume_merged] during --dry-run preview),
    and no worktree outside [exclude_paths] holds it checked out. *)
+let branch_exists_in mr br =
+  match Git_discover.discover mr with
+  | Some info ->
+      if Git_discover.resolve_branch info br <> None then true
+      else if Sys.file_exists (Filename.concat info.common_dir "reftable") then
+        git_in_ok mr [ "rev-parse"; "--verify"; "-q"; "refs/heads/" ^ br ^ "^{commit}" ]
+      else false
+  | None -> false
+
 let delete_merged_branch ?(exclude_paths = []) ?(assume_merged = false)
     ~branch ~target ~dry_run () =
   let mr = main_root () in
   let br_ref = "refs/heads/" ^ branch in
   let tgt_ref = "refs/heads/" ^ target in
   let c_excl = List.map canon_best exclude_paths in
-  if not (git_in_ok mr [ "rev-parse"; "--verify"; "-q"; br_ref ^ "^{commit}" ]) then
+  if not (branch_exists_in mr branch) then
     false
   else
     let remaining_holders =
@@ -1277,8 +1285,8 @@ let parse_prune_flags args =
 
 let default_target_branch () =
   let mr = main_root () in
-  if git_in_ok mr [ "rev-parse"; "--verify"; "-q"; "refs/heads/master^{commit}" ] then "master"
-  else if git_in_ok mr [ "rev-parse"; "--verify"; "-q"; "refs/heads/main^{commit}" ] then "main"
+  if branch_exists_in mr "master" then "master"
+  else if branch_exists_in mr "main" then "main"
   else "master"
 
 let book_status_is_terminal ~target ~rel =
@@ -1332,7 +1340,7 @@ let desk_branch_merged ~r ~target =
     let mr = main_root () in
     let br_ref = "refs/heads/" ^ r.r_ref in
     let tgt_ref = "refs/heads/" ^ target in
-    git_in_ok mr [ "rev-parse"; "--verify"; "-q"; br_ref ^ "^{commit}" ]
+    branch_exists_in mr r.r_ref
     && git_in_ok mr [ "merge-base"; "--is-ancestor"; br_ref; tgt_ref ]
 
 let is_real_dir p =

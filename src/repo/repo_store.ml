@@ -14,57 +14,13 @@ type repo = {
 
 let is_ephemeral_path = Db.is_ephemeral_path
 
-let run_git_capture dir args =
-  let argv = Array.of_list ("git" :: "-C" :: dir :: args) in
-  let null_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-  let null_err = Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    try Some (Unix.create_process "git" argv null_in out_w null_err)
-    with Unix.Unix_error _ -> None
-  in
-  Unix.close null_in;
-  Unix.close null_err;
-  Unix.close out_w;
-  let ic = Unix.in_channel_of_descr out_r in
-  let out = Fun.protect ~finally:(fun () -> close_in ic) (fun () -> In_channel.input_all ic) in
-  let rec wait p =
-    try snd (Unix.waitpid [] p) with Unix.Unix_error (Unix.EINTR, _, _) -> wait p
-  in
-  let code =
-    match pid with
-    | None -> 127
-    | Some p -> ( match wait p with Unix.WEXITED n -> n | _ -> 255)
-  in
-  (String.trim out, code)
-
-let canon p = try Unix.realpath p with Unix.Unix_error _ -> p
-
 let resolve_main_root path =
   if not (Sys.file_exists path) then Db.not_found "path" path;
-  let out, code = run_git_capture path [ "rev-parse"; "--git-common-dir" ] in
-  if code <> 0 || out = "" then Db.not_found "git repository" path;
-  let abs_common =
-    let joined = if Filename.is_relative out then Filename.concat path out else out in
-    canon joined
-  in
-  let main =
-    if Filename.basename abs_common = ".git" then Filename.dirname abs_common
-    else abs_common
-  in
-  canon main
-
-let is_git_repo path =
-  try
-    ignore (resolve_main_root path);
-    true
-  with Db.Error _ -> false
-
-let detect_mode root_path =
-  let _, code =
-    run_git_capture root_path [ "ls-files"; "--error-unmatch"; "--"; "src/quest"; "bin/bp3" ]
-  in
-  if code = 0 then "self" else "host"
+  match Git_discover.discover path with
+  | Some info -> info.Git_discover.main_root
+  | None ->
+      if Git_discover.is_git_dir path then Git_discover.canonicalize path
+      else Db.not_found "git repository" path
 
 let select_cols = "repo_id, name, root_path, mode, added_at, last_seen_at"
 
@@ -187,7 +143,7 @@ let add ?db_path ?path ?name () =
    | Some n when not (Db.valid_slug n) ->
        Db.usage ("invalid repo name (must be kebab-case [a-z0-9-]): " ^ n)
    | _ -> ());
-  let mode = detect_mode root_path in
+  let mode = Db.detect_mode_fs root_path in
   let ts = Db.now_ts () in
   Db.with_db ?path:db_path (fun db ->
       Db.with_tx_immediate db (fun db -> upsert_in db ~root_path ~mode ?name ~ts ()))
@@ -202,25 +158,25 @@ let auto_register ?db_path ?path () =
   let root_path = resolve_main_root target in
   if should_skip_ephemeral ?db_path root_path then None
   else
-    let mode = detect_mode root_path in
+    let mode = Db.detect_mode_fs root_path in
     let ts = Db.now_ts () in
     Some
       (Db.with_db ?path:db_path (fun db ->
            Db.with_tx_immediate db (fun db -> upsert_in db ~root_path ~mode ~ts ())))
 
 let resolve_repo_id_for_read_in db ?db_path:_ root_path =
-  let canon_root = canon root_path in
+  let canon_root = Git_discover.canonicalize root_path in
   Option.map (fun r -> r.repo_id) (find_by_path_in db canon_root)
 
 let resolve_repo_id_for_write_in db ?db_path root_path =
-  let canon_root = canon root_path in
+  let canon_root = Git_discover.canonicalize root_path in
   match find_by_path_in db canon_root with
   | Some r -> r.repo_id
   | None ->
       if should_skip_ephemeral ?db_path canon_root then
         Db.usage "scratch /tmp repo; set BP3_DB or run bp3 repo add"
       else
-        let mode = detect_mode canon_root in
+        let mode = Db.detect_mode_fs canon_root in
         let ts = Db.now_ts () in
         let r =
           Db.with_tx_immediate db (fun db -> upsert_in db ~root_path:canon_root ~mode ~ts ())

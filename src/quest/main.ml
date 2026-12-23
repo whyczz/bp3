@@ -2207,7 +2207,7 @@ let do_init_repo args =
               true
             end
         | None -> false in
-      if Repo_store.is_git_repo r then
+      if Git_discover.is_git_dir r then
         (try ignore (Repo_store.auto_register ~path:r ())
          with Db.Error (code, json) -> raise (Verdict (code, json)));
       let lc_json = match effective_lc with

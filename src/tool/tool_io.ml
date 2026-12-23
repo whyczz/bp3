@@ -173,7 +173,7 @@ let cwd_git_root_opt () =
     match Sys.getenv_opt "BP3_ROOT" with
     | Some p when String.trim p <> "" -> p
     | _ -> Sys.getcwd () in
-  Skills_io.git_toplevel base
+  Git_discover.toplevel base
 
 let dedup_preserve_order xs =
   let rec go seen acc = function
