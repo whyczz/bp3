@@ -173,7 +173,7 @@ type recorded = Created | Identical | Excluded | Gap of gap
 type stamp = { item_id : string; evidence : int; revision : int; run_id : int option }
 type 'p prediction = Abstain | Proposed of 'p
 type 'p run = { id : int; predictor : string; prediction : 'p prediction }
-type disposition = Routine | Flagged | Uncertain
+type disposition = Routine | Flagged | Uncertain | Cannot_judge
 type 'a assessment = {
   displayed : stamp;
   judge : string;
@@ -334,7 +334,7 @@ let read_assessment shape item_id evidence = function
       let* run_id = optional_id run in
       let* disposition = match status with
         | "routine" -> Ok Routine | "flagged" -> Ok Flagged
-        | "uncertain" -> Ok Uncertain | _ -> Error Storage in
+        | "uncertain" -> Ok Uncertain | "cannot_judge" -> Ok Cannot_judge | _ -> Error Storage in
       let+ suggestion = optional (function
         | Sqlite3.Data.TEXT raw -> Value.decode shape raw
         | _ -> Error Storage) edit in
@@ -440,7 +440,8 @@ let assess b a =
     | None -> Ok Sqlite3.Data.NULL
     | Some x -> let+ raw = Value.encode b.bindings.answer x in text raw in
   let status = match a.disposition with
-    | Routine -> "routine" | Flagged -> "flagged" | Uncertain -> "uncertain" in
+    | Routine -> "routine" | Flagged -> "flagged" | Uncertain -> "uncertain"
+    | Cannot_judge -> "cannot_judge" in
   let s = a.displayed in
   transaction b.store.db (fun () ->
     let* () = check_stamp b s in

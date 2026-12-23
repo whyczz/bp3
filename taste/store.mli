@@ -22,7 +22,7 @@ type recorded = Created | Identical | Excluded | Gap of gap
 type stamp = { item_id : string; evidence : int; revision : int; run_id : int option }
 type 'p prediction = Abstain | Proposed of 'p
 type 'p run = { id : int; predictor : string; prediction : 'p prediction }
-type disposition = Routine | Flagged | Uncertain
+type disposition = Routine | Flagged | Uncertain | Cannot_judge
 type 'a assessment = {
   displayed : stamp;
   judge : string;

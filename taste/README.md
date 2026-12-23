@@ -92,6 +92,14 @@ Changed children start fresh. Stale edits require a reload, never a retry
 against a guessed revision. New source versions use new events in the same
 family. Nothing here calls a delivery hook.
 
+## Native agent protocol
+
+[Agent](agent.mli) encodes one authorized assignment or an empty result.
+Keep vocabulary, span and any proposal inside the host's typed payload;
+never project owner answers. Supply the compiled answer shape and validation
+rule to decode a version-1 suggestion. Reject unauthorized access before
+loading work. Only the error code and exit status belong on a failed wire.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.

@@ -29,7 +29,8 @@ let install ~env root =
   let package = lib / "bp3" in
   let public = package / "taste" in
   let expected = [".private/bp3__Json_decode"; ".private/bp3__Sql";
-                  ".private/bp3__Value"; "bp3"; "bp3__"; "bp3__Descriptor";
+                  ".private/bp3__Value"; ".private/bp3__Wire"; "bp3"; "bp3__";
+                  "bp3__Agent"; "bp3__Descriptor";
                   "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
@@ -129,6 +130,28 @@ let profile ~env dir =
   print_string output;
   Ok ()
 
+let native ~env dir =
+  copy (fixtures / "native.ml") (dir / "native.ml");
+  let file = dir / "dune" in
+  write file (read file ^ {|
+(executable
+ (name native)
+ (modules native)
+ (libraries bp3.taste unix))
+|});
+  let* _ = dune ~env dir "build" ["native.exe"] in
+  let check raw expected code =
+    let input,output = Unix.pipe ~cloexec:true () in
+    Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
+      let oc = Unix.out_channel_of_descr output in
+      Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc raw);
+      let* result = run ~env ~input ~expected dir
+        ["./_build/default/native.exe";"taste";"suggest";"topics";"--json";"-"] in
+      if result = Printf.sprintf {|{"ok":false,"error":"%s"}%s|} code "\n" then Ok ()
+      else Error "unexpected suggestion response") in
+  let* () = check {|{"version":2}|} 1 "E_PROTOCOL_VERSION" in
+  check {|{"version":1,"reason":"private"}|} 2 "E_INVALID_SUGGESTION"
+
 let negatives ~env dir public =
   let check name expected =
     let file = name ^ ".ml" in
@@ -161,6 +184,7 @@ let proof mode root =
   let* () = stage "example" (fun () -> positive ~env dir public) in
   let* () = stage "preview" (fun () -> preview ~env dir) in
   let* () = stage "profile" (fun () -> profile ~env dir) in
+  let* () = stage "native" (fun () -> native ~env dir) in
   let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
   match mode with
   | Routine -> Ok ()
