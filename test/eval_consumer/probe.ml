@@ -28,8 +28,9 @@ let install ~env root =
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
   let public = package / "taste" in
-  let expected = [".private/bp3__Json_decode"; ".private/bp3__Sql";
-                  ".private/bp3__Value"; "bp3"; "bp3__"; "bp3__Descriptor";
+  let expected = [".private/bp3__Json_decode"; ".private/bp3__Layout"; ".private/bp3__Sql";
+                  ".private/bp3__Value"; ".private/bp3__Wire"; "bp3"; "bp3__";
+                  "bp3__Agent"; "bp3__Attention"; "bp3__Compare"; "bp3__Descriptor";
                   "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
@@ -129,6 +130,68 @@ let profile ~env dir =
   print_string output;
   Ok ()
 
+let native ~env dir =
+  copy (fixtures / "memo.ml") (dir / "memo.ml");
+  copy (fixtures / "native.ml") (dir / "native.ml");
+  let file = dir / "dune" in
+  write file (read file ^ {|
+(library
+ (name memo)
+ (modules memo)
+ (libraries bp3.taste))
+(executable
+ (name native)
+ (modules native)
+ (libraries memo bp3.taste unix yojson))
+|});
+  let* _ = dune ~env dir "build" ["native.exe"] in
+  let exe = "./_build/default/native.exe" in
+  let next () = run ~env dir [exe;"taste";"next";"topics";"--format";"json"] in
+  let* refusal = run ~env ~expected:2 dir [exe;"taste";"review";"topics"] in
+  if not (contains refusal "E_NOT_INTERACTIVE") || Sys.file_exists (dir / "native.sqlite")
+  then Error "redirected review accessed evidence" else
+  let* review = run ~env dir [exe;"rehearse"] in
+  print_string review;
+  let* os = run ~env dir ["uname"] in
+  let tty = if String.trim os = "Darwin" then ["script";"-q";"/dev/null";exe;"interrupt"]
+    else ["script";"-qec";exe ^ " interrupt";"/dev/null"] in
+  let* interrupted = In_channel.with_open_bin "/dev/null" (fun ch ->
+    run ~env ~input:(Unix.descr_of_in_channel ch) dir tty) in
+  if not (contains interrupted "review: interrupted tty restored")
+  then Error "missing tty restoration proof" else
+  let () = print_endline "review: interrupted tty restored" in
+  let* _ = run ~env dir [exe;"fixture"] in
+  let* first = next () in
+  let pipe raw expected =
+    let input,output = Unix.pipe ~cloexec:true () in
+    Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
+      let oc = Unix.out_channel_of_descr output in
+      Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc raw);
+      run ~env ~input ~expected dir [exe;"taste";"suggest";"topics";"--json";"-"]) in
+  let check raw expected code =
+      let* result = pipe raw expected in
+      if result = Printf.sprintf {|{"ok":false,"error":"%s"}%s|} code "\n" then Ok ()
+      else Error "unexpected suggestion response" in
+  let* () = check {|{"version":2}|} 1 "E_PROTOCOL_VERSION" in
+  let* () = check {|{"version":1,"reason":"private"}|} 2 "E_INVALID_SUGGESTION" in
+  let* again = next () in
+  if again <> first then Error "rejected request changed work" else
+  let open Yojson.Safe.Util in
+  let item = Yojson.Safe.from_string first |> member "data" |> member "item" in
+  let request = Yojson.Safe.to_string (`Assoc [
+    "version",`Int 1;"submission_id",`String "ack";
+    "assignment_id",member "assignment_id" item;"stamp",member "stamp" item;
+    "judge",`String "script-1";"policy",`String "policy-1";
+    "reason",`String "check";"disposition",`String "flagged";
+    "edit",`List [`String "lifts"]]) in
+  let* receipt = pipe request 0 in
+  let* retry = pipe request 0 in
+  let* drained = next () in
+  if receipt = {|{"ok":true,"data":{"receipt":"ack","disposition":"flagged"}}|} ^ "\n"
+     && retry = receipt && drained = {|{"ok":true,"data":{"item":null}}|} ^ "\n"
+  then (print_endline "native: next -> piped flag -> restart -> identical receipt -> drained"; Ok ())
+  else Error "failed to recover native receipt"
+
 let negatives ~env dir public =
   let check name expected =
     let file = name ^ ".ml" in
@@ -161,16 +224,19 @@ let proof mode root =
   let* () = stage "example" (fun () -> positive ~env dir public) in
   let* () = stage "preview" (fun () -> preview ~env dir) in
   let* () = stage "profile" (fun () -> profile ~env dir) in
+  let* () = stage "native" (fun () -> native ~env dir) in
   let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
   match mode with
   | Routine -> Ok ()
   | Parity checkout ->
       let* () = stage "source" (fun () -> Cap_source.extract ~env ~checkout dir) in
-      stage "parity" (fun () ->
+      let* () = stage "parity" (fun () ->
         let* output = Cap_source.parity ~env dir in
         print_string output;
-        if output = guide_block "text" then Ok ()
-        else Error "outcomes differ from the guide transcript")
+        if output = guide_block "text" && List.length (String.split_on_char '\n' output)=9
+        then (print_endline "Eval.score parity=8/8";Ok ())
+        else Error "outcomes differ from the guide transcript") in
+      stage "memo-workflow" (fun () -> Cap_source.workflow ~env dir)
 
 let () =
   let mode = match Array.to_list Sys.argv with

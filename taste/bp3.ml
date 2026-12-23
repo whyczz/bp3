@@ -5,4 +5,7 @@ module Taste = struct
   module Review = Review
   module Export = Export
   module Store = Store
+  module Agent = Agent
+  module Compare = Compare
+  module Attention = Attention
 end

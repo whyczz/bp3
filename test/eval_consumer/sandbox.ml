@@ -47,19 +47,19 @@ let environment root =
   @ (match sdkroot with None -> [] | Some dir -> ["SDKROOT=" ^ dir])
 
 (* Keep stdout (including source blobs) distinct from diagnostics. *)
-let run ?(capture = `Stdout) ~env cwd argv =
+let run ?(capture = `Stdout) ?(input=Unix.stdin) ?(expected=0) ~env cwd argv =
   let stdout = cwd / ".stdout" and stderr = cwd / ".stderr" in
   let spawn out err =
     let previous = Sys.getcwd () in
     Fun.protect ~finally:(fun () -> Sys.chdir previous) (fun () ->
       Sys.chdir cwd;
       Unix.create_process_env (List.hd argv) (Array.of_list argv) (Array.of_list env)
-        Unix.stdin (Unix.descr_of_out_channel out) (Unix.descr_of_out_channel err))
+        input (Unix.descr_of_out_channel out) (Unix.descr_of_out_channel err))
   in
   let pid = Out_channel.with_open_bin stdout (fun out ->
     Out_channel.with_open_bin stderr (spawn out)) in
   match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 -> Ok (read (match capture with `Stdout -> stdout | `Stderr -> stderr))
+  | Unix.WEXITED n when n = expected -> Ok (read (match capture with `Stdout -> stdout | `Stderr -> stderr))
   | Unix.WEXITED _ -> Error (read stderr)
   | Unix.WSIGNALED n | Unix.WSTOPPED n -> failwith (Printf.sprintf "signal %d" n)
 

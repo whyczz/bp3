@@ -3,7 +3,7 @@
 type t
 type error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale | Deleted
+  | Conflict | Invalid | Storage | Stale | Deleted | Forbidden
 
 (** An absolute path and stable, nonempty identities are required. Only
     new or zero-byte files are initialized. Migration is transactional. *)
@@ -22,7 +22,7 @@ type recorded = Created | Identical | Excluded | Gap of gap
 type stamp = { item_id : string; evidence : int; revision : int; run_id : int option }
 type 'p prediction = Abstain | Proposed of 'p
 type 'p run = { id : int; predictor : string; prediction : 'p prediction }
-type disposition = Routine | Flagged | Uncertain
+type disposition = Routine | Flagged | Uncertain | Cannot_judge
 type 'a assessment = {
   displayed : stamp;
   judge : string;
@@ -94,5 +94,32 @@ val save_expected : ('i, 'c, 'p, 'a) bound -> stamp ->
     current siblings in this source event and Taste version are reused. *)
 val projection : ('i, 'c, 'p, 'a) bound -> event:string ->
   (int * ('i, 'c, 'p, 'a) example list, error) result
-val replace_expected : ('i, 'c, 'p, 'a) bound -> event:string -> boundary:int ->
+val replace_expected : ?also:stamp -> ('i, 'c, 'p, 'a) bound -> event:string -> boundary:int ->
   stamp -> ('i, 'c) item list -> (int, error) result
+
+type ('i,'c,'p) work = {
+  assignment_id : string;
+  taste_version : int;
+  displayed : stamp;
+  evidence_item : ('i,'c) item;
+  prediction_run : 'p run option;
+}
+
+(** Oldest unassessed capture or new run, in creation order. Nonexclusive
+    snapshot: no lease and no owner answer. Recheck permission on every read.
+    Owner review supersedes work; only a fresh run reopens a reviewed item. *)
+val next : ('i,'c,'p,'a) bound -> authorized:bool ->
+  (('i,'c,'p) work option, error) result
+
+type receipt = { submission_id : string; assignment_id : string; disposition : disposition }
+
+(** At most one assessment per open assignment. Supply current authority,
+    the host's edit rule and local assessment time in seconds. A retry
+    may arrive later; time is not part of the submitted content. *)
+val suggest : ('i,'c,'p,'a) bound -> authorized:bool -> valid_edit:('a -> bool) ->
+  at:int -> assignment_id:string -> submission_id:string -> 'a assessment ->
+  (receipt, error) result
+
+(** Current receipt-backed assessments and their local observation times.
+    Superseded stamps and deleted items never enter this projection. *)
+val triage : ('i,'c,'p,'a) bound -> (('a assessment * int) list,error) result

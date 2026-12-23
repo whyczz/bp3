@@ -92,6 +92,49 @@ Changed children start fresh. Stale edits require a reload, never a retry
 against a guessed revision. New source versions use new events in the same
 family. Nothing here calls a delivery hook.
 
+## Native agent protocol
+
+[Agent](agent.mli) encodes one authorized assignment or an empty result.
+Keep vocabulary, span and any proposal inside the host's typed payload;
+never project owner answers. Supply the compiled answer shape and validation
+rule to decode a version-1 suggestion. Reject unauthorized access before
+loading work. Only the error code and exit status belong on a failed wire.
+
+After eligibility checks the profile opens one assignment with each new
+item or prediction. Older stamps fall out of the current projection.
+Schema 7 starts with new writes; migration never enrolls historical data.
+Use `Store.next ~authorized` repeatedly. A grader outage is not advice:
+leave the assignment open. Project only the permitted item and current
+prediction into the host payload. Reads do not reserve or confirm work.
+
+Call `Store.suggest` with a stable submission ID, the assignment ID,
+the displayed stamp inside the advice and current authorization. The
+schema-8 receipt survives a lost acknowledgement. Changed content conflicts;
+another submission for closed work is stale. Deleting the family removes
+its receipts. Neither a successful flag nor a routine result saves a label.
+
+## Review one row
+
+Use [Attention](attention.mli) with `Store.triage` on the authorized host.
+Group recurring flags and show inability to judge first. Routine samples
+expire by age at read time and never count as flags. Only y on the
+confirmation screen reaches the save callback. Redirected review refuses
+before loading evidence. For a merge pass the adjacent displayed stamp as
+`~also` to guard against a concurrent change to that child.
+
+## Offline topic comparison
+
+Freeze one [Compare](compare.mli) row per reviewed or pending message.
+Supply versions, the permitted vocabulary and exact source span keys.
+Compare topics only on aligned messages. Never call live replay to build
+a candidate: the report needs only immutable values, not a store handle.
+
+Pass two versioned callbacks to `Compare.judges` with the same permitted
+evidence and fixed proposals. Keep owner answers in the separate reference.
+Each callback owns its policy and can report a path of observed steps.
+A missing path means no telemetry, not free inference. Inspect failures
+separately from known misses, extra flags and disagreements.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.

@@ -3,7 +3,7 @@ open Sql
 type t = { db : Sqlite3.db; host : string }
 type error = Sql.error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale | Deleted
+  | Conflict | Invalid | Storage | Stale | Deleted | Forbidden
 
 let close t = ignore (Sqlite3.db_close t.db)
 
@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -80,7 +80,7 @@ let migrate db version =
       PRIMARY KEY(item,revision));
     PRAGMA user_version = 5;
   |} in
-  if version >= 6L then Ok () else
+  let* () = if version >= 6L then Ok () else
   exec db {|
     ALTER TABLE events ADD COLUMN initial INTEGER NOT NULL DEFAULT 1;
     CREATE TABLE members(
@@ -94,6 +94,38 @@ let migrate db version =
       FROM members m JOIN items i ON i.id=m.item AND i.event_id=m.event_id
       WHERE m.revision=(SELECT max(revision) FROM members WHERE event_id=m.event_id);
     PRAGMA user_version = 6;
+  |} in
+  let* () = if version >= 7L then Ok () else
+  exec db {|
+    CREATE TABLE assignments(
+      seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+      item TEXT NOT NULL REFERENCES items ON DELETE CASCADE,
+      revision INTEGER NOT NULL, run_id INTEGER REFERENCES runs ON DELETE CASCADE);
+    CREATE UNIQUE INDEX assignment_stamp ON assignments(item,revision,coalesce(run_id,0));
+    CREATE TRIGGER assign_capture AFTER INSERT ON items BEGIN
+      INSERT INTO assignments(item,revision) VALUES(new.id,0);
+    END;
+    CREATE TRIGGER assign_prediction AFTER INSERT ON runs BEGIN
+      INSERT INTO assignments(item,revision,run_id)
+      VALUES(new.item,coalesce((SELECT max(revision) FROM reviews WHERE item=new.item),0),new.id);
+    END;
+    CREATE VIEW open_work AS
+      SELECT a.*,i.evidence,i.item_key,i.input,i.context,e.name,e.version
+      FROM assignments a JOIN current_items i ON a.item=i.id JOIN events e ON e.id=i.event_id
+      WHERE a.run_id IS (SELECT max(id) FROM runs WHERE item=a.item)
+        AND a.revision=coalesce((SELECT max(revision) FROM reviews WHERE item=a.item),0)
+        AND NOT EXISTS (SELECT 1 FROM assessments s WHERE s.item=a.item
+                        AND s.revision=a.revision AND s.run_id IS a.run_id);
+    PRAGMA user_version = 7;
+  |} in
+  if version >= 8L then Ok () else
+  exec db {|
+    CREATE TABLE receipts(
+      name TEXT NOT NULL, version INTEGER NOT NULL, submission_id TEXT NOT NULL,
+      assignment TEXT NOT NULL UNIQUE REFERENCES assignments(id) ON DELETE CASCADE,
+      assessment INTEGER NOT NULL UNIQUE REFERENCES assessments ON DELETE CASCADE,
+      assessed_at INTEGER NOT NULL, PRIMARY KEY(name,version,submission_id));
+    PRAGMA user_version = 8;
   |}
 
 let dedicated_file path =
@@ -173,7 +205,7 @@ type recorded = Created | Identical | Excluded | Gap of gap
 type stamp = { item_id : string; evidence : int; revision : int; run_id : int option }
 type 'p prediction = Abstain | Proposed of 'p
 type 'p run = { id : int; predictor : string; prediction : 'p prediction }
-type disposition = Routine | Flagged | Uncertain
+type disposition = Routine | Flagged | Uncertain | Cannot_judge
 type 'a assessment = {
   displayed : stamp;
   judge : string;
@@ -334,7 +366,7 @@ let read_assessment shape item_id evidence = function
       let* run_id = optional_id run in
       let* disposition = match status with
         | "routine" -> Ok Routine | "flagged" -> Ok Flagged
-        | "uncertain" -> Ok Uncertain | _ -> Error Storage in
+        | "uncertain" -> Ok Uncertain | "cannot_judge" -> Ok Cannot_judge | _ -> Error Storage in
       let+ suggestion = optional (function
         | Sqlite3.Data.TEXT raw -> Value.decode shape raw
         | _ -> Error Storage) edit in
@@ -434,21 +466,28 @@ let replay_expected b expected ~predictor prediction =
     write b.store.db "INSERT INTO runs(item,predictor,proposal) VALUES(?,?,?)"
       [text expected.item_id; text predictor; proposal])
 
-let assess b a =
+let assessment_fields b a =
   if not (List.for_all valid [a.judge; a.policy; a.reason]) then Error Invalid else
   let* edit = match a.suggestion with
     | None -> Ok Sqlite3.Data.NULL
     | Some x -> let+ raw = Value.encode b.bindings.answer x in text raw in
   let status = match a.disposition with
-    | Routine -> "routine" | Flagged -> "flagged" | Uncertain -> "uncertain" in
+    | Routine -> "routine" | Flagged -> "flagged" | Uncertain -> "uncertain"
+    | Cannot_judge -> "cannot_judge" in
   let s = a.displayed in
+  Ok [text s.item_id; int s.revision; nullable int s.run_id; text a.judge;
+      text a.policy; text status; text a.reason; edit]
+
+let insert_assessment db fields =
+  write db {|
+    INSERT INTO assessments(item,revision,run_id,judge,policy,disposition,reason,suggestion)
+    VALUES(?,?,?,?,?,?,?,?)|} fields
+
+let assess b a =
+  let* fields = assessment_fields b a in
   transaction b.store.db (fun () ->
-    let* () = check_stamp b s in
-    write b.store.db {|
-      INSERT INTO assessments(item,revision,run_id,judge,policy,disposition,reason,suggestion)
-      VALUES(?,?,?,?,?,?,?,?)|}
-      [text s.item_id; int s.revision; nullable int s.run_id; text a.judge;
-       text a.policy; text status; text a.reason; edit])
+    let* () = check_stamp b a.displayed in
+    insert_assessment b.store.db fields)
 
 let permission_fields = function
   | None -> List.init 4 (fun _ -> Sqlite3.Data.NULL)
@@ -508,7 +547,7 @@ let projection b ~event =
         let+ items = traverse (read_example b) data in
         boundary,items)
 
-let replace_expected b ~event ~boundary expected items =
+let replace_expected ?also b ~event ~boundary expected items =
   if boundary < 1 || boundary = max_int || items = [] then Error Invalid else
   let* fields = traverse (encode_item b) items in
   let keys = List.map (fun i -> i.key) items in
@@ -517,6 +556,7 @@ let replace_expected b ~event ~boundary expected items =
   let db = b.store.db and next = boundary + 1 in
   transaction db (fun () ->
     let* () = check_stamp b expected in
+    let* () = match also with None -> Ok () | Some other -> check_stamp b other in
     let* parent = rows db {|
       SELECT e.id FROM events e JOIN current_items i ON i.event_id=e.id
       WHERE e.name=? AND e.version=? AND e.event=? AND i.boundary=? AND i.id=?|}
@@ -538,3 +578,91 @@ let replace_expected b ~event ~boundary expected items =
     in
     let+ _ = fields |> List.mapi (fun i x -> i,x) |> traverse attach in
     next)
+
+type ('i,'c,'p) work = {
+  assignment_id : string;
+  taste_version : int;
+  displayed : stamp;
+  evidence_item : ('i,'c) item;
+  prediction_run : 'p run option;
+}
+
+let next b ~authorized =
+  if not authorized then Error Forbidden else
+  let* work = rows b.store.db {|
+    SELECT w.id,w.item,w.evidence,w.revision,w.item_key,w.input,w.context,
+           r.id,r.predictor,r.proposal
+    FROM open_work w LEFT JOIN runs r ON r.id=w.run_id
+    WHERE w.name=? AND w.version=? ORDER BY w.seq LIMIT 1|} (scope b) in
+  match work with
+  | [] -> Ok None
+  | [[|Sqlite3.Data.TEXT assignment_id; TEXT item_id; INT generation; INT rev;
+        TEXT key; TEXT raw_input; TEXT raw_context; run; predictor; proposal|]] ->
+      let* evidence = number generation in
+      let* revision = number rev in
+      let* input = Value.decode b.bindings.input raw_input in
+      let* context = Value.decode b.bindings.context raw_context in
+      let+ prediction_run = optional (fun id ->
+        read_run b.bindings.proposal [|id;predictor;proposal|]) run in
+      let run_id = Option.map (fun r -> r.id) prediction_run in
+      Some {assignment_id; taste_version=b.draft.version;
+            displayed={item_id;evidence;revision;run_id};
+            evidence_item={key;input;context};prediction_run}
+  | _ -> Error Storage
+
+type receipt = { submission_id : string; assignment_id : string; disposition : disposition }
+
+(* Reconstruct the canonical request from immutable rows. No second
+   stored copy of the stamp, edit or explanation. *)
+let submit b ~at ~assignment_id ~submission_id (a:_ assessment) fields =
+  let db = b.store.db and s = a.displayed in
+  let key = scope b @ [text submission_id] in
+  let* previous = rows db {|
+    SELECT r.assignment,i.evidence,s.item,s.revision,s.run_id,s.judge,s.policy,
+           s.disposition,s.reason,s.suggestion
+    FROM receipts r JOIN assessments s ON r.assessment=s.id JOIN items i ON i.id=s.item
+    WHERE r.name=? AND r.version=? AND r.submission_id=?|} key in
+  match previous with
+  | [row] ->
+      if Array.to_list row = text assignment_id :: int s.evidence :: fields
+      then Ok () else Error Conflict
+  | [] ->
+      let* current = rows db {|
+        SELECT item,evidence,revision,run_id FROM open_work WHERE name=? AND version=? AND id=?|}
+        (scope b @ [text assignment_id]) in
+      if current <> [[|text s.item_id;int s.evidence;int s.revision;nullable int s.run_id|]]
+      then Error Stale else
+      let* () = insert_assessment db fields in
+      write db "INSERT INTO receipts VALUES(?,?,?,?,last_insert_rowid(),?)"
+        (key @ [text assignment_id;int at])
+  | _ -> Error Storage
+
+let suggest b ~authorized ~valid_edit ~at ~assignment_id ~submission_id a =
+  if not authorized then Error Forbidden else
+  if at < 0 || not (valid assignment_id && valid submission_id) ||
+     not (Option.fold ~none:true ~some:valid_edit a.suggestion) then Error Invalid else
+  let* fields = assessment_fields b a in
+  let db = b.store.db in
+  Sqlite3.busy_timeout db 3000;
+  Fun.protect ~finally:(fun () -> Sqlite3.busy_timeout db 0) (fun () ->
+    let+ () = transaction db (fun () -> submit b ~at ~assignment_id ~submission_id a fields) in
+    {submission_id;assignment_id;disposition=a.disposition})
+
+let triage b =
+  let* data = rows b.store.db {|
+    SELECT i.id,i.evidence,r.assessed_at,s.revision,s.run_id,s.judge,s.policy,
+           s.disposition,s.reason,s.suggestion
+    FROM receipts r JOIN assessments s ON r.assessment=s.id
+    JOIN current_items i ON i.id=s.item
+    WHERE r.name=? AND r.version=?
+      AND s.run_id IS (SELECT max(id) FROM runs WHERE item=s.item)
+      AND s.revision=coalesce((SELECT max(revision) FROM reviews WHERE item=s.item),0)
+    ORDER BY r.assessed_at DESC,s.id DESC|} (scope b) in
+  traverse (function
+    | [|Sqlite3.Data.TEXT id; INT generation; INT time; rev; run; judge; policy; d; why; edit|] ->
+        let* evidence = number generation in
+        let* at = number time in
+        let+ assessment = read_assessment b.bindings.answer id evidence
+          [|rev;run;judge;policy;d;why;edit|] in
+        assessment,at
+    | _ -> Error Storage) data
