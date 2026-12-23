@@ -40,9 +40,13 @@ cat > "$repo/docs/maps/can/map.json" <<'EOF'
 EOF
 git -C "$repo" add -A && git -C "$repo" commit -qm "init map smoke" && git -C "$repo" tag -a v0.1.0 -m v0.1.0
 
-# 1. Fail-closed --branch <ref> isolation + canceled map release E_ILLEGAL_EDGE
+# 1. Fail-closed + positive --branch <ref> isolation + canceled map release E_ILLEGAL_EDGE
+git -C "$repo" checkout -qb draft/alt-dag
+jq '.quests[0].summary = "Alt W1a"' "$repo/docs/maps/demo/map.json" > "$work/alt.json" && mv "$work/alt.json" "$repo/docs/maps/demo/map.json"
+git -C "$repo" add docs/maps/demo/map.json && git -C "$repo" commit -qm "alt dag"
 git -C "$repo" checkout -qb no-map-br && git -C "$repo" rm -q docs/maps/demo/map.json && git -C "$repo" commit -qm "drop map"
 git -C "$repo" checkout -q master
+bp3m map r demo --branch draft/alt-dag | jq -e '.ok and .map.source == "branch:draft/alt-dag:docs/maps/demo/map.json" and .quests[0].summary == "Alt W1a"' >/dev/null || fail "branch alt-dag"
 refuse_m 2 E_NOT_FOUND map check demo --branch no-map-br
 git -C "$repo" branch map/can
 bp3m map start can >/dev/null && bp3m map cancel can --reason "drop" >/dev/null
@@ -58,6 +62,7 @@ refuse_m 1 E_NOT_READY harness desk prepare --quest w2 --base map/demo
 bp3m harness desk prepare --quest w1a --base map/demo > "$work/w1a.json" & p1=$!
 bp3m harness desk prepare --quest w1b --base map/demo > "$work/w1b.json" & p2=$!
 wait "$p1" "$p2" || fail "concurrent wave-1 starts"
+bp3m map r demo | jq -e '([.map_events[] | select(.edge == "quest_started" and .wave == 1) | .quest] | sort) == ["w1a","w1b"]' >/dev/null || fail "concurrent quest_started"
 
 # 3. Complete Wave 1, prove premature merge refusal, real merge, W_MAP_MERGE_DRIFT, dirty wave-pass refusal, wave-pass
 for q in w1a w1b; do
