@@ -1147,6 +1147,9 @@ done
     git commit -q --allow-empty -m "unrelated work"
     "$bin" map start pin | jq -e '.idempotent' >/dev/null
     git branch -d topic >/dev/null
+    git branch archive HEAD~2
+    "$bin" map wave-pass pin --wave 1 --commit HEAD --reason ordinary | jq -e '.next_wave==2' >/dev/null
+    git branch -d archive >/dev/null
     "$bin" harness desk prepare --map pin | jq -e '.ok' >/dev/null
     "$bin" harness desk release --map pin >/dev/null
     git branch -d map/pin >/dev/null

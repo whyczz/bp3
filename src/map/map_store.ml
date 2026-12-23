@@ -219,10 +219,14 @@ let custom_default root =
   match List.sort_uniq compare targets, branches with
   | [Some target], _ when List.mem target branches -> Ok (Default target)
   | [None], [name] -> Ok (Default name)
-  | [None], _ ->
+  | ([None] | [None;Some _]), _ ->
+      let declared = List.find_map Fun.id targets in
+      let agrees checkout = checkout = declared &&
+        Option.fold ~none:true ~some:(fun t -> List.mem t branches) declared in
       (match Backpack.load_opt root with
-       | Ok None | Ok (Some {release_target=None; _}) -> Ok (Ambiguous heads)
-       | Ok (Some _) -> bad_config "Checkout cannot select an ambiguous approval root"
+       | Ok cfg when agrees (Option.bind cfg (fun c -> c.Backpack.release_target)) ->
+           Ok (Ambiguous heads)
+       | Ok _ -> bad_config "Checkout cannot select an ambiguous approval root"
        | Error msg -> bad_config msg)
   | _ -> bad_config "Conflicting, missing or managed approval target"
 
