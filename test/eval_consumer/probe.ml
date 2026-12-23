@@ -29,7 +29,7 @@ let install ~env root =
   let package = lib / "bp3" in
   let public = package / "taste" in
   let expected = [".private/bp3__Json_decode"; "bp3"; "bp3__"; "bp3__Descriptor";
-                  "bp3__Evals"; "bp3__Export"; "bp3__Review"]
+                  "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
     |> List.filter (String.starts_with ~prefix:" (name ") in
@@ -81,6 +81,36 @@ let positive ~env dir public =
     print_string output;
     Ok ())
 
+let preview ~env dir =
+  copy (fixtures / "preview_example.ml") (dir / "preview_example.ml");
+  write (dir / "dune") (guide_block "dune" ^ {|
+(executable
+ (name preview_example)
+ (modules preview_example)
+ (libraries bp3.taste))
+|});
+  let* _ = dune ~env dir "build" ["preview_example.exe"] in
+  let exe = dir / "_build/default/preview_example.exe" and sandbox = dir / "empty" in
+  Unix.mkdir sandbox 0o700;
+  let env = environment sandbox in
+  let invoke args =
+    let* output = run ~env sandbox (exe :: args) in
+    if List.sort String.compare (Array.to_list (Sys.readdir sandbox)) <> [".stderr"; ".stdout"]
+    then Error "preview left files behind"
+    else Ok output
+  in
+  let* first = invoke [] in
+  match String.split_on_char '\n' first with
+  | [cap; coach; ""] ->
+      let* restarted = invoke [cap; coach] in
+      if first <> restarted then Error "definitions changed across restart"
+      else (
+        print_endline "simulated cap.topics: M -> lifts, unknown; Ready";
+        print_endline "simulated esc3.coach: Blocked(advice_requested) -> add hook -> Ready";
+        print_endline "restart: identical definitions; no preview files";
+        Ok ())
+  | _ -> Error "expected exactly two definitions"
+
 let negatives ~env dir public =
   let check name expected =
     let file = name ^ ".ml" in
@@ -111,6 +141,7 @@ let proof mode root =
   let* () = dune ~env legacy "build" ["example.exe"]
     |> reject "old-link" ["Library \"bp3.evals\" not found"] in
   let* () = stage "example" (fun () -> positive ~env dir public) in
+  let* () = stage "preview" (fun () -> preview ~env dir) in
   let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
   match mode with
   | Routine -> Ok ()

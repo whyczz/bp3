@@ -1,5 +1,6 @@
 module Taste = struct
   module Descriptor = Descriptor
+  module Preview = Preview
   module Evals = Evals
   module Review = Review
   module Export = Export

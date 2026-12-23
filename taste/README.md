@@ -43,6 +43,20 @@ path and removes the private prefix on exit. In an existing app, add
    one consistent snapshot and an encoder. The example emits one row.
    A replay changes only the run ID: the old grant now skips before encoding.
 
+## Preview a definition, not a capture
+
+[Descriptor](descriptor.mli) stores only the versioned judgment. Keep JSON
+record fields in order. Supply a compiled host's binding metadata separately
+to [Preview.check](preview.mli), with a typed sample and optional expected
+answer. Render the simulated example transiently; never store it as evidence.
+The expected value is for the caller, not the illustration or the definition.
+A missing event such as `advice_requested` returns `Blocked` with the
+required change. Even `Ready` grants no permission to record.
+
+The [installed fixture](../test/eval_consumer/preview_example.ml) runs in
+the routine probe above. It retries with the serialized definitions in a
+second process. Linking the library requires Yojson, not the quest engine.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.
