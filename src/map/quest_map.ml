@@ -1420,6 +1420,23 @@ let graph_digest (spec : t) : string =
       ]) in
   Digest.to_hex (Digest.string canonical)
 
+(* The track, not a title or caller flag, selects integrated review. *)
+let integration_terminal spec =
+  let terminals = List.filter (fun q -> q.q_track = "integration") spec.quests in
+  match List.exists (fun t -> t.tr_id = "integration") spec.tracks, terminals with
+  | false, [] -> Ok None
+  | true, [sink] when find_cycle spec = None ->
+      let rec visit seen = function
+        | [] -> seen
+        | slug :: rest when List.mem slug seen -> visit seen rest
+        | slug :: rest ->
+            match List.find_opt (fun q -> q.q_slug = slug) spec.quests with
+            | None -> visit seen rest
+            | Some q -> visit (slug :: seen) (q.q_depends_on @ rest) in
+      if List.length (visit [] [sink.q_slug]) = List.length spec.quests then Ok (Some sink.q_slug)
+      else Error "integration terminal must depend on every contributor"
+  | _ -> Error "integration requires one terminal in an acyclic map"
+
 let rollup_json ?source ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   let src = Option.value source ~default:("checkout:" ^ path) in

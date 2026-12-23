@@ -918,7 +918,8 @@ let case_map_chapters_decode_check_and_sqlite_engine_migration _ =
    | Ok _ -> assert_failure "expected unknown chapter key error for chapters.nodes in map.json"
    | Error es -> assert_bool "mentions unknown key" (List.exists (contains_sub ~sub:"unknown key chapters.nodes") es));
   (* Real migrated docs/maps/sqlite-engine/map.json parses cleanly with typed chapters and zero duplicate metadata *)
-  let ic = open_in_bin "../../docs/maps/sqlite-engine/map.json" in
+  let fixture = "docs/maps/sqlite-engine/map.json" in
+  let ic = open_in_bin (if Sys.file_exists fixture then fixture else "../../" ^ fixture) in
   let real_raw = Fun.protect ~finally:(fun () -> close_in ic) (fun () -> really_input_string ic (in_channel_length ic)) in
   let real_spec = must_parse real_raw in
   let ch = Option.get real_spec.chapters in
@@ -1215,8 +1216,44 @@ let case_reconcile_stacked_status_and_commitless_human_quests _ =
        ~map_branch:None ~target_branch:(Some "master")
        ~rollup:"active" ~landed_commits:[ "c1" ] ~promoted:false ~fm_status:(Some "proposed"))
 
+let reviewed_spec () =
+  let first = List.hd (must_parse predictor_map_json).quests in
+  let a = {first with q_slug="a"; q_track="t"; q_depends_on=[]} in
+  let b = {a with q_slug="b"; q_depends_on=["a"]} in
+  let c = {a with q_slug="c"; q_track="integration"; q_depends_on=["b"]} in
+  let spec = mk_spec [a;b;c] in
+  {spec with tracks={tr_id="integration"; tr_title="last"; tr_context=""} :: spec.tracks}
+
+let case_policy _ =
+  let open Quest_map in
+  let spec = reviewed_spec () in
+  assert_equal (Ok (Some "c")) (integration_terminal spec);
+  let changed = {spec with quests=List.map (fun q ->
+    if q.q_slug="b" then {q with q_depends_on=[]} else q) spec.quests} in
+  assert_bool "two sinks" (Result.is_error (integration_terminal changed));
+  let ordinary = mk_spec [] in
+  assert_equal (Ok None) (integration_terminal ordinary);
+  let open Map_store in
+  let approved = Some (spec,Some "c") in
+  let choose ?(candidate=approved) ?(allow_pin=false) pin =
+    select_policy ~slug:"prop" ~target:"master" ~tip:(Some "approved")
+      ~approved ~candidate ~checkout:approved ~pin ~allow_pin in
+  assert_bool "missing pin" (Result.is_error (choose None));
+  let pin = Result.get_ok (choose ~allow_pin:true None) in
+  assert_equal (Ok pin) (choose pin);
+  assert_bool "erased track" (Result.is_error (choose ~candidate:(Some (ordinary,None)) pin));
+  assert_bool "edited graph" (Result.is_error (choose ~candidate:(Some (changed,Some "c")) pin));
+  let p = Option.get pin in
+  let event = mk_ev ~id:2 ~edge:"wave_start" ~sha:p.revision () in
+  let real = {event with me_reason=policy_reason p; me_decider=Some "bp3.policy"} in
+  let forged = {real with me_edge="start"; me_id=1} in
+  assert_equal (Ok None) (policy_of_events "prop" [forged]);
+  assert_equal (Ok pin) (policy_of_events "prop" [forged;real]);
+  assert_bool "duplicate bootstrap" (Result.is_error (policy_of_events "prop" [real;real]))
+
 let suite =
   "quest_map" >::: [
+    "case_policy" >:: case_policy;
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;

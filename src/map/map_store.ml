@@ -124,13 +124,126 @@ let list_active_maps ~root =
         [ Sqlite3.Data.INT (Int64.of_int repo_id) ]
       |> List.map row_of_sql)
 
-let list_events ~root slug =
-  with_repo_read_r ~root ~default:[] (fun db repo_id ->
-      Db.query_rows db
+let events_in db repo_id slug =
+  Db.query_rows db
         "SELECT id, ts, edge, wave, quest, commit_sha, decider, reason \
          FROM map_events WHERE repo_id = ? AND map_slug = ? ORDER BY id ASC;"
         [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT slug ]
-      |> List.map event_of_sql)
+      |> List.map event_of_sql
+
+let list_events ~root slug =
+  with_repo_read_r ~root ~default:[] (fun db repo_id -> events_in db repo_id slug)
+
+type policy = { revision : string; target : string; terminal : string; graph : string }
+
+let invalid slug message =
+  cli_error Names.e_invalid_spec (`Assoc ["map", json_str slug]) message 1
+
+let policy_reason p =
+  `Assoc ["v", `Int 1; "kind", `String "policy"; "target", json_str p.target;
+          "terminal", json_str p.terminal; "graph", json_str p.graph]
+  |> Yojson.Safe.to_string
+
+(* A caller can supply prose on legacy edges but never an engine opening. *)
+let policy_of_events slug events =
+  let pins = List.filter (fun (e:Quest_map.map_event) ->
+      e.me_edge = "wave_start" && e.me_decider = Some "bp3.policy") events in
+  match pins with
+  | [] -> Ok None
+  | [{me_commit_sha=Some revision; me_reason; _}] ->
+      let decode =
+        let open Json_decode in
+        let+ target = req_non_empty_string "target"
+        and+ terminal = req_non_empty_string "terminal"
+        and+ graph = req_non_empty_string "graph" in
+        {revision; target; terminal; graph} in
+      (match Json_decode.run_string decode me_reason with
+       | Ok p when policy_reason p = me_reason -> Ok (Some p)
+       | _ -> invalid slug "Invalid integration policy opening")
+  | _ -> invalid slug "Conflicting integration policy openings"
+
+let fresh_tip branch =
+  match git_out ["show-ref"; "--verify"; "--hash"; "refs/heads/" ^ branch] with
+  | sha, 0 -> Some sha
+  | _ -> None
+
+let target_branch root =
+  match Backpack.load_opt (Repo_store.resolve_main_root root) with
+  | Ok (Some {release_target=Some target; _}) -> target
+  | _ -> if fresh_tip "master" <> None then "master" else "main"
+
+let blob ~root ~commit path =
+  Code_lookup_io.read_blob ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git
+    ~root ~commit path
+
+let policy_book slug bytes =
+  match Quest_map.parse_string bytes with
+  | Ok spec when spec.id = slug ->
+      (match Quest_map.integration_terminal spec with
+       | Ok terminal -> Ok (spec, terminal)
+       | Error msg -> invalid slug msg)
+  | _ -> invalid slug "Invalid integration map Book"
+
+let map_at ~root slug revision =
+  let path = Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file in
+  match revision with
+  | None -> Ok None
+  | Some commit ->
+      match git_out ["ls-tree"; commit; "--"; path] with
+      | "", 0 -> Ok None
+      | _, 0 ->
+          let* file = blob ~root ~commit path in
+          let+ book = policy_book slug file.bytes in
+          Some book
+      | _ -> invalid slug "Cannot inspect map revision"
+
+let select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin =
+  let terminal = function Some (_, Some _) -> true | _ -> false in
+  match approved, tip with
+  | Some (spec, Some sink), Some revision ->
+      let graph = Quest_map.graph_digest spec in
+      let matches = function
+        | Some (other, Some q) -> q = sink && Quest_map.graph_digest other = graph
+        | _ -> false in
+      if not (matches candidate) || not (matches checkout) then
+        invalid slug "Integration track or topology differs from the approved map"
+      else (match pin with
+        | Some p when p.target = target && p.graph = graph && p.terminal = sink -> Ok pin
+        | None when allow_pin -> Ok (Some {revision; target; terminal=sink; graph})
+        | _ -> invalid slug "Missing or conflicting policy; verify the baseline and use map start")
+  | _ when pin <> None || terminal candidate || terminal checkout ->
+      invalid slug "Missing approved integration map"
+  | _ -> Ok None
+
+let resolve_policy ?(preparing=false) ~root ~slug ~branch ~allow_pin events =
+  let* pin = policy_of_events slug events in
+  let target = target_branch root in
+  let tip = fresh_tip target in
+  let* approved = map_at ~root slug tip in
+  let canonical = Layout.map_branch slug in
+  let source = fresh_tip canonical in
+  let* candidate = map_at ~root slug source in
+  let path = Filename.concat root (Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file) in
+  let* checkout =
+    if Sys.file_exists path then
+      let* bytes = read_file_r path in
+      let+ book = policy_book slug bytes in Some book
+    else Ok None in
+  let candidate = if source = None && (preparing || (allow_pin && pin = None)) then checkout else candidate in
+  let* policy = select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin in
+  if policy <> None && branch <> canonical then invalid slug "Use the canonical integration branch"
+  else Ok policy
+
+let ensure_policy db ~repo_id ~root ~slug row =
+  let events = events_in db repo_id slug in
+  let+ _ = resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
+
+let pin_in db ~repo_id ~slug ~wave events policy =
+  match policy with
+  | Some p when policy_of_events slug events = Ok None ->
+      append_event_in db ~repo_id ~slug ~edge:"wave_start" ~wave ~decider:"bp3.policy"
+        ~commit_sha:p.revision ~reason:(policy_reason p) ()
+  | _ -> ()
 
 let illegal_map_edge_r ~slug ~status ~edge =
   cli_error Names.e_illegal_edge
@@ -149,13 +262,23 @@ let check_can_start ~root ~slug : (unit, cli_err) result =
   match existing with
   | Some r when r.mr_status = Quest_map.Map_landed || r.mr_status = Quest_map.Map_canceled ->
       illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
-  | _ -> Ok ()
+  | _ ->
+      let* events = list_events ~root slug in
+      let+ _ = resolve_policy ~preparing:true ~root ~slug ~branch:(Layout.map_branch slug)
+          ~allow_pin:(existing = None) events in ()
 
-let start_map ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) result =
+let start_map ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
-      match get_map_in db ~repo_id slug with
+      let row = get_map_in db ~repo_id slug in
+      let events = events_in db repo_id slug in
+      let* policy = resolve_policy ~root ~slug ~branch ~allow_pin:(explicit || row = None) events in
+      match row with
       | Some r when r.mr_status = Quest_map.Map_active ->
-          Ok (r, true)
+          if policy <> None && (r.mr_branch <> branch || fresh_tip branch = None) then
+            invalid slug "Bootstrap requires the recorded map branch"
+          else (
+            pin_in db ~repo_id ~slug ~wave:r.mr_current_wave events policy;
+            Ok (r, true))
       | Some r ->
           illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
       | None ->
@@ -170,6 +293,7 @@ let start_map ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) r
               Sqlite3.Data.TEXT ts;
             ];
           append_event_in db ~repo_id ~slug ~edge:"start" ~wave:1 ~decider ~reason ();
+          pin_in db ~repo_id ~slug ~wave:1 events policy;
           let r =
             {
               mr_slug = slug;
@@ -185,7 +309,7 @@ let start_if_needed ~root ~slug ~branch : (unit, cli_err) result =
   let map_file =
     Filename.concat (Filename.concat (Filename.concat root Layout.maps_dir) slug) Layout.map_file in
   if Sys.file_exists map_file && not (Sys.is_directory map_file) then
-    let+ _ = start_map ~root ~slug ~branch ~decider:"auto" ~reason:"desk prepare --map" in
+    let+ _ = start_map ~explicit:false ~root ~slug ~branch ~decider:"auto" ~reason:"desk prepare --map" in
     ()
   else Ok ()
 
@@ -196,35 +320,36 @@ let record_quest_started ~root ~slug ~quest ?commit_sha () : (unit, cli_err) res
     with_repo_write_r ~root (fun db repo_id ->
         match get_map_in db ~repo_id slug with
         | Some r when r.mr_status = Quest_map.Map_active ->
+            let* () = ensure_policy db ~repo_id ~root ~slug r in
             append_event_in db ~repo_id ~slug ~edge:"quest_started"
               ~wave:r.mr_current_wave ~quest ?commit_sha ~decider:"auto"
               ~reason:"quest desk started on map branch" ();
             Ok ()
         | _ -> Ok ())
 
-let require_active_in db ~repo_id ~slug ~edge =
+let require_active_in ~root db ~repo_id ~slug ~edge =
   match get_map_in db ~repo_id slug with
-  | Some r when r.mr_status = Quest_map.Map_active -> Ok r
+  | Some r when r.mr_status = Quest_map.Map_active -> let+ () = ensure_policy db ~repo_id ~root ~slug r in r
   | Some r -> illegal_map_edge_r ~slug ~status:r.mr_status ~edge
   | None -> illegal_map_edge_r ~slug ~status:Quest_map.Map_proposed ~edge
 
 let unlock_quest ~root ~slug ~quest ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in db ~repo_id ~slug ~edge:"unlock" in
+      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"unlock" in
       append_event_in db ~repo_id ~slug ~edge:"quest_unlocked"
         ~wave:r.mr_current_wave ~quest ~decider ~reason ();
       Ok r)
 
 let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in db ~repo_id ~slug ~edge:"merged" in
+      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"merged" in
       append_event_in db ~repo_id ~slug ~edge:"quest_merged"
         ~wave:r.mr_current_wave ~quest ~commit_sha ~decider ~reason ();
       Ok r)
 
 let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in db ~repo_id ~slug ~edge:"wave-pass" in
+      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"wave-pass" in
       let next_wave = max r.mr_current_wave (wave + 1) in
       Db.exec_params db
         "UPDATE maps SET current_wave = ? WHERE repo_id = ? AND slug = ?;"
@@ -239,7 +364,7 @@ let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason : (map_row, 
 
 let cancel_map ~root ~slug ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in db ~repo_id ~slug ~edge:"cancel" in
+      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"cancel" in
       Db.exec_params db
         "UPDATE maps SET status = 'canceled' WHERE repo_id = ? AND slug = ?;"
         [
@@ -258,6 +383,7 @@ let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason : (unit, cli_er
         | Some r when r.mr_status = Quest_map.Map_landed || r.mr_status = Quest_map.Map_canceled ->
             illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"promote"
         | Some r ->
+            let* () = ensure_policy db ~repo_id ~root ~slug r in
             Db.exec_params db
               "UPDATE maps SET status = 'landed', landed_at = ? WHERE repo_id = ? AND slug = ?;"
               [
@@ -267,6 +393,7 @@ let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason : (unit, cli_er
               ];
             Ok r.mr_current_wave
         | None ->
+            let* _ = resolve_policy ~root ~slug ~branch ~allow_pin:false [] in
             Db.exec_params db
               "INSERT INTO maps (repo_id, slug, status, map_branch, current_wave, started_at, landed_at) \
                VALUES (?, ?, 'landed', ?, 1, ?, ?);"

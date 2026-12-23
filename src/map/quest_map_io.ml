@@ -744,7 +744,7 @@ let do_start_r args : (int, cli_err) result =
   let branch = Option.value fl.wf_branch ~default:(Layout.map_branch slug) in
   let reason = Option.value fl.wf_reason ~default:"map started" in
   let+ (row, idempotent) =
-    Map_store.start_map ~root ~slug ~branch ~decider:(current_decider ()) ~reason in
+    Map_store.start_map ~explicit:true ~root ~slug ~branch ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
