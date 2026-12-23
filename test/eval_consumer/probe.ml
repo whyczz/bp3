@@ -18,30 +18,35 @@ let install ~env root =
   let producer = root / "producer" and prefix = root / "prefix" in
   Unix.mkdir producer 0o700;
   copy "dune-project" (producer / "dune-project");
-  copy "evals" (producer / "evals");
+  copy "taste" (producer / "taste");
+  let src = producer / "src" in
+  Unix.mkdir src 0o700;
+  Unix.mkdir (src / "quest") 0o700;
+  copy "src/quest/json_decode.ml" (src / "quest/json_decode.ml");
   let* _ = dune ~env producer "build" ["@install"] in
   let* _ = dune ~env producer "install" ["--prefix"; prefix; "bp3"] in
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
-  let public = package / "evals" in
-  let expected = ["bp3"; "bp3__Evals"; "bp3__Export"; "bp3__Review"]
+  let public = package / "taste" in
+  let expected = [".private/bp3__Json_decode"; "bp3"; "bp3__"; "bp3__Descriptor";
+                  "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
     |> List.filter (String.starts_with ~prefix:" (name ") in
-  if libraries <> [" (name bp3.evals)"] || List.sort String.compare (interfaces lib) <> expected
+  if libraries <> [" (name bp3.taste)"] || List.sort String.compare (interfaces lib) <> expected
      || Unix.realpath public <> public
-  then Error "expected only bp3.evals and its four installed interfaces"
+  then Error ("unexpected bp3.taste install: " ^ String.concat ", " (interfaces lib))
   else Ok (lib, public)
 
 (* Compile the guide's actual Dune stanza, not a copy of the instructions. *)
 let guide_block language =
   let fence = Str.regexp_string ("```" ^ language ^ "\n") in
-  match Str.split fence (read "evals/README.md") with
+  match Str.split fence (read "taste/README.md") with
   | [_; body] ->
       (match Str.search_forward (Str.regexp_string "\n```") body 0 with
        | len -> String.sub body 0 len ^ "\n"
        | exception Not_found -> failwith "unterminated guide example")
-  | _ -> failwith ("expected one " ^ language ^ " block in evals/README.md")
+  | _ -> failwith ("expected one " ^ language ^ " block in taste/README.md")
 
 let consumer dir =
   Unix.mkdir dir 0o700;
@@ -59,7 +64,7 @@ let reject name expected = function
 let without_prefix ~env dir =
   consumer dir;
   dune ~env dir "build" ["example.exe"]
-  |> reject "without-prefix" ["Library \"bp3.evals\" not found"]
+  |> reject "without-prefix" ["Library \"bp3.taste\" not found"]
 
 let positive ~env dir public =
   consumer dir;
@@ -76,6 +81,37 @@ let positive ~env dir public =
     print_string output;
     Ok ())
 
+let preview ~env dir =
+  copy (fixtures / "preview_example.ml") (dir / "preview_example.ml");
+  write (dir / "dune") (guide_block "dune" ^ {|
+(executable
+ (name preview_example)
+ (modules preview_example)
+ (libraries bp3.taste))
+|});
+  let* _ = dune ~env dir "build" ["preview_example.exe"] in
+  let exe = dir / "_build/default/preview_example.exe" and sandbox = dir / "empty" in
+  Unix.mkdir sandbox 0o700;
+  let env = environment sandbox in
+  let invoke args =
+    let* output = run ~env sandbox (exe :: args) in
+    if List.sort String.compare (Array.to_list (Sys.readdir sandbox)) <> [".stderr"; ".stdout"]
+    then Error "preview left files behind"
+    else Ok output
+  in
+  let* first = invoke [] in
+  match String.split_on_char '\n' first with
+  | [cap; coach; ""] ->
+      let* restarted = invoke [cap; coach] in
+      if first <> restarted then Error "definitions changed across restart"
+      else (
+        print_endline "invalid preview UTF-8: rejected";
+        print_endline "simulated cap.topics: M -> lifts, unknown; Ready";
+        print_endline "simulated esc3.coach: Blocked(advice_requested) -> add hook -> Ready";
+        print_endline "restart: identical definitions; no preview files";
+        Ok ())
+  | _ -> Error "expected exactly two definitions"
+
 let negatives ~env dir public =
   let check name expected =
     let file = name ^ ".ml" in
@@ -83,9 +119,13 @@ let negatives ~env dir public =
     run ~env dir ["ocamlc"; "-color"; "never"; "-I"; public; "-i"; file]
     |> reject name (file :: expected)
   in
-  let* () = check "helper" ["Unbound value"; "Bp3.Evals.verdict_of_differences"] in
+  write (dir / "decoder.ml") "let _ = Bp3__Json_decode.value\n";
+  let* () = run ~env dir ["ocamlc"; "-color"; "never"; "-I"; public; "-i"; "decoder.ml"]
+    |> reject "private decoder" ["Unbound module"; "Bp3__Json_decode"] in
+  let* () = check "old_path" ["Unbound module"; "Bp3.Evals"] in
+  let* () = check "helper" ["Unbound value"; "Bp3.Taste.Evals.verdict_of_differences"] in
   let* () = check "answer" ["Numbers.prediction"; "expected of type"; "Numbers.answer"] in
-  let* () = check "batch" ["private type"; "Bp3.Export.batch"] in
+  let* () = check "batch" ["private type"; "Bp3.Taste.Export.batch"] in
   check "encoder" ["Not_granted"; "encoder_error"]
 
 type mode = Routine | Parity of string
@@ -96,7 +136,13 @@ let proof mode root =
   let* lib, public = stage "install" (fun () -> install ~env root) in
   let* () = stage "isolation" (fun () -> without_prefix ~env (root / "negative")) in
   let env = ("OCAMLPATH=" ^ lib) :: env and dir = root / "positive" in
+  let legacy = root / "legacy" in
+  consumer legacy;
+  write (legacy / "dune") "(executable (name example) (libraries bp3.evals))\n";
+  let* () = dune ~env legacy "build" ["example.exe"]
+    |> reject "old-link" ["Library \"bp3.evals\" not found"] in
   let* () = stage "example" (fun () -> positive ~env dir public) in
+  let* () = stage "preview" (fun () -> preview ~env dir) in
   let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
   match mode with
   | Routine -> Ok ()

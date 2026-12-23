@@ -27,7 +27,7 @@ let parity ~env dir =
 (executable
  (name parity)
  (modules parity classifier eval store)
- (libraries bp3.evals yojson sqlite3 unix))
+ (libraries bp3.taste yojson sqlite3 unix))
 |});
   let* _ = dune ~env dir "build" ["parity.exe"] in
   run ~env dir ["./_build/default/parity.exe"]

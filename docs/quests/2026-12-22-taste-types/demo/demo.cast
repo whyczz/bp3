@@ -1,0 +1,7 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1797995166,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.020, "o", "+ dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"\r\n"]
+[0.047, "o", "Done: 0% (0/2, 2 left) (jobs: 1) | [0.0s] [0.0x]"]
+[0.015, "o", "\r                                                \r"]
+[2.714, "o", "mode=parity\r\nocaml=5.3.0 dune=3.25.0\r\nstage=tools ok\r\nstage=install ok\r\nwithout-prefix: rejected\r\nstage=isolation ok\r\nold-link: rejected\r\nlibrary=/private/var/folders/sh/r22bzrss2pv_qh335d1tf04h0000gn/T/eval-consumer-c2ade6/prefix/lib/bp3/taste\r\narithmetic: pending -> grade + Sft (1 write) -> 1 row -> stale (0 encodes)\r\nstage=example ok\r\ninvalid preview UTF-8: rejected\r\nsimulated cap.topics: M -> lifts, unknown; Ready\r\nsimulated esc3.coach: Blocked(advice_requested) -> add hook -> Ready\r\nrestart: identical definitions; no preview files\r\nstage=preview ok\r\nprivate decoder: rejected\r\nold_path: rejected\r\nhelper: rejected\r\nanswer: rejected\r\nbatch: rejected\r\nencoder: rejected\r\nstage=interfaces ok\r\ncap=220495857581abad01d70d8b537d02ed20e7af3a\r\n"]
+[0.000, "o", "stage=source ok\r\npending: pending\r\ncorrect: pass\r\nignored-tags: pass\r\nempty-tags: fail tags\r\nswapped-routes: fail routes\r\nunmatched: fail unmatched\r\npermuted: pass\r\ncombined: fail routes unmatched tags\r\nstage=parity ok\r\nstage=proof ok\r\n"]
+[0.051, "x", "0"]

@@ -1,7 +1,12 @@
-# Use bp3.evals from OCaml
+# Use bp3.taste from OCaml
 
-The Dune **package** is `bp3`. Link its **library** `bp3.evals` and call
-`Bp3.Evals`, `Bp3.Review` and `Bp3.Export`. There is no bp3 service or shared database.
+The Dune **package** is `bp3`. Link its **library** `bp3.taste` and call
+`Bp3.Taste.Evals`, `Bp3.Taste.Review` and `Bp3.Taste.Export`. There is no bp3 service or shared database.
+
+## Breaking changes
+
+Replace `bp3.evals` with `bp3.taste` and `open Bp3` with `open Bp3.Taste`.
+There is no compatibility alias. The package stays `bp3`.
 
 ## Run the example
 
@@ -21,15 +26,15 @@ It then sets `OCAMLPATH="$prefix/lib"` for a new project and builds
 (executable
  (name example)
  (modules example)
- (libraries bp3.evals))
+ (libraries bp3.taste))
 ```
 
 Both projects use `(lang dune 3.0)`. The probe checks the installed compiler
 path and removes the private prefix on exit. In an existing app, add
-`bp3.evals` to your executable's libraries after arranging an authorized install.
+`bp3.taste` to your executable's libraries after arranging an authorized install.
 
 1. [Evals](evals.mli): supply prediction, answer and difference types plus a
-   deterministic comparison in `Arithmetic`. `Bp3.Evals.Make (Arithmetic)`
+   deterministic comparison in `Arithmetic`. `Bp3.Taste.Evals.Make (Arithmetic)`
    returns a scorer. No answer means pending; no differences means pass.
 2. [Review](review.mli): the example accepts a guess, selects supervised
    fine-tuning (Sft) and confirms. The host checks case, run, revision and
@@ -37,6 +42,20 @@ path and removes the private prefix on exit. In an existing app, add
 3. [Export](export.mli): on a separately authorized export, the host supplies
    one consistent snapshot and an encoder. The example emits one row.
    A replay changes only the run ID: the old grant now skips before encoding.
+
+## Preview a definition, not a capture
+
+[Descriptor](descriptor.mli) stores only the versioned judgment. Keep JSON
+record fields in order. Supply a compiled host's binding metadata separately
+to [Preview.check](preview.mli), with a typed sample and optional expected
+answer. Render the simulated example transiently; never store it as evidence.
+The expected value is for the caller, not the illustration or the definition.
+A missing event such as `advice_requested` returns `Blocked` with the
+required change. Even `Ready` grants no permission to record.
+
+The [installed fixture](../test/eval_consumer/preview_example.ml) runs in
+the routine probe above. It retries with the serialized definitions in a
+second process. Linking the library requires Yojson, not the quest engine.
 
 ## Optional: compare with Cap
 
@@ -49,7 +68,7 @@ dune exec test/eval_consumer/probe.exe -- --cap "$CAP_CHECKOUT"
 
 **2026-12-22 UTC** · OCaml 5.3.0 · Dune 3.25.0 · Cap
 `220495857581abad01d70d8b537d02ed20e7af3a` · private install
-`<prefix>/lib/bp3/evals`. Routine checks passed. Parity also passed:
+`<prefix>/lib/bp3/taste`. Routine checks passed. Parity also passed:
 [Routing](../test/eval_consumer/parity.ml) and Cap agreed on every verdict
 and ordered reason below. A `fail` here is an expected grading result.
 
