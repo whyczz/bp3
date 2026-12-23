@@ -3,7 +3,7 @@ open Sql
 type t = { db : Sqlite3.db; host : string }
 type error = Sql.error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale
+  | Conflict | Invalid | Storage | Stale | Deleted
 
 let close t = ignore (Sqlite3.db_close t.db)
 
@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -36,7 +36,7 @@ let migrate db version =
       PRIMARY KEY(name,version));
     PRAGMA user_version = 2;
   |} in
-  if version >= 3L then Ok () else
+  let* () = if version >= 3L then Ok () else
   exec db {|
     CREATE TABLE events(
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL,
@@ -58,6 +58,18 @@ let migrate db version =
       judge TEXT NOT NULL, policy TEXT NOT NULL, disposition TEXT NOT NULL,
       reason TEXT NOT NULL, suggestion TEXT);
     PRAGMA user_version = 3;
+  |} in
+  if version >= 4L then Ok () else
+  exec db {|
+    CREATE TABLE capture(
+      name TEXT NOT NULL, version INTEGER NOT NULL, at_position INTEGER NOT NULL,
+      active INTEGER NOT NULL CHECK(active IN (0,1)),
+      PRIMARY KEY(name,version,at_position),
+      FOREIGN KEY(name,version) REFERENCES definitions(name,version));
+    CREATE TABLE suppressed(
+      name TEXT NOT NULL, kind TEXT NOT NULL, identifier TEXT NOT NULL,
+      PRIMARY KEY(name,kind,identifier));
+    PRAGMA user_version = 4;
   |}
 
 let dedicated_file path =
@@ -131,8 +143,9 @@ type ('i, 'c, 'p, 'a) bound = {
 }
 
 type ('i, 'c) item = { key : string; input : 'i; context : 'c }
-type source = { event : string; family : string; source_version : int; position : int }
-type recorded = Created | Identical
+type source = { event : string; family : string; source_version : int; position : int option }
+type gap = Indeterminate_position
+type recorded = Created | Identical | Excluded | Gap of gap
 type stamp = { item_id : string; evidence : int; revision : int; run_id : int option }
 type 'p prediction = Abstain | Proposed of 'p
 type 'p run = { id : int; predictor : string; prediction : 'p prediction }
@@ -173,10 +186,10 @@ let insert_item db event_id evidence ordinal fields =
     INSERT INTO items(event_id,evidence,ordinal,item_key,input,context)
     VALUES(?,?,?,?,?,?)|} (event_id :: int evidence :: int ordinal :: fields)
 
-let project b source fields =
+let project b source position fields =
   let db = b.store.db in
   let identity = scope b @ [text source.event] in
-  let metadata = [text source.family; int source.source_version; int source.position] in
+  let metadata = [text source.family; int source.source_version; int position] in
   let* prior = rows db {|
     SELECT id,family,source_version,position FROM events
     WHERE name=? AND version=? AND event=?|} identity in
@@ -197,11 +210,70 @@ let project b source fields =
       then Ok Identical else Error Conflict
   | _ -> Error Storage
 
+let boundary b ~at active =
+  let db = b.store.db in
+  if at < 0 then Error Invalid else
+  transaction db (fun () ->
+    let* _ = bind b.store b.draft b.bindings in
+    let* latest = rows db {|
+      SELECT at_position,active FROM capture WHERE name=? AND version=?
+      ORDER BY at_position DESC LIMIT 1|} (scope b) in
+    let* future = rows db {|
+      SELECT 1 FROM events WHERE name=? AND version=? AND position>=? LIMIT 1|}
+      (scope b @ [int at]) in
+    match latest with
+    | [[|pos;state|]] when pos = int at && state = int active -> Ok ()
+    | [[|Sqlite3.Data.INT pos;_|]] when pos >= Int64.of_int at -> Error Conflict
+    | _ when future <> [] -> Error Conflict
+    | _ -> write db "INSERT INTO capture VALUES(?,?,?,?)" (scope b @ [int at; int active]))
+
+let activate b ~at ~authorized =
+  if authorized then boundary b ~at 1 else Error Invalid
+let pause b ~at = boundary b ~at 0
+
+let active_at b position =
+  let* state = rows b.store.db {|
+    SELECT active FROM capture WHERE name=? AND version=? AND at_position<=?
+    ORDER BY at_position DESC LIMIT 1|} (scope b @ [int position]) in
+  Ok (state = [[|int 1|]])
+
+let capturing b = active_at b max_int
+
+let delete_family b ~family =
+  if not (valid family) then Error Invalid else
+  let db = b.store.db and params = [text b.draft.name; text family] in
+  transaction db (fun () ->
+    let* () = write db {|
+      INSERT OR IGNORE INTO suppressed VALUES(?,'family',?)|} params in
+    let* () = write db {|
+      INSERT OR IGNORE INTO suppressed
+      SELECT name,'event',event FROM events WHERE name=? AND family=?|} params in
+    write db "DELETE FROM events WHERE name=? AND family=?" params)
+
+let eligible b source position =
+  let* deleted = rows b.store.db {|
+    SELECT 1 FROM suppressed WHERE name=? AND
+    ((kind='family' AND identifier=?) OR (kind='event' AND identifier=?))|}
+    [text b.draft.name; text source.family; text source.event] in
+  if deleted <> [] then Error Deleted else
+  let* moved = rows b.store.db {|
+    SELECT 1 FROM events WHERE name=? AND version=? AND event=? AND position<>?|}
+    (scope b @ [text source.event; int position]) in
+  if moved <> [] then Error Conflict else
+  let* now = capturing b in
+  if not now then Ok false else active_at b position
+
 let record b source items =
-  if not (valid source.event && valid source.family) ||
-     source.source_version < 1 || source.position < 0 then Error Invalid else
-  let* fields = traverse (encode_item b) items in
-  transaction b.store.db (fun () -> project b source fields)
+  match source.position with
+  | None -> Ok (Gap Indeterminate_position)
+  | Some position ->
+      if not (valid source.event && valid source.family) ||
+         source.source_version < 1 || position < 0 then Error Invalid else
+      transaction b.store.db (fun () ->
+        let* allowed = eligible b source position in
+        if not allowed then Ok Excluded else
+        let* fields = traverse (encode_item b) items in
+        project b source position fields)
 
 let number n =
   if n <= Int64.of_int max_int && n >= 0L then Ok (Int64.to_int n) else Error Storage
@@ -256,7 +328,7 @@ let read_example b = function
         SELECT revision,run_id,judge,policy,disposition,reason,suggestion
         FROM assessments WHERE item=? ORDER BY id|} [text item_id] in
       let+ assessments = traverse (read_assessment b.bindings.answer item_id evidence) advice in
-      { source = { event; family; source_version; position }; item = {key; input; context};
+      { source = { event; family; source_version; position = Some position }; item = {key; input; context};
         stamp = { item_id; evidence; revision = 0; run_id }; runs; assessments; answer = None }
   | _ -> Error Storage
 

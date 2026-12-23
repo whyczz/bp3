@@ -67,6 +67,11 @@ directory alone. Close the handle with `Store.close` in a finalizer.
 version. This does not activate capture. See the [restart test](../test/eval_consumer/profile_example.ml).
 
 Bind the stored descriptor to compiled `Preview.bindings` before recording.
+Call `activate` only with current host authority and the first eligible
+commit position. Pause at the first excluded position. Restart recovery
+requires both current and original eligibility; missing positions return a
+gap. Never repeat the business operation. Delete by opaque family ID across
+versions of one Taste; only suppression IDs remain for deleted sources.
 Supply a stable event, original position, source family/version and ordered
 items with occurrence keys. The host decides which values and spans are
 valid. `Store.examples` reads one snapshot. No run, an abstention and an

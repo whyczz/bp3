@@ -3,7 +3,7 @@
 type t
 type error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale
+  | Conflict | Invalid | Storage | Stale | Deleted
 
 (** An absolute path and stable, nonempty identities are required. Only
     new or zero-byte files are initialized. Migration is transactional. *)
@@ -16,8 +16,9 @@ val definition : t -> name:string -> version:int -> (Descriptor.t option, error)
 
 type ('i, 'c, 'p, 'a) bound
 type ('i, 'c) item = { key : string; input : 'i; context : 'c }
-type source = { event : string; family : string; source_version : int; position : int }
-type recorded = Created | Identical
+type source = { event : string; family : string; source_version : int; position : int option }
+type gap = Indeterminate_position
+type recorded = Created | Identical | Excluded | Gap of gap
 type stamp = { item_id : string; evidence : int; revision : int; run_id : int option }
 type 'p prediction = Abstain | Proposed of 'p
 type 'p run = { id : int; predictor : string; prediction : 'p prediction }
@@ -44,8 +45,21 @@ type ('i, 'c, 'p, 'a) example = {
 val bind : t -> Descriptor.t -> ('i, 'c, 'p, 'a) Preview.bindings ->
   (('i, 'c, 'p, 'a) bound, error) result
 
+(** Bind to the first position covered by the new policy. The host
+    supplies durable, monotonically advancing boundaries and current
+    authority. A pause excludes recovery until explicitly resumed. *)
+val activate : ('i, 'c, 'p, 'a) bound -> at:int -> authorized:bool -> (unit, error) result
+val pause : ('i, 'c, 'p, 'a) bound -> at:int -> (unit, error) result
+val capturing : ('i, 'c, 'p, 'a) bound -> (bool, error) result
+
+(** Remove all versions of this Taste's family and suppress recovery.
+    Supply opaque family and event identifiers, never evidence text. *)
+val delete_family : ('i, 'c, 'p, 'a) bound -> family:string -> (unit, error) result
+
 (** One committed event, zero or more ordered items. A key identifies an
-    occurrence (e.g. stable source span), never just the text or row number. *)
+    occurrence (e.g. stable source span), never just the text or row number.
+    Pass None for an unprovable position; do not substitute today's context
+    for a missing original snapshot. An uncertain position writes nothing. *)
 val record : ('i, 'c, 'p, 'a) bound -> source -> ('i, 'c) item list ->
   (recorded, error) result
 val examples : ('i, 'c, 'p, 'a) bound ->

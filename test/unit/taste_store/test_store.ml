@@ -57,11 +57,9 @@ let foreign path =
 
 (* Last-writer close normally checkpoints. Crash after commit instead. *)
 let foreign_wal path =
-  let pid = Unix.fork () in
-  if pid = 0 then (
-    let db = Sqlite3.db_open path in
-    sql db "PRAGMA journal_mode=WAL; CREATE TABLE host(x); INSERT INTO host VALUES(42)";
-    Unix._exit 0);
+  let exe = Sys.executable_name in
+  let pid = Unix.create_process exe [|exe; "crash-writer"; path|]
+    Unix.stdin Unix.stdout Unix.stderr in
   assert (snd (Unix.waitpid [] pid) = Unix.WEXITED 0);
   let bytes p = In_channel.with_open_bin p In_channel.input_all in
   let snapshot () = bytes path, bytes (path ^ "-wal") in
@@ -93,7 +91,7 @@ let bindings : (string,string option,string,string) Preview.bindings = {
   vocabulary = draft.vocabulary
 }
 
-let source = { event = "commit-1"; family = "work"; source_version = 1; position = 1 }
+let source = { event = "commit-1"; family = "work"; source_version = 1; position = Some 1 }
 let item = { key = "whole"; input = "same"; context = None }
 let only = function [x] -> x | _ -> failwith "expected one example"
 let work t = ok (bind t draft bindings)
@@ -106,6 +104,7 @@ let evidence path =
     ok (define t draft);
     assert (bind t draft { bindings with context = Text } = Error Invalid);
     let b = work t in
+    ok (activate b ~at:1 ~authorized:true);
     assert (record b source [item] = Ok Created);
     let x = only (ok (examples b)) in
     assert (x.stamp.run_id = None && x.runs = [] && x.answer = None);
@@ -134,6 +133,7 @@ let spans path =
   Fun.protect ~finally:(fun () -> close t) (fun () ->
     ok (define t d);
     let b = ok (bind t d compiled) in
+    ok (activate b ~at:1 ~authorized:true);
     let span key = { key; input = "same", (); context = Some None } in
     let a = span "0:4" and c = span "4:8" in
     assert (record b source [a;a] = Error Conflict);
@@ -143,7 +143,51 @@ let spans path =
     | [x;y] -> assert (x.item = a && y.item = c && x.stamp.item_id <> y.stamp.item_id)
     | _ -> failwith "lost a span")
 
+let recovery path order =
+  let at f = with_profile path "A" (fun t -> ok (define t draft); f (work t)) in
+  let commit n =
+    let key = string_of_int n in
+    { source with event = "e" ^ key; family = "f" ^ key; position = Some n } in
+  let retry b n = record b (commit n) [item] in
+  at (fun b ->
+    assert (capturing b = Ok false);
+    assert (activate b ~at:1 ~authorized:false = Error Invalid);
+    assert (retry b 1 = Ok Excluded);
+    ok (activate b ~at:2 ~authorized:true);
+    (* Host committed 2 but the process stopped before projection. *)
+    ok (pause b ~at:3));
+  at (fun b ->
+    assert (retry b 2 = Ok Excluded && retry b 3 = Ok Excluded);
+    ok (activate b ~at:4 ~authorized:true);
+    assert (pause b ~at:3 = Error Conflict);
+    assert (record b {source with position=None} [item] = Ok (Gap Indeterminate_position));
+    assert (examples b = Ok []);
+    List.iter (fun n ->
+      match n,retry b n with
+      | (1|3),Ok Excluded | (2|4),Ok (Created|Identical) -> ()
+      | _ -> failwith "unexpected recovered event") order;
+    let snapshot = ok (examples b) in
+    assert (List.map (fun x -> x.source) snapshot = [commit 2; commit 4]);
+    assert (record b (commit 2) [{item with context=Some "later"}] = Error Conflict);
+    assert (record b {(commit 2) with position = Some 3} [item] = Error Conflict);
+    assert (examples b = Ok snapshot);
+    let x = List.hd snapshot in
+    ok (replay_expected b x.stamp ~predictor:"fixture" (Proposed "book"));
+    ok (delete_family b ~family:"f2"));
+  at (fun b ->
+    assert (retry b 2 = Error Deleted);
+    assert (record b {(commit 2) with family="other"} [item] = Error Deleted);
+    assert (record b {(commit 2) with event="other"} [item] = Error Deleted);
+    assert (retry b 1 = Ok Excluded && retry b 3 = Ok Excluded);
+    assert (retry b 4 = Ok Identical);
+    assert ((only (ok (examples b))).source = commit 4));
+  sqlite path (fun db -> assert (scalar db "SELECT count(*) FROM runs" = "0"))
+
 let () =
+  if Array.length Sys.argv = 3 && Sys.argv.(1) = "crash-writer" then (
+    let db = Sqlite3.db_open Sys.argv.(2) in
+    sql db "PRAGMA journal_mode=WAL; CREATE TABLE host(x); INSERT INTO host VALUES(42)";
+    Unix._exit 0);
   let dir = Filename.temp_dir "taste" "" |> Unix.realpath in
   let file = Filename.concat dir in
   Fun.protect ~finally:(fun () ->
@@ -154,4 +198,6 @@ let () =
       foreign_wal (file "other");
       migration (file "prior");
       evidence (file "works");
-      spans (file "memo"))
+      spans (file "memo");
+      recovery (file "forward") [1;2;3;4;2;4];
+      recovery (file "reverse") [4;4;3;2;2;1])
