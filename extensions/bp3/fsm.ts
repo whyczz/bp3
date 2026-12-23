@@ -256,6 +256,29 @@ export function parseFsmVerdicts(
   };
 }
 
+export function parseStatuslineSnapshot(
+  raw: unknown,
+  canonicalCwd: string,
+): { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } {
+  const obj = asObj(raw);
+  if (!obj || obj.ok !== true || obj.has_backpack === false) {
+    return { repoRoot: null, snap: {} };
+  }
+  const repoRoot = asStr(obj.repo_root);
+  if (!repoRoot) return { repoRoot: null, snap: {} };
+  const repoName = asStr(obj.repo_name);
+  const desks = parseDeskList(obj);
+  const resolvedDesk = resolveActiveQuestDesk(canonicalCwd, repoRoot, desks);
+  const questJson = resolvedDesk && !resolvedDesk.desk.isDraft ? (obj.quest ?? null) : null;
+  const mapJson = obj.map ?? null;
+  const redInkJson = obj.red_ink ?? null;
+  return {
+    repoRoot,
+    ...(repoName ? { repoName } : {}),
+    snap: parseFsmVerdicts(resolvedDesk, questJson, mapJson, redInkJson),
+  };
+}
+
 export function isFsmIdle(snap: FsmSnapshot): boolean {
   return !snap.quest && !snap.map && !snap.redInk;
 }

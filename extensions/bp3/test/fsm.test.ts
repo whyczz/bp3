@@ -11,6 +11,7 @@ import {
   isFsmIdle,
   parseDeskList,
   parseFsmVerdicts,
+  parseStatuslineSnapshot,
   resolveActiveQuestDesk,
   resolveDeskForCwd,
   type DeskEntry,
@@ -56,6 +57,31 @@ describe("fsm.ts cwd-to-desk resolution", () => {
     assert.equal(d?.isDraft, true);
     const snap = parseFsmVerdicts(d, { ok: true, quest: "q1", ready: ["n1"], nodes: [] }, null, null);
     assert.equal(snap.quest, undefined);
+  });
+
+  it("parseStatuslineSnapshot projects single-call harness statusline JSON for Pi", () => {
+    const res = parseStatuslineSnapshot(
+      {
+        ok: true,
+        repo_root: "/Users/dev/bp3",
+        repo_name: "bp3",
+        has_backpack: true,
+        desks: [{ run_id: "quest-q1", quest: "q1", path: "/tmp/desks/quests/q1", ref: "quest/q1", node: "(quest)" }],
+        quest: { ok: true, quest: "q1", state: "active", ready: ["n1"], nodes: [{ node: "n1", state: "todo", legal_edges: ["handoff"] }] },
+        map: { ok: true, map: { id: "m1", status: "active" }, wave: 2 },
+        red_ink: { ok: true, target_slug: "q1", current_slice: "shape", turns_in_slice: 2, breaker_state: "clear", finished: false, canceled: false },
+      },
+      "/tmp/desks/quests/q1",
+    );
+    assert.equal(res.repoRoot, "/Users/dev/bp3");
+    assert.equal(res.repoName, "bp3");
+    assert.equal(res.snap.quest?.slug, "q1");
+    assert.equal(res.snap.quest?.boundToCwd, true);
+    assert.equal(res.snap.map?.slug, "m1");
+    assert.equal(res.snap.map?.wave, 2);
+    assert.equal(res.snap.redInk?.turns, 2);
+    assert.equal(parseStatuslineSnapshot({ ok: true, repo_root: "/x", has_backpack: false }, "/x").repoRoot, null);
+    assert.equal(parseStatuslineSnapshot(null, "/x").repoRoot, null);
   });
 
   it("returns null on unmatched main checkout even when multiple quests are active", () => {
@@ -1235,20 +1261,14 @@ describe("index.ts live Pi hook wiring for activity emojis", () => {
       `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> ${JSON.stringify(argsLog)}
 case "$1 $2" in
-  "harness desk")
-    printf '{"ok":true,"worktrees":[{"run_id":"quest-q1","quest":"2026-12-18-zellij-tabs","path":%s,"ref":"quest/2026-12-18-zellij-tabs","node":"(quest)"}]}\\n' ${JSON.stringify(JSON.stringify(deskDir))}
-    ;;
-  "q r")
-    cat ${JSON.stringify(stateFile)}
-    ;;
-  "map r")
-    printf '{"ok":false}\\n'
-    ;;
-  "red-ink status")
-    printf '{"ok":false}\\n'
+  "harness statusline")
+    printf '{"ok":true,"repo_root":%s,"repo_name":"osx-layouts","has_backpack":true,"desks":[{"run_id":"quest-q1","quest":"2026-12-18-zellij-tabs","path":%s,"ref":"quest/2026-12-18-zellij-tabs","node":"(quest)"}],"quest":%s,"map":null,"red_ink":null}\n' \
+      ${JSON.stringify(JSON.stringify(repoDir))} \
+      ${JSON.stringify(JSON.stringify(deskDir))} \
+      "$(cat ${JSON.stringify(stateFile)})"
     ;;
   *)
-    printf '{"ok":true}\\n'
+    printf '{"ok":true}\n'
     ;;
 esac
 `,
@@ -1301,14 +1321,11 @@ esac
         nodes: [{ node: "n1", kind: "code", state: "todo", cycle: 1, legal_edges: ["handoff"] }],
       });
 
-      // 1. session_start: untouched todo emits NO ⏳, passes --format json to CLI
+      // 1. session_start: untouched todo emits NO ⏳, makes 1 single harness statusline --format json call
       hooks.get("session_start")!({ reason: "startup" }, ctx);
       assert.equal(statuses.at(-1), "bp3(osx-layouts): 2026-12-18-zellij-tabs [n1:todo]");
       const logged = fs.readFileSync(argsLog, "utf8").trim().split("\n");
-      assert.ok(logged.includes("harness desk list --format json"));
-      assert.ok(logged.includes("q r 2026-12-18-zellij-tabs --format json"));
-      assert.ok(logged.includes("map r --format json"));
-      assert.ok(logged.includes("red-ink status --format json"));
+      assert.deepEqual(logged, ["harness statusline --format json"]);
 
       // 2. before_agent_start: sets busy -> ⏳
       hooks.get("before_agent_start")!({}, ctx);

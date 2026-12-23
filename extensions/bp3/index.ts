@@ -11,9 +11,7 @@ import {
   formatRetryNudge,
   isBlueprintPath,
   isNodeFinOutput,
-  parseDeskList,
-  parseFsmVerdicts,
-  resolveActiveQuestDesk,
+  parseStatuslineSnapshot,
   updateRetryTracker,
   type FsmSnapshot,
   type RetryTracker,
@@ -155,58 +153,10 @@ function runBp3Json(args: string[], cwd: string): unknown {
   }
 }
 
-function readProjectName(repoRoot: string): string {
-  const manifestPath = path.join(repoRoot, "backpack.json");
-  try {
-    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
-    if (typeof parsed.repo === "string" && parsed.repo.trim() !== "") {
-      return parsed.repo.trim();
-    }
-  } catch (err) {
-    const code = fsErrnoCode(err);
-    if (!(err instanceof SyntaxError) && !(code && EXPECTED_FS_ERRNOS.has(code))) {
-      throw err;
-    }
-  }
-  return path.basename(repoRoot);
-}
-
-function findRepoInfo(cwd: string): { repoRoot: string; repoName: string } | null {
-  let root: string;
-  try {
-    root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch (err) {
-    if (err instanceof Error) return null;
-    throw err;
-  }
-  if (!root) return null;
-  if (!fs.existsSync(path.join(root, "backpack.json"))) return null;
-  const repoRoot = canonicalizePath(root, cwd);
-  return { repoRoot, repoName: readProjectName(repoRoot) };
-}
-
 function refreshFsmFromCli(cwd: string): { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } {
-  const info = findRepoInfo(cwd);
-  if (!info) return { repoRoot: null, snap: {} };
+  const raw = runBp3Json(["harness", "statusline", "--format", "json"], cwd);
   const canonicalCwd = canonicalizePath(cwd, cwd);
-  const desks = parseDeskList(runBp3Json(["harness", "desk", "list", "--format", "json"], cwd));
-  const resolvedDesk = resolveActiveQuestDesk(canonicalCwd, info.repoRoot, desks);
-  const questJson =
-    resolvedDesk && !resolvedDesk.desk.isDraft
-      ? runBp3Json(["q", "r", resolvedDesk.desk.quest, "--format", "json"], cwd)
-      : null;
-  const mapJson = runBp3Json(["map", "r", "--format", "json"], cwd);
-  const redInkJson = runBp3Json(["red-ink", "status", "--format", "json"], cwd);
-  return {
-    repoRoot: info.repoRoot,
-    repoName: info.repoName,
-    snap: parseFsmVerdicts(resolvedDesk, questJson, mapJson, redInkJson),
-  };
+  return parseStatuslineSnapshot(raw, canonicalCwd);
 }
 
 const AskQuestionSchema = {
