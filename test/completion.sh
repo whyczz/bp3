@@ -472,6 +472,16 @@ fi
     for v in list status review compare; do has "$out" "$v"; done
     lacks "$out" next; lacks "$out" suggest
     has "$("$get" taste status "")" cap
+    out=$("$get" taste status --format list "")
+    lacks "$out" cap; lacks "$out" --format
+    out=$("$get" taste status --format=list "")
+    lacks "$out" cap; lacks "$out" --format
+    lacks "$("$get" taste status --format=list --)" --format
+    has "$("$get" taste status --format json "")" cap
+    has "$("$get" taste status --format=table "")" cap
+    lacks "$("$get" taste compare --format json --)" --format
+    out=$("$get" taste status scratchpad --format "")
+    has "$out" table; lacks "$out" md; lacks "$out" list
     has "$("$get" taste review cap.)" cap.topics
     has "$("$get" taste compare "")" cap.topics
     lacks "$("$get" taste review cap.topics --)" --format

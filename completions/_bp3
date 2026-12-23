@@ -84,6 +84,11 @@ _bp3_tools() {
   "$cmd" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
 }
 
+_bp3_taste_flags() {
+  case "$1:$2" in list:|status:|compare:) printf '%s\n' --format ;; esac
+  printf '%s\n' -h --help
+}
+
 _bp3_taste_targets() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
@@ -187,11 +192,25 @@ _bp3_candidates() {
   if [ "$n" -gt 0 ]; then cur="${words[$n]}"; fi
   if [ "$n" -gt 1 ]; then prev_last="${words[$((n - 1))]}"; fi
 
-  local in_sp=0 in_brief=0 w
-  for w in "${words[@]}"; do
-    if [ "$w" = 'scratchpad' ]; then in_sp=1; fi
-    if [ "$w" = 'brief' ]; then in_brief=1; fi
-  done
+  local in_sp=0 in_brief=0 w taste_fmt='' i
+  if [ "${words[1]:-}" = 'q' ]; then
+    for w in "${words[@]}"; do
+      if [ "$w" = 'scratchpad' ]; then in_sp=1; fi
+      if [ "$w" = 'brief' ]; then in_brief=1; fi
+    done
+  elif [ "${words[1]:-}" = 'taste' ]; then
+    # Only completed arguments count; --format= may itself be the current word.
+    for ((i = 3; i < n; i++)); do
+      case "${words[$i]}" in
+        --format) if ((i + 1 < n)); then taste_fmt="${words[$((i + 1))]}"; fi ;;
+        --format=*) taste_fmt="${words[$i]#--format=}" ;;
+      esac
+    done
+    if [ -n "$taste_fmt" ]; then
+      case "$cur" in --format=*) return 0 ;; esac
+      if [ "$prev_last" = '--format' ]; then return 0; fi
+    fi
+  fi
 
   case "$prev_last" in
     --format)
@@ -249,10 +268,7 @@ _bp3_candidates() {
           *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
         esac
       elif [ "${words[1]}" = 'taste' ]; then
-        case "${words[2]:-}" in
-          list|status|compare) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
-          *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
-        esac
+        _bp3_taste_flags "${words[2]:-}" "$taste_fmt" | _bp3_filter "$cur"
       elif [ "${words[1]}" = 'registry' ]; then
         case "${words[2]:-}" in
           list) printf '%s\n' --type --format -h --help | _bp3_filter "$cur" ;;
@@ -296,7 +312,6 @@ _bp3_candidates() {
   esac
 
   local -a a=()
-  local i
   for ((i = 1; i < n; i++)); do a+=("${words[$i]}"); done
 
   local has_g=0
@@ -319,12 +334,11 @@ _bp3_candidates() {
         {
           case "${a[2]}" in
             status|review|compare)
-              if ! _bp3_has_positional_after 3 "$((n - 1))" "${a[@]}"; then
+              if [ "$taste_fmt" != list ] && ! _bp3_has_positional_after 3 "$((n - 1))" "${a[@]}"; then
                 _bp3_taste_targets "${a[2]}"
               fi ;;
           esac
-          case "${a[2]}" in list|status|compare) printf '%s\n' --format ;; esac
-          printf '%s\n' -h --help
+          _bp3_taste_flags "${a[2]}" "$taste_fmt"
         } | _bp3_filter "$cur"
       fi
     elif [ "${#a[@]}" -ge 1 ] && [ "${a[1]}" = 'log' ]; then
