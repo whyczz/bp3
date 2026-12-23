@@ -249,6 +249,64 @@ let review path =
     assert (save b y.stamp decision = Error Stale));
   sqlite path (fun db -> assert (scalar db "SELECT count(*) FROM reviews" = "0"))
 
+let split path =
+  let at f = with_profile path "A" (fun t ->
+    ok (define t draft); f (work t)) in
+  let event = source.event in
+  let a = {item with key="0:4"} and b = {key="4:12";input="samebook";context=None} in
+  let left = {item with key="4:8"} and right = {key="8:12";input="book";context=None} in
+  let split = [a;left;right] in
+  let read t = ok (projection t ~event) in
+  let approve t x =
+    let preview = Option.get (preview x.item None "book" Local_training) in
+    ok (save t x.stamp (Save ("book",Some {purpose=Local_training;preview}))) in
+  let a_stamp,b_stamp = at (fun t ->
+    ok (activate t ~at:1 ~authorized:true);
+    assert (record ~boundary:7 t source [a;b] = Ok Created);
+    let _,first = read t in
+    let a_stamp = approve t (List.hd first) in
+    let b_stamp = approve t (List.nth first 1) in
+    at (fun other ->
+      let boundary,displayed = read other in
+      assert (boundary = 7 && (List.hd displayed).stamp = a_stamp);
+      assert (replace_expected t ~event ~boundary (List.hd first).stamp split = Error Stale);
+      assert (replace_expected t ~event ~boundary b_stamp [a;left;left] = Error Conflict);
+      assert (replace_expected t ~event ~boundary b_stamp split = Ok 8);
+      (* Losing editor's A did not change. Its boundary did. *)
+      assert (replace_expected other ~event ~boundary a_stamp [a;b] = Error Stale));
+    a_stamp,b_stamp) in
+  at (fun t ->
+    assert (record ~boundary:7 t source [a;b] = Ok Identical);
+    let rev,xs = read t in
+    assert (rev = 8 && List.map (fun x -> x.item) xs = split && examples t = Ok xs);
+    assert (List.for_all (fun x -> x.source = source) xs);
+    let x = List.hd xs in
+    assert (x.stamp = a_stamp && x.answer = Some "book" && Option.is_some x.grant);
+    List.iter (fun y ->
+      assert (y.stamp.revision = 0 && y.answer = None && y.grant = None && y.runs = []))
+      (List.tl xs);
+    assert (save t b_stamp Withdraw = Error Stale);
+    assert (replay_expected t b_stamp ~predictor:"rule" Abstain = Error Stale);
+    let changed = {a with context=Some "different"} in
+    assert (replace_expected t ~event ~boundary:rev a_stamp [changed;left;right] = Ok 9);
+    let r,ys = read t in
+    let fresh = List.hd ys in
+    assert (r = 9 && fresh.item = changed && fresh.stamp.item_id <> a_stamp.item_id);
+    assert (fresh.answer = None && fresh.grant = None && fresh.source = source);
+    assert (List.tl xs = List.tl ys && save t a_stamp Withdraw = Error Stale);
+    (* First live run invalidates a grant made with no displayed run. *)
+    let s = approve t fresh in
+    assert (s.run_id = None && Option.is_some (List.hd (snd (read t))).grant);
+    ok (replay_expected t s ~predictor:"rule" (Proposed "film"));
+    let replayed = List.hd (snd (read t)) in
+    assert (replayed.grant = None && replayed.answer = Some "book");
+    assert (save t s Withdraw = Error Stale);
+    ok (delete_family t ~family:source.family);
+    assert (examples t = Ok []));
+  sqlite path (fun db ->
+    assert (scalar db "SELECT count(*) FROM members" = "0");
+    assert (scalar db "SELECT count(*) FROM items" = "0"))
+
 let () =
   if Array.length Sys.argv = 3 && Sys.argv.(1) = "crash-writer" then (
     let db = Sqlite3.db_open Sys.argv.(2) in
@@ -265,6 +323,7 @@ let () =
       migration (file "prior");
       evidence (file "works");
       review (file "reviews");
+      split (file "siblings");
       spans (file "memo");
       recovery (file "forward") [1;2;3;4;2;4];
       recovery (file "reverse") [4;4;3;2;2;1])

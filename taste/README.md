@@ -84,6 +84,14 @@ preview bytes. Read only the current snapshot's grant; replay keeps the
 answer but invalidates permission. Withdrawal advances the review even
 when the answer is unchanged. No operation here actually exports data.
 
+For a split, read `Store.projection` and supply the returned boundary
+revision and displayed child stamp to `Store.replace_expected`. The host
+validates ordered coverage of the same immutable source. Stable span keys
+and identical inputs and context preserve a current sibling's own review.
+Changed children start fresh. Stale edits require a reload, never a retry
+against a guessed revision. New source versions use new events in the same
+family. Nothing here calls a delivery hook.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.

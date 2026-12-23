@@ -64,8 +64,9 @@ val delete_family : ('i, 'c, 'p, 'a) bound -> family:string -> (unit, error) res
 (** One committed event, zero or more ordered items. A key identifies an
     occurrence (e.g. stable source span), never just the text or row number.
     Pass None for an unprovable position; do not substitute today's context
-    for a missing original snapshot. An uncertain position writes nothing. *)
-val record : ('i, 'c, 'p, 'a) bound -> source -> ('i, 'c) item list ->
+    for a missing original snapshot. An uncertain position writes nothing.
+    Optional initial host boundary revision defaults to 1. *)
+val record : ?boundary:int -> ('i, 'c, 'p, 'a) bound -> source -> ('i, 'c) item list ->
   (recorded, error) result
 val examples : ('i, 'c, 'p, 'a) bound ->
   (('i, 'c, 'p, 'a) example list, error) result
@@ -85,3 +86,13 @@ val save_expected : ('i, 'c, 'p, 'a) bound -> stamp ->
   valid_answer:('a -> bool) ->
   preview:(('i, 'c) item -> 'p run option -> 'a -> purpose -> Review.preview option) ->
   'a decision -> (stamp, error) result
+
+(** The host validates coverage and supplies stable keys (e.g. source
+    spans). Read the projection revision and ordered examples together.
+    For a nonempty replacement, compare both the displayed item stamp and
+    the host's boundary revision, then advance the latter once. Only exact
+    current siblings in this source event and Taste version are reused. *)
+val projection : ('i, 'c, 'p, 'a) bound -> event:string ->
+  (int * ('i, 'c, 'p, 'a) example list, error) result
+val replace_expected : ('i, 'c, 'p, 'a) bound -> event:string -> boundary:int ->
+  stamp -> ('i, 'c) item list -> (int, error) result

@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -71,7 +71,7 @@ let migrate db version =
       PRIMARY KEY(name,kind,identifier));
     PRAGMA user_version = 4;
   |} in
-  if version >= 5L then Ok () else
+  let* () = if version >= 5L then Ok () else
   exec db {|
     CREATE TABLE reviews(
       item TEXT NOT NULL REFERENCES items ON DELETE CASCADE,
@@ -79,6 +79,21 @@ let migrate db version =
       purpose TEXT, prompt TEXT, preferred TEXT, rejected TEXT,
       PRIMARY KEY(item,revision));
     PRAGMA user_version = 5;
+  |} in
+  if version >= 6L then Ok () else
+  exec db {|
+    ALTER TABLE events ADD COLUMN initial INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE members(
+      event_id INTEGER NOT NULL REFERENCES events ON DELETE CASCADE,
+      revision INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+      item TEXT NOT NULL REFERENCES items ON DELETE CASCADE,
+      PRIMARY KEY(event_id,revision,ordinal), UNIQUE(event_id,revision,item));
+    INSERT INTO members SELECT event_id,1,ordinal,id FROM items;
+    CREATE VIEW current_items AS
+      SELECT i.*,m.ordinal AS current_ordinal,m.revision AS boundary
+      FROM members m JOIN items i ON i.id=m.item AND i.event_id=m.event_id
+      WHERE m.revision=(SELECT max(revision) FROM members WHERE event_id=m.event_id);
+    PRAGMA user_version = 6;
   |}
 
 let dedicated_file path =
@@ -200,27 +215,30 @@ let insert_item db event_id evidence ordinal fields =
     INSERT INTO items(event_id,evidence,ordinal,item_key,input,context)
     VALUES(?,?,?,?,?,?)|} (event_id :: int evidence :: int ordinal :: fields)
 
-let project b source position fields =
+let project b source position initial fields =
   let db = b.store.db in
   let identity = scope b @ [text source.event] in
-  let metadata = [text source.family; int source.source_version; int position] in
+  let metadata = [text source.family; int source.source_version; int position; int initial] in
   let* prior = rows db {|
-    SELECT id,family,source_version,position FROM events
+    SELECT id,family,source_version,position,initial FROM events
     WHERE name=? AND version=? AND event=?|} identity in
   match prior with
   | [] ->
       let* () = write db {|
-        INSERT INTO events(name,version,event,family,source_version,position)
-        VALUES(?,?,?,?,?,?)|} (identity @ metadata) in
+        INSERT INTO events(name,version,event,family,source_version,position,initial)
+        VALUES(?,?,?,?,?,?,?)|} (identity @ metadata) in
       let id = Sqlite3.Data.INT (Sqlite3.last_insert_rowid db) in
-      let+ _ = fields |> List.mapi (fun i x -> i,x)
-        |> traverse (fun (i,x) -> insert_item db id 1 i x) in
+      let* _ = fields |> List.mapi (fun i x -> i,x)
+        |> traverse (fun (i,x) -> insert_item db id initial i x) in
+      let+ () = write db {|
+        INSERT INTO members SELECT event_id,evidence,ordinal,id FROM items WHERE event_id=?|}
+        [id] in
       Created
-  | [[|id;family;version;position|]] ->
+  | [[|id;family;version;position;first|]] ->
       let* saved = rows db {|
         SELECT item_key,input,context FROM items
-        WHERE event_id=? AND evidence=1 ORDER BY ordinal|} [id] in
-      if [family;version;position] = metadata && List.map Array.to_list saved = fields
+        WHERE event_id=? AND evidence=? ORDER BY ordinal|} [id;first] in
+      if [family;version;position;first] = metadata && List.map Array.to_list saved = fields
       then Ok Identical else Error Conflict
   | _ -> Error Storage
 
@@ -277,17 +295,17 @@ let eligible b source position =
   let* now = capturing b in
   if not now then Ok false else active_at b position
 
-let record b source items =
+let record ?(boundary=1) b source items =
   match source.position with
   | None -> Ok (Gap Indeterminate_position)
   | Some position ->
       if not (valid source.event && valid source.family) ||
-         source.source_version < 1 || position < 0 then Error Invalid else
+         source.source_version < 1 || position < 0 || boundary < 1 then Error Invalid else
       transaction b.store.db (fun () ->
         let* allowed = eligible b source position in
         if not allowed then Ok Excluded else
         let* fields = traverse (encode_item b) items in
-        project b source position fields)
+        project b source position boundary fields)
 
 let number n =
   if n <= Int64.of_int max_int && n >= 0L then Ok (Int64.to_int n) else Error Storage
@@ -359,7 +377,7 @@ let reviewed b item_id evidence run_id =
 
 let read_example b = function
   | [|Sqlite3.Data.TEXT event; TEXT family; INT version; INT pos; TEXT item_id;
-      INT generation; TEXT key; TEXT raw_input; TEXT raw_context|] ->
+      INT generation; TEXT key; TEXT raw_input; TEXT raw_context; _|] ->
       let db = b.store.db in
       let* source_version = number version in
       let* position = number pos in
@@ -380,14 +398,19 @@ let read_example b = function
         stamp; runs; assessments; answer; grant }
   | _ -> Error Storage
 
+let projected b ~event ~item_id =
+  rows b.store.db {|
+    SELECT e.event,e.family,e.source_version,e.position,i.id,i.evidence,
+           i.item_key,i.input,i.context,i.boundary
+    FROM events e JOIN current_items i ON i.event_id=e.id
+    WHERE e.name=? AND e.version=? AND (?3 IS NULL OR i.id=?3)
+      AND (?4 IS NULL OR e.event=?4)
+    ORDER BY e.position,e.event,i.current_ordinal|}
+    (scope b @ [nullable text item_id; nullable text event])
+
 let snapshot b item_id =
   transaction ~read_only:true b.store.db (fun () ->
-    let* data = rows b.store.db {|
-      SELECT e.event,e.family,e.source_version,e.position,i.id,i.evidence,
-             i.item_key,i.input,i.context
-      FROM events e JOIN items i ON i.event_id=e.id
-      WHERE e.name=? AND e.version=? AND (?3 IS NULL OR i.id=?3)
-      ORDER BY e.position,e.event,i.ordinal|} (scope b @ [nullable text item_id]) in
+    let* data = projected b ~event:None ~item_id in
     traverse (read_example b) data)
 
 let examples b = snapshot b None
@@ -396,7 +419,7 @@ let check_stamp b expected =
   let* current = rows b.store.db {|
     SELECT i.evidence,(SELECT max(id) FROM runs WHERE item=i.id),
            coalesce((SELECT max(revision) FROM reviews WHERE item=i.id),0)
-    FROM items i JOIN events e ON i.event_id=e.id
+    FROM current_items i JOIN events e ON i.event_id=e.id
     WHERE e.name=? AND e.version=? AND i.id=?|} (scope b @ [text expected.item_id]) in
   if current = [[|int expected.evidence; nullable int expected.run_id; int expected.revision|]]
   then Ok () else Error Stale
@@ -473,3 +496,45 @@ let save_expected b expected ~valid_answer ~preview decision =
             @ permission_fields permission) in
         next)
   | _ -> Error Stale
+
+let projection b ~event =
+  transaction ~read_only:true b.store.db (fun () ->
+    let* data = projected b ~event:(Some event) ~item_id:None in
+    match data with
+    | [] -> Error Stale
+    | first :: _ ->
+        let* boundary = match first.(9) with
+          | Sqlite3.Data.INT n -> number n | _ -> Error Storage in
+        let+ items = traverse (read_example b) data in
+        boundary,items)
+
+let replace_expected b ~event ~boundary expected items =
+  if boundary < 1 || boundary = max_int || items = [] then Error Invalid else
+  let* fields = traverse (encode_item b) items in
+  let keys = List.map (fun i -> i.key) items in
+  if List.length (List.sort_uniq String.compare keys) <> List.length keys
+  then Error Conflict else
+  let db = b.store.db and next = boundary + 1 in
+  transaction db (fun () ->
+    let* () = check_stamp b expected in
+    let* parent = rows db {|
+      SELECT e.id FROM events e JOIN current_items i ON i.event_id=e.id
+      WHERE e.name=? AND e.version=? AND e.event=? AND i.boundary=? AND i.id=?|}
+      (scope b @ [text event; int boundary; text expected.item_id]) in
+    let* id = match parent with [[|id|]] -> Ok id | _ -> Error Stale in
+    (* Freeze the old membership before inserting the first new reference.
+       Never search older revisions for reusable evidence. *)
+    let* prior = rows db {|
+      SELECT id,item_key,input,context FROM current_items WHERE event_id=?|} [id] in
+    let attach (ordinal,values) =
+      let same row = [row.(1); row.(2); row.(3)] = values in
+      let* item = match List.find_opt same prior with
+        | Some row -> Ok row.(0)
+        | None ->
+            let* () = insert_item db id next ordinal values in
+            let* fresh = rows db "SELECT id FROM items WHERE rowid=last_insert_rowid()" [] in
+            (match fresh with [[|item|]] -> Ok item | _ -> Error Storage) in
+      write db "INSERT INTO members VALUES(?,?,?,?)" [id; int next; int ordinal; item]
+    in
+    let+ _ = fields |> List.mapi (fun i x -> i,x) |> traverse attach in
+    next)
