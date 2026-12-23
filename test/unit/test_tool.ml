@@ -265,12 +265,86 @@ let law_teach_skill_marker_disjoint_from_skills_notice =
        Tool.has_tool_generated_marker rendered
        && not (Skills.has_generated_notice rendered))
 
+let case_version_normalization_and_check_one_parity _ =
+  assert_equal "0.2.0" (Tool.normalize_version "v0.2.0");
+  assert_equal "0.2.0" (Tool.normalize_version " 0.2.0 ");
+  assert_equal "vnext" (Tool.normalize_version "vnext");
+  assert_bool "v-prefix equals bare" (Tool.versions_equal "v0.2.0" "0.2.0");
+  assert_bool "exact mismatch rejected" (not (Tool.versions_equal "0.1.0" "0.2.0"));
+  assert_bool "substring mismatch rejected" (not (Tool.versions_equal "1.13.2" "1.13.20"));
+  assert_bool "empty rejected" (not (Tool.versions_equal "" ""));
+  let tmp = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "bp3-tool-ver-%d" (Unix.getpid ())) in
+  Util.mkdir_p (Filename.concat tmp "bin");
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmp)))
+    (fun () ->
+      let write_script body =
+        let p = Filename.concat tmp "bin/fx" in
+        let oc = open_out_bin p in
+        Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc body);
+        Unix.chmod p 0o755;
+        p in
+      let mk_lt bin_path =
+        let cfg : Backpack.t = {
+          version = 1; repo = "fx"; lifecycle = Backpack.Alpha; lifecycle_note = None;
+          domains = [ Backpack.Llm_tool ]; tool = None; uses_tools = []; provides = [];
+          requires = []; deployment = None; planning_passes = Backpack.default_planning_passes;
+          execution_gate = None; execution_graders = Backpack.default_execution_graders;
+          warden_grade_wall_s = None; release_target = None;
+        } in
+        { Tool_io.lt_name = "fx"; lt_root = tmp; lt_backpack = cfg; lt_bin = "fx";
+          lt_bin_resolved = Some bin_path; lt_skill_path = None; lt_skills_dir = None;
+          lt_context = Ok (Some { Context_spec.version = 1; repo = "fx"; summary = "fx";
+            terms = { Context_spec.tc_terms = []; tc_namespaces = []; tc_invariants = [] };
+            rules = { Context_spec.rc_languages = []; rc_data_ext = []; rc_data_files = [];
+                      rc_surfaces_cli = []; rc_surfaces_skills = ""; rc_surfaces_harnesses = [];
+                      rc_surfaces_forbidden = []; rc_rules = []; rc_signoffs = [] };
+            grading = None; craft = None; claims = None }) } in
+      let item_named name (r : Tool.check_report) =
+        List.find (fun (c : Tool.check_item) -> c.ci_name = name) r.cr_checks in
+      (* 1. Both probes match v0.2.0 -> ok *)
+      let p1 = write_script {|#!/bin/sh
+case "$1" in
+  health) printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.2.0","binary":"fx"}}\n' ;;
+  schema) printf '{"ok":true,"status":200,"data":{"version":"v0.2.0","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0}}}\n' ;;
+esac
+|} in
+      let r1 = Tool_io.check_one ~expected_version:"v0.2.0" (mk_lt p1) in
+      assert_bool "matching v0.2.0 passes" r1.cr_ok;
+      (* 2. Stale 0.1.0 against expected v0.2.0 fails BOTH health and schema *)
+      let r_stale = Tool_io.check_one ~expected_version:"v0.3.0" (mk_lt p1) in
+      assert_bool "stale fails overall" (not r_stale.cr_ok);
+      assert_bool "health fails on stale" (not (item_named "health" r_stale).ci_ok);
+      assert_bool "schema fails on stale" (not (item_named "schema" r_stale).ci_ok);
+      (* 3. Health=0.1.0 vs schema=0.2.0 fails even with expected_version=None *)
+      let p2 = write_script {|#!/bin/sh
+case "$1" in
+  health) printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"fx"}}\n' ;;
+  schema) printf '{"ok":true,"status":200,"data":{"version":"0.2.0","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0}}}\n' ;;
+esac
+|} in
+      let r2 = Tool_io.check_one (mk_lt p2) in
+      assert_bool "health!=schema fails without expected_version" (not r2.cr_ok);
+      assert_bool "schema reports health mismatch" (has (item_named "schema" r2).ci_detail "!= health 0.1.0");
+      (* 4. Surviving probe still catches stale version when sibling probe fails decode/exit *)
+      let p3 = write_script {|#!/bin/sh
+case "$1" in
+  health) printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"fx"}}\n' ;;
+  schema) printf 'not-json\n'; exit 1 ;;
+esac
+|} in
+      let r3 = Tool_io.check_one ~expected_version:"0.2.0" (mk_lt p3) in
+      assert_bool "partial probe fails overall" (not r3.cr_ok);
+      assert_bool "surviving health still flagged stale" (not (item_named "health" r3).ci_ok);
+      assert_bool "health detail names expected 0.2.0" (has (item_named "health" r3).ci_detail "expected 0.2.0"))
+
 let () =
   run_test_tt_main
     ("tool" >::: [
        "case_exit_class_of_http_status" >:: case_exit_class_of_http_status;
        "case_validate_http_envelope" >:: case_validate_http_envelope;
        "case_health_schema_and_probe_parity" >:: case_health_schema_and_probe_parity;
+       "case_version_normalization_and_check_one_parity" >:: case_version_normalization_and_check_one_parity;
        "case_teach_card_caps_and_skill_marker_disjoint" >:: case_teach_card_caps_and_skill_marker_disjoint;
        "case_mixed_envelope_data_wire_and_exit_codes" >:: case_mixed_envelope_data_wire_and_exit_codes;
        "case_json_and_table_formatters" >:: case_json_and_table_formatters;

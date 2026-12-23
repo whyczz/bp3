@@ -94,12 +94,17 @@ mk_tool_stub() {
   mkdir -p "$(dirname "$dest")"
   cat > "$dest" <<EOF
 #!/bin/sh
+v="0.1.0"
+dir="\$(cd "\$(dirname "\$0")/.." && pwd)"
+if [ -f "\$dir/VERSION" ]; then
+  v=\$(tr -d ' \t\r\n' < "\$dir/VERSION")
+fi
 case "\$1" in
   health)
-    printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"%s"}}\n' "$bname"
+    printf '{"ok":true,"status":200,"data":{"status":"ok","version":"%s","binary":"%s"}}\n' "\$v" "$bname"
     exit 0 ;;
   schema)
-    printf '{"ok":true,"status":200,"data":{"version":"1","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'
+    printf '{"ok":true,"status":200,"data":{"version":"%s","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n' "\$v"
     exit 0 ;;
   *)
     printf '{"ok":false,"status":400,"error":{"code":"E_USAGE","facts":{},"guidance":"bad"}}\n'
@@ -129,7 +134,7 @@ cat > bin/margin <<'BIN'
 #!/bin/sh
 case "$1" in
   health) printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"margin"}}\n'; exit 0 ;;
-  schema) printf '{"ok":true,"status":200,"data":{"version":"1","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'; exit 0 ;;
+  schema) printf '{"ok":true,"status":200,"data":{"version":"0.1.0","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'; exit 0 ;;
   *) printf '{"ok":false,"status":400,"error":{"code":"E_USAGE","facts":{},"guidance":"bad"}}\n'; exit 2 ;;
 esac
 BIN
@@ -363,9 +368,77 @@ assert jq -e '.ok == true and .tag == "v0.1.2" and .deploy_status == "ok" and (.
 hist_rel=$(bp3 registry history predictor --last 1)
 assert jq -e '.deployments[0].triggered_by == "bp3_release" and .deployments[0].ref_tag == "v0.1.2" and .deployments[0].target == "demo"' <<< "$hist_rel" >/dev/null
 
-# Tool repo release auto-runs local_tool refresh
+# Tool repo release auto-runs local_tool refresh (VERSION synced by bp3 release -> health/schema match v0.0.1)
+printf '0.0.0\n' > "$be_dir/VERSION"
+git -C "$be_dir" add VERSION && git -C "$be_dir" commit -qm "add VERSION"
 rel_tool=$(cd "$be_dir" && BP3_DECIDER=human BP3_ROOT="$be_dir" bp3 release --commit HEAD --bump patch --no-gh)
 assert jq -e '.ok == true and .tag == "v0.0.1" and .deploy_status == "ok" and (.deployments | length == 1) and .deployments[0].target == "local_tool" and .deployments[0].status == "ok"' <<< "$rel_tool" >/dev/null
+
+# Ticket #151 stale-binary regression: v0.2.0 release with stale v0.1.0 binary (built:false) MUST fail closed
+# BEFORE mutating symlinks or installing v0.1.0 skills; rebuilding via tool.build installs fresh v0.2.0 skills.
+cap_dir="$work/repos/cap-fx"
+mkdir -p "$cap_dir/bin"
+cat > "$cap_dir/bin/cap-fx" <<'EOF'
+#!/bin/sh
+case "$1" in
+  health) printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"cap-fx"}}\n'; exit 0 ;;
+  schema) printf '{"ok":true,"status":200,"data":{"version":"0.1.0","verbs":["health","schema","v1-only"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'; exit 0 ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$cap_dir/bin/cap-fx"
+printf '0.1.0\n' > "$cap_dir/VERSION"
+mk_ctx "$cap_dir" "cap-fx" "Capture tool fixture."
+cat > "$cap_dir/backpack.json" <<'JSON'
+{
+  "version": 1,
+  "repo": "cap-fx",
+  "lifecycle": "alpha",
+  "domain": "llm-tool",
+  "tool": { "bin": "cap-fx" }
+}
+JSON
+init_git "$cap_dir"
+git -C "$cap_dir" tag -a v0.1.0 -m "v0.1.0"
+bp3 repo add "$cap_dir" --name cap-fx >/dev/null
+
+# Release v0.2.0 with stale v0.1.0 binary and no tool.build -> E_DEPLOY_FAILED, zero stale symlink/skill written
+run_rc 1 env BP3_DECIDER=human BP3_ROOT="$cap_dir" "$repo/bin/bp3" release --commit HEAD --bump minor --no-gh
+assert jq -e '.ok == false and .error.code == "E_DEPLOY_FAILED" and .local_tagged == true and .tag == "v0.2.0" and .deploy_status == "failed" and .deployments[0].built == false and (.retry_commands | index("bp3 registry up cap-fx --target local_tool --ref v0.2.0") != null)' "$work/out" >/dev/null
+assert test ! -e "$BP3_TOOL_BIN_DIR/cap-fx"
+assert test ! -e "$BP3_GLOBAL_HOME/.pi/agent/skills/cap-fx/SKILL.md"
+
+# Add tool.build that compiles fresh VERSION into bin/cap-fx -> next release v0.2.1 builds first, checks 4/4, writes v0.2.1 skills
+cat > "$cap_dir/build.sh" <<'EOF'
+#!/bin/sh
+set -e
+ver=$(tr -d ' \t\r\n' < VERSION)
+cat > bin/cap-fx <<BIN
+#!/bin/sh
+case "\$1" in
+  health) printf '{"ok":true,"status":200,"data":{"status":"ok","version":"$ver","binary":"cap-fx"}}\n'; exit 0 ;;
+  schema) printf '{"ok":true,"status":200,"data":{"version":"$ver","verbs":["health","schema","v2-fresh"],"error_codes":["E_USAGE","E_FRESH"],"exit_codes":{"ok":0,"caller":2}}}\n'; exit 0 ;;
+  *) exit 2 ;;
+esac
+BIN
+chmod +x bin/cap-fx
+EOF
+chmod +x "$cap_dir/build.sh"
+cat > "$cap_dir/backpack.json" <<'JSON'
+{
+  "version": 1,
+  "repo": "cap-fx",
+  "lifecycle": "alpha",
+  "domain": "llm-tool",
+  "tool": { "bin": "cap-fx", "build": ["./build.sh"] }
+}
+JSON
+git -C "$cap_dir" add build.sh backpack.json && git -C "$cap_dir" commit -qm "add tool.build"
+rel_cap_fresh=$(cd "$cap_dir" && BP3_DECIDER=human BP3_ROOT="$cap_dir" bp3 release --commit HEAD --bump patch --no-gh)
+assert jq -e '.ok == true and .tag == "v0.2.1" and .deploy_status == "ok" and .deployments[0].built == true and .deployments[0].status == "ok"' <<< "$rel_cap_fresh" >/dev/null
+assert test -L "$BP3_TOOL_BIN_DIR/cap-fx"
+assert grep -qF "v0.2.1" "$BP3_GLOBAL_HOME/.pi/agent/skills/cap-fx/SKILL.md"
+assert grep -qF "v2-fresh" "$BP3_GLOBAL_HOME/.pi/agent/skills/cap-fx/SKILL.md"
 
 # Failed post-tag deploy preserves git tag, exits 1 with E_DEPLOY_FAILED + local_tagged:true + retry_commands[]
 cat > "$pred_dir/deploy.sh" <<'EOF'

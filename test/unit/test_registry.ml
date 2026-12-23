@@ -287,15 +287,15 @@ let write_file_perm path perm content =
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc content);
   Unix.chmod path perm
 
-let stub_llm_tool_script ~name =
+let stub_llm_tool_script_ver ~version ~name =
   Printf.sprintf {|#!/bin/sh
 case "$1" in
   health)
-    printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"%s"}}\n'
+    printf '{"ok":true,"status":200,"data":{"status":"ok","version":"%s","binary":"%s"}}\n'
     exit 0
     ;;
   schema)
-    printf '{"ok":true,"status":200,"data":{"version":"1","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'
+    printf '{"ok":true,"status":200,"data":{"version":"%s","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'
     exit 0
     ;;
   *)
@@ -303,7 +303,9 @@ case "$1" in
     exit 2
     ;;
 esac
-|} name
+|} version name version
+
+let stub_llm_tool_script ~name = stub_llm_tool_script_ver ~version:"0.1.0" ~name
 
 let valid_context_json ~repo ~summary =
   Printf.sprintf {|{
@@ -588,10 +590,68 @@ let case_formatters_smoke _ =
   assert_equal (`Bool false) (Yojson.Safe.Util.member "probed" sj);
   assert_bool "status table header" (String.starts_with ~prefix:"NAME" (Registry.format_status_table [ st ]))
 
+let case_io_2a_tool_version_mismatch_blocks_links_and_skills _ =
+  with_temp_dir (fun d ->
+      let db_path = Filename.concat d "ver.sqlite" in
+      let bdir = Filename.concat d "bin" in
+      let pdir = Filename.concat d "pi-ext" in
+      let ghome = Filename.concat d "home" in
+      let repo_root = Filename.concat d "capfx" in
+      Util.mkdir_p bdir;
+      Util.mkdir_p pdir;
+      Util.mkdir_p ghome;
+      write_file_perm (Filename.concat repo_root "bin/capfx") 0o755
+        (stub_llm_tool_script_ver ~version:"0.1.0" ~name:"capfx");
+      write_file_perm (Filename.concat repo_root "context.json") 0o644
+        (valid_context_json ~repo:"capfx" ~summary:"Cap fixture");
+      write_file_perm (Filename.concat repo_root "backpack.json") 0o644
+        {|{"version":1,"repo":"capfx","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"capfx"}}|};
+      let git_ok args =
+        match Registry_io.run_argv_timeout ~timeout_s:5.0 ~cwd:repo_root ~argv:("git" :: args) () with
+        | Ok (0, _) -> ()
+        | _ -> assert_failure ("git failed: " ^ String.concat " " args) in
+      git_ok [ "init"; "-q"; "-b"; "master" ];
+      git_ok [ "config"; "user.email"; "t@t.t" ];
+      git_ok [ "config"; "user.name"; "t" ];
+      git_ok [ "add"; "." ];
+      git_ok [ "commit"; "-qm"; "init" ];
+      (* Non-semver tag 'latest' on HEAD must NOT false-fail a valid 0.1.0 tool *)
+      git_ok [ "tag"; "latest" ];
+      Db.with_db ~path:db_path (fun db ->
+          Db.with_tx_immediate db (fun db ->
+              ignore (Repo_store.upsert_in db ~root_path:repo_root ~mode:"host"
+                        ~name:"capfx" ~ts:"2026-12-22T00:00:00Z" ())));
+      (* 1. Intended ref v0.2.0 vs stale 0.1.0 binary -> fails BEFORE creating symlink or SKILL.md *)
+      (match Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~opts:{ (default_up_opts [ "capfx" ]) with uo_ref = Some "v0.2.0" } () with
+       | Error e -> assert_failure ("expected failed up_result, got cli_err: " ^ e.ce_guidance)
+       | Ok [ ur ] ->
+           assert_bool "stale up fails" (not ur.ur_ok);
+           assert_equal "failed" ur.ur_status;
+           assert_equal (Some 1) ur.ur_exit_code;
+           assert_bool "no symlink written on mismatch" (not (Sys.file_exists (Filename.concat bdir "capfx")));
+           assert_bool "no SKILL.md written on mismatch"
+             (not (Sys.file_exists (Filename.concat ghome ".pi/agent/skills/capfx/SKILL.md")));
+           let hist = Registry_store.list_history ~db_path ~repo_name:"capfx" ~last:1 () in
+           assert_equal (Some "v0.2.0") (List.hd hist).dr_ref_tag
+       | Ok _ -> assert_failure "expected 1 up_result");
+      (* 2. Non-semver tag 'latest' on HEAD with no uo_ref and no VERSION -> passes 0.1.0 == 0.1.0 *)
+      (match Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~opts:(default_up_opts [ "capfx" ]) () with
+       | Error e -> assert_failure ("unexpected error: " ^ e.ce_guidance)
+       | Ok [ ur ] ->
+           assert_bool "non-semver tag ignored, passes" ur.ur_ok;
+           assert_bool "symlink created after passing" (Sys.file_exists (Filename.concat bdir "capfx"));
+           assert_bool "SKILL.md created after passing"
+             (Sys.file_exists (Filename.concat ghome ".pi/agent/skills/capfx/SKILL.md"))
+       | Ok _ -> assert_failure "expected 1 up_result"))
+
 let () =
   run_test_tt_main
     ("registry" >::: [
        "case_names_reserved_and_error_codes" >:: case_names_reserved_and_error_codes;
+       "case_io_2a_tool_version_mismatch_blocks_links_and_skills"
+       >:: case_io_2a_tool_version_mismatch_blocks_links_and_skills;
        "case_entry_projection_and_type_filter" >:: case_entry_projection_and_type_filter;
        "case_capability_matching_and_find_ranking" >:: case_capability_matching_and_find_ranking;
        "case_inspect_and_plan_all_transitions" >:: case_inspect_and_plan_all_transitions;

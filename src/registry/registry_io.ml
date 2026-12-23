@@ -160,6 +160,32 @@ let git_exact_tag_at ~root ~commit =
   | Ok (0, out) when out <> "" -> Some out
   | _ -> None
 
+let git_exact_semver_tag_at ~root ~commit =
+  match
+    run_argv_timeout ~timeout_s:probe_timeout_s ~cwd:root
+      ~argv:[ "git"; "tag"; "--points-at"; commit; "--list"; "v*"; "--sort=-v:refname" ] ()
+  with
+  | Ok (0, out) when out <> "" ->
+      String.split_on_char '\n' out
+      |> List.map String.trim
+      |> List.find_opt (fun t -> Release.parse_semver_tag t <> None)
+  | _ -> None
+
+let read_root_version_opt ~root =
+  let path = Filename.concat root "VERSION" in
+  if not (Skills_io.file_exists path) then None
+  else
+    match read_file_r path with
+    | Ok txt ->
+        let v = String.trim txt in
+        if v = "" || String.contains v '\n' then None else Some v
+    | Error _ -> None
+
+let resolve_expected_version ~root ~ref_tag =
+  match ref_tag with
+  | Some t when String.trim t <> "" -> Some (Tool.normalize_version t)
+  | _ -> Option.map Tool.normalize_version (read_root_version_opt ~root)
+
 let git_resolve_ref ~root ~ref_str =
   match
     run_argv_timeout ~timeout_s:probe_timeout_s ~cwd:root
@@ -741,7 +767,11 @@ let up_one_tool ?db_path ?bin_dir:bdir_opt ?pi_ext_dir:pdir_opt ?global_home
     }
   else
     let commit_sha = git_head_sha ~root:e.re_root in
-    let ref_tag = Option.bind commit_sha (fun c -> git_exact_tag_at ~root:e.re_root ~commit:c) in
+    let ref_tag =
+      match opts.uo_ref with
+      | Some r when String.trim r <> "" -> Some (String.trim r)
+      | _ -> Option.bind commit_sha (fun c -> git_exact_semver_tag_at ~root:e.re_root ~commit:c) in
+    let expected_version = resolve_expected_version ~root:e.re_root ~ref_tag in
     (* 1. Optional zero-shell build step *)
     let* built_res =
       match opts.uo_build, build_cmd with
@@ -783,30 +813,14 @@ let up_one_tool ?db_path ?bin_dir:bdir_opt ?pi_ext_dir:pdir_opt ?global_home
             (Printf.sprintf "Canonical tool binary not found or not executable: %s (pass --build if tool.build is declared)." canon_bin)
             2
         else
-          (* 3. Atomically create/replace planned symlinks *)
-          let* () =
-            result_iter (fun (ls, plan) ->
-              match plan with
-              | Registry.Link_skip -> Ok ()
-              | Registry.Link_create | Registry.Link_replace ->
-                  atomic_symlink ~target:ls.Registry.ls_expected ~dest:ls.ls_dest
-              | Registry.Link_refuse reason ->
-                  cli_error Names.e_protected_file
-                    (`Assoc [ ("dest", json_str ls.ls_dest) ]) reason 1)
-              planned in
-          let post_links =
-            inspect_tool_links ~force:opts.uo_force ~bin_dir:bdir ~pi_ext_dir:pdir e
-            |> List.map fst in
-          (* 4. Re-resolve loaded_tool after build & install skills via Tool_io *)
+          (* 3. Verify 4/4 HTTP conformance & release version parity BEFORE mutating symlinks or skills *)
           let lt =
             let base = Tool_io.loaded_of_backpack ~name:e.re_name ~root:e.re_root cfg in
             { base with lt_bin_resolved = Some canon_bin } in
-          let* (installed, skipped) = Tool_io.run_install ?global_home ~harnesses:opts.uo_harnesses [ lt ] in
-          (* 5. Optional 4/4 HTTP conformance check via Tool_io *)
           let (check_opt, check_ok, detail) =
             if opts.uo_no_check then (None, true, "linked & skills installed (check skipped)")
             else
-              let report = Tool_io.check_one lt in
+              let report = Tool_io.check_one ?expected_version lt in
               let d =
                 if report.cr_ok then "linked, skills installed, 4/4 check passed"
                 else
@@ -816,28 +830,63 @@ let up_one_tool ?db_path ?bin_dir:bdir_opt ?pi_ext_dir:pdir_opt ?global_home
                          if ci.ci_ok then None else Some (ci.ci_name ^ ": " ^ ci.ci_detail)) in
                   "tool check failed: " ^ String.concat "; " failed in
               (Some report, report.cr_ok, d) in
-          let status = if check_ok then "ok" else "failed" in
-          let exit_code = if check_ok then 0 else 1 in
-          let* dep_id =
-            record_deployment_safe ?db_path ~repo_id:e.re_repo_id ~target:"local_tool"
-              ~kind:"local_tool" ~ref_tag ~commit_sha ~status ~exit_code
-              ~triggered_by:opts.uo_triggered_by ~detail () in
-          Ok {
-            Registry.ur_name = e.re_name;
-            ur_target = "local_tool";
-            ur_kind = "local_tool";
-            ur_ok = check_ok;
-            ur_built = Some built;
-            ur_links = Some post_links;
-            ur_skills_installed = Some installed;
-            ur_skills_skipped = Some skipped;
-            ur_check = check_opt;
-            ur_exit_code = Some exit_code;
-            ur_deployment_id = Some dep_id;
-            ur_status = status;
-            ur_detail = Some detail;
-            ur_dry_run_plan = None;
-          }
+          if not check_ok then
+            let* dep_id =
+              record_deployment_safe ?db_path ~repo_id:e.re_repo_id ~target:"local_tool"
+                ~kind:"local_tool" ~ref_tag ~commit_sha ~status:"failed" ~exit_code:1
+                ~triggered_by:opts.uo_triggered_by ~detail () in
+            Ok {
+              Registry.ur_name = e.re_name;
+              ur_target = "local_tool";
+              ur_kind = "local_tool";
+              ur_ok = false;
+              ur_built = Some built;
+              ur_links = None;
+              ur_skills_installed = None;
+              ur_skills_skipped = None;
+              ur_check = check_opt;
+              ur_exit_code = Some 1;
+              ur_deployment_id = Some dep_id;
+              ur_status = "failed";
+              ur_detail = Some detail;
+              ur_dry_run_plan = None;
+            }
+          else
+            (* 4. Atomically create/replace planned symlinks & install skills only after check passes *)
+            let* () =
+              result_iter (fun (ls, plan) ->
+                match plan with
+                | Registry.Link_skip -> Ok ()
+                | Registry.Link_create | Registry.Link_replace ->
+                    atomic_symlink ~target:ls.Registry.ls_expected ~dest:ls.ls_dest
+                | Registry.Link_refuse reason ->
+                    cli_error Names.e_protected_file
+                      (`Assoc [ ("dest", json_str ls.ls_dest) ]) reason 1)
+                planned in
+            let post_links =
+              inspect_tool_links ~force:opts.uo_force ~bin_dir:bdir ~pi_ext_dir:pdir e
+              |> List.map fst in
+            let* (installed, skipped) = Tool_io.run_install ?global_home ~harnesses:opts.uo_harnesses [ lt ] in
+            let* dep_id =
+              record_deployment_safe ?db_path ~repo_id:e.re_repo_id ~target:"local_tool"
+                ~kind:"local_tool" ~ref_tag ~commit_sha ~status:"ok" ~exit_code:0
+                ~triggered_by:opts.uo_triggered_by ~detail () in
+            Ok {
+              Registry.ur_name = e.re_name;
+              ur_target = "local_tool";
+              ur_kind = "local_tool";
+              ur_ok = true;
+              ur_built = Some built;
+              ur_links = Some post_links;
+              ur_skills_installed = Some installed;
+              ur_skills_skipped = Some skipped;
+              ur_check = check_opt;
+              ur_exit_code = Some 0;
+              ur_deployment_id = Some dep_id;
+              ur_status = "ok";
+              ur_detail = Some detail;
+              ur_dry_run_plan = None;
+            }
 
 let run_cmd_with_verify ~label ~cwd ~overrides ~unset_keys ~cmd ~verify_cmd =
   match run_argv_timeout ~overrides ~unset_keys ~cwd ~argv:cmd () with
@@ -1184,7 +1233,10 @@ let run_on_release ?db_path ~install_root ~tag ~commit ~decider ()
             } in
             let run_step (deps_acc, retries_acc, fail_details) = function
               | Choice_tool ent ->
-                  let retry = Printf.sprintf "bp3 registry up %s --target local_tool" repo_name in
+                  let build_flag = if base_opts.uo_build then " --build" else "" in
+                  let retry =
+                    Printf.sprintf "bp3 registry up %s --target local_tool%s --ref %s"
+                      repo_name build_flag tag in
                   (match up_one_tool ?db_path ~opts:base_opts ent with
                    | Ok ur ->
                        let j = Registry.up_result_to_json ur in

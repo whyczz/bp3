@@ -245,45 +245,80 @@ let teach_one ~offline (lt : loaded_tool) : Tool.teach_result =
 let run_teach ~offline tools =
   List.map (teach_one ~offline) tools
 
-let probe_check_item ~name ~args ~validate (lt : loaded_tool) : Tool.check_item =
+let probe_decode ~name ~args ~decode (lt : loaded_tool) =
   match lt.lt_bin_resolved with
   | None ->
-      { Tool.ci_name = name; ci_ok = false; ci_status = None;
-        ci_detail = "skipped: binary not found" }
+      ({ Tool.ci_name = name; ci_ok = false; ci_status = None;
+         ci_detail = "skipped: binary not found" }, None)
   | Some bin ->
       (match run_probe_timeout ~bin ~args () with
        | Error msg ->
-           { Tool.ci_name = name; ci_ok = false; ci_status = None; ci_detail = msg }
+           ({ Tool.ci_name = name; ci_ok = false; ci_status = None; ci_detail = msg }, None)
        | Ok (exit_code, stdout) ->
            (match Tool.validate_probe_response ~exit_code ~stdout with
             | Error (st, msg) ->
-                { Tool.ci_name = name; ci_ok = false; ci_status = st; ci_detail = msg }
+                ({ Tool.ci_name = name; ci_ok = false; ci_status = st; ci_detail = msg }, None)
             | Ok (st, data) ->
-                (match validate data with
-                 | Ok detail ->
-                     { Tool.ci_name = name; ci_ok = true; ci_status = Some st; ci_detail = detail }
+                (match decode data with
+                 | Ok (detail, parsed) ->
+                     ({ Tool.ci_name = name; ci_ok = true; ci_status = Some st; ci_detail = detail },
+                      Some parsed)
                  | Error msg ->
-                     { Tool.ci_name = name; ci_ok = false; ci_status = Some st; ci_detail = msg })))
+                     ({ Tool.ci_name = name; ci_ok = false; ci_status = Some st; ci_detail = msg },
+                      None))))
 
-let check_one (lt : loaded_tool) : Tool.check_report =
+let check_one ?expected_version (lt : loaded_tool) : Tool.check_report =
+  let expected_norm = Option.map Tool.normalize_version expected_version in
   let binary_item =
     match lt.lt_bin_resolved with
     | Some p -> { Tool.ci_name = "binary"; ci_ok = true; ci_status = None; ci_detail = p }
     | None ->
         { Tool.ci_name = "binary"; ci_ok = false; ci_status = None;
           ci_detail = Printf.sprintf "binary %S not found in <repo>/bin or PATH" lt.lt_bin } in
+  let (raw_health_item, health_doc_opt) =
+    probe_decode ~name:"health" ~args:[ "health" ]
+      ~decode:(fun data ->
+        Result.map (fun hd -> (Tool.format_health_doc hd, hd)) (Tool.parse_health_doc data))
+      lt in
   let health_item =
-    probe_check_item ~name:"health" ~args:[ "health" ]
-      ~validate:Tool.validate_health_data lt in
-  let schema_item =
-    probe_check_item ~name:"schema" ~args:[ "schema" ]
-      ~validate:(fun data ->
+    match raw_health_item.ci_ok, health_doc_opt, expected_norm with
+    | true, Some hd, Some exp when not (Tool.versions_equal exp hd.Tool.hd_version) ->
+        { raw_health_item with
+          ci_ok = false;
+          ci_detail =
+            Printf.sprintf "version mismatch: health reports %s, expected %s"
+              hd.Tool.hd_version exp }
+    | _ -> raw_health_item in
+  let (raw_schema_item, schema_doc_opt) =
+    probe_decode ~name:"schema" ~args:[ "schema" ]
+      ~decode:(fun data ->
         Result.map
           (fun (sd : Tool.schema_doc) ->
-            Printf.sprintf "v%s (%d verbs, %d error_codes)"
-              sd.sd_version (List.length sd.sd_verbs) (List.length sd.sd_error_codes))
+            (Printf.sprintf "v%s (%d verbs, %d error_codes)"
+               sd.sd_version (List.length sd.sd_verbs) (List.length sd.sd_error_codes),
+             sd))
           (Tool.parse_schema_doc data))
       lt in
+  let schema_item =
+    match raw_schema_item.ci_ok, schema_doc_opt with
+    | true, Some sd ->
+        (match expected_norm with
+         | Some exp when not (Tool.versions_equal exp sd.Tool.sd_version) ->
+             { raw_schema_item with
+               ci_ok = false;
+               ci_detail =
+                 Printf.sprintf "version mismatch: schema reports %s, expected %s"
+                   sd.Tool.sd_version exp }
+         | _ ->
+             (match health_doc_opt with
+              | Some hd when not (Tool.versions_equal hd.Tool.hd_version sd.Tool.sd_version) ->
+                  { raw_schema_item with
+                    ci_ok = false;
+                    ci_detail =
+                      Printf.sprintf "version mismatch: schema reports %s != health %s"
+                        sd.Tool.sd_version hd.Tool.hd_version }
+              | _ -> raw_schema_item))
+    | _ -> raw_schema_item in
   let context_item =
     match lt.lt_context with
     | Ok (Some doc) ->
@@ -302,7 +337,7 @@ let check_one (lt : loaded_tool) : Tool.check_report =
   { Tool.cr_name = lt.lt_name; cr_bin = lt.lt_bin; cr_ok; cr_checks = checks }
 
 let run_check tools =
-  List.map check_one tools
+  List.map (fun lt -> check_one lt) tools
 
 let write_skill_atomic ~dest ~content : (unit, cli_err) result =
   try
