@@ -148,7 +148,11 @@ let reserve t ~cutoff cohort =
           [text t.name;text family] in
       if prior=[] then Ok () else Error (Wait No_fresh_holdout))
       (families members split.train) in
-    let+ () = if existing<>[] then Ok () else
+    let+ () = if existing<>[] then
+      execute t {|
+        UPDATE experiments SET failed=0 WHERE snapshot=? AND failed=1
+        AND NOT EXISTS (SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|} [text key]
+    else
       let* _ = traverse (claim t key) (families members split.test) in
       let+ _ = members |> List.filter (fun m -> List.mem (item m) (split.train @ split.test))
         |> traverse (fun m ->
@@ -300,15 +304,38 @@ let promote t s decision =
 
 (* Reconstruct only the immutable stamp request. Compare the entire
    manifest, including origin and boundary, with the current projection. *)
+let decode_manifest raw =
+  let open Json_decode in
+  let at i decoder = function
+    | `List fields -> (match List.nth_opt fields i with
+        | Some v -> decoder v | None -> Error ["missing manifest field"])
+    | _ -> Error ["expected manifest row"] in
+  let number field = int ~field |> with_check (fun n -> n>=0) (fun _ -> field) in
+  let optional field = function
+    | `Null -> Ok None | x -> Result.map Option.some (number field x) in
+  let row _ =
+    let+ () = (function `List xs when List.length xs=10 -> Ok () | _ -> Error ["row size"])
+    and+ item_id = at 0 (non_empty_string ~field:"item")
+    and+ evidence = at 1 (number "evidence")
+    and+ revision = at 2 (number "review")
+    and+ run_id = at 3 (optional "run")
+    and+ _ = at 4 (non_empty_string ~field:"family")
+    and+ _ = at 5 (optional "origin")
+    and+ _ = at 6 (number "position")
+    and+ _ = at 7 (number "boundary")
+    and+ available_at = at 8 (optional "available")
+    and+ _ = at 9 (bool ~field:"granted") in
+    {stamp={Store.item_id;evidence;revision;run_id};available_at} in
+  let decode =
+    let+ () = (function `List [`String "local:chronological-topics-v1";_;_] -> Ok ()
+                       | _ -> Error ["manifest version"])
+    and+ cutoff = at 1 (number "cutoff")
+    and+ cohort = at 2 (list_items ~field:"members" row
+      |> with_check (fun xs -> xs<>[] && List.length xs<=256) (fun _ -> "cohort size")) in
+    cutoff,cohort in
+  run_string decode raw |> Result.map_error (fun _ -> Database Storage)
+
 let restore t key =
-  let number = function
-    | `Int n -> Ok (Some n) | `Null -> Ok None | _ -> Error (Database Storage) in
-  let selected = function
-    | `List [`String item_id;`Int evidence;`Int revision;run;_;_;_;_;at;_] ->
-        let* run_id = number run in
-        let+ available_at = number at in
-        {stamp={Store.item_id;evidence;revision;run_id};available_at}
-    | _ -> Error (Database Storage) in
   let* job = query t {|
     SELECT epoch,selection FROM experiments WHERE name=? AND version=? AND snapshot=?|}
     (scope t @ [text key]) in
@@ -317,12 +344,10 @@ let restore t key =
   | [[|INT epoch;TEXT selection|]] ->
       let epoch = Int64.to_int epoch in
       if active<>Some epoch then Error Revoked_authority else
-      (match Yojson.Safe.from_string selection with
-       | `List [`String "local:chronological-topics-v1";`Int cutoff;`List rows] ->
-           let* members = traverse (fun row -> let* x = selected row in inspect t x) rows in
-           if selection<>manifest cutoff members then Error Stale_evidence
-           else Ok {key;epoch;selection;members;split=partition cutoff members}
-       | _ | exception Yojson.Json_error _ -> Error (Database Storage))
+      let* cutoff,cohort = decode_manifest selection in
+      let* members = traverse (inspect t) cohort in
+      if selection<>manifest cutoff members then Error Stale_evidence
+      else Ok {key;epoch;selection;members;split=partition cutoff members}
   | _ -> Error Invalid_selection
 
 let current t key =

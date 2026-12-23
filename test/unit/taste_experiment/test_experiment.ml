@@ -259,6 +259,10 @@ let facts path b other =
   let fresh = row b "fresh" 17 in
   let next = ok (reserve u ~cutoff:10 [train;fresh]) in
   assert (observe ()={enabled=true;execution=Running (id next);latest=Stale result});
+  ok (failed t next);
+  assert (observe ()={enabled=true;execution=Failed (id next);latest=Stale result});
+  assert (id (ok (reserve t ~cutoff:10 [fresh;train]))=id next);
+  assert (observe ()={enabled=true;execution=Running (id next);latest=Stale result});
   ok (cancel t (id next));
   assert ((observe ()).latest=Ready result);
   ignore (review other train.stamp Withdraw);
@@ -301,7 +305,17 @@ let invalidate change path b other =
   change other train.stamp;
   assert (snd (receipts path)=[] && predict t "setup"=Ok Abstain)
 
+let malformed path b _ =
+  ignore (prepared b);
+  let db = Sqlite3.db_open path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
+    Sqlite3.Rc.check (Sqlite3.exec db {|
+      UPDATE experiments SET selection='["local:chronological-topics-v1",10,
+        [["missing",1,1,null,"m",1,1,1,1,true],["broken"]]]'|}));
+  assert (status (local b)=Error (Database Storage))
+
 let () =
+  fixture malformed;
   fixture live;
   fixture (invalidate (fun b _ -> ok (delete_family b ~family:"test")));
   fixture (invalidate (fun b stamp -> ok (replay_expected b stamp ~predictor:"again" Abstain)));
