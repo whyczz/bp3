@@ -4,4 +4,5 @@ module Taste : sig
   module Evals = Evals
   module Review = Review
   module Export = Export
+  module Store = Store
 end

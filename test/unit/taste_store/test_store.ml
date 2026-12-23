@@ -1,0 +1,80 @@
+open Bp3.Taste
+open Store
+
+let ok = Result.get_ok
+let draft : Descriptor.t = {
+  name = "dewey.category"; version = 1; purpose = "classify work";
+  event = "registered"; projection = "work"; review = "label";
+  input = Shape Text; context = Shape (Optional Text); proposal = Shape Text;
+  answer = Shape Text; vocabulary = { version = 1; labels = ["book"; "film"] };
+  exclusions = []
+}
+
+let with_profile path profile f =
+  let t = ok (open_profile ~path ~host:"dewey" ~profile) in
+  Fun.protect ~finally:(fun () -> close t) (fun () -> f t)
+
+let load t = ok (definition t ~name:draft.name ~version:1)
+
+let sqlite path f =
+  let db = Sqlite3.db_open path in
+  Fun.protect ~finally:(fun () -> assert (Sqlite3.db_close db)) (fun () -> f db)
+
+let sql db stmt = Sqlite3.Rc.check (Sqlite3.exec db stmt)
+let scalar db stmt =
+  let s = Sqlite3.prepare db stmt in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize s)) (fun () ->
+    assert (Sqlite3.step s = ROW); Sqlite3.column_text s 0)
+
+let refused path err =
+  assert (open_profile ~path ~host:"dewey" ~profile:"A" = Error err)
+
+let profiles a b =
+  with_profile a "A" (fun t ->
+    ok (define t draft); ok (define t draft);
+    assert (define t { draft with purpose = "changed" } = Error Conflict));
+  with_profile b "B" (fun t -> assert (load t = None));
+  with_profile a "A" (fun t -> assert (load t = Some draft));
+  refused b Wrong_profile;
+  assert (open_profile ~path:a ~host:"other" ~profile:"A" = Error Wrong_profile);
+  sqlite a (fun db ->
+    sql db "BEGIN IMMEDIATE";
+    refused a Busy;
+    sql db "ROLLBACK; PRAGMA user_version=999");
+  refused a Unsupported_schema
+
+let foreign path =
+  sqlite path (fun db ->
+    sql db "CREATE TABLE host(x); INSERT INTO host VALUES(42)");
+  let bytes () = In_channel.with_open_bin path In_channel.input_all in
+  let before = bytes () in
+  refused path Foreign_store;
+  assert (bytes () = before);
+  sqlite path (fun db ->
+    assert (scalar db "PRAGMA journal_mode" = "delete");
+    assert (scalar db "SELECT name FROM sqlite_schema" = "host");
+    assert (scalar db "SELECT x FROM host" = "42"))
+
+let migration path =
+  sqlite path (fun db ->
+    sql db "PRAGMA application_id=0x54535445; PRAGMA user_version=1;
+            CREATE TABLE taste_profile(host,profile);
+            INSERT INTO taste_profile VALUES('dewey','A');
+            CREATE TABLE definitions(old); INSERT INTO definitions VALUES(99)");
+  refused path Storage;
+  sqlite path (fun db ->
+    assert (scalar db "PRAGMA user_version" = "1");
+    assert (scalar db "SELECT old FROM definitions" = "99");
+    sql db "DROP TABLE definitions");
+  with_profile path "A" (fun t -> ok (define t draft));
+  with_profile path "A" (fun t -> assert (load t = Some draft))
+
+let () =
+  let dir = Filename.temp_dir "taste" "" |> Unix.realpath in
+  let file = Filename.concat dir in
+  Fun.protect ~finally:(fun () ->
+    Sys.readdir dir |> Array.iter (fun p -> Unix.unlink (file p)); Unix.rmdir dir)
+    (fun () ->
+      profiles (file "A") (file "B");
+      foreign (file "host");
+      migration (file "prior"))

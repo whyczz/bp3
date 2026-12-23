@@ -55,7 +55,16 @@ required change. Even `Ready` grants no permission to record.
 
 The [installed fixture](../test/eval_consumer/preview_example.ml) runs in
 the routine probe above. It retries with the serialized definitions in a
-second process. Linking the library requires Yojson, not the quest engine.
+second process. Linking the library requires Yojson, SQLite3 and Unix, not the quest engine.
+
+## Bind a profile
+
+Use [Store.open_profile](store.mli) with the host name, the resolved
+profile identity (including any database override), and an absolute path
+to a separate file in a private directory. Never derive identity from the
+directory alone. Close the handle with `Store.close` in a finalizer.
+`Store.define` stores a version once; changing its meaning needs a new
+version. This does not activate capture. See the [restart test](../test/eval_consumer/profile_example.ml).
 
 ## Optional: compare with Cap
 
