@@ -19,18 +19,23 @@ let install ~env root =
   Unix.mkdir producer 0o700;
   copy "dune-project" (producer / "dune-project");
   copy "taste" (producer / "taste");
+  let src = producer / "src" in
+  Unix.mkdir src 0o700;
+  Unix.mkdir (src / "quest") 0o700;
+  copy "src/quest/json_decode.ml" (src / "quest/json_decode.ml");
   let* _ = dune ~env producer "build" ["@install"] in
   let* _ = dune ~env producer "install" ["--prefix"; prefix; "bp3"] in
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
   let public = package / "taste" in
-  let expected = ["bp3"; "bp3__"; "bp3__Evals"; "bp3__Export"; "bp3__Review"]
+  let expected = [".private/bp3__Json_decode"; "bp3"; "bp3__"; "bp3__Descriptor";
+                  "bp3__Evals"; "bp3__Export"; "bp3__Review"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
     |> List.filter (String.starts_with ~prefix:" (name ") in
   if libraries <> [" (name bp3.taste)"] || List.sort String.compare (interfaces lib) <> expected
      || Unix.realpath public <> public
-  then Error "expected only bp3.taste and its five installed interfaces"
+  then Error ("unexpected bp3.taste install: " ^ String.concat ", " (interfaces lib))
   else Ok (lib, public)
 
 (* Compile the guide's actual Dune stanza, not a copy of the instructions. *)
@@ -83,6 +88,9 @@ let negatives ~env dir public =
     run ~env dir ["ocamlc"; "-color"; "never"; "-I"; public; "-i"; file]
     |> reject name (file :: expected)
   in
+  write (dir / "decoder.ml") "let _ = Bp3__Json_decode.value\n";
+  let* () = run ~env dir ["ocamlc"; "-color"; "never"; "-I"; public; "-i"; "decoder.ml"]
+    |> reject "private decoder" ["Unbound module"; "Bp3__Json_decode"] in
   let* () = check "old_path" ["Unbound module"; "Bp3.Evals"] in
   let* () = check "helper" ["Unbound value"; "Bp3.Taste.Evals.verdict_of_differences"] in
   let* () = check "answer" ["Numbers.prediction"; "expected of type"; "Numbers.answer"] in
