@@ -1,0 +1,399 @@
+{
+  "version": 1,
+  "quest": "2026-12-23-warden-fp-precision",
+  "status": "proposed",
+  "date": "2026-12-23",
+  "title": "Tighten Warden false-positive precision across vacuous_test_bounce, tool_retry_loop, and post_land_bugfix",
+  "tldr": "Eliminate four documented Warden false positives (#156, #157, #161, #162) via per-finding FIX-stripped test-subject scoping, normalized failure-signature grouping, and single-call --raw additive inert receipt classification.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [156, 157, 161, 162],
+  "chapters": {
+    "shape": {
+      "problem": "Four real cross-repo Warden false positives erode audit signal (>10% effective FP rate): (1) Ticket #156 (book-eater): vacuous_test_bounce fires on production validation findings like 'decoder every check succeeds vacuously on an empty array' because find_vacuous_signal matches bare 'vacuous' anywhere without checking for test-weakness subject context. (2) Ticket #161 (predictor): vacuous_test_bounce fires when a finding mentions an escaped production boundary and its FIX sentence suggests adding a mutant ('mutant:escape'), or when two separate findings independently contain 'mutant' and 'surviving', because extract_findings_text joins all findings into one blob with FIX clauses intact. (3) Ticket #157 (book-eater): tool_retry_loop fires on cold graders running successive independent red probes under a shared sandbox command prefix because Tx.tool_event drops failure output and plug_tool_retry_loop counts both raw consecutive failing turns and (te_name, te_cmd_head) repeats without failure signatures. (4) Ticket #162 (predictor): post_land_bugfix fires Major on post-node_fin commits that add only inert Stage A grade receipts (receipts/demo.cast, receipts/batches/<sha>-grade/{qualification.txt,series-hard.jsonl.gz,series-hard.sha256}) because Warden_io.inspect_post_land_commit reads only --numstat (no git status A/M/D or mode 100644/100755/120000) and fails closed on receipt paths.",
+      "goal": "Raise Warden precision across all three detectors with zero new CLI surfaces, zero extra git subprocesses, zero SQLite schema changes, and zero weakened true-positive detection: (1) scope vacuous_test_bounce to individual finding items with FIX clauses stripped and test-subject evidence required for generic vacuous/tautolog and ambiguous mutant:escape (#156, #161); (2) add one bounded normalized failure signature field (te_err_sig) to Tx.tool_event across Pi/Agy/Claude transcript parsers and group tool_retry_loop consecutive streaks (running intersection) and distinct-turn repeats by failure signature (#157); (3) fold --raw into the existing single git diff-tree call into one unified plc_files : commit_file list option and classify purely additive, regular non-executable (100644) inert receipt commits in pure Warden (#162), backed by full in-process dune test positive/negative matrices.",
+      "demo": [
+        "$ dune exec --root . test/unit/test_warden.exe -> proves all four ticket repros (#156 production vacuous predicate, #161 FIX mutant / cross-finding pairing, #157 distinct red probes under shared prefix, #162 additive inert receipts) produce 0 false positives while paired true positives stay caught",
+        "$ ./scripts/run-suites --only warden,pi-metrics -> proves live Warden git/session fixtures pass end-to-end with zero extra git diff-tree forks and test/warden.sh <= 150 lines"
+      ],
+      "success_picture": [
+        "Warden vacuous_test_bounce ignores production vacuous-predicate bugs (#156), FIX-sentence mutant suggestions (#161), and cross-finding mutant/survival token pairing (#161), while still catching weak/vacuous/tautological test findings and unkilled/surviving mutant test findings (including predictor node-report-2-commit-game-reports:c1 and all existing #94/#98 cases).",
+        "Tx.tool_event carries one bounded normalized failure signature te_err_sig (empty on non-errors; non-empty normalized error/command fallback on errors) populated in Pi_tx, Agy_tx (via tool_result_text), and Claude_tx, and plug_tool_retry_loop groups both consecutive streaks (running signature intersection) and repeat-turn counts by (te_name, te_cmd_head, te_err_sig) so distinct independent red probes under a shared sandbox prefix produce 0 findings while genuine 3+ repeated unchanged failures stay caught (#157).",
+        "Warden_io.inspect_post_land_commit folds --raw into its single existing git diff-tree call (0 extra subprocesses; skips -p -U0 when already exempt), populating unified plc_files : commit_file list option for pure Warden, which exempts strictly additive (A), regular non-executable (100644), allowlisted inert receipt commits before classify_post_land_commits while retaining Major post_land_bugfix on replaced/modified evidence (M/D/T/R), executable scripts (100755 or script extensions), symlinks (120000), governance files, or mixed commits (#162).",
+        "All edge-case matrices run in-process under dune test (test_warden.ml, test_agy_tx.ml, test_pi_tx.ml, test_metrics.ml), test/warden.sh stays <= 150 lines, make check-full is 100% green, and zero new CLI flags, languages, libraries, or Warden rule names are added."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit dcd371a9, external-sota 69c4516d, simplifier 8ea87c4f), Cold Exit Pass (red-chair 209b5230, simplifier 372058e1), and direct inspection of src/warden/warden.ml, src/warden/warden_io.ml, src/quest/tx.ml, src/quest/{pi_tx,agy_tx,claude_tx}.ml, test/unit/test_warden.ml, test/warden.sh, and context.json settled all design details: (1) #156 and #161 collapse into one per-finding-item helper over extract_findings_text that splits findings, strips FIX: clauses, keeps explicit mutant-kill cues (including surviv) unconditional after isolation, and gates vacuous/tautolog and ambiguous mutant:escape on has_test_subject; (2) #157 adds one bounded te_err_sig string on Tx.tool_event populated via Tx.error_signature ~cmd ~result_text (using tool_result_text in Agy_tx and full-command digest discrimination for generic errors), with running-intersection streak tracking and no empty-sig special-case; (3) #162 folds --raw into the existing single git diff-tree call into one unified plc_files : commit_file list option (no parallel plc_meta), exempting strictly additive 100644 allowlisted inert receipts before classify_post_land_commits and skipping -p -U0 when already exempt.",
+        "files_read": [
+          "context.json",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/tx.ml",
+          "src/quest/pi_tx.ml",
+          "src/quest/agy_tx.ml",
+          "src/quest/claude_tx.ml",
+          "test/unit/test_warden.ml",
+          "test/warden.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://dl.acm.org/doi/10.1145/3188720",
+            "takeaway": "Sadowski et al. (Google Tricorder, CACM 2018): developer trust in static checks collapses above ~10% effective false positives; detectors need precision tuning and explicit negative regression fixtures."
+          },
+          {
+            "source": "https://github.com/All-Hands-AI/software-agent-sdk",
+            "takeaway": "OpenHands StuckDetector requires repeating identical (action, error/observation) cycles (3+ repeats) rather than flagging consecutive distinct failing probes."
+          },
+          {
+            "source": "https://docs.sentry.io/concepts/data-management/event-grouping/",
+            "takeaway": "Failure fingerprinting normalizes volatile tokens (temp paths, PIDs, timestamps, durations) while retaining error/assertion identifiers so stuck loops group reliably and distinct failures stay separate."
+          },
+          {
+            "source": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC2757457/",
+            "takeaway": "Harkema et al. (ConText): prose detectors must scope cues to individual finding clauses and strip remediation/hypothetical clauses (FIX:) to prevent cross-clause false positives."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged keeping Tx.tool_event error-blind (boolean te_error only): adding one bounded te_err_sig string (empty on non-errors; non-empty normalized error/command fallback on errors) reuses result text already in scope in Pi_tx/Agy_tx/Claude_tx without storing raw output blobs or changing SQLite schema.",
+          "Challenged running a second git diff-tree subprocess or adding parallel plc_meta for #162: folding --raw into the existing single git diff-tree --raw --numstat call into one unified plc_files : commit_file list option gives status + mode + churn in 0 extra forks and moves receipt classification into pure testable Warden.",
+          "Challenged keeping empty-sig fallback in plug_tool_retry_loop or separate post-land rule names: always keying on (te_name, te_cmd_head, te_err_sig) with running-intersection streaks removes the pre-#157 false-positive failure mode cleanly, and exempting verified inert additive receipts keeps zero new rules or knobs."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Per-finding-item scoping, FIX-clause stripping, and test-subject disambiguation in Warden.find_vacuous_signal / plug_vacuous_test_bounce (Tickets #156, #161) + unit tests in test/unit/test_warden.ml",
+        "Bounded normalized Tx.error_signature (~cmd ~result_text) + te_err_sig field on Tx.tool_event populated in Pi_tx, Agy_tx (using tool_result_text), and Claude_tx, plus running-intersection and distinct-turn failure-signature grouping in Warden.plug_tool_retry_loop (Ticket #157) + unit tests in test_warden.ml, test_agy_tx.ml, test_pi_tx.ml, test_metrics.ml",
+        "Single-call git diff-tree --no-commit-id --raw --numstat --no-renames -r <sha> parser into unified Warden.commit_file list option on post_land_commit + pure Warden.is_additive_inert_receipt_commit classifier filtered before classify_post_land_commits (Ticket #162) + unit tests in test_warden.ml and <= 6-line real-git smoke in test/warden.sh (staying <= 150 lines)"
+      ],
+      "out": [
+        "Changing Warden CLI flags, output JSON schema, rule names, or exit codes",
+        "Adding new OCaml libraries, SQLite tables, or backpack.json configuration knobs",
+        "Modifying skills/ or rewriting unrelated Warden detectors (grade_inversion, context_bloat, human_steer, red_ink)",
+        "Exempting modified/replaced receipts, executable scripts, symlinks, governance files, or mixed code+receipt commits from post_land_bugfix"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Structured or unsectioned grader needs_fix reason strings passed to Warden.extract_findings_text and Warden.find_vacuous_signal",
+        "Tool call commands and error result texts parsed by Pi_tx, Agy_tx (via tool_result_text), and Claude_tx into Tx.tool_event.te_err_sig and evaluated by Warden.plug_tool_retry_loop",
+        "Combined git diff-tree --no-commit-id --raw --numstat --no-renames -r <sha> output parsed into Warden.post_land_commit.plc_files (commit_file list option) and evaluated by Warden.plug_post_land_commits"
+      ],
+      "outputs": [
+        "Unchanged Warden.finding JSON/table schema across rules vacuous_test_bounce, tool_retry_loop, and post_land_bugfix",
+        "Zero findings on the four documented false-positive scenarios (#156, #157, #161, #162); Major findings preserved on all true positives and fail-closed violation cases"
+      ],
+      "error_codes": [
+        "No new CLI error codes; Warden remains read-only and fail-closed (unparseable git diff-tree --raw/--numstat output yields plc_files = None, which fails closed to Major post_land_bugfix)"
+      ]
+    },
+    "design": {
+      "summary": "Keep all classification logic pure inside bp3_warden (Warden) and bp3_quest (Tx) while keeping Warden_io strictly read-only with zero extra git subprocesses. Collapse #156 and #161 into one per-finding-item pipeline over extract_findings_text; normalize error signatures once at transcript parse time in Tx.error_signature for #157; and unify git diff-tree --raw --numstat into one commit_file list option on post_land_commit for #162.",
+      "data_models": [
+        "Tx.tool_event: add single field te_err_sig : string (empty \"\" strictly when te_error = false; non-empty <= 160-char normalized failure/command signature when te_error = true)",
+        "Warden.commit_file = { cf_path : string; cf_status : string; cf_mode : string; cf_churn : (int * int) option }",
+        "Warden.post_land_commit.plc_files : commit_file list option (replaces raw (string * (int * int) option) list option; None fails closed to Major post_land_bugfix)"
+      ],
+      "state_machine": [
+        "Stateless pure functions: grade_reason -> finding_items -> strip_fix_clause -> per-item vacuous signal; tool_events -> turn_batches -> running-intersection streak & distinct-turn signature counts; post_land_commits -> filter additive_inert_receipt -> classify_post_land_commits -> filter applied -> partition additive_test_only vs post_land_bugfix."
+      ],
+      "functions": [
+        "Warden.split_finding_items : string -> string list — splits extracted FINDINGS text into individual finding items on numbered items (1., 2.), bullet lines (-, *), or severity markers ([critical]/[major]/[minor]) while keeping single legacy reasons intact",
+        "Warden.strip_fix_clause : string -> string — strips trailing remediation/suggestion clauses starting at boundary FIX:, Suggested fix:, or Remediation: (case-insensitive)",
+        "Warden.has_test_subject : string -> bool — checks word-level test/assertion/fixture/suite/still-passed cues in a finding body so production-only decoder/validator predicates are excluded",
+        "Warden.find_vacuous_signal : string -> string option — evaluates split_finding_items |> List.map strip_fix_clause per item; unconditional weakness terms (can't fail, cannot fail, stays green) and explicit mutant-kill cues (surviv, not killed, unkilled, killed 0/, 0/1, fails/does not/doesn't/did not kill, never fail) fire inside an isolated item; ambiguous vacuous/tautolog and mutant:escape require has_test_subject",
+        "Tx.error_signature : cmd:string -> result_text:string -> string — strips Agy headers, selects high-signal failure/assertion/test lines, normalizes volatile temp paths/PIDs/timestamps/durations/hex tokens, appends a normalized full-command digest (after strip_leading_cd and volatile-path stripping) when output is empty or generic, and clips to <= 160 chars (always non-empty on errors)",
+        "Warden.plug_tool_retry_loop : evidence -> finding list — keys every errored event by (te_name, te_cmd_head, te_err_sig); maintains a running intersection set of signature keys across consecutive wholly-failing turns (resetting when intersection becomes empty so {A,B}->{B,C}->{C} never falsely chains) and counts distinct turns per signature key (firing iff streak >= 3 or key turns >= 3)",
+        "Warden.parse_raw_and_numstat : string -> commit_file list option — parses combined git diff-tree --raw --numstat output in one pure pass (verifying matching file sets and valid status/mode/churn; returning None on malformed output so callers fail closed)",
+        "Warden.is_additive_inert_receipt_commit : quest:string -> post_land_commit -> bool — true iff plc_files = Some (_ :: _ as fs) and every entry has cf_status = \"A\", cf_mode = \"100644\", safe path segments, receipt-only path (docs/quests/<quest>/receipts/<rel> or receipts/<rel>), non-governance basename, and Filename.check_suffix matching allowlisted inert suffixes (.cast, .txt, .log, .md, .json, .jsonl, .jsonl.gz, .gz, .sha256, .csv, .tsv, .svg, .png, .jpg, .jpeg, .webp, .pdf)"
+      ],
+      "layout": [
+        "src/quest/tx.ml — Tx.tool_event.te_err_sig and pure Tx.error_signature normalizer",
+        "src/quest/{pi_tx,agy_tx,claude_tx}.ml — populate te_err_sig from in-scope tool result text (using tool_result_text in Agy_tx) when is_err = true, \"\" otherwise",
+        "src/warden/warden.ml — per-finding vacuous scoping (#156/#161), signature-grouped running-intersection plug_tool_retry_loop (#157), and unified commit_file / parse_raw_and_numstat / is_additive_inert_receipt_commit (#162)",
+        "src/warden/warden_io.ml — single git diff-tree --no-commit-id --raw --numstat --no-renames -r <sha> call populating plc_files (skipping -p -U0 when already exempt as additive inert receipt)",
+        "test/unit/{test_warden,test_agy_tx,test_pi_tx,test_metrics}.ml + test/warden.sh (<=150L) — full in-process positive/negative matrices + thin real-git smoke"
+      ],
+      "names": [
+        "te_err_sig — normalized bounded failure signature on Tx.tool_event (\"\" on non-errors; non-empty on errors)",
+        "commit_file — unified per-file git diff-tree record (cf_path, cf_status, cf_mode, cf_churn) on post_land_commit",
+        "strip_fix_clause — pure helper removing FIX:/Suggested fix:/Remediation: tails from a finding item",
+        "is_additive_inert_receipt_commit — pure predicate classifying additive 100644 non-executable Stage A receipt commits"
+      ],
+      "concepts": [
+        "finding_item — one isolated defect clause inside a grader FINDINGS block so cue matching never pairs tokens across independent findings",
+        "failure_signature — normalized bounded fingerprint of a tool error (tool + cmd_head + volatile-stripped error/assertion or normalized full-command digest) distinguishing independent red probes from repeated stuck retries",
+        "inert_receipt — strictly additive (git status A), regular non-executable (mode 100644) verification artifact under receipts/ with an allowlisted suffix checked via Filename.check_suffix (never scripts, symlinks, or governance files)"
+      ],
+      "pseudocode": [
+        "def find_vacuous_signal(scope: str) -> str | None:\n    for item in split_finding_items(scope):\n        body = strip_fix_clause(item)\n        if has_unconditional_weakness(body): return matched\n        if has_weakness_word(body) and has_test_subject(body): return matched\n        if has_word(body, 'mutant') and (cue := find_mutant_cue(body)):\n            if cue != 'escape' or has_test_subject(body):\n                return f'mutant:{cue}'\n    return None",
+        "def plug_tool_retry_loop(events: list[ToolEvent]) -> Finding | None:\n    # Key each error by (te_name, te_cmd_head, te_err_sig).\n    # Consecutive streak keeps the running intersection of signature keys\n    # across adjacent wholly-failing turns (resetting when intersection is empty).\n    # Distinct-turn repeats count distinct turns per signature key (>= 3 fires).",
+        "def is_additive_inert_receipt_commit(quest: str, plc: PostLandCommit) -> bool:\n    return bool(plc.plc_files) and all(\n        f.status == 'A' and f.mode == '100644'\n        and is_receipt_path(quest, f.path)\n        and is_inert_receipt_suffix(f.path)\n        for f in plc.plc_files)"
+      ],
+      "diagrams": [
+        {
+          "title": "Warden FP Precision Pipeline",
+          "format": "ascii",
+          "lines": [
+            "1. vacuous_test_bounce (#156, #161):",
+            "   reason -> extract_findings_text -> split_finding_items -> strip_fix_clause",
+            "          -> per-item match (surviv/not-killed explicit; vacuous/tautolog/escape require test_subject)",
+            "",
+            "2. tool_retry_loop (#157):",
+            "   {pi,agy,claude}_tx -> Tx.error_signature(cmd, err_text) -> te_err_sig (<=160c)",
+            "                      -> key = (te_name, te_cmd_head, te_err_sig)",
+            "                      -> fire iff >=3 running-intersection streak OR >=3 same-key turns",
+            "",
+            "3. post_land_bugfix (#162):",
+            "   git diff-tree --raw --numstat (1 call) -> parse_raw_and_numstat -> plc_files : commit_file list",
+            "   -> filter additive inert receipts (A + 100644 + receipts/* + inert suffix) BEFORE classify_post_land_commits"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add receipts/ directly to Warden_io.is_status_only_path by path prefix",
+          "why_rejected": "Bypasses mode/status inspection, allowing modified/replaced evidence, executable scripts (100755), symlinks (120000), and governance files under receipts/ to evade post_land_bugfix, and hides logic in impure I/O."
+        },
+        {
+          "option": "Keep dual plc_files + plc_meta lists on post_land_commit",
+          "why_rejected": "Complects commit file metadata across two parallel optional lists; collapsing into one commit_file list option eliminates path cross-validation and duplicate parsers."
+        },
+        {
+          "option": "Store raw tool stderr blobs on Tx.tool_event or keep opaque empty-sig streak matching",
+          "why_rejected": "Raw blobs bloat memory and opaque empty-sig matching preserves the pre-#157 false-positive mode; one bounded normalized <=160-char te_err_sig with command-digest fallback handles both real logs and synthetic fixtures cleanly."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Malformed or truncated git diff-tree --raw --numstat output, or path set mismatch between --raw and --numstat",
+          "mitigation": "parse_raw_and_numstat returns None -> plc_files = None -> is_additive_inert_receipt_commit returns false -> fails closed to Major post_land_bugfix."
+        },
+        {
+          "scenario": "Stuck retry loop emits different temp desk paths, PIDs, or timestamps on every attempt, or generic 'exit 1' under a >80-char shared sandbox prefix",
+          "mitigation": "Tx.error_signature strips volatile tokens and discriminates generic/empty error output via a normalized full-command digest (after strip_leading_cd), so repeated unchanged failures match while distinct probes separate."
+        },
+        {
+          "scenario": "Mixed commit adds both receipts/demo.cast and a runtime/test/governance edit, or replaces an existing receipt file (status M)",
+          "mitigation": "List.for_all over plc_files requires EVERY file to be status A, mode 100644, receipt path, non-governance basename, and allowlisted inert suffix; any single violation fails closed to Major post_land_bugfix."
+        },
+        {
+          "scenario": "Transitive pairwise signature overlap {A,B} -> {B,C} -> {C} across 3 wholly-failing turns",
+          "mitigation": "plug_tool_retry_loop intersects the running signature set across adjacent turns and resets when T1 ∩ T2 ∩ T3 = empty."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Per-finding scoping, FIX stripping, and explicit mutant-survival retention for #156 & #161 (shadow)",
+        "before": "find_vacuous_signal scanned concatenated extract_findings_text blob with FIX clauses intact and no test-subject check on vacuous/tautolog.",
+        "after": "Split into individual finding items, strip trailing FIX:/Suggested fix:/Remediation: clauses, keep explicit mutant-kill cues (including surviv, preserving test_warden.ml:353) unconditional inside the isolated item, and gate vacuous/tautolog and ambiguous mutant:escape on has_test_subject.",
+        "owner_words": "shadow (auto-red-ink + expert-cli + red-chair exit pass): resolves #156 and #161 while preserving all #94/#98 tests including test_warden.ml:353.",
+        "date": "2026-12-23"
+      },
+      {
+        "topic": "Normalized failure-signature grouping with running intersection and tool_result_text for #157 (shadow)",
+        "before": "Tx.tool_event held boolean te_error only; Agy_tx read only content (dropping output); plug_tool_retry_loop fired on any 3 consecutive failing turns or 3 turns sharing 80-char te_cmd_head.",
+        "after": "Add bounded te_err_sig : string on Tx.tool_event computed by Tx.error_signature ~cmd ~result_text (using tool_result_text in Agy_tx and full-command digest discrimination for generic errors); group consecutive streaks via running signature intersection and distinct turns by (te_name, te_cmd_head, te_err_sig); update the two synthetic test_warden fixtures to supply explicit shared err_sig.",
+        "owner_words": "shadow (auto-red-ink + simplifier + red-chair exit pass): eliminates empty-sig FP escape hatch, fixes Agy TOOL_RESULT output capture, and prevents {A,B}->{B,C}->{C} transitive chaining.",
+        "date": "2026-12-23"
+      },
+      {
+        "topic": "Unified commit_file list, pre-gate filtering, suffix matching, and sequential node chain for #162 (shadow)",
+        "before": "Warden_io ran git diff-tree --numstat only; draft proposed dual plc_files + plc_meta, post-gate receipt filtering, and parallel depends_on on shared files.",
+        "after": "Collapse into one plc_files : commit_file list option parsed from single git diff-tree --raw --numstat (skipping -p -U0 when already exempt), filter additive 100644 allowlisted-suffix receipts BEFORE classify_post_land_commits, keep test/warden.sh <= 150 lines, and chain vacuous.1 -> retry.1 -> receipts.1.",
+        "owner_words": "shadow (auto-red-ink + simplifier + red-chair exit pass): eliminates parallel list complection, human_gate_fix leaks on pre-gate receipts, .jsonl.gz extension mismatch, wasted -p -U0 fork, and shared-file merge conflicts.",
+        "date": "2026-12-23"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "f1",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Dual plc_files + plc_meta on Warden.post_land_commit complect commit file metadata across two optional lists.",
+          "evidence": "simplifier exit pass (372058e1): src/warden/warden.ml:75-81, src/warden/warden_io.ml:135-163.",
+          "disposition": "settled",
+          "settled_by": "Collapsed into one unified plc_files : commit_file list option parsed in one pure pass."
+        },
+        {
+          "id": "f2",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Opaque empty-sig fallback in plug_tool_retry_loop preserves the pre-#157 false-positive failure mode; ~name on Tx.error_signature is redundant.",
+          "evidence": "simplifier exit pass (372058e1): src/warden/warden.ml:1575-1624, test/unit/test_warden.ml:498-547.",
+          "disposition": "settled",
+          "settled_by": "Cut empty-sig fallback and ~name param; always key by (te_name, te_cmd_head, te_err_sig) and update synthetic test_warden fixtures."
+        },
+        {
+          "id": "f3",
+          "rule_id": "red-chair.vacuous-surviv-regression",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Requiring has_test_subject for mutant+surviv would break existing Ticket #98 regression test at test/unit/test_warden.ml:353.",
+          "evidence": "red-chair exit pass (209b5230): test/unit/test_warden.ml:353 ('vacuous mutant survived after deleting guard.').",
+          "disposition": "settled",
+          "settled_by": "Keep surviv and explicit mutant-kill cues unconditional inside an isolated FIX-stripped finding item; gate only vacuous/tautolog and mutant:escape on has_test_subject."
+        },
+        {
+          "id": "f4",
+          "rule_id": "red-chair.receipt-post-gate-order",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Filtering additive inert receipts after classify_post_land_commits would leak pre-gate receipts into human_gate_fix.",
+          "evidence": "red-chair exit pass (209b5230): src/warden/warden.ml:1496-1509 vs src/warden/warden_io.ml:120-133,191.",
+          "disposition": "settled",
+          "settled_by": "Filter is_additive_inert_receipt_commit before classify_post_land_commits in plug_post_land_commits."
+        },
+        {
+          "id": "f5",
+          "rule_id": "red-chair.agy-error-output-and-cmd-discriminator",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Agy_tx.parse read content instead of tool_result_text (dropping output errors) and 80-char cmd_head collides on >80-char sandbox prefixes.",
+          "evidence": "red-chair exit pass (209b5230): src/quest/agy_tx.ml:56-61,197, test/unit/test_agy_tx.ml:344-347, src/quest/tx.ml:268.",
+          "disposition": "settled",
+          "settled_by": "Use tool_result_text j in Agy_tx.parse and discriminate generic/empty errors with normalized full-command digest in Tx.error_signature."
+        },
+        {
+          "id": "f6",
+          "rule_id": "red-chair.parallel-dag-shared-files",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "All three nodes edit src/warden/warden.ml and test/unit/test_warden.ml.",
+          "evidence": "red-chair exit pass (209b5230): acceptance.trace across all 3 nodes.",
+          "disposition": "settled",
+          "settled_by": "Chained depends_on sequentially: vacuous.1 -> retry.1 -> receipts.1."
+        },
+        {
+          "id": "f7",
+          "rule_id": "red-chair.streak-transitive-overlap",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Pairwise signature overlap across adjacent turns could falsely chain {A,B} -> {B,C} -> {C}.",
+          "evidence": "red-chair exit pass (209b5230): src/warden/warden.ml:1585-1592.",
+          "disposition": "settled",
+          "settled_by": "Maintain running intersection set of signature keys across consecutive wholly-failing turns."
+        },
+        {
+          "id": "f8",
+          "rule_id": "red-chair.inert-receipt-suffix-and-patch-fork",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Filename.extension misses compound .jsonl.gz and receipt paths containing /test/ would waste a -p -U0 git fork.",
+          "evidence": "red-chair exit pass (209b5230): src/warden/warden_io.ml:195-200, src/warden/warden.ml:1049.",
+          "disposition": "settled",
+          "settled_by": "Use Filename.check_suffix against the explicit inert suffix allowlist and skip -p -U0 when already exempt."
+        },
+        {
+          "id": "f9",
+          "rule_id": "red-chair.warden-sh-line-budget",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "test/warden.sh is 144 lines against the 150-line craft ceiling; demo/demo.sh was unowned in shape.demo[2].",
+          "evidence": "red-chair/simplifier exit pass: test/warden.sh:1-144, context.json#chapters.craft (craft.in-process-unit-tests).",
+          "disposition": "settled",
+          "settled_by": "Cut unowned demo/demo.sh from shape.demo and bounded test/warden.sh smoke additions to <= 6 net lines (<= 150 total)."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-vacuous-1-scope-findings-and-strip-fix",
+        "node": "vacuous.1",
+        "title": "scope-findings-and-strip-fix",
+        "tldr": "Scope vacuous_test_bounce per finding item, strip FIX clauses, and require test-subject context (#156, #161).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Fix Tickets #156 and #161 in Warden.find_vacuous_signal / plug_vacuous_test_bounce by splitting extracted FINDINGS text into individual finding items, stripping trailing FIX:/Suggested fix:/Remediation: recommendation clauses before matching, keeping explicit mutant-kill cues (including surviv) unconditional inside an isolated item, and requiring has_test_subject for generic vacuous/tautolog terms and ambiguous mutant:escape so production vacuous-predicate bugs and FIX mutant suggestions never false-positive while all true weak-test bounces remain caught.",
+        "output": "Updated src/warden/warden.ml (split_finding_items, strip_fix_clause, has_test_subject, find_vacuous_signal) and positive/negative unit tests in test/unit/test_warden.ml covering Tickets #156, #161, #94, and #98.",
+        "acceptance": {
+          "objective": "Eliminate vacuous_test_bounce false positives on production vacuous predicates (#156), FIX mutant advice (#161), and cross-finding mutant/survival token pairing (#161) while preserving all true-positive weak-test detections including test_warden.ml:353.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_warden.exe",
+            "make check-full"
+          ],
+          "done_when": "Book Eater #156 production decoder vacuous-predicate finding, Predictor #161 rehashed-manifest FIX-mutant finding, and cross-finding mutant/surviving finding produce 0 vacuous_test_bounce hits; Predictor node-report-2-commit-game-reports:c1 positive weak-test finding and all existing #94/#98 cases still fire; make check-full exits 0.",
+          "trace": [
+            "src/warden/warden.ml",
+            "test/unit/test_warden.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-retry-1-group-tool-loops-by-failure-signature",
+        "node": "retry.1",
+        "title": "group-tool-loops-by-failure-signature",
+        "tldr": "Add bounded normalized te_err_sig to Tx.tool_event and group tool_retry_loop by failure signature (#157).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-vacuous-1-scope-findings-and-strip-fix"
+        ],
+        "intent": "Fix Ticket #157 by adding te_err_sig : string to Tx.tool_event and a pure Tx.error_signature ~cmd ~result_text normalizer (stripping Agy headers and volatile temp paths/PIDs/timestamps/durations while retaining test names, assertions, and normalized full-command digest for generic/empty errors), populating te_err_sig on errors in Pi_tx, Agy_tx (using tool_result_text), and Claude_tx, and updating Warden.plug_tool_retry_loop to track running-intersection consecutive streaks and distinct-turn counts by (te_name, te_cmd_head, te_err_sig) so successive distinct red probes under a shared sandbox command prefix do not fire while genuine 3+ repeated unchanged failures remain caught.",
+        "output": "Updated src/quest/tx.ml, src/quest/{pi_tx,agy_tx,claude_tx}.ml, src/warden/warden.ml, and unit tests in test/unit/{test_warden,test_agy_tx,test_pi_tx,test_metrics}.ml.",
+        "acceptance": {
+          "objective": "Prevent tool_retry_loop false positives on successive independent red probes under a shared command prefix or transitive pairwise overlaps while retaining detection of 3+ repeated identical failures across consecutive or non-consecutive turns.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_warden.exe",
+            "dune exec --root . test/unit/test_agy_tx.exe",
+            "dune exec --root . test/unit/test_pi_tx.exe",
+            "make check-full"
+          ],
+          "done_when": "Three consecutive or non-consecutive distinct failing red probes under a shared >80-char sandbox prefix and pairwise {A,B}->{B,C}->{C} overlaps produce 0 tool_retry_loop findings across Pi/Agy/Claude transcripts; 3+ repeated identical failures (including Agy output errors and fluctuating temp paths/PIDs/timestamps) fire tool_retry_loop; all unit tests and make check-full pass.",
+          "trace": [
+            "src/quest/tx.ml",
+            "src/quest/pi_tx.ml",
+            "src/quest/agy_tx.ml",
+            "src/quest/claude_tx.ml",
+            "src/warden/warden.ml",
+            "test/unit/test_warden.ml",
+            "test/unit/test_agy_tx.ml",
+            "test/unit/test_pi_tx.ml",
+            "test/unit/test_metrics.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-receipts-1-classify-additive-inert-post-land-receipts",
+        "node": "receipts.1",
+        "title": "classify-additive-inert-post-land-receipts",
+        "tldr": "Fold --raw into single git diff-tree and exempt additive 100644 inert receipts from post_land_bugfix (#162).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-retry-1-group-tool-loops-by-failure-signature"
+        ],
+        "intent": "Fix Ticket #162 by folding --raw into Warden_io.inspect_post_land_commit's existing single git diff-tree call (0 extra subprocesses; skipping -p -U0 when already exempt), parsing combined --raw and --numstat output via pure Warden.parse_raw_and_numstat into unified post_land_commit.plc_files (commit_file list option), and filtering strictly additive (status A), regular non-executable (mode 100644), allowlisted-suffix inert receipt commits (docs/quests/<quest>/receipts/* or receipts/*) before classify_post_land_commits in pure Warden.plug_post_land_commits while failing closed to Major post_land_bugfix on replaced/modified evidence, scripts/executables, symlinks, governance edits, or mixed commits.",
+        "output": "Updated src/warden/warden.ml, src/warden/warden_io.ml, full in-process unit matrix in test/unit/test_warden.ml, and <= 6-line real-git smoke in test/warden.sh (keeping test/warden.sh <= 150 lines).",
+        "acceptance": {
+          "objective": "Allow additive non-executable Stage A quest receipts after node_fin (and before trailing human-gates) without triggering post_land_bugfix or human_gate_fix while retaining fail-closed Major detection on any replaced evidence, executable, symlink, governance, or mixed post-land commit.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_warden.exe",
+            "./scripts/run-suites --only warden",
+            "make check-full"
+          ],
+          "done_when": "Post-node_fin commits adding only 100644 receipts/demo.cast and receipts/batches/<sha>-grade/{qualification.txt,series-hard.jsonl.gz,series-hard.sha256} (or docs/quests/<q>/receipts/...) produce 0 post_land_bugfix and 0 human_gate_fix findings; modified/replaced receipts (M), deletions (D), executables (100755), scripts (.sh/.py/.ml), symlinks (120000), governance files, malformed raw output, and mixed commits all fire Major post_land_bugfix; test/warden.sh <= 150 lines passes and make check-full exits 0.",
+          "trace": [
+            "src/warden/warden.ml",
+            "src/warden/warden_io.ml",
+            "test/unit/test_warden.ml",
+            "test/warden.sh"
+          ]
+        }
+      }
+    ]
+  }
+}
