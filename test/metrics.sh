@@ -17,7 +17,8 @@ metrics_setup() {
 work=$(mktemp -d "$scratch/group.XXXXXX")
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home"
 cp "$root/bin/bp3" "$work/repo/bin/"
-cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"
+# Don't put the executable in every detached grade checkout.
+cp "$root/_build/default/src/quest/main.exe" "$work/g-bin"
 cp "$root"/plans/*.yaml "$work/repo/plans/"
 cd "$work/repo"
 git init -q -b master
@@ -29,7 +30,7 @@ echo base > a.txt; git add .; git commit -qm base
 export BP3_HARNESS=muse-code BP3_MODEL=test-model HOME="$work/home" BP3_DESKS_DIR="$work/desks"
 unset PI_SESSION_ID
 export BP3_DB="$work/bp3.sqlite"
-q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
+q() { BP3_Q_BIN="$work/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0
 expect() { # $1 label, $2 want, $3 got
@@ -270,7 +271,7 @@ expect "rescrape no new rows" "$c_before" "$(count na)"
 
 # --- default dirs: main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else ---
 slug=$(git rev-parse --show-toplevel | tr '/.' '--')
-central_derived=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk derive q1 na R1 | jq -r '.path')
+central_derived=$(BP3_Q_BIN="$work/g-bin" ./bin/bp3 harness desk derive q1 na R1 | jq -r '.path')
 central_bucket="${central_derived%/runs/q1/na/R1}"
 central_slug=$(printf '%s' "$central_bucket" | tr '/.' '--')
 other_slug=$(printf '%s' "$work/desks/other-deadbeef" | tr '/.' '--')
@@ -362,6 +363,38 @@ expect "pa wall: first user line to last entry" 0.7 "$(jq -r '.nodes.pa.cycles."
 expect "pa active_s: first user line to last entry" 0.7 "$(jq -r '.nodes.pa.cycles."1".grade.active_s' <<< "$view")"
 expect "pa tool time: toolCall to toolResult" 0.3 "$(jq -r '.nodes.pa.cycles."1".grade.tool_s' <<< "$view")"
 
+# default pi dirs: pi's own naming of main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else
+pslug="--$(git rev-parse --show-toplevel | sed 's#^/##; s#[/:\\]#-#g')--"
+pcentral="--$(printf '%s' "$central_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
+pleghome="--$(printf '%s' "$legacy_home_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
+pother="--$(printf '%s' "$work/desks/other-deadbeef" | sed 's#^/##; s#[/:\\]#-#g')--"
+pisessions="$HOME/.pi/agent/sessions"
+mkdir -p \
+  "$pisessions/$pslug" \
+  "$pisessions/${pcentral%--}-quests-q3--" \
+  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
+  "$pisessions/${pleghome%--}-quests-q3--" \
+  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" \
+  "$pisessions/${pslug%--}-sibling--" \
+  "$pisessions/${pslug%--}-.bp3-worktreesX--" \
+  "$pisessions/${pother%--}-quests-q3--"
+rc=0; out=$(q q3 metrics scrape --claude-dir "$claude3") || rc=$?
+want_pi=$(printf '%s\n' \
+  "$pisessions/$pslug" \
+  "$pisessions/${pcentral%--}-quests-q3--" \
+  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
+  "$pisessions/${pleghome%--}-quests-q3--" \
+  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" | LC_ALL=C sort | paste -sd, -)
+expect "default pi dirs: main + central + legacy home + legacy local only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
+expect "nd writes nothing" "$nd0" "$(metric_count q2 nd)"
+
+printf 'metrics windows: ok (%s assertions)\n' "$n"
+}
+
+# Keep q4's ten casts together on their own ledger and policy, off the
+# critical path of the independent q1–q3 window probes.
+audit_verbatim() {
+metrics_setup
 # --- brief.2: each joined grade says whether its brief was bp3's own ---
 pi4="$work/pi4"
 q c q4 >/dev/null
@@ -436,7 +469,7 @@ fixture_grade q q4 u ve grade --verdict needs_fix --mechanical --reason x >/dev/
 echo vf > vf.txt; git add vf.txt; git commit -qm "vf: work"; cvf=$(git rev-parse HEAD)
 echo ve > ve-fix.txt; git add ve-fix.txt; git commit -qm "ve: fix"; cve=$(git rev-parse HEAD)
 q q4 u ve handoff --commit "$cve" --reason fix >/dev/null
-s0=$(date -u +%s); while [ "$(date -u +%s)" = "$s0" ]; do :; done   # vf's stamp a whole second later
+sleep 1  # vf's stamp a whole second later
 q q4 u vf handoff --commit "$cvf" --reason work >/dev/null
 b_ve=$(brief4 ve)
 expect "ve's brief, rendered after vf's handoff, leaves vf out" 0 "$(grep -c "${cvf:0:7} (vf)" <<< "$b_ve" || true)"
@@ -464,32 +497,9 @@ expect "ve: a later handoff in range changes neither side: verbatim" "1 1 0" "$(
 expect "vg: a Claude subagent given the brief, checked: verbatim" "1 1 0" "$(jq -r '.nodes.vg | "\(.checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
 expect "vh: a Claude subagent given one more line: edited" "1 0 1" "$(jq -r '.nodes.vh | "\(.unchecked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
 
-# default pi dirs: pi's own naming of main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else
-pslug="--$(git rev-parse --show-toplevel | sed 's#^/##; s#[/:\\]#-#g')--"
-pcentral="--$(printf '%s' "$central_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
-pleghome="--$(printf '%s' "$legacy_home_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
-pother="--$(printf '%s' "$work/desks/other-deadbeef" | sed 's#^/##; s#[/:\\]#-#g')--"
-pisessions="$HOME/.pi/agent/sessions"
-mkdir -p \
-  "$pisessions/$pslug" \
-  "$pisessions/${pcentral%--}-quests-q3--" \
-  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
-  "$pisessions/${pleghome%--}-quests-q3--" \
-  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" \
-  "$pisessions/${pslug%--}-sibling--" \
-  "$pisessions/${pslug%--}-.bp3-worktreesX--" \
-  "$pisessions/${pother%--}-quests-q3--"
-rc=0; out=$(q q3 metrics scrape --claude-dir "$claude3") || rc=$?
-want_pi=$(printf '%s\n' \
-  "$pisessions/$pslug" \
-  "$pisessions/${pcentral%--}-quests-q3--" \
-  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
-  "$pisessions/${pleghome%--}-quests-q3--" \
-  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" | LC_ALL=C sort | paste -sd, -)
-expect "default pi dirs: main + central + legacy home + legacy local only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
-expect "nd writes nothing" "$nd0" "$(metric_count q2 nd)"
-
-printf 'metrics windows: ok (%s assertions)\n' "$n"
+expect "vc: both cycles consumed proof, independent of transcript joins" "verified verified" \
+  "$(q q4 n vc r | jq -r '[.evidence[].status] | join(" ")')"
+printf 'metrics verbatim: ok (%s assertions)\n' "$n"
 }
 
 audit_briefs() {
@@ -796,8 +806,10 @@ echo "metrics tests: ok ($n assertions)"
 }
 
 audit_windows & audit_windows_pid=$!
+audit_verbatim & audit_verbatim_pid=$!
 audit_briefs & audit_briefs_pid=$!
 status=0
 wait "$audit_windows_pid" || status=1
+wait "$audit_verbatim_pid" || status=1
 wait "$audit_briefs_pid" || status=1
 exit "$status"
