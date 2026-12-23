@@ -11,7 +11,7 @@ let with_cancellation f =
     | signal :: rest ->
         let old = Sys.signal signal (Sys.Signal_handle (fun _ -> canceled := true)) in
         Fun.protect ~finally:(fun () -> Sys.set_signal signal old) (fun () -> install rest)
-  in install [Sys.sigint; Sys.sigterm; Sys.sighup; Sys.sigquit]
+  in install [Sys.sigint; Sys.sigterm; Sys.sighup; Sys.sigquit; Sys.sigtstp]
 
 let pipe f =
   let r,w = Unix.pipe ~cloexec:true () in

@@ -93,9 +93,7 @@ let route ~home repos fmt cmd =
           let+ data = Taste_router_process.with_cancellation (fun canceled ->
             invoke ~canceled p (Taste_router_wire.Comparison local)) in
           show_compare fmt name data
-      | Review _ ->
-          let* _ = verify p () in
-          Taste_router_wire.failure Names.e_provider_failed
+      | Review local -> Taste_router_terminal.review ~verify:(verify p) name local
 
 let run args =
   if List.exists Cli.is_help args then (print_string help; 0)

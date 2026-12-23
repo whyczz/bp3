@@ -119,6 +119,16 @@ name=${0##*/}
 echo "$name $*" >>"$HOME/launches"
 echo PRIVATE >&2
 case "$*" in
+  "taste review topics")
+    [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 79
+    [ "$(ps -o pgid= -p $$)" = "$(ps -o tpgid= -p $$)" ] || exit 80
+    stty -echo
+    echo "$name" >"$HOME/foreground"
+    case $(cat "$HOME/$name.mode") in
+      good) read -r response && [ "$response" = synthetic ] && exit 0; exit 78 ;;
+      failed) exit 17 ;;
+      interrupt) kill -INT "$PPID"; exec sleep 15 ;;
+    esac ;;
   "taste status --format json") golden=counts ;;
   "taste compare topics --format json") golden=report ;;
   *) exit 77 ;;
@@ -217,3 +227,47 @@ jq -e '.error.code=="E_PROVIDER_FAILED"' out >/dev/null
 ! kill -0 "$(<"$HOME/slow")" 2>/dev/null || fail "canceled child survived"
 echo good >"$HOME/cap.mode"
 echo "PASS wire: strict v1, bounded streams, sanitized errors, partial timeout, all unavailable, cancellation"
+
+# The PTY is disposable. Compare termios inside it, before the supervising shell exits.
+cat >terminal <<'SH'
+#!/bin/bash
+set -eu
+bin=$1 mode=$2 name=$3
+before=$(stty -g)
+rc=0
+case "$mode" in
+  pipe-in) "$bin" taste review "$name.topics" </dev/null || rc=$? ;;
+  pipe-out) "$bin" taste review "$name.topics" >redirect || rc=$?; cat redirect ;;
+  *) "$bin" taste review "$name.topics" 2>diagnostics || rc=$? ;;
+esac
+[[ $(stty -g) == "$before" ]] || exit 81
+printf 'restored:%s\n' "$rc"
+SH
+terminal() {
+  local mode=$1 input=$2 expected=$3 name=$4
+  rm -f "$HOME/foreground" diagnostics
+  : >"$HOME/launches"
+  echo "$mode" >"$HOME/$name.mode"
+  { printf '%b' "$input"; sleep 0.4; } | script -q /dev/null bash ./terminal "$bin" "$mode" "$name" >terminal.out
+  grep -q "restored:$expected" terminal.out || fail "$mode terminal state/exit: $(<terminal.out)"
+  [[ ! -s diagnostics ]] || fail "review leaked to diagnostics"
+  case $mode in
+    pipe-*) grep -q E_NOT_INTERACTIVE terminal.out || fail "$mode wrong refusal" ;;
+    failed|interrupt) grep -q E_PROVIDER_FAILED terminal.out || fail "$mode wrong failure" ;;
+  esac
+  case $mode in
+    pipe-*|cancel|eof) [[ ! -s $HOME/launches ]] || fail "$mode launched a host" ;;
+    *) [[ $(<"$HOME/launches") == "$name taste review topics" ]] || fail "$mode wrong host"
+       [[ $(<"$HOME/foreground") == "$name" ]] || fail "$mode not foreground" ;;
+  esac
+  echo good >"$HOME/$name.mode"
+}
+terminal pipe-in '' 2 cap
+terminal pipe-out '' 2 cap
+terminal cancel 'n\n' 0 cap
+terminal eof '\004' 0 cap
+terminal good 'yes\nsynthetic\n' 0 cap
+terminal good 'y\nsynthetic\n' 0 cap-test
+terminal failed 'y\n' 1 cap
+terminal interrupt 'y\n' 1 cap
+echo "PASS terminal: pipe-in/out refused, cancel/EOF zero launches, both foreground hosts, error and interrupt restored"
