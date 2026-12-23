@@ -9,9 +9,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=/dev/null
 source "$root/test/grade-evidence.sh"
+# Bash 3.2 can skip EXIT traps on successful background functions.
+# The parent owns the common temporary root until all workers finish.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bp3-metrics.XXXXXX")
+trap 'if [ -n "${scratch:-}" ] && [ -d "$scratch" ]; then find "$scratch" -delete; fi' EXIT
 metrics_setup() {
-work=$(mktemp -d)
-trap 'if [ -n "${work:-}" ] && [ -d "$work" ]; then find "$work" -delete; fi' EXIT
+work=$(mktemp -d "$scratch/group.XXXXXX")
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home"
 cp "$root/bin/bp3" "$work/repo/bin/"
 cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"

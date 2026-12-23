@@ -10,9 +10,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 source "$root/test/grade-evidence.sh"
 # Each group uses its own DB, repo and clock. Run all groups and join every
 # child so a failed assertion cannot be masked by another group's success.
+# Bash 3.2 can skip EXIT traps on successful background functions.
+# The parent owns the common temporary root until all workers finish.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bp3-warden.XXXXXX")
+trap 'if [ -n "${scratch:-}" ] && [ -d "$scratch" ]; then find "$scratch" -delete; fi' EXIT
 warden_setup() {
-work=$(mktemp -d "${TMPDIR:-/tmp}/bp3-warden-tests.XXXXXX")
-trap 'if [ -n "${work:-}" ] && [ -d "$work" ]; then find "$work" -delete; fi' EXIT
+work=$(mktemp -d "$scratch/group.XXXXXX")
 
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home" "$work/empty" "$work/agy"
 export BP3_DESKS_DIR="$work/desks"
@@ -623,10 +626,10 @@ git add docs/quests/2026-12-06-qri/quest.json && git commit -qm "docs: frame qri
 
 ri_agy="$work/ri-agy"
 mkdir -p "$ri_agy/conv-ri-draft/.system_generated/logs"
-t_ri_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 BP3_SESSION_ID=conv-ri-draft bp red-ink start --quest 2026-12-06-qri >/dev/null
 # Tick once and advance shape using quote from ask_question TOOL_RESULT; then advance output with forged quote + 0 ticks after 4 turns
 BP3_SESSION_ID=conv-ri-draft bp red-ink tick 2026-12-06-qri >/dev/null
+t_ri_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 BP3_SESSION_ID=conv-ri-draft bp red-ink advance 2026-12-06-qri --owner-quote "yes shape approved" >/dev/null
 BP3_SESSION_ID=conv-ri-draft bp red-ink advance 2026-12-06-qri --owner-quote "fabricated lgtm quote" >/dev/null
 BP3_SESSION_ID=conv-ri-draft bp red-ink back 2026-12-06-qri --to shape --reason "reframe after thrash" >/dev/null
