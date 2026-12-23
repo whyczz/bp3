@@ -6,4 +6,5 @@ module Taste : sig
   module Export = Export
   module Store = Store
   module Agent = Agent
+  module Compare = Compare
 end

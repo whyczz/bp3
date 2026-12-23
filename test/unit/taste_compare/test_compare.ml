@@ -94,3 +94,41 @@ let () = with_path (fun path ->
     assert ((get b).evidence_item = item && count path "open_work" = 2);
     ok (delete_family b ~family:"work");
     assert (next b ~authorized:true = Ok None && count path "assignments" = 0)))
+
+let () = with_path (fun path -> at path (fun b ->
+  ok (activate b ~at:1 ~authorized:true);
+  assert (record b source [item] = Ok Created);
+  let first = get b in
+  ok (replay_expected b first.displayed ~predictor:"fixed" (Proposed "book"));
+  let preview : Review.preview = {prompt="Dune";preferred="film";rejected=None} in
+  let approved = ok (save_expected b (get b).displayed ~valid_answer:valid
+    ~preview:(fun _ _ _ _ -> Some preview)
+    (Save ("film",Some {purpose=Local_training;preview}))) in
+  assert (record b {source with event="next";position=Some 2} [item] = Ok Created);
+  let snapshot () = ok (examples b),get b,In_channel.with_open_bin path In_channel.input_all in
+  let live = snapshot () in
+  let open Compare in
+  let row ?(permitted=true) ?(answer=Some ["bp3"]) id before after =
+    let stamp = {approved with item_id=id} in
+    {reference={stamp;boundary="0:4";permitted;answer};before;after} in
+  let p ?(boundary="0:4") labels = Some {boundary;topics=Proposed labels} in
+  let yes = p ["bp3"] and no = p ["lifts"] in
+  let rows = [
+    row "fix" no yes; row "regress" yes no; row "wrong" no no;
+    row "missing" None yes; row "abstain" yes (Some {boundary="0:4";topics=Abstain});
+    row ~permitted:false "excluded" yes yes;
+    row ~answer:None "pending" yes yes;
+    row "split" (p ~boundary:"0:8" ["bp3"]) yes;
+    row ~answer:(Some ["unknown"]) "unknown" (p ["unknown"]) (p ["unknown"]);
+    row ~answer:(Some ["bp3";"lifts"]) "set" (p ["lifts";"bp3"]) (p ["bp3";"lifts"])
+  ] in
+  let compare = topics ~vocabulary:["bp3";"lifts";"unknown"] ~current:"rule" ~candidate:"lookup" in
+  let r = ok (compare rows) in
+  assert (compare (List.rev rows) = Ok r);
+  assert (r.total=10 && r.excluded=1 && r.pending=1 && r.abstained=1 &&
+    r.no_prediction=1 && r.boundary_misses=1 && r.improved=1 && r.regressed=1 &&
+    r.still_failing=1 && r.still_passing=2 && List.length r.outcomes=r.total);
+  assert (compare (List.hd rows :: rows) = Error Invalid_snapshot);
+  assert (compare [row "bad" yes (p ["unknown";"bp3"])] = Error Invalid_snapshot);
+  assert (compare [] = Error No_test_cases);
+  assert (snapshot () = live)))

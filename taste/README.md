@@ -107,6 +107,13 @@ Use `Store.next ~authorized` repeatedly. A grader outage is not advice:
 leave the assignment open. Project only the permitted item and current
 prediction into the host payload. Reads do not reserve or confirm work.
 
+## Offline topic comparison
+
+Freeze one [Compare](compare.mli) row per reviewed or pending message.
+Supply versions, the permitted vocabulary and exact source span keys.
+Compare topics only on aligned messages. Never call live replay to build
+a candidate: the report needs only immutable values, not a store handle.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.
