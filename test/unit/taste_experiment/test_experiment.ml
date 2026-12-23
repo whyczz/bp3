@@ -234,7 +234,40 @@ let selection path b other =
   ok (promote u s decision);
   assert (receipts path=([id s],[id s]))
 
+let facts path b other =
+  let t = local b and u = local other in
+  let observe () =
+    let bytes () = In_channel.with_open_bin path In_channel.input_all in
+    let before = bytes () in
+    let value = ok (status t) in
+    assert (status u=Ok value && bytes ()=before);
+    value in
+  assert (observe ()={enabled=false;execution=Idle;latest=Absent});
+  ok (authorize t ~enabled:true);
+  assert (observe ()={enabled=true;execution=Waiting_for_evidence;latest=Absent});
+  let train,_,s,c = prepared b in
+  assert (observe ()={enabled=true;execution=Running (id s);latest=Absent});
+  ok (failed t s);
+  assert (observe ()={enabled=true;execution=Failed (id s);latest=Absent});
+  ok (publish u c);
+  ok (failed t s);
+  let result = match observe () with
+    | {enabled=true;execution=Idle;latest=Ready r} -> r
+    | _ -> failwith "published result not ready" in
+  assert (result.key=id s && result.earlier=1 && result.later=1 && result.trained=1);
+  assert (List.map (fun x -> x.total) result.comparisons=[2;2]);
+  let fresh = row b "fresh" 17 in
+  let next = ok (reserve u ~cutoff:10 [train;fresh]) in
+  assert (observe ()={enabled=true;execution=Running (id next);latest=Stale result});
+  ok (cancel t (id next));
+  assert ((observe ()).latest=Ready result);
+  ignore (review other train.stamp Withdraw);
+  assert ((observe ()).latest=Stale result);
+  ok (authorize u ~enabled:false);
+  assert (observe ()={enabled=false;execution=Idle;latest=Stale result})
+
 let () =
+  fixture facts;
   fixture selection;
   List.iter (fun before ->
     let withdraw b x = ignore (review b x.stamp Withdraw) in

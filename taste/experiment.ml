@@ -297,3 +297,101 @@ let promote t s decision =
       INSERT INTO live_topics VALUES(?,?,?)
       ON CONFLICT(name,version) DO UPDATE SET snapshot=excluded.snapshot|}
       (scope t @ [text s.key]))
+
+(* Reconstruct only the immutable stamp request. Compare the entire
+   manifest, including origin and boundary, with the current projection. *)
+let restore t key =
+  let number = function
+    | `Int n -> Ok (Some n) | `Null -> Ok None | _ -> Error (Database Storage) in
+  let selected = function
+    | `List [`String item_id;`Int evidence;`Int revision;run;_;_;_;_;at;_] ->
+        let* run_id = number run in
+        let+ available_at = number at in
+        {stamp={Store.item_id;evidence;revision;run_id};available_at}
+    | _ -> Error (Database Storage) in
+  let* job = query t {|
+    SELECT epoch,selection FROM experiments WHERE name=? AND version=? AND snapshot=?|}
+    (scope t @ [text key]) in
+  let* active = authority t in
+  match job with
+  | [[|INT epoch;TEXT selection|]] ->
+      let epoch = Int64.to_int epoch in
+      if active<>Some epoch then Error Revoked_authority else
+      (match Yojson.Safe.from_string selection with
+       | `List [`String "local:chronological-topics-v1";`Int cutoff;`List rows] ->
+           let* members = traverse (fun row -> let* x = selected row in inspect t x) rows in
+           if selection<>manifest cutoff members then Error Stale_evidence
+           else Ok {key;epoch;selection;members;split=partition cutoff members}
+       | _ | exception Yojson.Json_error _ -> Error (Database Storage))
+  | _ -> Error Invalid_selection
+
+let current t key =
+  match restore t key with
+  | Ok _ -> Ok true
+  | Error (Stale_evidence | Revoked_authority) -> Ok false
+  | Error _ as e -> e
+
+type counts = {
+  baseline : string; total : int; excluded : int; pending : int; abstained : int;
+  improved : int; regressed : int; still_passing : int; still_failing : int;
+}
+type result_summary = {
+  key : string; algorithm : string; trained : int; earlier : int; later : int;
+  comparisons : counts list; measured_cost : int option;
+}
+type execution = Idle | Waiting_for_evidence | Running of string | Failed of string
+type freshness = Absent | Stale of result_summary | Ready of result_summary
+type facts = { enabled : bool; execution : execution; latest : freshness }
+
+let read_summary key algorithm raw =
+  let counts = function
+    | `List [`String baseline;`Int total;`Int excluded;`Int pending;`Int abstained;
+             `Int improved;`Int regressed;`Int still_passing;`Int still_failing] ->
+        Ok {baseline;total;excluded;pending;abstained;improved;regressed;still_passing;still_failing}
+    | _ -> Error (Database Storage) in
+  match Yojson.Safe.from_string raw with
+  | `List [`Int trained;`Int earlier;`Int later;fixed;lookup;`Null] ->
+      let+ comparisons = traverse counts [fixed;lookup] in
+      {key;algorithm;trained;earlier;later;comparisons;measured_cost=None}
+  | _ | exception Yojson.Json_error _ -> Error (Database Storage)
+
+let failed t (s:snapshot) =
+  transaction t.db (fun () ->
+    let* _ = check t s in
+    execute t {|
+      UPDATE experiments SET failed=1 WHERE snapshot=?
+      AND NOT EXISTS (SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|} [text s.key])
+
+let execution t enabled =
+  let* jobs = query t {|
+    SELECT e.snapshot,e.failed,r.snapshot FROM experiments e LEFT JOIN reports r USING(snapshot)
+    WHERE e.name=? AND e.version=? ORDER BY e.rowid DESC LIMIT 1|} (scope t) in
+  match jobs with
+  | [] -> Ok (None,if enabled then Waiting_for_evidence else Idle)
+  | [[|TEXT key;INT failed;NULL|]] ->
+      let+ valid = current t key in
+      let state = if failed=1L then Failed key else if valid then Running key
+        else if enabled then Waiting_for_evidence else Idle in
+      Some key,state
+  | [[|TEXT key;_;TEXT _|]] -> Ok (Some key,Idle)
+  | _ -> Error (Database Storage)
+
+let latest t newest =
+  let* reports = query t {|
+    SELECT r.snapshot,r.algorithm,r.summary FROM reports r JOIN experiments e USING(snapshot)
+    WHERE e.name=? AND e.version=? ORDER BY r.rowid DESC LIMIT 1|} (scope t) in
+  match reports with
+  | [] -> Ok Absent
+  | [[|TEXT key;TEXT algorithm;TEXT raw|]] ->
+      let* result = read_summary key algorithm raw in
+      let+ valid = current t key in
+      if valid && newest=Some key then Ready result else Stale result
+  | _ -> Error (Database Storage)
+
+let status t =
+  transaction_with ~error:database ~read_only:true t.db (fun () ->
+    let* active = authority t in
+    let enabled = Option.is_some active in
+    let* newest,execution = execution t enabled in
+    let+ latest = latest t newest in
+    {enabled;execution;latest})

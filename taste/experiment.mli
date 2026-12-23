@@ -56,3 +56,21 @@ val guesses : candidate -> (string * string list Store.prediction) list
 val publish : Store.local -> candidate -> (unit,error) result
 type decision = Declined | Owner_selected of string
 val promote : Store.local -> snapshot -> decision -> (unit,error) result
+
+type counts = {
+  baseline : string; total : int; excluded : int; pending : int; abstained : int;
+  improved : int; regressed : int; still_passing : int; still_failing : int;
+}
+type result_summary = {
+  key : string; algorithm : string; trained : int; earlier : int; later : int;
+  comparisons : counts list; measured_cost : int option;
+}
+type execution = Idle | Waiting_for_evidence | Running of string | Failed of string
+type freshness = Absent | Stale of result_summary | Ready of result_summary
+type facts = { enabled : bool; execution : execution; latest : freshness }
+
+(** [reserve] starts work. Report an interrupted or failed attempt explicitly;
+    publication wins over a delayed failure. A newer reservation or an
+    invalid dependency makes the prior result stale, not absent. *)
+val failed : Store.local -> snapshot -> (unit,error) result
+val status : Store.local -> (facts,error) result
