@@ -4,8 +4,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=/dev/null
 source "$root/test/grade-evidence.sh"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Independent timelines can overlap, but not their Git history, ledger or sessions.
+# Keep cleanup in the parent: Bash 3.2 may skip a background function's EXIT trap.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bp3-pi-metrics.XXXXXX")
+trap 'if [ -n "${scratch:-}" ] && [ -d "$scratch" ]; then find "$scratch" -delete; fi' EXIT
+setup() {
+work=$(mktemp -d "$scratch/group.XXXXXX")
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home" "$work/pi-sessions"
 cp "$root/bin/bp3" "$work/repo/bin/"
 cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"
@@ -19,6 +23,8 @@ echo base > a.txt; git add .; git commit -qm base
 export BP3_HARNESS=pi BP3_MODEL=claude-sonnet-4-6 HOME="$work/home" BP3_DESKS_DIR="$work/desks"
 unset PI_SESSION_ID
 export BP3_DB="$work/bp3.sqlite"
+}
+
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
 fixture_q() { bp q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -26,6 +32,8 @@ n=0
 expect() { n=$((n + 1)); [ "$2" = "$3" ] || fail "$1: want '$2', got '$3'"; }
 now_iso() { date -u +"%Y-%m-%dT%H:%M:%S.000Z"; }
 
+audit_cycles() {
+setup
 bp q c q-pi --type default >/dev/null
 bp q q-pi c n1 --kind code >/dev/null
 t_start=$(now_iso)
@@ -124,6 +132,11 @@ expect "cm helper handoff n1 author_missing=0" "0" "$(jq -r '.nodes.n1.author_mi
 expect "cm read+grade-only n2 authored=0" "0" "$(jq -r '.nodes.n2.authored' <<< "$scrape_cm")"
 expect "cm read+grade-only n2 author_missing=1" "1" "$(jq -r '.nodes.n2.author_missing' <<< "$scrape_cm")"
 
+echo "$n" > "$scratch/cycles"
+}
+
+audit_bindings() {
+setup
 # Ticket #99: Pi codemode tools.bash with wrapped/prefixed JSON receipt + spanning toolCall/toolResult timestamps.
 mkdir -p "$work/pi-codemode-wrapped"
 t_cmw_call_before=$(now_iso)
@@ -251,4 +264,15 @@ scrape_miss=$(bp q q-bound-miss metrics scrape --pi-dir "$work/pi-bound-missing"
 expect "bound-miss authored=0 (zero fallback)" "0" "$(jq -r '.nodes.n1.authored' <<< "$scrape_miss")"
 expect "bound-miss author_missing=1" "1" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_miss")"
 
-echo "pi-metrics tests: ok ($n assertions)"
+echo "$n" > "$scratch/bindings"
+}
+
+audit_cycles & cycles_pid=$!
+audit_bindings & bindings_pid=$!
+status=0
+wait "$cycles_pid" || status=1
+wait "$bindings_pid" || status=1
+if [ "$status" -ne 0 ]; then exit "$status"; fi
+cycles=$(<"$scratch/cycles")
+bindings=$(<"$scratch/bindings")
+echo "pi-metrics tests: ok ($((cycles + bindings)) assertions)"
