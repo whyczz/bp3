@@ -178,8 +178,9 @@ let parse text =
                                then helper_output cmd rtxt else None in
                              Hashtbl.replace helper_outputs cid output
                            end;
+                           let err_sig = if is_err then Tx.error_signature ~cmd ~result_text:rtxt else "" in
                            events := { Tx.te_name = name; te_cmd_head = cmd_head_for ~name cmd;
-                                       te_error = is_err; te_start = start_s;
+                                       te_error = is_err; te_err_sig = err_sig; te_start = start_s;
                                        te_end = Option.value end_at ~default:start_s;
                                        te_step = c_step; te_turn = turn } :: !events
                        | None -> Hashtbl.replace helper_outputs cid None);

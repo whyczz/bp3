@@ -140,7 +140,37 @@ let case_pi_parallel_tool_calls_share_te_turn _ =
   ] in
   let tx = Pi_tx.parse (Gen.text lines) in
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
-    [ 1; 1; 1; 1; 2 ] (List.map (fun (e : Tx.tool_event) -> e.te_turn) tx.tool_events)
+    [ 1; 1; 1; 1; 2 ] (List.map (fun (e : Tx.tool_event) -> e.te_turn) tx.tool_events);
+  assert_bool "non-error tool_event has empty te_err_sig"
+    ((List.nth tx.tool_events 4).Tx.te_err_sig = "");
+  (* Ticket #157: distinct Pi red probes under shared prefix yield distinct te_err_sig *)
+  let p_lines = [
+    header "g-red";
+    user ~ts:"2026-11-21T12:00:01.000Z" "grade";
+    msg ~id:"a1" ~ts:"2026-11-21T12:00:02.000Z" [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s "c1"); ("name", s "bash");
+                                   ("arguments", `Assoc [ ("command", s "bash -c 'run probe 1'") ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0); ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ]) ];
+    msg ~id:"r1" ~ts:"2026-11-21T12:00:03.000Z" [
+      ("role", s "toolResult"); ("toolCallId", s "c1"); ("toolName", s "bash");
+      ("content", `List [ `Assoc [ ("type", s "text"); ("text", s "FAIL: test_one expected 1 got 2") ] ]);
+      ("isError", `Bool true) ];
+    msg ~id:"a2" ~ts:"2026-11-21T12:00:04.000Z" [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s "c2"); ("name", s "bash");
+                                   ("arguments", `Assoc [ ("command", s "bash -c 'run probe 2'") ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0); ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ]) ];
+    msg ~id:"r2" ~ts:"2026-11-21T12:00:05.000Z" [
+      ("role", s "toolResult"); ("toolCallId", s "c2"); ("toolName", s "bash");
+      ("content", `List [ `Assoc [ ("type", s "text"); ("text", s "FAIL: test_two expected true got false") ] ]);
+      ("isError", `Bool true) ];
+  ] in
+  let ptx = Pi_tx.parse (Gen.text p_lines) in
+  assert_equal ~printer:string_of_int 2 (List.length ptx.tool_events);
+  let e1 = List.nth ptx.tool_events 0 and e2 = List.nth ptx.tool_events 1 in
+  assert_bool "pi error sigs non-empty and distinct"
+    (e1.Tx.te_err_sig <> "" && e2.Tx.te_err_sig <> "" && e1.Tx.te_err_sig <> e2.Tx.te_err_sig)
 
 let bash_call ~id ~ts ~call_id ~cmd (i, o, cr, cw) =
   msg ~id ~ts [

@@ -350,6 +350,10 @@ let case_agy_tool_result_and_ask_user_question_extracted _ =
   let tx = Agy_tx.parse ~conv_id:"c-tr" text in
   assert_equal ~printer:string_of_int 2 (List.length tx.tool_events);
   assert_equal ~printer:string_of_int 1 (Agy_tx.cost tx).tool_errors;
+  let ev_ok = List.nth tx.tool_events 0 and ev_err = List.nth tx.tool_events 1 in
+  assert_equal ~printer:Fun.id "" ev_ok.Tx.te_err_sig;
+  assert_bool "TOOL_RESULT output error populates te_err_sig"
+    (Tx.contains ev_err.Tx.te_err_sig "E_ILLEGAL_EDGE");
   let turns = Agy_tx.parse_interactions text in
   assert_equal ~printer:string_of_int 2 (List.length turns);
   let t0 = List.nth turns 0 and t1 = List.nth turns 1 in

@@ -63,8 +63,8 @@ let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(parallel_waves = []) ?(stack
     ev_feedback_records = feedback_records;
     ev_warnings = warnings }
 
-let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) ?(turn = 0) () =
-  { Tx.te_name = name; te_cmd_head = cmd; te_error = err;
+let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(err_sig = "") ?(step = 1) ?(turn = 0) () =
+  { Tx.te_name = name; te_cmd_head = cmd; te_error = err; te_err_sig = err_sig;
     te_start = 100.; te_end = 105.; te_step = step; te_turn = turn }
 
 let mk_trace ?(node = "n1") ?(cycle = 1) ?(role = "author") ?(path = "/tmp/tx.jsonl")
@@ -522,23 +522,77 @@ let case_plug_8_post_land_bugfix _ =
 (* ---------- Layer 2 plugs ---------- *)
 
 let case_plug_9_tool_retry_loop _ =
-  let errs n = List.init n (fun i -> ev_tool ~cmd:("cmd" ^ string_of_int i) ~err:true ~step:(i + 1) ()) in
+  let errs n = List.init n (fun i ->
+      ev_tool ~cmd:"make check" ~err:true ~err_sig:"Error: Unbound value foo" ~step:(i + 1) ()) in
   assert_bool "2 consecutive ok"
     (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:(errs 2) () ] () ]))));
   let fs3 = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:(errs 3) () ] () ]) in
-  assert_bool "3 consecutive fires" (has_rule "tool_retry_loop" fs3);
+  assert_bool "3 consecutive same-signature fires" (has_rule "tool_retry_loop" fs3);
   assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:1" (find_rule "tool_retry_loop" fs3).evidence_ref;
-  (* non-consecutive 3x same failing command also fires *)
+  (* non-consecutive 3x same failing command + signature also fires *)
   let non_consec = [
-    ev_tool ~cmd:"dune build" ~err:true ~step:2 ();
+    ev_tool ~cmd:"dune build" ~err:true ~err_sig:"Error: Unbound module X" ~step:2 ();
     ev_tool ~cmd:"ls" ~err:false ~step:3 ();
-    ev_tool ~cmd:"dune build" ~err:true ~step:4 ();
+    ev_tool ~cmd:"dune build" ~err:true ~err_sig:"Error: Unbound module X" ~step:4 ();
     ev_tool ~cmd:"ls" ~err:false ~step:5 ();
-    ev_tool ~cmd:"dune build" ~err:true ~step:6 ();
+    ev_tool ~cmd:"dune build" ~err:true ~err_sig:"Error: Unbound module X" ~step:6 ();
   ] in
   let fs_same = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:non_consec () ] () ]) in
-  assert_bool "3x identical cmd fires" (has_rule "tool_retry_loop" fs_same);
-  assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:2" (find_rule "tool_retry_loop" fs_same).evidence_ref
+  assert_bool "3x identical cmd+sig fires" (has_rule "tool_retry_loop" fs_same);
+  assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:2" (find_rule "tool_retry_loop" fs_same).evidence_ref;
+  (* Ticket #157: 3 successive distinct independent red probes under shared sandbox prefix do NOT fire *)
+  let shared_prefix = "bash -c 'set -euo pipefail; export SANDBOX_ROOT=/tmp/bp3-desks/bp3-12345678/runs/long-node-slug; " in
+  let probe_ev step turn test_name err_out =
+    let cmd = shared_prefix ^ "pytest -k " ^ test_name ^ "'" in
+    ev_tool ~name:"bash" ~cmd:(Tx.cmd_head cmd) ~err:true
+      ~err_sig:(Tx.error_signature ~cmd ~result_text:err_out) ~step ~turn () in
+  let distinct_probes_consec = [
+    probe_ev 50 1 "test_missing_parent" "FAILED test_decoder.py::test_missing_parent - AssertionError: expected [] rejected";
+    probe_ev 51 2 "test_stale_cursor" "FAILED test_cursor.py::test_stale_cursor - AssertionError: expected rev 4 got 3";
+    probe_ev 52 3 "test_empty_memo" "FAILED test_memo.py::test_empty_memo - AssertionError: expected non-empty summary";
+  ] in
+  assert_bool "3 consecutive distinct red probes under shared prefix do not fire"
+    (not (has_rule "tool_retry_loop"
+            (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role:"grade" ~events:distinct_probes_consec () ] () ]))));
+  (* Ticket #157: generic exit-code errors under >80-char shared prefix discriminate by normalized full command *)
+  let generic_distinct = [
+    probe_ev 60 1 "test_alpha" "Command exited with code 1";
+    probe_ev 61 2 "test_beta" "Command exited with code 1";
+    probe_ev 62 3 "test_gamma" "Command exited with code 1";
+  ] in
+  assert_bool "3 distinct generic-exit probes under >80-char shared prefix do not fire"
+    (not (has_rule "tool_retry_loop"
+            (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role:"grade" ~events:generic_distinct () ] () ]))));
+  let generic_stuck = [
+    probe_ev 70 1 "test_alpha" "Command exited with code 1";
+    probe_ev 71 2 "test_alpha" "Command exited with code 1";
+    probe_ev 72 3 "test_alpha" "Command exited with code 1";
+  ] in
+  assert_bool "3 identical generic-exit failures still fire"
+    (has_rule "tool_retry_loop"
+       (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role:"grade" ~events:generic_stuck () ] () ])));
+  (* Ticket #157: volatile temp paths, timestamps, durations, and PIDs normalize to same signature *)
+  let stuck_noisy = [
+    probe_ev 80 1 "test_alpha" "2026-12-23T10:01:02Z pid=1001 FAIL /tmp/bp3-aaa111/t.ml: expected 1 got 2 (0.12s)";
+    ev_tool ~cmd:"ls" ~err:false ~step:81 ~turn:2 ();
+    probe_ev 82 3 "test_alpha" "2026-12-23T10:02:09Z pid=2002 FAIL /tmp/bp3-bbb222/t.ml: expected 1 got 2 (0.45s)";
+    ev_tool ~cmd:"ls" ~err:false ~step:83 ~turn:4 ();
+    probe_ev 84 5 "test_alpha" "2026-12-23T10:03:15Z pid=3003 FAIL /tmp/bp3-ccc333/t.ml: expected 1 got 2 (1.03s)";
+  ] in
+  assert_bool "3 unchanged failures with volatile paths/timestamps/PIDs fire"
+    (has_rule "tool_retry_loop"
+       (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:stuck_noisy () ] () ])));
+  (* Running-intersection streak: {A,B} -> {B,C} -> {C} has empty 3-turn intersection and must NOT fire *)
+  let transitive_disjoint = [
+    ev_tool ~cmd:"run" ~err:true ~err_sig:"errA" ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"run" ~err:true ~err_sig:"errB" ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"run" ~err:true ~err_sig:"errB" ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"run" ~err:true ~err_sig:"errC" ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"run" ~err:true ~err_sig:"errC" ~step:30 ~turn:3 ();
+  ] in
+  assert_bool "pairwise {A,B}->{B,C}->{C} resets running intersection and does not fire"
+    (not (has_rule "tool_retry_loop"
+            (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:transitive_disjoint () ] () ]))))
 
 let case_plug_9_groups_same_turn_parallel_errors _ =
   (* 4 parallel failing edit_file calls in ONE planner turn (Ticket #11 evidence) -> 0 findings *)
@@ -561,15 +615,15 @@ let case_plug_9_groups_same_turn_parallel_errors _ =
   ] in
   assert_bool "mixed parallel turn resets streak"
     (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:mixed_mid () ] () ]))));
-  (* 3 distinct wholly-failing turns (even with batched errors inside) still fire *)
+  (* 3 distinct wholly-failing turns sharing a signature (even with batched errors inside) still fire *)
   let three_turns = [
-    ev_tool ~cmd:"a" ~err:true ~step:10 ~turn:1 ();
-    ev_tool ~cmd:"b1" ~err:true ~step:20 ~turn:2 ();
-    ev_tool ~cmd:"b2" ~err:true ~step:20 ~turn:2 ();
-    ev_tool ~cmd:"c" ~err:true ~step:30 ~turn:3 ();
+    ev_tool ~cmd:"make check" ~err:true ~err_sig:"Error: type mismatch" ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"make check" ~err:true ~err_sig:"Error: type mismatch" ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"other" ~err:true ~err_sig:"Error: other" ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"make check" ~err:true ~err_sig:"Error: type mismatch" ~step:30 ~turn:3 ();
   ] in
   let fs3 = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:three_turns () ] () ]) in
-  assert_bool "3 distinct failing turns fire" (has_rule "tool_retry_loop" fs3);
+  assert_bool "3 distinct failing turns sharing signature fire" (has_rule "tool_retry_loop" fs3);
   assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:10" (find_rule "tool_retry_loop" fs3).evidence_ref;
   (* End-to-end Claude_tx streamed message.id grouping: 4 tool_use across 2 JSONL lines sharing message.id *)
   let claude_streamed = String.concat "\n" [
@@ -2520,6 +2574,7 @@ let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
   (* 3. Distinct failing commands behind a >80-char cd prefix do NOT collapse into tool_retry_loop *)
   let mk_ev_cmd step turn err cmd =
     { Tx.te_step = step; te_turn = turn; te_name = "run_command"; te_error = err;
+      te_err_sig = (if err then "Error: check failed" else "");
       te_start = 0.; te_end = 1.; te_cmd_head = Tx.cmd_head cmd } in
   let distinct_trace = {
     Tx.jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/tx.jsonl";
@@ -3670,11 +3725,11 @@ let case_cli_warden_core_filters_and_refusals _ =
       (String.concat "\n" [
         {|{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-20T00:00:00Z","content":"kickoff quest"}|};
         {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.100Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":10000,"output_tokens":50,"cache_read_tokens":1000}|};
-        {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.150Z","content":"err1"}|};
+        {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.150Z","content":"Error: Unbound value foo"}|};
         {|{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.200Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":10000,"output_tokens":50,"cache_read_tokens":1000}|};
-        {|{"step_index":4,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.250Z","content":"err2"}|};
+        {|{"step_index":4,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.250Z","content":"Error: Unbound value foo"}|};
         {|{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.300Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":10000,"output_tokens":50,"cache_read_tokens":1000}|};
-        {|{"step_index":6,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.350Z","content":"err3"}|};
+        {|{"step_index":6,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.350Z","content":"Error: Unbound value foo"}|};
         {|{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.400Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}],"input_tokens":20000,"output_tokens":50,"cache_read_tokens":1000}|};
         {|{"step_index":8,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-23T10:03:00.450Z","content":"ok"}|};
         {|{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.500Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}],"input_tokens":30000,"output_tokens":50,"cache_read_tokens":1000}|};
@@ -3810,11 +3865,11 @@ let case_cli_warden_human_log_query_and_bleed _ =
     write_file f_ret (String.concat "\n" [
       {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T11:00:00Z","content":"please inspect docs/quests/2026-11-26-qproposed/QUEST.md"}|};
       {|{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T11:00:05Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":500,"output_tokens":20,"cache_read_tokens":0}|};
-      {|{"step_index":3,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:06Z","content":"err1"}|};
+      {|{"step_index":3,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:06Z","content":"Error: Unbound value foo"}|};
       {|{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T11:00:07Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":500,"output_tokens":20,"cache_read_tokens":0}|};
-      {|{"step_index":5,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:08Z","content":"err2"}|};
+      {|{"step_index":5,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:08Z","content":"Error: Unbound value foo"}|};
       {|{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T11:00:09Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":500,"output_tokens":20,"cache_read_tokens":0}|};
-      {|{"step_index":7,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:10Z","content":"err3"}|};
+      {|{"step_index":7,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:10Z","content":"Error: Unbound value foo"}|};
     ] ^ "\n");
     Unix.utimes f_ri 1795687200. 1795687200.;
     Unix.utimes f_ret 1795690800. 1795690800.;

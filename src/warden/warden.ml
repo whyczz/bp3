@@ -1686,9 +1686,12 @@ let plug_human_steer_block ev =
 
 (* ---------- Layer 2 plugs (session-trace) ---------- *)
 
-(* 9. tool_retry_loop: >= 3 consecutive failing turns or >= 3 distinct turns
-   failing the same (tool, cmd_head). Parallel calls in one planner turn share
-   te_turn and count as 1 turn rather than N consecutive errors (Ticket #11). *)
+(* 9. tool_retry_loop: >= 3 consecutive wholly-failing turns sharing a
+   failure signature (running intersection across the streak), or >= 3
+   distinct turns failing the same (te_name, te_cmd_head, te_err_sig).
+   Parallel calls in one planner turn share te_turn and count as 1 turn
+   (Ticket #11); distinct red probes under a shared sandbox prefix do not
+   collapse into a loop (Ticket #157). *)
 let tool_event_turn_key (e : Tx.tool_event) =
   if e.te_turn > 0 then e.te_turn else e.te_step
 
@@ -1704,40 +1707,51 @@ let group_events_by_turn (events : Tx.tool_event list) =
         else flush k [ e ] ((cur_key, List.rev cur_evs) :: acc) rest in
   flush 0 [] [] events
 
+let tool_error_key (e : Tx.tool_event) =
+  (e.te_name, e.te_cmd_head, e.te_err_sig)
+
 let plug_tool_retry_loop ev =
   List.concat_map (fun qe ->
       List.filter_map (fun (tr : Tx.joined_trace) ->
           let batches = group_events_by_turn tr.jt_events in
           let best_streak = ref (0, 0) in
-          let cur_streak = ref (0, 0) in
-          let by_cmd : (string * string, int list * int) Hashtbl.t = Hashtbl.create 8 in
+          let cur_streak = ref (0, 0, []) in
+          let by_sig : (string * string * string, int list * int) Hashtbl.t = Hashtbl.create 8 in
           List.iter (fun (tk, batch) ->
               let errs = List.filter (fun (e : Tx.tool_event) -> e.te_error) batch in
               let has_ok = List.exists (fun (e : Tx.tool_event) -> not e.te_error) batch in
               (match errs with
                | first_err :: _ when not has_ok ->
-                   let (cnt, st) = !cur_streak in
-                   let next = if cnt = 0 then (1, first_err.te_step) else (cnt + 1, st) in
+                   let turn_keys = errs |> List.map tool_error_key |> List.sort_uniq compare in
+                   let (cnt, st, active) = !cur_streak in
+                   let next =
+                     if cnt = 0 then (1, first_err.te_step, turn_keys)
+                     else
+                       let inter = List.filter (fun k -> List.mem k turn_keys) active in
+                       if inter <> [] then (cnt + 1, st, inter)
+                       else (1, first_err.te_step, turn_keys) in
                    cur_streak := next;
-                   if fst next > fst !best_streak then best_streak := next
+                   let (ncnt, nst, _) = next in
+                   if ncnt > fst !best_streak then best_streak := (ncnt, nst)
                | _ ->
-                   cur_streak := (0, 0));
+                   cur_streak := (0, 0, []));
               List.iter (fun (e : Tx.tool_event) ->
-                  if e.te_cmd_head <> "" then begin
-                    let k = (e.te_name, e.te_cmd_head) in
-                    match Hashtbl.find_opt by_cmd k with
-                    | None -> Hashtbl.replace by_cmd k ([ tk ], e.te_step)
+                  if e.te_cmd_head <> "" || e.te_err_sig <> "" then begin
+                    let k = tool_error_key e in
+                    match Hashtbl.find_opt by_sig k with
+                    | None -> Hashtbl.replace by_sig k ([ tk ], e.te_step)
                     | Some (turns, fs) ->
                         if not (List.mem tk turns) then
-                          Hashtbl.replace by_cmd k (tk :: turns, fs)
+                          Hashtbl.replace by_sig k (tk :: turns, fs)
                   end) errs) batches;
-          let best_cmd = Hashtbl.fold (fun (_, cmd) (turns, fs) acc ->
+          let best_cmd = Hashtbl.fold (fun (_, cmd, esig) (turns, fs) acc ->
               let c = List.length turns in
+              let label = if cmd <> "" then cmd else esig in
               match acc with
-              | None -> Some (c, fs, cmd)
-              | Some (bc, _, _) -> if c > bc then Some (c, fs, cmd) else acc) by_cmd None in
+              | None -> Some (c, fs, label)
+              | Some (bc, _, _) -> if c > bc then Some (c, fs, label) else acc) by_sig None in
           let streak_n, streak_step = !best_streak in
-          let cmd_hit = match best_cmd with Some (c, fs, cmd) when c >= 3 -> Some (c, fs, cmd) | _ -> None in
+          let cmd_hit = match best_cmd with Some (c, fs, label) when c >= 3 -> Some (c, fs, label) | _ -> None in
           if streak_n >= 3 then
             Some { rule = "tool_retry_loop"; layer = Session; severity = Major;
                    quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
@@ -1746,13 +1760,13 @@ let plug_tool_retry_loop ev =
                    evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path streak_step;
                    summary = Printf.sprintf "%s hit %d consecutive failing turns" tr.jt_role streak_n }
           else match cmd_hit with
-            | Some (c, fs, cmd) ->
+            | Some (c, fs, label) ->
                 Some { rule = "tool_retry_loop"; layer = Session; severity = Major;
                        quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
-                       observed = Printf.sprintf "%dx failing %S" c cmd;
+                       observed = Printf.sprintf "%dx failing %S" c label;
                        threshold = ">= 3 identical failing cmd turns";
                        evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path fs;
-                       summary = Printf.sprintf "%s repeated failing command across %d turns (%s)" tr.jt_role c cmd }
+                       summary = Printf.sprintf "%s repeated failing command across %d turns (%s)" tr.jt_role c label }
             | None -> None) qe.qe_traces) ev.ev_quests
 
 (* 10. full_gate_in_author: author window ran `make check-full` > 1x before handoff *)

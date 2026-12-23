@@ -766,7 +766,7 @@ let mk_agy_grader ~conv_id ~prompt ~first_ts ~last_ts ?(tokens_in = 100) ?(token
   let results = if tool_err then [ (2, "err", true) ] else [] in
   let tool_events =
     if tool_err then
-      [ { Tx.te_name = "read_file"; te_cmd_head = ""; te_error = true;
+      [ { Tx.te_name = "read_file"; te_cmd_head = ""; te_error = true; te_err_sig = "err";
           te_start = fst tool_span; te_end = snd tool_span; te_step = 2; te_turn = 1 } ]
     else [] in
   let stamps = List.filter_map Tx.seconds [ first_ts; last_ts ] in
