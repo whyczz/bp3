@@ -31,9 +31,9 @@ Before any playback or audit, check each node:
 |---|---|
 | Design settled | no open questions in `quest.json`; no unadopted `quest.red-ink.json` / `quest.2b-reviewed.json` working copy |
 | Acceptance met | every Acceptance case has `observed` evidence (run output, ledger line, test), not prose |
-| Review judged the node | match the consumed attempt to the exact revision, expected roles and every acceptance case |
+| Required review or approval | for graded nodes match the consumed attempt to the exact revision, expected roles and every acceptance case; for other nodes verify the authorized handoff or approval instead |
 
-Read `bp3 q <quest> n <node> r` by cycle. Compare `grades[]` with
+Read `bp3 q <quest> n <node> r` by cycle. For grades compare `grades[]` with
 `evidence[]`: `verified` means proof was checked, not that the gate
 passed. Inspect the binding, challenges, gate, checks and workload.
 Legacy `absent` means no recorded proof, not a failed check or implied

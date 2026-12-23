@@ -230,8 +230,12 @@ it never words the grader's brief either.
   Never infer results from transcripts, stderr, examples or author runs.
 - **Capture**: correctness checks clean detached HEAD, then runs the
   approved gate once (in bp3 unset `BP3_RECEIPT_GATE`, run
-  `./scripts/receipt` once, no second make or red-first). Capture full
-  HEAD separately from the four receipt lines. Then cover every remaining
+  `./scripts/receipt` once, no second make or red-first). On a busy bp3
+  host, bound suite concurrency in the executing environment where
+  supported (e.g. `BP3_SUITE_JOBS=2 ./scripts/receipt`). An export in
+  the handoff shell does not configure a separate grader. Never edit
+  the stub or change the gate. Capture full HEAD separately from the
+  four receipt lines. Then cover every remaining
   acceptance check, pinned workload and an independent probe. Retain C's
   actual external captures as `captures.json`:
   `{binding: binding.id, child_id: C, head: fullSHA, receipt_override: null, runs: [{command, exit, output, checks, probe}]}`.
