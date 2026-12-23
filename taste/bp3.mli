@@ -7,5 +7,6 @@ module Taste : sig
   module Store = Store
   module Agent = Agent
   module Compare = Compare
+  module Experiment = Experiment
   module Attention = Attention
 end

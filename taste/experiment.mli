@@ -1,0 +1,27 @@
+(** Local-only experiments. Use a handle from [Store.local]. The host
+    supplies the complete selected cohort, never label or feature payloads.
+    [available_at] is the first position at which the exact source, split,
+    review and grant were all available. None means incomplete history. *)
+type selection = { stamp : Store.stamp; available_at : int option }
+type wait = Disabled | Insufficient_families | No_fresh_holdout
+type error = Wait of wait | Stale_evidence | Revoked_authority | Invalid_selection
+           | Database of Store.error
+type split = {
+  train : string list;
+  test : string list;
+  excluded : string list;
+  pending : string list;
+}
+type snapshot
+
+(** Call only on a host-authorized policy change. Initially disabled. *)
+val authorize : Store.local -> enabled:bool -> (unit,error) result
+
+(** The cutoff is inclusive for training. Freeze before loading any payload.
+    Repeating the identical request resumes the same snapshot. [split] lists
+    item IDs; missed training history is excluded, never moved to test. *)
+val reserve : Store.local -> cutoff:int -> selection list -> (snapshot,error) result
+val id : snapshot -> string
+val split : snapshot -> split
+val consume : Store.local -> snapshot -> (unit,error) result
+val cancel : Store.local -> snapshot -> (unit,error) result
