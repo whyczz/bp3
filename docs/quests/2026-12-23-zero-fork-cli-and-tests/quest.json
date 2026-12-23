@@ -3,56 +3,74 @@
   "quest": "2026-12-23-zero-fork-cli-and-tests",
   "status": "proposed",
   "date": "2026-12-23",
-  "title": "Eliminate redundant CLI git forks and move heavy bash test matrices into in-process OCaml tests",
-  "tldr": "Replace 7 CLI git-discovery forks and bin/bp3's git wrapper with one pure-OCaml .git walker, add craft.in-process-unit-tests, and migrate skills.sh, map.sh, and g.sh matrices into dune test.",
+  "title": "Eliminate redundant CLI git/script forks and move heavy bash test matrices into in-process OCaml tests",
+  "tldr": "Replace live CLI git discovery, ref/HEAD reads, N+1 git calls, and skills check-skills forks with pure-OCaml Git_discover + Skills frontmatter validation, add craft.in-process-unit-tests, and migrate the 7 heaviest bash test matrices (skills, map, g, warden, metrics, pi-metrics, hooks) into dune test.",
   "bump": "minor",
   "lifecycle": "alpha",
   "chapters": {
     "shape": {
-      "problem": "bp3 burns redundant subprocess forks in two compounding places: (1) Every CLI invocation spawns 2–4 git/bash processes before doing work — bin/bp3 forks bash + pwd + `git rev-parse --show-toplevel`, while 6 separate OCaml modules (gitx.ml, repo_store.ml, hooks.ml, skills_io.ml, desk plumbing, log_io.ml) each re-fork `git rev-parse` and `git ls-files --error-unmatch` for repo root, common dir, and self/host mode. (2) Meanwhile test/*.sh has ballooned to 16,872 lines across 41 suites (~735–809s serial CPU time), stuffing pure/SQLite assertion matrices into bash scripts (`test/g.sh` 2,017 lines / 1,099 calls, `test/skills.sh` 1,812 lines / 388 calls, `test/map.sh` 1,219 lines / 396 calls) instead of running in-process OCaml `dune test` (19,249 lines in ~8s). Under concurrent agents/maps, 10 parallel bash suites create a fork storm that spikes host load and trips static 60s/120s hang budgets (`skills`, `map`).",
-      "goal": "Cut CLI read/hook discovery to zero git forks via one pure-OCaml `.git`/`gitdir:`/`commondir` walker in `bp3_db` and a ~12-line `bin/bp3` exec stub, codify `craft.in-process-unit-tests` in `context.json#chapters.craft` to stop future subprocess test bloat, and migrate the OCaml-backed assertion matrices of the three worst fork-storm suites (`test/skills.sh`, `test/map.sh`, `test/g.sh`) into fast in-process `dune test` suites while retaining thin CLI smoke fixtures.",
+      "problem": "bp3 burns redundant subprocess forks in three compounding places: (1) Live CLI invocations spawn redundant git/bash/yq/jq processes before doing real work — bin/bp3 forks bash + pwd + `git rev-parse --show-toplevel`; 10 OCaml modules (`gitx.ml`, `repo_store.ml`, `hooks.ml`, `skills_io.ml`, `worktree.ml`, `log_io.ml`, `tool_io.ml`, `quest_map_io.ml`, `registry_io.ml`, `main.ml`) re-fork `git rev-parse`, `git ls-files`, `git symbolic-ref`, `git show-ref`, and `git for-each-ref --count=1` just to read `.git` layout, `HEAD`, and loose/packed refs (with `bp3 log` burning 4–6 extra git forks *per registered repo* and `release_io.ml`/`log_io.ml` making N+1 duplicate `git show`/`git config` calls); and `bp3 skills install` / `bp3 init` forks `scripts/check-skills`, which spawns ~75 `bash`/`awk`/`yq`/`jq` subprocesses across `skills/*/SKILL.md`. (2) Even `test/unit/` (`test_repo.ml`, `test_ticket.ml`, `test_scratchpad.ml`) still forks `git init/config/add/commit` 5 times per test just to construct a stub repo for discovery. (3) Meanwhile `test/*.sh` has ballooned to 17,067 lines across 41 suites (~735–809s serial CPU time), stuffing pure/SQLite assertion matrices into bash scripts (`test/g.sh` 2,017L, `test/skills.sh` 1,812L, `test/warden.sh` 1,773L / 180s budget, `test/map.sh` 1,219L / 120s budget, `test/metrics.sh` 770L, `test/hooks.sh` 489L, `test/pi-metrics.sh` 445L = 8,525L of bash, >75% of all runtime/forks) instead of running in-process OCaml `dune test` (19,249L in ~8s). Under concurrent agents/maps, 10 parallel bash suites trigger a fork storm that spikes host load and trips static hang budgets.",
+      "goal": "Cut live CLI read/hook/status/install paths to zero discovery, ref/HEAD, and skill-frontmatter forks via one pure-OCaml `Git_discover` module in `bp3_db` (covering `.git`/`gitdir:`/`commondir` discovery plus `files`-backend loose/packed ref & `HEAD` reads), a <=20-line `bin/bp3` exec stub, pure-OCaml `Skills.validate_skill_md`, and N+1 git batching; remove `git init` forks from unit tests; codify `craft.in-process-unit-tests` in `context.json#chapters.craft`; and migrate the 7 worst fork-storm bash suites (`skills.sh`, `map.sh`, `g.sh`, `warden.sh`, `metrics.sh`, `pi-metrics.sh`, `hooks.sh` — 8,525L -> <=1,430L thin CLI smokes) into fast in-process `dune test` suites.",
       "demo": [
-        "$ dune exec --root . test/unit/test_git_discover.exe -> proves zero-fork discovery across standard repos, nested subdirs, linked desks (relative & absolute gitdir/commondir), submodules, inside-.git rejection, nonexistent path rejection, bare HEAD+objects check, dangling gitdir, and macOS /tmp symlinks",
-        "$ wc -l bin/bp3 && grep -c 'git ' bin/bp3 -> <= 20 lines and 0 git forks in bin/bp3; bp3 config, bp3 q r, and bp3 q hooks run with zero git subprocesses",
-        "$ ./scripts/run-suites --only skills,map,g -> thin CLI smoke fixtures finish in seconds (down from 60s/120s timeouts and 103s) while full assertion coverage runs in-process inside `dune test`"
+        "$ dune exec --root . test/unit/test_git_discover.exe -> proves zero-fork discovery and loose/packed/symref/unborn/detached/reftable HEAD & ref resolution across standard repos, linked desks, submodules, bare repos, inside-.git, and macOS /tmp symlinks",
+        "$ wc -l bin/bp3 && grep -c 'git ' bin/bp3 -> <=20 lines and 0 git forks in bin/bp3; `bp3 config`, `bp3 q r`, `bp3 q hooks`, `bp3 harness desk list` (HEAD/branch), `bp3 skills install`, and `bp3 log` repo/branch probing run without discovery/ref/check-skills forks",
+        "$ ./scripts/run-suites --only skills,map,g,warden,metrics,pi-metrics,hooks -> all 7 thin CLI smoke fixtures finish in seconds within 60s budgets (down from 180s/150s/120s/60s timeouts) while 100% of migrated assertion coverage runs in-process inside `dune test`"
       ],
       "success_picture": [
-        "All 7 OCaml git-discovery sites and bin/bp3 share one pure-OCaml `Git_discover` walker in `bp3_db` and `Db.detect_mode_fs` (deleting redundant pass-through wrappers in `Skills_io` and `Repo_store`), eliminating every `git rev-parse` and `git ls-files` discovery fork on read/hook/config/status paths.",
-        "`bin/bp3` is a minimal <=20-line exec stub with zero `git` forks and identical root-resolution semantics to the installed `$PREFIX/bin/bp3` binary.",
+        "All 10 OCaml git-discovery and ref/HEAD sites plus `bin/bp3` share one pure-OCaml `Git_discover` module in `bp3_db` and `Db.detect_mode_fs` (deleting redundant wrappers in `Skills_io`/`Repo_store`), eliminating every discovery `rev-parse`/`ls-files` fork, per-repo `bp3 log` `for-each-ref --count=1`/`show-ref`/`symbolic-ref` fork, `Worktree.inspect_info` `symbolic-ref`/`rev-parse` fork, and N+1 `git show`/`git config` double-forks.",
+        "`bp3 skills install` and `bp3 init` validate `SKILL.md` frontmatter in-process via pure-OCaml `Skills.validate_skill_md` (0 `bash`/`yq`/`jq`/`awk` forks), while `scripts/check-skills` stays untouched for `make lint`.",
+        "`test/unit/test_repo.ml`, `test/unit/test_ticket.ml`, and `test/unit/test_scratchpad.ml` use pure-FS `.git/HEAD` stubs with zero `git init` subprocesses inside `dune test`.",
         "`context.json#chapters.craft` enforces `craft.in-process-unit-tests` (`scope: \"tests\"`, `severity: \"major\"`, `enforcement: \"grader\"`), guiding all future quests and cold craft graders to put logic/FSM/SQLite/static-doc matrices in `test/unit/*.ml`.",
-        "`test/skills.sh`, `test/map.sh`, and `test/g.sh` shrink by >70% to thin real-CLI/real-git smoke fixtures while 100% of their migrated assertions pass in-process under `dune test` (`test_skills.ml`, `test_map.ml`, `test_store.ml`, `test_main.ml`) with `make check-full` green."
+        "The 7 heaviest OCaml-backed bash suites (`skills.sh`, `map.sh`, `g.sh`, `warden.sh`, `metrics.sh`, `pi-metrics.sh`, `hooks.sh` — 8,525L) shrink by >83% to <=1,430L of thin CLI/git smoke fixtures (all `budget_s = 60`) while 100% of migrated assertions pass in-process under `dune test` with `make check-full` green."
       ],
       "preflight_research": {
         "mode": "full",
-        "summary": "Entry pass (codebase-spirit 955e483e-31ea-4a0f-b50f-193ca820e525, external-sota db2e90b8-9879-45ec-801d-842a51538471, simplifier 7a932f4c-0b19-4736-9869-9f31b785c950) and exit pass (red-chair 5177f805-0342-4652-9ca0-58537f78c310, simplifier bffb07b7-b2f2-498e-aae7-0b44da57cce7) audited all 7 git-discovery sites across src/, bin/bp3, context.json#chapters.craft, src/quest/context_spec.ml, src/quest/dune, test/unit/dune, test/suites.tsv, and the heaviest test/*.sh suites. Confirmed bp3_db is depended on by every git-aware library; Db.detect_mode_fs already implements filesystem self/host detection; test_skills.ml, test_map.ml, test_store.ml, and test_main.ml already exist in test/unit/dune; src/quest/main.ml is excluded from bp3_quest; test/unit/dune needs ../../AGENTS.md, ../../CLAUDE.md, and ../../.pi/settings.json declared in deps; and scripts/red-first requires test:/refactor: commit prefixes on test-only migration nodes.",
+        "summary": "Entry pass (codebase-spirit 955e483e-31ea-4a0f-b50f-193ca820e525, external-sota db2e90b8-9879-45ec-801d-842a51538471, simplifier 7a932f4c-0b19-4736-9869-9f31b785c950), exit pass (red-chair 5177f805-0342-4652-9ca0-58537f78c310, simplifier bffb07b7-b2f2-498e-aae7-0b44da57cce7), and a full headless `/auto-red-ink` (`expert-cli`) fork audit across `src/`, `scripts/`, `test/unit/`, and `test/*.sh` verified every subprocess call in the repo. Beyond the initial 7 discovery sites, the audit surfaced: (a) 15+ live `symbolic-ref`/`show-ref`/`for-each-ref --count=1`/`rev-parse HEAD` forks across `log_io.ml`, `worktree.ml`, `quest_map_io.ml`, `registry_io.ml`, `main.ml`, `gitx.ml`, and `store.ml` that are pure-FS reads under `.git/`; (b) N+1 duplicate `git show` (`release_io.ml:695-699`) and `git config` (`log_io.ml:503-508`, `release_io.ml:902-905`) forks; (c) `Skills_io.run_install` forking `scripts/check-skills` (~75 `yq`/`jq`/`awk` forks per install; `BP3_CHECK_SKILLS` has 0 callers in `test/`/`scripts/`); (d) `test_repo.ml`/`test_ticket.ml`/`test_scratchpad.ml` forking `git init` inside `dune test`; and (e) 4 more massive OCaml-backed bash suites (`warden.sh` 1,773L/180s, `metrics.sh` 770L, `hooks.sh` 489L, `pi-metrics.sh` 445L) whose backing modules (`Warden`, `Warden_io`, `Metrics_io`, `Pi_tx`, `Agy_tx`, `Hooks`) are already linked in `test/unit/dune`.",
         "files_read": [
           "bin/bp3",
           "context.json",
+          "Makefile",
+          "scripts/check-skills",
+          "scripts/agy-statusline",
           "src/db/dune",
           "src/db/db.ml",
           "src/quest/dune",
           "src/quest/gitx.ml",
           "src/quest/hooks.ml",
+          "src/quest/store.ml",
+          "src/quest/worktree.ml",
+          "src/quest/main.ml",
+          "src/quest/release_io.ml",
           "src/quest/context_spec.ml",
           "src/repo/repo_store.ml",
+          "src/skills/dune",
+          "src/skills/skills.ml",
           "src/skills/skills_io.ml",
+          "src/map/quest_map_io.ml",
+          "src/warden/dune",
+          "src/registry/registry_io.ml",
           "src/log/log_io.ml",
           "src/tool/tool_io.ml",
           "test/suites.tsv",
           "test/unit/dune",
+          "test/unit/test_repo.ml",
+          "test/unit/test_ticket.ml",
+          "test/unit/test_scratchpad.ml",
+          "test/unit/test_main.ml",
+          "test/warden.sh",
+          "test/hooks.sh",
           "test/mode.sh",
           "test/config.sh",
-          "test/unit/test_repo.ml",
           "test/check-tiers.sh"
         ],
         "sota_refs": [
           {
             "source": "https://git-scm.com/docs/gitrepository-layout",
-            "takeaway": "Pure filesystem git discovery must handle standard .git/ directories (verifying HEAD), .git gitfiles (`gitdir: <rel-or-abs>`), linked-checkout `<gitdir>/commondir` pointers, and bare repos (`HEAD` + `objects/`)."
+            "takeaway": "Pure-FS git discovery and ref resolution read `<git_dir>/HEAD` (per-worktree), loose refs under `<common_dir>/refs/...`, and `<common_dir>/packed-refs` (skipping `#` comments and `^` peeled lines), with loose refs taking precedence over packed-refs and `reftable/` signaling non-files ref storage."
           },
           {
             "source": "https://docs.rs/gix-discover",
-            "takeaway": "Pure-FS git discovery canonicalizes symlinked roots (`realpath`), rejects nonexistent start dirs, and resolves relative `gitdir:`/`commondir` paths deterministically without spawning git."
+            "takeaway": "Pure-FS git discovery canonicalizes symlinked roots (`realpath`), rejects nonexistent start dirs, resolves relative `gitdir:`/`commondir` paths, and avoids spawning git on read-only discovery/ref paths."
           },
           {
             "source": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
@@ -64,57 +82,71 @@
           }
         ],
         "constraints_challenged": [
-          "Challenged bin/bp3 duplicating root discovery and verb routing via bash + `git rev-parse`: installed `$PREFIX/bin/bp3` already relies on `Gitx.resolve_git_root ()`, so bin/bp3 can drop `exec_bin` and all git forks cleanly.",
-          "Challenged 7 separate OCaml `git rev-parse` / `git ls-files` discovery forks and thin pass-through wrappers in `Skills_io`/`Repo_store`: one pure-OCaml `Git_discover` walker in `bp3_db` + `Db.detect_mode_fs` eliminates every discovery subprocess and shim.",
-          "Challenged adding a rigid bash line-count ban in `scripts/check-gates`: a graded `craft.in-process-unit-tests` rule in `context.json#chapters.craft` stops subprocess test creep without blocking legitimate thin CLI/bash-script tests (`agy-statusline.sh`, `completion.sh`, `pi-ext.sh`)."
+          "Challenged keeping `Git_discover` limited to directory discovery: extending the same `bp3_db` primitive with pure-FS `HEAD` and loose/packed ref resolution eliminates 15+ live `symbolic-ref`/`show-ref`/`for-each-ref --count=1`/`rev-parse HEAD` forks across `log_io.ml`, `worktree.ml`, `quest_map_io.ml`, `registry_io.ml`, `main.ml`, `gitx.ml`, and `store.ml` with ~60 lines and zero new dependencies.",
+          "Challenged `Skills_io.run_install` forking `scripts/check-skills` (~75 `bash`/`yq`/`jq`/`awk` forks per install): pure-OCaml `Skills.validate_skill_md` validates frontmatter in <1ms with 0 forks and makes `Skills_io.run_install` testable in-process inside `test_skills.ml` while leaving `scripts/check-skills` intact for `make lint`.",
+          "Challenged limiting test migration to only `skills.sh`, `map.sh`, and `g.sh` (30% of `test/*.sh`): `warden.sh` (1,773L, 180s budget — the slowest suite in `suites.tsv`), `metrics.sh` (770L), `pi-metrics.sh` (445L), and `hooks.sh` (489L) all test already-linked OCaml libraries (`bp3_warden`, `bp3_quest`) and migrating them brings total bash shrinkage to 8,525L -> <=1,430L (>75% of all runtime/forks eliminated in one quest).",
+          "Challenged `test/unit/{test_repo,test_ticket,test_scratchpad}.ml` forking `git init/config/add/commit` inside `dune test`: with pure-FS `Git_discover`, a temp `.git/HEAD` stub proves discovery with zero forks."
         ]
       }
     },
     "scope": {
       "in": [
-        "Pure-OCaml `.git` / `gitdir:` / `commondir` upward walker `Git_discover` in `bp3_db` (`src/db/git_discover.ml`) returning `{ toplevel; git_dir; common_dir; main_root } option` (with `is_dir start_dir` guard and `HEAD` + `objects/` bare check in `is_git_dir`) plus OUnit2 suite `test/unit/test_git_discover.ml`, and shrinking `bin/bp3` to a <=20-line zero-git-fork `exec` stub (updating `test/config.sh:48-52` to `cd \"$work/nogit\"`)",
-        "Replace all duplicated discovery `git rev-parse` and `git ls-files` forks across `gitx.ml`, `repo_store.ml`, `hooks.ml`, `skills_io.ml`, desk plumbing (`src/quest/worktree.ml`), `log_io.ml`, and `tool_io.ml` with direct `Git_discover` + `Db.detect_mode_fs` calls, deleting redundant `Skills_io.{git_toplevel,is_git_repo,repo_mode}` and `Repo_store.{is_git_repo,detect_mode,run_git_capture}` wrappers",
+        "Pure-OCaml `Git_discover` in `bp3_db` (`src/db/git_discover.ml`) covering BOTH upward `.git`/`gitdir:`/`commondir` discovery (`discover`, `toplevel`, `common_dir`, `git_dir`, `is_git_dir`) AND `files`-backend ref/HEAD reads (`read_head`, `read_symref`, `resolve_ref`, `resolve_branch`, `has_local_branch` with loose refs, `packed-refs`, symref depth cap 8, and `reftable/` fail-safe `None`) + `test/unit/test_git_discover.ml` + <=20-line zero-git-fork `bin/bp3` + `test/config.sh:50-52`",
+        "Rewire all core discovery & ref sites (`gitx.ml`, `repo_store.ml`, `hooks.ml`, `skills_io.ml`, `worktree.ml`, `tool_io.ml`, `store.ml`) onto `Git_discover` + `Db.detect_mode_fs`, delete redundant `Skills_io.{git_toplevel,is_git_repo,repo_mode}` and `Repo_store.{is_git_repo,detect_mode,run_git_capture}` wrappers, and replace `git init` forks in `test/unit/{test_repo,test_ticket,test_scratchpad}.ml` with pure-FS `.git/HEAD` stubs",
+        "Rewire remaining live ref/HEAD & N+1 fork sites in `log_io.ml` (4 per-repo git forks -> 0 + `--mine` 2 `git config` -> 1 `--get-regexp`), `quest_map_io.ml:803`, `registry_io.ml:150,192`, `main.ml:536`, and `release_io.ml:695-699,902-905` (`git show` 2->1, `git config` 2->1)",
+        "Add pure-OCaml `Skills.validate_skill_md` / `Skills.validate_skills_dir` in `src/skills/skills.ml` (unit-tested in `test_skills.ml`) and rewire `Skills_io.run_install` to validate in-process (deleting `run_check_skills`, `check_skills_bin`, and the ~75-fork `scripts/check-skills` subprocess call while keeping `scripts/check-skills` untouched for `make lint`)",
         "Add `\"tests\"` to `Context_spec.valid_craft_scopes` (`src/quest/context_spec.ml` + `test/unit/test_context_spec.ml`) and add `craft.in-process-unit-tests` (`scope: \"tests\"`, `severity: \"major\"`, `enforcement: \"grader\"`) to `context.json#chapters.craft.rules[]`",
-        "Declare `../../AGENTS.md`, `../../CLAUDE.md`, and `../../.pi/settings.json` in `test/unit/dune` deps, extend existing `test/unit/test_skills.ml` with deduplicated static doc/skill contract checks + in-process `Skills.*` / `Skills_io.{run_check,run_prune_local}` matrices, and shrink `test/skills.sh` to a <=200-line real `bp3 skills install` + `scripts/check-skills` + `bash -n` smoke fixture",
-        "Extend existing `test/unit/test_map.ml`, `test/unit/test_store.ml`, and `test/unit/test_main.ml` with the SQLite/FSM/argv/chapter/lifecycle/map-wave/owns assertion matrices from `test/map.sh` and `test/g.sh`, keeping thin <=250-line real-CLI/real-git smoke fixtures (covering `main.ml`-only guards like `--expect-seq`/`--commit` CAS, `E_PROTECTED_FILE`, `human-lgtm-from-llm-session`, `q check --file`) and lowering `map`/`g` `budget_s` to 60 in `test/suites.tsv`"
+        "Migrate static doc/skill + `Skills.*`/`Skills_io.{run_install,run_check,run_prune_local}` matrices from `test/skills.sh` (1,812L -> <=150L) into `test/unit/test_skills.ml` (adding `../../AGENTS.md`, `../../CLAUDE.md`, `../../.pi/settings.json` to `test/unit/dune` deps)",
+        "Migrate `Map_store`/`Quest_map`/`Quest_map_io` and `Store`/`Store_db`/`Cli`/`Chapter`/`Context_spec`/`Quest_spec`/`Brief` matrices from `test/map.sh` (1,219L -> <=250L) and `test/g.sh` (2,017L -> <=250L) into `test/unit/{test_map,test_store,test_main}.ml`, lowering `map`/`g` `budget_s` to 60 in `test/suites.tsv`",
+        "Migrate synthetic-fixture detector/chapter/threshold/planned-gate/red-ink/human-log/skip matrices from `test/warden.sh` (1,773L / 180s budget -> <=250L / 60s budget) into `test/unit/test_warden.ml`",
+        "Migrate synthetic transcript/scrape/role-join/author-attribution matrices from `test/metrics.sh` (770L -> <=200L) + `test/pi-metrics.sh` (445L -> <=150L) and stdin-payload/fail-open/dedupe/registry matrices from `test/hooks.sh` (489L -> <=180L) into `test/unit/{test_metrics,test_pi_tx,test_hooks}.ml`"
       ],
       "out": [
-        "Full `$GIT_DIR`/`$GIT_WORK_TREE` env emulation or a `git rev-parse` subprocess fallback inside `Git_discover`",
+        "Full `$GIT_DIR`/`$GIT_WORK_TREE` env emulation, `reftable` binary decoding, or raw object-DB parsing (raw SHAs, short SHAs, annotated tag `^{commit}` peeling, and rev expressions like `HEAD~1` still delegate to `git rev-parse --verify -q <ref>^{commit}`)",
         "Replacing real git object/mutation operations (`git show`, `git status --porcelain`, desk add/remove, `git merge-tree`, `git push`, `git log`) with a custom OCaml git implementation",
-        "Refactoring `src/quest/main.ml` into a new library module during test migration (keep thin CLI smoke checks in `test/g.sh` for `main.ml`-only guards)",
+        "Porting `scripts/agy-statusline` (1,436L bash, 4–7 forks per `agy` status tick) to native OCaml `bp3 harness statusline` / `bp3 statusline` (Unsettled #1 for owner — touches CLI surface, `install-bp3.sh`, and `test/agy-statusline.sh`)",
+        "Extracting `src/quest/main.ml` into a linkable in-process `Bp3_cli` runner or migrating the remaining 17 smaller/real-git bash suites (`release-door.sh`, `worktree.sh`, `registry.sh`, `tool.sh`, `red-ink.sh`, `ready.sh`, `blocked.sh`, `scratchpad.sh`, `ticket.sh`, `pass.sh`, `log.sh`, `repo.sh`, `db-backup.sh`, `config.sh`, `mode.sh`, `diagram.sh`, `migrate-md.sh`) (Unsettled #2 for owner — Wave 2 candidate)",
+        "Replacing `make lint` bash scripts (`scripts/check-skills`, `check-constraints`, `check-concepts`, `check-bump`, `check-gates`) or editing `Makefile` / `scripts/check-gates` allowlist, or batching `warden_io.ml` commit-loop `git diff-tree`/`git show` calls (Unsettled #3 for owner)",
         "Migrating bash-native or extension suites (`test/agy-statusline.sh`, `test/completion.sh`, `test/check-tiers.sh`, `test/cli-format.sh`, `test/pi-ext.sh`, `test/pi-e2e.sh`) or deleting suite rows from `test/suites.tsv`",
-        "Migrating `test/warden.sh`, `test/release-door.sh`, `test/worktree.sh`, and `test/metrics.sh` in this first wave (follow-up wave using the same `craft.in-process-unit-tests` pattern)",
         "Adding any new language, OCaml library, SQLite table, or top-level CLI surface (`context.json#chapters.rules` untouched)"
       ]
     },
     "contract": {
       "inputs": [
-        "Filesystem directory paths passed to `Git_discover.discover : string -> repo_info option` and `Git_discover.is_git_dir : string -> bool`",
-        "Existing `./bin/bp3 <door> ...` and installed `bp3 <door> ...` CLI invocations (zero flag or verb changes)",
+        "Filesystem directory paths and git ref names passed to `Git_discover.{discover,is_git_dir,read_head,read_symref,resolve_ref,resolve_branch,has_local_branch}`",
+        "Skill markdown source directories passed to `Skills.validate_skills_dir` and raw `SKILL.md` strings passed to `Skills.validate_skill_md`",
+        "Existing `./bin/bp3 <door> ...` and installed `bp3 <door> ...` CLI invocations (zero flag, verb, or exit-code changes)",
         "Existing `context.json#chapters.craft.rules[]` parsed by `Context_spec.parse_string` and rendered into cold `craft` grader briefs by `Brief.render`"
       ],
       "outputs": [
         "`Git_discover.discover path` returns `Some { toplevel; git_dir; common_dir; main_root }` (all symlink-canonicalized via `Unix.realpath`) for any existing directory inside a standard repo, linked desk, or submodule, and `None` for nonexistent paths, non-git dirs, inside `.git/`, or dangling `gitdir:` pointers — with zero subprocesses",
+        "`Git_discover.read_head info` returns `Some (Branch (short, sha_opt))` or `Some (Detached sha)` and `resolve_ref` / `resolve_branch` / `read_symref` / `has_local_branch` resolve loose refs + `packed-refs` (loose wins, symref cap 8, `reftable/` returns `None`) with zero subprocesses",
         "`Git_discover.is_git_dir path` returns `true` iff `discover path <> None` or `path` is a bare repo directory containing both `HEAD` file and `objects/` directory",
+        "`Skills.validate_skills_dir dir` validates every `<dir>/*/SKILL.md` (`id` regex, `---` fences, valid YAML mapping, `name == id`, non-blank string `description`) in pure OCaml with zero subprocesses, and `Skills_io.run_install` uses it instead of forking `scripts/check-skills`",
         "`bin/bp3` contains zero `git` invocations, runs `BP3_SELF_ROOT=\"$root\" exec \"$gb\" \"$@\"` identically to installed `$PREFIX/bin/bp3`, and stays <=20 lines",
         "`Context_spec.valid_craft_scopes` accepts `\"tests\"` and `Brief.render ~role:Backpack.Craft` renders `craft.in-process-unit-tests` into every cold craft grader brief",
-        "`dune test` executes `test_git_discover` plus extended `test_skills`, `test_map`, `test_store`, and `test_main` in-process; `./scripts/run-suites --only skills,map,g` runs thin CLI smoke fixtures cleanly within 60s budgets"
+        "`dune test` executes `test_git_discover` plus extended `test_skills`, `test_map`, `test_store`, `test_main`, `test_warden`, `test_metrics`, `test_pi_tx`, and `test_hooks` in-process (and zero `git init` forks in `test_repo`/`test_ticket`/`test_scratchpad`); `./scripts/run-suites --only skills,map,g,warden,metrics,pi-metrics,hooks` runs 7 thin CLI smoke fixtures cleanly within 60s budgets"
       ],
       "error_codes": [
-        "Existing CLI refusal codes (`E_NOT_FOUND` outside git repos, `E_USAGE`, `E_PROTECTED_FILE`, etc.) remain identical across all doors",
-        "Zero new error codes; zero blind `with _ ->` exception handlers (`scripts/check-gates` clean)"
+        "Existing CLI refusal codes (`E_NOT_FOUND` outside git repos, `E_USAGE`, `E_PROTECTED_FILE`, etc.) and exit code classes (`0` success, `1` retryable/runtime, `2` usage/not-found) remain identical across all doors",
+        "Zero new error codes; `Skills.validate_skills_dir` returns `Error msg` surfaced on stderr with exit code `1` identically to `scripts/check-skills`; zero blind `with _ ->` exception handlers (`scripts/check-gates` clean)"
       ]
     },
     "design": {
-      "summary": "Place one cohesive pure-FS git discovery module (`Git_discover`) in bottom-layer `bp3_db` and shrink `bin/bp3` to a ~12-line exec stub (`discover.1`), then rewire all 7 OCaml discovery sites onto `Git_discover` + `Db.detect_mode_fs` while deleting redundant pass-through wrappers (`discover.2`). Lock in the in-process unit-test pyramid via `craft.in-process-unit-tests` (`craft.1`), then migrate the static/library matrices out of `skills.sh` (`skills-unit.1`) and `map.sh`/`g.sh` (`fsm-unit.1`) into existing `test/unit/*.ml` suites while keeping thin CLI smoke fixtures.",
+      "summary": "Place one cohesive pure-FS git layout + ref reader (`Git_discover`) in bottom-layer `bp3_db` and shrink `bin/bp3` to a <=20-line exec stub (`discover.1`), then in parallel rewire core discovery + ref sites & strip `git init` forks from unit tests (`discover.2`), rewire `log_io`/`quest_map_io`/`registry_io`/`main`/`release_io` ref & N+1 forks (`refs.1`), and replace `Skills_io.run_install`'s `scripts/check-skills` fork with pure-OCaml `Skills.validate_skill_md` (`skills-check.1`). Lock in the in-process unit-test pyramid via `craft.in-process-unit-tests` (`craft.1`), then migrate the 7 worst fork-storm suites (`skills.sh`, `map.sh`+`g.sh`, `warden.sh`, `metrics.sh`+`pi-metrics.sh`+`hooks.sh`) in parallel into existing `test/unit/*.ml` suites while retaining thin <=150–250L CLI smoke fixtures.",
       "data_models": [
         "Git_discover.repo_info = { toplevel : string; git_dir : string; common_dir : string; main_root : string } (4 canonicalized fields; no unused derived booleans)",
+        "Git_discover.head_state = Branch of string * string option | Detached of string  (* short branch name + optional 40/64-hex commit OID for unborn vs born branches, or detached commit OID *)",
         "Context_spec.valid_craft_scopes adds \"tests\" alongside [\"design\"; \"data\"; \"state\"; \"functions\"; \"errors\"; \"modules\"]",
         "context.json#chapters.craft.rules[] entry: { id = \"craft.in-process-unit-tests\"; scope = \"tests\"; severity = \"major\"; enforcement = \"grader\"; when; prefer; avoid; example }"
       ],
       "state_machine": [
         "Git_discover.discover(start_dir): require is_dir(start_dir) else None -> canonicalize(start_dir) -> walk ancestor dir up to filesystem root -> if basename(dir) = \".git\" && has_head(dir) then None (inside .git/, not a checkout) -> inspect dir/.git: [dir with HEAD -> main repo (common_dir = git_dir, main_root = toplevel)] | [regular file starting with \"gitdir:\" -> resolve relative to dir, canonicalize, verify HEAD, inspect <git_dir>/commondir: present -> linked desk (common_dir = canonicalized commondir, main_root = dirname common_dir); absent -> submodule (common_dir = git_dir, main_root = toplevel)] | [absent -> recurse to parent dir until parent = dir -> None].",
-        "Mode detection: match Git_discover.discover dir with None -> \"host\" (or false for is_host_git_repo) | Some info -> Db.detect_mode_fs info.toplevel (\"self\" when toplevel/src/quest dir and toplevel/bin/bp3 file exist, else \"host\"; zero git ls-files forks)."
+        "Git_discover.resolve_ref(info, refname, depth=0): if is_dir(info.common_dir / \"reftable\") || depth > 8 || invalid_ref_path(refname) then None -> check per-desk path (info.git_dir / refname) then shared loose path (info.common_dir / refname): if starts with \"ref:\" then recurse resolve_ref(target, depth+1) else if valid 40/64-char lowercase hex OID then Some oid -> else scan info.common_dir / \"packed-refs\" (skip '#' and '^' lines) for exact \"<oid> <refname>\" match -> Some oid | None.",
+        "Git_discover.read_head(info): if is_dir(info.common_dir / \"reftable\") then None -> read first line of info.git_dir / \"HEAD\": [\"ref: refs/heads/<short>\" -> Some (Branch (short, resolve_ref info (\"refs/heads/\" ^ short)))] | [\"ref: <other>\" -> match resolve_ref info other with Some oid -> Some (Detached oid) | None -> None] | [valid 40/64-hex OID -> Some (Detached oid)] | [_ -> None].",
+        "Safe commit-resolution fast-path (`Gitx.ref_tip`, `Store.resolve_commit_in`, `Registry_io`): if input = \"HEAD\" then read_head else if starts_with \"refs/heads/\" || \"refs/remotes/\" then resolve_ref; on None OR for any raw SHA, short SHA, tag (`refs/tags/`), or rev expression (`HEAD~1`, `master^`), delegate to `git rev-parse --verify -q <ref>^{commit}` so bogus raw SHAs and annotated tags are never falsely accepted as commits.",
+        "Mode detection: match Git_discover.discover dir with None -> \"host\" (or false for is_host_git_repo) | Some info -> Db.detect_mode_fs info.toplevel (\"self\" when toplevel/src/quest dir and toplevel/bin/bp3 file exist, else \"host\"; zero git ls-files forks).",
+        "Skills.validate_skill_md ~id content: verify id matches ^[a-z][a-z0-9-]*$ -> verify line 1 = \"---\" and closing \"---\" exists -> parse YAML mapping between fences (single-line, single/double-quoted, and >/| block scalars; reject invalid syntax, unclosed quotes, non-mapping lines, or non-string scalar values for name/description) -> require name = id and non-blank string description -> Ok () | Error reason."
       ],
       "functions": [
         "Git_discover.canonicalize : string -> string  (* Unix.realpath with explicit Unix_error fallback *)",
@@ -123,80 +155,112 @@
         "Git_discover.common_dir : string -> string option",
         "Git_discover.git_dir : string -> string option",
         "Git_discover.is_git_dir : string -> bool  (* discover <> None || (is_file HEAD && is_dir objects) *)",
+        "Git_discover.read_head : repo_info -> head_state option",
+        "Git_discover.read_symref : repo_info -> string -> string option  (* returns target ref if loose file starts with 'ref: ' *)",
+        "Git_discover.resolve_ref : repo_info -> string -> string option  (* loose per-desk -> loose common -> packed-refs, symref cap 8, reftable->None *)",
+        "Git_discover.resolve_branch : repo_info -> string -> string option  (* resolve_ref info (\"refs/heads/\" ^ br) *)",
+        "Git_discover.has_local_branch : repo_info -> bool  (* recursive regular file under common_dir/refs/heads OR refs/heads/ entry in packed-refs *)",
+        "Skills.validate_skill_md : id:string -> string -> (unit, string) result",
+        "Skills.validate_skills_dir : string -> (int, string) result  (* pure-IO directory scan in Skills_io or Skills calling validate_skill_md; 0 subprocesses *)",
         "Db.detect_mode_fs : string -> string  (* called on info.toplevel by Gitx.repo_mode, Repo_store, Skills_io, and Hooks.is_host_git_repo *)"
       ],
       "layout": [
-        "src/db/git_discover.ml & test/unit/test_git_discover.ml — pure-OCaml .git / gitdir: / commondir upward walker + unit suite",
+        "src/db/git_discover.ml & test/unit/test_git_discover.ml — pure-OCaml .git/gitdir:/commondir walker + loose/packed ref & HEAD reader + unit suite",
         "bin/bp3 & test/config.sh — strip exec_bin verb case and git fork from bin/bp3; update test/config.sh:50-52 to cd \"$work/nogit\"",
-        "src/quest/gitx.ml, src/repo/repo_store.ml, src/quest/hooks.ml, src/skills/skills_io.ml, desk plumbing, src/log/log_io.ml, src/tool/tool_io.ml, test/unit/test_repo.ml — rewire all 7 discovery sites onto Git_discover + Db.detect_mode_fs and delete redundant wrappers",
+        "src/quest/gitx.ml, src/repo/repo_store.ml, src/quest/hooks.ml, src/skills/skills_io.ml, desk plumbing, src/quest/store.ml, test/unit/{test_repo,test_ticket}.ml — rewire core discovery/ref sites, delete redundant wrappers, kill git init forks in unit tests",
+        "src/log/log_io.ml, src/map/quest_map_io.ml, src/registry/registry_io.ml, src/quest/main.ml, src/quest/release_io.ml — rewire per-repo log/map/registry/grade ref probes onto Git_discover and collapse N+1 git show/config forks",
+        "src/skills/skills.ml, src/skills/skills_io.ml, test/unit/test_skills.ml — pure-OCaml SKILL.md frontmatter validator replacing Skills_io.run_install's scripts/check-skills fork",
         "src/quest/context_spec.ml, context.json, test/unit/test_context_spec.ml — add \"tests\" craft scope and craft.in-process-unit-tests rule",
-        "test/unit/test_skills.ml, test/unit/test_map.ml, test/unit/test_store.ml, test/unit/test_main.ml, test/unit/dune — extend existing in-process OUnit2 suites (declaring AGENTS.md, CLAUDE.md, .pi/settings.json deps)",
-        "test/skills.sh, test/map.sh, test/g.sh, test/suites.tsv — thin real-CLI/real-git smoke fixtures with 60s budgets"
+        "test/unit/{test_skills,test_map,test_store,test_main,test_warden,test_metrics,test_pi_tx,test_hooks}.ml, test/unit/dune — extend existing in-process OUnit2 suites (declaring AGENTS.md, CLAUDE.md, .pi/settings.json deps)",
+        "test/{skills,map,g,warden,metrics,pi-metrics,hooks}.sh, test/suites.tsv — thin <=150–250L real-CLI/real-git smoke fixtures with 60s budgets"
       ],
       "names": [
-        "Git_discover: bottom-layer module in bp3_db for zero-fork git repository/desk filesystem discovery",
+        "Git_discover: bottom-layer module in bp3_db for zero-fork git repository/desk discovery and files-backend ref/HEAD reads",
+        "head_state (Branch | Detached): explicit sum type separating unborn/born symbolic branches from detached commit OIDs",
+        "Skills.validate_skill_md: pure-OCaml SKILL.md YAML frontmatter validator replacing the scripts/check-skills subprocess in bp3 skills install",
         "craft.in-process-unit-tests: grader-enforced Repo Book craft rule pinning in-process dune test for matrices and thin shell scripts for CLI smoke"
       ],
       "concepts": [
-        "Zero-fork discovery: walking `.git` / `gitdir:` / `commondir` via `Unix.stat`/`open_in`/`Unix.realpath` replaces 2–4 subprocess spawns per CLI invocation with ~20us of in-process filesystem reads.",
-        "In-process test pyramid: test domain logic, parsers, SQLite state machines, and static skill/doc invariants inside compiled OCaml `dune test` binaries (0 forks); reserve `test/*.sh` strictly for thin black-box CLI/git/PTY boundary checks."
+        "Zero-fork discovery & ref reads: walking `.git`/`gitdir:`/`commondir` and reading `HEAD`, loose refs, and `packed-refs` via `Unix.stat`/`open_in`/`Unix.realpath` replaces 2–7 subprocess spawns per CLI invocation (and 4–6 per repo in `bp3 log`) with ~20us of in-process filesystem reads.",
+        "Commit-proof boundary: pure-FS ref reads resolve symbolic and named `refs/heads/*` / `refs/remotes/*` pointers (which git guarantees point to commits), while raw SHAs, short SHAs, annotated tags (`^{commit}`), and rev expressions still delegate to `git rev-parse --verify -q` so bogus SHAs are never accepted.",
+        "In-process test pyramid: test domain logic, parsers, SQLite state machines, hooks, metrics, warden detectors, and static skill/doc invariants inside compiled OCaml `dune test` binaries (0 forks); reserve `test/*.sh` strictly for thin black-box CLI/git/PTY boundary checks."
       ],
       "pseudocode": [
-        "def discover(start_dir: str) -> RepoInfo | None:",
-        "    if not is_dir(start_dir): return None",
-        "    cur = canonicalize(start_dir)",
-        "    while True:",
-        "        if basename(cur) == '.git' and is_file(cur / 'HEAD'):",
-        "            return None  # inside .git/, not a checkout",
-        "        dot_git = cur / '.git'",
-        "        if is_dir(dot_git) and is_file(dot_git / 'HEAD'):",
-        "            gd = canonicalize(dot_git)",
-        "            return RepoInfo(toplevel=cur, git_dir=gd, common_dir=gd, main_root=cur)",
-        "        if is_file(dot_git):",
-        "            gd = resolve_gitdir_file(cur, dot_git)",
-        "            if gd and is_file(gd / 'HEAD'):",
-        "                cd_file = gd / 'commondir'",
-        "                if is_file(cd_file):",
-        "                    cd = canonicalize(resolve_rel(gd, read_line(cd_file)))",
-        "                    return RepoInfo(toplevel=cur, git_dir=gd, common_dir=cd, main_root=dirname(cd))",
-        "                return RepoInfo(toplevel=cur, git_dir=gd, common_dir=gd, main_root=cur)",
-        "            return None",
-        "        parent = dirname(cur)",
-        "        if parent == cur: return None",
-        "        cur = parent"
+        "@dataclass(frozen=True)",
+        "class RepoInfo:",
+        "    toplevel: str",
+        "    git_dir: str",
+        "    common_dir: str",
+        "    main_root: str",
+        "",
+        "type HeadState = tuple[Literal['branch'], str, str | None] | tuple[Literal['detached'], str]",
+        "",
+        "def resolve_ref(info: RepoInfo, refname: str, depth: int = 0) -> str | None:",
+        "    if is_dir(info.common_dir / 'reftable') or depth > 8 or not is_safe_ref(refname):",
+        "        return None",
+        "    for base in (info.git_dir, info.common_dir):",
+        "        p = base / refname",
+        "        if is_file(p):",
+        "            line = read_first_line(p).strip()",
+        "            if line.startswith('ref:'):",
+        "                return resolve_ref(info, line[4:].strip(), depth + 1)",
+        "            return line if is_hex_oid(line) else None",
+        "    return lookup_packed_refs(info.common_dir / 'packed-refs', refname)",
+        "",
+        "def read_head(info: RepoInfo) -> HeadState | None:",
+        "    if is_dir(info.common_dir / 'reftable'): return None",
+        "    line = read_first_line(info.git_dir / 'HEAD').strip()",
+        "    if line.startswith('ref:'):",
+        "        target = line[4:].strip()",
+        "        if target.startswith('refs/heads/'):",
+        "            return ('branch', target.removeprefix('refs/heads/'), resolve_ref(info, target))",
+        "        oid = resolve_ref(info, target)",
+        "        return ('detached', oid) if oid else None",
+        "    return ('detached', line) if is_hex_oid(line) else None"
       ],
       "diagrams": [
         {
-          "title": "Before vs After: CLI discovery and test pyramid",
+          "title": "Before vs After: Live CLI forks and test pyramid",
           "format": "ascii",
           "lines": [
-            "BEFORE (per CLI test assertion: 6-7 forks):",
-            "  bash test -> bin/bp3 -> $(pwd) -> git rev-parse -> main.exe -> git rev-parse + git ls-files -> $(jq)",
-            "  41 bash suites (16,872L) x 10 jobs = ~15,000 forks / ~800s serial -> load-96 timeouts",
+            "BEFORE (live CLI & tests burning forks everywhere):",
+            "  bin/bp3 -> $(pwd) + git rev-parse -> main.exe -> 10 modules re-forking rev-parse/ls-files/symbolic-ref/show-ref",
+            "  bp3 log (15 repos): 60-90 wasted git ref-probe forks before running git log",
+            "  bp3 skills install: forks scripts/check-skills -> ~75 bash/awk/yq/jq forks",
+            "  7 heaviest test/*.sh suites (skills, map, g, warden, metrics, pi-metrics, hooks): 8,525L bash -> load-96 timeouts",
             "",
-            "AFTER (CLI read/hook: 0 git forks; migrated matrices: 0 forks in dune test):",
-            "  bin/bp3 (exec stub, 0 git forks) -> main.exe -> bp3_db.Git_discover (pure FS walk, ~20us) + Db.detect_mode_fs",
-            "  test/unit/{test_git_discover,test_skills,test_map,test_store,test_main}.ml -> in-process OCaml + sqlite3 (~seconds)",
-            "  test/{skills,map,g}.sh -> thin CLI/git smoke fixtures (<=200-250L each, 60s budgets)"
+            "AFTER (zero discovery/ref/frontmatter forks + in-process dune test pyramid):",
+            "  bin/bp3 (<=20L exec stub, 0 git forks) -> main.exe -> bp3_db.Git_discover (FS walk + HEAD/refs/packed-refs, ~20us)",
+            "  bp3 skills install -> Skills.validate_skill_md (pure OCaml, 0 forks, <1ms)",
+            "  test/unit/{test_git_discover,test_skills,test_map,test_store,test_main,test_warden,test_metrics,test_pi_tx,test_hooks}.ml -> 0-fork OCaml",
+            "  test/{skills,map,g,warden,metrics,pi-metrics,hooks}.sh -> <=150-250L thin CLI smokes (all 60s budgets)"
           ]
         }
       ],
       "alternatives_considered": [
         {
-          "option": "Keep `git rev-parse` as a fallback inside `Git_discover` for `$GIT_DIR` / bare checkouts",
+          "option": "Keep `git rev-parse` as a fallback inside `Git_discover.discover` for `$GIT_DIR` / bare checkouts",
           "why_rejected": "Reintroduces hidden subprocess forks on non-repo paths (the exact paths where `bp3 log`, `bp3 config`, and hooks must stay fast and zero-fork); `bp3` never uses `GIT_DIR` overrides (`test/run-suites.sh` strips it) and `is_git_dir` already handles bare repos via `HEAD` + `objects/`."
         },
         {
-          "option": "Extract all `src/quest/main.ml` handlers into a new library module just to test CLI dispatch in-process",
-          "why_rejected": "Widens blast radius across 2,300-line `main.ml` unnecessarily; migrating `Store`/`Store_db`/`Cli`/`Chapter`/`Context_spec`/`Quest_spec`/`Brief` and `Map_store`/`Quest_map`/`Quest_map_io` matrices into existing `test_store.ml`/`test_main.ml`/`test_map.ml` while keeping 1 thin CLI smoke per `main.ml`-only guard in `test/g.sh` achieves >85% fork elimination cleanly."
+          "option": "Resolve raw 40-char SHAs and annotated tags in pure-FS `Git_discover.resolve_ref`",
+          "why_rejected": "Pure-FS ref files cannot prove a raw 40-char SHA exists in packfiles/loose objects or peel an annotated tag to a commit (`^{commit}`). Restricting the pure-FS fast-path to `HEAD` and `refs/heads/*`/`refs/remotes/*` (delegating raw SHAs/tags/rev-exprs to `git rev-parse --verify -q`) preserves 100% commit verification soundness."
         },
         {
-          "option": "Add a hard line-count cap on `test/*.sh` in `scripts/check-gates`",
-          "why_rejected": "Brittle against legitimate bash-script tests (`test/agy-statusline.sh` 886L testing a 1,436L bash script, `test/completion.sh` 483L); a grader-enforced `craft.in-process-unit-tests` rule in `context.json#chapters.craft` stops subprocess edge-case matrices cleanly without false positives."
+          "option": "Port `scripts/agy-statusline` (1,436L bash) to native OCaml `bp3` inside this quest",
+          "why_rejected": "[SHADOW — Unsettled #1] High live-fork payoff (4–7 forks per `agy` tick -> 1 native call), but touches CLI surface (`bp3 harness statusline` vs top-level `bp3 statusline` signoff), `install-bp3.sh`, and `test/agy-statusline.sh` (886L). Least-committal choice: defer to owner decision / dedicated follow-up quest."
         },
         {
-          "option": "Delete `test/skills.sh`, `test/map.sh`, and `test/g.sh` entirely from `test/suites.tsv`",
-          "why_rejected": "Drops real CLI dispatch / binary smoke coverage and breaks `test/check-tiers.sh:40-41` (which pins `g`, `metrics`, and `warden` in `test/suites.tsv`); shrinking each to a thin smoke fixture preserves black-box CLI proof at <10% of the cost."
+          "option": "Extract `src/quest/main.ml` into a linkable `Bp3_cli` runner to collapse all remaining 17 `test/*.sh` suites now",
+          "why_rejected": "[SHADOW — Unsettled #2] Widens blast radius across 2,287-line `main.ml` (`exit`/stdout/global `root_ref`). Migrating the 7 heaviest library-backed suites (8,525L -> <=1,430L, >75% of all runtime/forks) via existing `test/unit/*.ml` is cheapest to execute and does not block a Wave 2 `Bp3_cli` extraction if the owner wants it."
+        },
+        {
+          "option": "Replace `./scripts/check-skills` in `Makefile` + `scripts/check-gates` with `bp3` in this quest",
+          "why_rejected": "[SHADOW — Unsettled #3] Modifying `Makefile` requires updating `scripts/check-gates` allowlist and removes `yq` full-YAML validation from `make lint`. Least-committal choice: eliminate the ~75 forks from live `bp3 skills install` / `bp3 init` now and keep `make lint` scripts untouched pending owner signoff."
+        },
+        {
+          "option": "Delete migrated `test/*.sh` suites from `test/suites.tsv`",
+          "why_rejected": "Drops real black-box CLI dispatch smoke coverage and breaks `test/check-tiers.sh:40-41` (which pins `g`, `metrics`, and `warden` in `test/suites.tsv`); shrinking each to a thin <=150–250L smoke fixture preserves black-box CLI proof at <15% of the cost."
         }
       ],
       "failure_modes": [
@@ -205,28 +269,32 @@
           "mitigation": "Guard `Git_discover.discover` at entry with `if not (is_dir start_dir) then None` before canonicalization or upward traversal."
         },
         {
-          "scenario": "Random directory with an unrelated `HEAD` file falsely matches bare `Git_discover.is_git_dir`",
-          "mitigation": "Require both `HEAD` regular file AND `objects/` directory for bare `is_git_dir`."
+          "scenario": "Bogus 40-char SHA or annotated tag passed to `Gitx.ref_tip` / `Store.resolve_commit_in` bypasses commit existence/type verification",
+          "mitigation": "Fast-path ONLY `HEAD` and `refs/heads/*` / `refs/remotes/*` through `Git_discover`; delegate raw SHAs, short SHAs, `refs/tags/*`, and rev expressions to `git rev-parse --verify -q <ref>^{commit}`."
+        },
+        {
+          "scenario": "Repository uses `packed-refs` (post-`git gc`), per-desk detached `HEAD`, symref loop, or `reftable` ref backend",
+          "mitigation": "Check per-desk `<git_dir>/<ref>` -> loose `<common_dir>/<ref>` -> `<common_dir>/packed-refs` (skipping `#`/`^` lines), cap symref recursion at depth 8, and return `None` if `<common_dir>/reftable` exists so `Gitx.ref_tip` cleanly falls back."
         },
         {
           "scenario": "macOS `/tmp` vs `/private/tmp` symlink mismatch between `Git_discover.toplevel` and `git rev-parse --show-toplevel`",
           "mitigation": "Canonicalize `start_dir`, `git_dir`, and `common_dir` with `Unix.realpath` inside `Git_discover` so paths match `git rev-parse` byte-for-byte across `/tmp/bp3-desks/` desks."
         },
         {
-          "scenario": "Dune sandbox hides `AGENTS.md`, `CLAUDE.md`, or `.pi/settings.json` during `test/unit/test_skills.ml`, or `Skills_io.run_install` forks `scripts/check-skills` inside unit tests",
-          "mitigation": "Declare `../../AGENTS.md`, `../../CLAUDE.md`, and `../../.pi/settings.json` in `test/unit/dune` `(deps ...)`; test pure `Skills.*` + `Skills_io.{run_check,run_prune_local}` in-process in `test_skills.ml` and keep real `bp3 skills install` + `scripts/check-skills` + `bash -n` in the <=200-line `test/skills.sh` smoke fixture."
+          "scenario": "Pure-OCaml `Skills.validate_skill_md` accepts malformed YAML frontmatter or non-string `description` that `scripts/check-skills` (`yq`+`jq`) would reject",
+          "mitigation": "Mirror every negative case from `test/skills.sh` (missing fences, unclosed quotes, bad indentation/non-mapping lines, `name <> id`, missing/blank/boolean/array/numeric `description`, invalid skill dir id) in `test/unit/test_skills.ml`, and keep `scripts/check-skills` active in `make lint`."
         },
         {
-          "scenario": "`scripts/red-first` fails `./scripts/receipt` on test-only migration commits (`skills-unit.1`, `fsm-unit.1`) because migrated tests already pass on parent code",
-          "mitigation": "Use `test:` or `refactor:` commit subjects on `skills-unit.1` and `fsm-unit.1` so `scripts/red-first` validates `green (test-only)` cleanly."
+          "scenario": "`scripts/red-first` fails `./scripts/receipt` on test-only migration commits (`skills-unit.1`, `fsm-unit.1`, `warden-unit.1`, `metrics-hooks-unit.1`) because migrated tests already pass on parent code",
+          "mitigation": "Use `test:` or `refactor:` commit subjects on all 4 test-only migration nodes so `scripts/red-first` validates `green (test-only)` cleanly."
         }
       ]
     },
     "decisions": [
       {
         "topic": "Eliminate CLI git discovery forks and move heavy bash test matrices into in-process OCaml tests",
-        "before": "bin/bp3 + 6 OCaml modules fork git rev-parse/ls-files on every invocation, and 16,872 lines of bash suites spawn thousands of subprocesses causing load-96 timeouts",
-        "after": "One pure-OCaml Git_discover in bp3_db + ~12-line bin/bp3 exec stub + craft.in-process-unit-tests rule + migrating skills.sh, map.sh, and g.sh matrices into existing dune test suites",
+        "before": "bin/bp3 + OCaml modules fork git/scripts on every invocation, and 17,067 lines of bash suites spawn thousands of subprocesses causing load-96 timeouts",
+        "after": "Pure-OCaml Git_discover (layout + refs/HEAD) in bp3_db + <=20L bin/bp3 + zero-fork Skills frontmatter check + N+1 git batching + craft.in-process-unit-tests + migrating the 7 heaviest bash suites (skills, map, g, warden, metrics, pi-metrics, hooks) into dune test",
         "owner_words": "Yeah, this is a bad experience. Can we stop making new processes in unit tests? ... And can we reduce all these forks in the CLI itself? ... ship 66 then let's /quest this out, we should not burn any forks, etc",
         "date": "2026-12-23"
       }
@@ -246,9 +314,39 @@
         {
           "id": "common-sense",
           "rule_id": "common-sense",
-          "claim": "Pure-FS `.git` discovery and an in-process unit-heavy test pyramid match gix-discover / Google Testing Blog / Dune best practices.",
+          "claim": "Pure-FS `.git` discovery/ref reads and an in-process unit-heavy test pyramid match gix-discover / Google Testing Blog / Dune best practices.",
           "evidence": "gitrepository-layout(5), gix-discover, Google Testing Blog, Dune test docs, context.json#chapters.claims lessons[0]",
-          "resolution": "Walk `.git`/`gitdir:`/`commondir` in pure OCaml inside bp3_db and reserve bash fixtures strictly for thin CLI/git/bash boundary checks.",
+          "resolution": "Walk `.git`/`gitdir:`/`commondir` and read `HEAD`/loose/`packed-refs` in pure OCaml inside `bp3_db`, validate `SKILL.md` frontmatter in pure OCaml, and reserve bash fixtures strictly for thin CLI/git/bash boundary checks.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "auto-red-ink.shape-generic-git-refs",
+          "rule_id": "auto-red-ink.shape",
+          "claim": "[SHADOW] Slice 1 (`shape` + `expert-cli` `design/fn`): `Git_discover` stopped at directory discovery while 15+ live `symbolic-ref`/`show-ref`/`for-each-ref --count=1`/`rev-parse HEAD` forks and N+1 `git show`/`git config` calls remained across `log_io.ml`, `worktree.ml`, `quest_map_io.ml`, `registry_io.ml`, `main.ml`, `release_io.ml`, `gitx.ml`, and `store.ml`.",
+          "evidence": "src/log/log_io.ml:462-508, src/quest/worktree.ml:181-198,698,1280-1335, src/map/quest_map_io.ml:803, src/registry/registry_io.ml:150,192, src/quest/main.ml:536, src/quest/release_io.ml:695-699,902-905",
+          "resolution": "[SHADOW] Extended `Git_discover` with pure-FS `read_head`, `read_symref`, `resolve_ref`, `resolve_branch`, `has_local_branch` (loose + `packed-refs`, symref cap 8, `reftable/` fail-safe `None`), added safe commit-proof boundary (fast-path `HEAD`/`refs/heads/*`/`refs/remotes/*` only), and added parallel node `refs.1` to rewire `log_io`/`quest_map_io`/`registry_io`/`main`/`release_io` + collapse N+1 `git show`/`git config` forks.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "auto-red-ink.skills-zero-fork-frontmatter",
+          "rule_id": "auto-red-ink.fn",
+          "claim": "[SHADOW] `Skills_io.run_install` forked `scripts/check-skills` (~75 `bash`/`awk`/`yq`/`jq` forks per `bp3 skills install` / `bp3 init`), and `BP3_CHECK_SKILLS` had 0 callers outside `skills_io.ml`.",
+          "evidence": "src/skills/skills_io.ml:135-188,262, scripts/check-skills:1-24",
+          "resolution": "[SHADOW] Added `skills-check.1` implementing pure-OCaml `Skills.validate_skill_md` / `Skills.validate_skills_dir` in `src/skills/skills.ml` and removing the `scripts/check-skills` subprocess from `Skills_io.run_install` (making `run_install` testable in-process in `test_skills.ml` while leaving `scripts/check-skills` untouched for `make lint`).",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "auto-red-ink.unit-tests-zero-git-init-and-wave1-expansion",
+          "rule_id": "auto-red-ink.shape",
+          "claim": "[SHADOW] `test_repo.ml`, `test_ticket.ml`, and `test_scratchpad.ml` still forked `git init/config/add/commit` inside `dune test`, and 4 more massive library-backed bash suites (`warden.sh` 1,773L/180s, `metrics.sh` 770L, `pi-metrics.sh` 445L, `hooks.sh` 489L) were left out despite `bp3_warden` and `bp3_quest` already being linked in `test/unit/dune`.",
+          "evidence": "test/unit/test_repo.ml:21-33, test/unit/test_ticket.ml:19-31, test/unit/test_scratchpad.ml:114, test/suites.tsv, test/unit/dune:15",
+          "resolution": "[SHADOW] Added pure-FS `.git/HEAD` unit stubs to `discover.2` (0 `git init` forks in those 3 unit suites) and added parallel nodes `warden-unit.1` and `metrics-hooks-unit.1`, shrinking 7 heaviest bash suites from 8,525L to <=1,430L (all 60s budgets).",
           "layer": "llm",
           "severity": "major",
           "disposition": "settled"
@@ -256,9 +354,9 @@
         {
           "id": "simplifier.collapse-and-delete-wrappers",
           "rule_id": "simplifier.delete",
-          "claim": "Entry + Exit simplifier: 7 OCaml files duplicate git discovery and `Skills_io`/`Repo_store` carry zero/single-caller pass-through wrappers, while `Git_discover.repo_info.is_worktree` has 0 callers.",
+          "claim": "Entry + Exit simplifier: OCaml files duplicate git discovery and `Skills_io`/`Repo_store` carry zero/single-caller pass-through wrappers, while `Git_discover.repo_info.is_worktree` has 0 callers.",
           "evidence": "src/skills/skills_io.ml:81-93, src/repo/repo_store.ml:57-67, src/quest/worktree.ml:32-38, bin/bp3:10-22",
-          "resolution": "Collapsed onto `bp3_db.Git_discover` (4-field `repo_info`, dropping `is_worktree`) + `Db.detect_mode_fs`, deleted redundant `Skills_io`/`Repo_store` wrappers, stripped `bin/bp3` to <=20 lines with 0 git forks, and split discovery into `discover.1` (5 files) + `discover.2` (8 files) to avoid wide node blast radius.",
+          "resolution": "Collapsed onto `bp3_db.Git_discover` (4-field `repo_info`, dropping `is_worktree`) + `Db.detect_mode_fs`, deleted redundant `Skills_io`/`Repo_store` wrappers, stripped `bin/bp3` to <=20 lines with 0 git forks, and split wiring across `discover.1`, `discover.2`, and `refs.1` for tight blast radius.",
           "layer": "llm",
           "severity": "major",
           "disposition": "settled"
@@ -266,29 +364,9 @@
         {
           "id": "exit.main-ml-not-in-bp3-quest-lib",
           "rule_id": "red-chair.main-ml-not-in-bp3-quest-lib",
-          "claim": "Exit red-chair + simplifier: `src/quest/dune:6` excludes `main.ml` from `bp3_quest`, and `test_skills.ml`/`test_map.ml`/`test_store.ml`/`test_main.ml` already exist.",
+          "claim": "Exit red-chair + simplifier: `src/quest/dune:6` excludes `main.ml` from `bp3_quest`, and `test_skills.ml`/`test_map.ml`/`test_store.ml`/`test_main.ml`/`test_warden.ml`/`test_metrics.ml`/`test_pi_tx.ml`/`test_hooks.ml` already exist.",
           "evidence": "src/quest/dune:6, src/quest/main.ml:607-1848, test/unit/dune:6",
-          "resolution": "Extended existing `test_map.ml`, `test_store.ml`, and `test_main.ml` for all `bp3_quest`/`bp3_map` library matrices and kept 1 thin CLI smoke per `main.ml`-only guard (`--expect-seq`/`--commit` CAS, `E_PROTECTED_FILE`, `human-lgtm-from-llm-session`, `q check --file`) in <=250-line `test/g.sh`.",
-          "layer": "llm",
-          "severity": "major",
-          "disposition": "settled"
-        },
-        {
-          "id": "exit.dune-sandbox-deps-and-skills-io-fork",
-          "rule_id": "red-chair.dune-sandbox-deps-and-skills-io-fork",
-          "claim": "Exit red-chair + simplifier: `test/unit/dune` omits `AGENTS.md`/`CLAUDE.md`/`.pi/settings.json`, `Skills_io.run_install` forks `scripts/check-skills`, and `test/skills.sh` repeats identical grep checks 5x.",
-          "evidence": "test/unit/dune:7-14, src/skills/skills_io.ml:108,262, test/skills.sh:1666-1810",
-          "resolution": "Added `../../AGENTS.md`, `../../CLAUDE.md`, and `../../.pi/settings.json` to `test/unit/dune` deps, deduplicated skill markdown assertions in existing `test/unit/test_skills.ml` (testing `Skills.*` + `Skills_io.{run_check,run_prune_local}` in-process), and kept real `bp3 skills install` + `scripts/check-skills` + `bash -n` in <=200-line `test/skills.sh`.",
-          "layer": "llm",
-          "severity": "major",
-          "disposition": "settled"
-        },
-        {
-          "id": "exit.git-discover-edge-cases",
-          "rule_id": "red-chair.git-discover-edge-cases",
-          "claim": "Exit red-chair: `discover` must reject nonexistent `start_dir`, bare `is_git_dir` must require `HEAD` + `objects/`, and `Hooks.is_host_git_repo`/`Skills_io` must call `Db.detect_mode_fs` on `info.toplevel`.",
-          "evidence": "src/db/db.ml:158-167, src/quest/hooks.ml:1120-1125, src/skills/skills_io.ml:81-93",
-          "resolution": "Added `is_dir start_dir` entry guard, `HEAD` + `objects/` bare check in `is_git_dir`, and `Git_discover.discover` -> `Db.detect_mode_fs info.toplevel` resolution across all callers.",
+          "resolution": "Extended existing `test/unit/*.ml` suites for all library matrices and kept thin CLI smoke fixtures in `test/{skills,map,g,warden,metrics,pi-metrics,hooks}.sh` for `main.ml`-only guards and black-box binary proof.",
           "layer": "llm",
           "severity": "major",
           "disposition": "settled"
@@ -296,9 +374,9 @@
         {
           "id": "exit.red-first-test-commit-prefix",
           "rule_id": "red-chair.red-first-test-commit-prefix",
-          "claim": "Exit red-chair: test-only migration commits (`skills-unit.1`, `fsm-unit.1`) fail `scripts/red-first` unless commit subjects start with `test:`/`test(...)` or `refactor:`/`refactor(...)`.",
+          "claim": "Exit red-chair: test-only migration commits (`skills-unit.1`, `fsm-unit.1`, `warden-unit.1`, `metrics-hooks-unit.1`) fail `scripts/red-first` unless commit subjects start with `test:`/`test(...)` or `refactor:`/`refactor(...)`.",
           "evidence": "scripts/red-first:54-57,80-83,177-192, context.json:491",
-          "resolution": "Explicitly required `test:` or `refactor:` commit subjects in `skills-unit.1` and `fsm-unit.1` intent and acceptance.",
+          "resolution": "Explicitly required `test:` or `refactor:` commit subjects in all 4 test-only migration nodes' intent and acceptance.",
           "layer": "llm",
           "severity": "major",
           "disposition": "settled"
@@ -316,20 +394,20 @@
         "id": "node-discover-1-pure-ocaml-git-discover-and-bin-stub",
         "node": "discover.1",
         "title": "pure-ocaml-git-discover-and-bin-stub",
-        "tldr": "Add pure-OCaml Git_discover in bp3_db with unit tests and strip git forks from bin/bp3.",
+        "tldr": "Add pure-OCaml Git_discover (layout + loose/packed refs & HEAD) in bp3_db and strip git forks from bin/bp3.",
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Implement pure-OCaml upward `.git` / `gitdir:` / `commondir` discovery in `src/db/git_discover.ml` (`repo_info = { toplevel; git_dir; common_dir; main_root }`, `is_dir start_dir` entry guard, `Unix.realpath` canonicalization, `HEAD` + `objects/` bare `is_git_dir`, explicit `Unix_error`/`Sys_error` matching, zero subprocesses) with dedicated OUnit2 suite `test/unit/test_git_discover.ml` in `test/unit/dune`. Strip `exec_bin` verb routing and the `git rev-parse` fork from `bin/bp3` (keeping <=20 lines, `BP3_SELF_ROOT`, and pre-build `q|g hooks` fail-open) and update `test/config.sh:50-52` to run outside-git checks from `(cd \"$work/nogit\" && ...)`.",
+        "intent": "Implement pure-OCaml `src/db/git_discover.ml` in `bp3_db` covering BOTH upward `.git` / `gitdir:` / `commondir` discovery (`repo_info = { toplevel; git_dir; common_dir; main_root }`, `is_dir start_dir` entry guard, `Unix.realpath` canonicalization, `HEAD` + `objects/` bare `is_git_dir`) AND `files`-backend ref/HEAD reads (`head_state = Branch of string * string option | Detached of string`, `read_head`, `read_symref`, `resolve_ref`, `resolve_branch`, `has_local_branch` handling per-desk refs, loose `<common_dir>/refs/*`, `<common_dir>/packed-refs` skipping `#`/`^` lines, symref recursion cap 8, `reftable/` fail-safe `None`, explicit `Unix_error`/`Sys_error` matching, zero subprocesses). Add dedicated OUnit2 suite `test/unit/test_git_discover.ml` in `test/unit/dune`. Strip `exec_bin` verb routing and the `git rev-parse` fork from `bin/bp3` (keeping <=20 lines, `BP3_SELF_ROOT`, and pre-build `q|g hooks` fail-open) and update `test/config.sh:50-52` to run outside-git checks from `(cd \"$work/nogit\" && ...)`.",
         "output": "src/db/git_discover.ml, test/unit/test_git_discover.ml, test/unit/dune, bin/bp3, test/config.sh",
         "acceptance": {
-          "objective": "Ship a tested zero-fork `Git_discover` module in `bp3_db` and shrink `bin/bp3` to a <=20-line zero-git-fork exec stub.",
+          "objective": "Ship a tested zero-fork `Git_discover` layout + ref/HEAD module in `bp3_db` and shrink `bin/bp3` to a <=20-line zero-git-fork exec stub.",
           "prove_by": [
-            "`test/unit/test_git_discover.ml` passes in-process proving standard repos, nested subdirs, linked desks (relative & absolute `gitdir:`/`commondir`), submodules, inside-`.git/` rejection, nonexistent path inside repo rejection, empty `.git/` rejection, dangling `gitdir:` rejection, bare `HEAD`+`objects/` vs stray `HEAD` in `is_git_dir`, non-git dirs, and `/tmp` symlink canonicalization.",
+            "`test/unit/test_git_discover.ml` passes in-process with zero forks proving standard repos, nested subdirs, linked desks (relative & absolute `gitdir:`/`commondir`), submodules, inside-`.git/` rejection, nonexistent path inside repo rejection, bare `HEAD`+`objects/` vs stray `HEAD`, `/tmp` symlink canonicalization, plus `read_head` (born branch, unborn branch, detached), loose vs `packed-refs` precedence, symref chains & loop cap, `read_symref` (`origin/HEAD`), `has_local_branch` (loose/packed/empty), and `reftable/` returning `None`.",
             "`bin/bp3` is <=20 lines with zero `git` references; `test/config.sh` and `test/mode.sh` pass cleanly.",
             "`make check && make check-full` pass."
           ],
-          "done_when": "`Git_discover` passes all edge-case unit tests in-process with zero forks, `bin/bp3` has zero git forks, and `make check-full` is green.",
+          "done_when": "`Git_discover` passes all discovery and ref/HEAD edge-case unit tests in-process with zero forks, `bin/bp3` has zero git forks, and `make check-full` is green.",
           "trace": [
             "src/db/git_discover.ml",
             "test/unit/test_git_discover.ml",
@@ -339,33 +417,88 @@
         }
       },
       {
-        "id": "node-discover-2-rewire-cli-git-discovery-and-mode",
+        "id": "node-discover-2-rewire-core-discovery-and-unit-stubs",
         "node": "discover.2",
-        "title": "rewire-cli-git-discovery-and-mode",
-        "tldr": "Replace all 7 OCaml git-discovery and ls-files forks with Git_discover and Db.detect_mode_fs.",
+        "title": "rewire-core-discovery-and-unit-stubs",
+        "tldr": "Rewire core discovery/ref sites onto Git_discover + Db.detect_mode_fs and remove git init forks from unit tests.",
         "kind": "code",
         "lane": "standard",
         "depends_on": [
           "node-discover-1-pure-ocaml-git-discover-and-bin-stub"
         ],
-        "intent": "Rewire all duplicated `git rev-parse` and `git ls-files` discovery calls across `src/quest/gitx.ml`, `src/repo/repo_store.ml`, `src/quest/hooks.ml`, `src/skills/skills_io.ml`, `src/quest/worktree.ml`, `src/log/log_io.ml`, and `src/tool/tool_io.ml` onto `Git_discover` and `Db.detect_mode_fs` (always resolving `Git_discover.discover` -> `Db.detect_mode_fs info.toplevel` for `Hooks.is_host_git_repo` and `Skills_io`, returning `false`/`\"host\"` on `None`). Under `lifecycle: alpha`, delete redundant pass-through wrappers `Skills_io.{git_toplevel,is_git_repo,repo_mode}` and `Repo_store.{is_git_repo,detect_mode,run_git_capture}` (updating `test/unit/test_repo.ml` to use a local helper / `Gitx.run_capture`) and collapse `Worktree.main_root ()` + `Repo_store.resolve_main_root` onto one `Git_discover` lookup.",
-        "output": "src/quest/gitx.ml, src/repo/repo_store.ml, src/quest/hooks.ml, src/skills/skills_io.ml, src/quest/worktree.ml, src/log/log_io.ml, src/tool/tool_io.ml, test/unit/test_repo.ml",
+        "intent": "Rewire all duplicated `git rev-parse`, `git symbolic-ref`, and `git ls-files` discovery/ref calls across `src/quest/gitx.ml`, `src/repo/repo_store.ml`, `src/quest/hooks.ml`, `src/skills/skills_io.ml`, `src/quest/worktree.ml` (`main_root`, `inspect_info` toplevel/HEAD/branch, `default_target`, branch-exists checks at lines 698/1280/1281/1335), and `src/quest/store.ml` (`resolve_commit_in` safe fast-path) onto `Git_discover` and `Db.detect_mode_fs` (always fast-pathing ONLY `HEAD` and `refs/heads/*`/`refs/remotes/*` in `Gitx.ref_tip` / `Store.resolve_commit_in`, delegating raw SHAs, short SHAs, tags, and rev expressions to `git rev-parse --verify -q`). Under `lifecycle: alpha`, delete redundant pass-through wrappers `Skills_io.{git_toplevel,is_git_repo,repo_mode}` and `Repo_store.{is_git_repo,detect_mode,run_git_capture}`. Replace `git init/config/add/commit` subprocess setup in `test/unit/test_repo.ml` and `test/unit/test_ticket.ml` with a pure-FS temp `.git/HEAD` helper (0 subprocesses inside those unit suites).",
+        "output": "src/quest/gitx.ml, src/repo/repo_store.ml, src/quest/hooks.ml, src/skills/skills_io.ml, src/quest/worktree.ml, src/quest/store.ml, test/unit/test_repo.ml, test/unit/test_ticket.ml",
         "acceptance": {
-          "objective": "Eliminate every redundant `git rev-parse` and `git ls-files` discovery fork across the entire OCaml codebase with zero compatibility shims.",
+          "objective": "Eliminate every redundant discovery and core ref/HEAD fork across the core OCaml modules and remove `git init` forks from `test_repo.ml` and `test_ticket.ml`.",
           "prove_by": [
-            "`grep` confirms zero `rev-parse --show-toplevel`, `rev-parse --git-common-dir`, `rev-parse --absolute-git-dir`, `rev-parse --is-inside-work-tree`, `rev-parse --git-dir`, or `ls-files --error-unmatch` discovery forks remain in `gitx.ml`, `repo_store.ml`, `hooks.ml`, `skills_io.ml`, `worktree.ml`, `log_io.ml`, or `tool_io.ml`.",
-            "Unit tests (`test_repo.ml`, `test_db.ml`, `test_git_discover.ml`) and shell suites (`test/mode.sh`, `test/config.sh`, `test/hooks.sh`, `test/worktree.sh`, `test/repo.sh`, `test/log.sh`) pass.",
+            "`grep` confirms zero `rev-parse --show-toplevel`, `--git-common-dir`, `--absolute-git-dir`, `--is-inside-work-tree`, `--git-dir`, `ls-files --error-unmatch`, or `Worktree.inspect_info` `symbolic-ref`/`rev-parse HEAD` forks remain in the 6 core modules, and zero `git init` calls remain in `test_repo.ml` or `test_ticket.ml`.",
+            "Unit tests (`test_repo.ml`, `test_ticket.ml`, `test_db.ml`, `test_git_discover.ml`) and shell suites (`test/mode.sh`, `test/config.sh`, `test/hooks.sh`, `test/worktree.sh`, `test/repo.sh`, `test/ticket.sh`) pass.",
             "`make check && make check-full` pass with zero blind `with _ ->` handlers (`scripts/check-gates` clean)."
           ],
-          "done_when": "All 7 CLI discovery sites run zero git subprocesses via `Git_discover` + `Db.detect_mode_fs`, redundant wrappers are deleted, and `make check-full` passes.",
+          "done_when": "All 6 core discovery/ref modules run zero discovery/HEAD forks via `Git_discover` + `Db.detect_mode_fs`, redundant wrappers and `test_repo`/`test_ticket` `git init` forks are deleted, and `make check-full` passes.",
           "trace": [
             "src/quest/gitx.ml",
             "src/repo/repo_store.ml",
             "src/quest/hooks.ml",
             "src/skills/skills_io.ml",
             "src/quest/worktree.ml",
+            "src/quest/store.ml",
+            "test/unit/test_repo.ml",
+            "test/unit/test_ticket.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-refs-1-rewire-log-map-registry-and-batch-n1-forks",
+        "node": "refs.1",
+        "title": "rewire-log-map-registry-and-batch-n1-forks",
+        "tldr": "Eliminate per-repo log/map/registry/grade ref forks via Git_discover and batch N+1 git show/config calls.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-discover-1-pure-ocaml-git-discover-and-bin-stub"
+        ],
+        "intent": "Rewire remaining live discovery and ref/HEAD probes onto `Git_discover` and collapse N+1 duplicate git calls: (1) In `src/log/log_io.ml`, replace `rev-parse --git-dir`, `for-each-ref --count=1 refs/heads`, `show-ref --verify`, and `symbolic-ref --short refs/remotes/origin/HEAD` with `Git_discover.{discover,has_local_branch,resolve_ref,read_symref}` (cutting 4–6 git forks per registered repo to 0!), and collapse `--mine` `git config user.email` + `git config user.name` into one `git config --get-regexp '^user\\.(email|name)$'` call. (2) In `src/map/quest_map_io.ml:803`, replace `git rev-parse --verify refs/heads/<branch>` with `Git_discover.resolve_branch`. (3) In `src/registry/registry_io.ml:150,192`, replace `git rev-parse HEAD` with `Git_discover.read_head` and fast-path `HEAD`/`refs/heads/*`/`refs/remotes/*` on ref resolution (keeping `git rev-parse --verify` fallback for raw SHAs/tags/rev-exprs). (4) In `src/tool/tool_io.ml`, wire any git root discovery onto `Git_discover`. (5) In `src/quest/main.ml:536`, replace `Worktree.git_in ... [\"rev-parse\"; \"HEAD\"]` with `Git_discover.read_head`. (6) In `src/quest/release_io.ml:695-699,902-905`, collapse 2x `git show -s` (`%s` + `%b`) into one `git show -s --format=%s%x00%b` and 2x `git config` (`user.name` + `user.email`) into one `git config --get-regexp '^user\\.(name|email)$'`. Add unit tests covering the new `--get-regexp` / `%s%x00%b` parsers in `test_log.ml` / `test_release.ml`.",
+        "output": "src/log/log_io.ml, src/map/quest_map_io.ml, src/registry/registry_io.ml, src/tool/tool_io.ml, src/quest/main.ml, src/quest/release_io.ml, test/unit/test_log.ml, test/unit/test_release.ml",
+        "acceptance": {
+          "objective": "Eliminate per-repo `bp3 log` ref-probing forks, `map`/`registry`/`grade` HEAD/branch forks, and N+1 `git show`/`git config` double-forks.",
+          "prove_by": [
+            "`grep` confirms zero `rev-parse --git-dir`, `for-each-ref --count=1`, `show-ref --verify`, `symbolic-ref --short refs/remotes/origin/HEAD`, or duplicate `git config user.name`+`user.email` / `git show -s %s`+`%b` calls remain in `log_io.ml`, `quest_map_io.ml`, `registry_io.ml`, `main.ml:536`, or `release_io.ml`.",
+            "Unit tests (`test_log.ml`, `test_release.ml`, `test_registry.ml`, `test_map.ml`) and shell suites (`test/log.sh`, `test/map.sh`, `test/registry.sh`, `test/release-door.sh`) pass.",
+            "`make check && make check-full` pass cleanly."
+          ],
+          "done_when": "All 5 live ref/N+1 fork sites run on `Git_discover` or batched single git calls with unit tests and `make check-full` green.",
+          "trace": [
             "src/log/log_io.ml",
-            "src/tool/tool_io.ml"
+            "src/map/quest_map_io.ml",
+            "src/registry/registry_io.ml",
+            "src/quest/main.ml",
+            "src/quest/release_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-check-1-pure-ocaml-skill-frontmatter-check",
+        "node": "skills-check.1",
+        "title": "pure-ocaml-skill-frontmatter-check",
+        "tldr": "Replace Skills_io.run_install's ~75-fork scripts/check-skills call with pure-OCaml frontmatter validation.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Implement pure-OCaml `Skills.validate_skill_md : id:string -> string -> (unit, string) result` in `src/skills/skills.ml` (validating skill id regex `^[a-z][a-z0-9-]*$`, leading `---` + closing `---` fences, flat YAML mapping syntax supporting single-line, single/double-quoted, and `>`/`|` block scalars, `name == id`, non-blank string `description`, rejecting malformed YAML, unclosed quotes, non-mapping lines, or non-string scalar values) plus `Skills_io.validate_skills_dir` in `src/skills/skills_io.ml`. Rewire `Skills_io.run_install` to call `validate_skills_dir paths.src_dir` in-process, deleting `run_check_skills`, `check_skills_bin`, and the `Unix.create_process` fork of `scripts/check-skills` (~75 `bash`/`awk`/`yq`/`jq` forks eliminated per `bp3 skills install` / `bp3 init`). Keep `scripts/check-skills` untouched on disk and in `Makefile` / `scripts/check-gates`. Add comprehensive positive and negative frontmatter unit tests in `test/unit/test_skills.ml`.",
+        "output": "src/skills/skills.ml, src/skills/skills_io.ml, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Eliminate the `scripts/check-skills` (~75 subprocess) fork from `bp3 skills install` and `bp3 init` via pure-OCaml frontmatter validation while preserving `make lint`.",
+          "prove_by": [
+            "`test/unit/test_skills.ml` proves `Skills.validate_skill_md` accepts valid single-line/quoted/block-scalar frontmatter and rejects missing fences, bad id, `name <> id`, missing/blank/boolean/array/numeric `description`, unclosed quotes, and invalid YAML lines with zero forks.",
+            "`grep` confirms zero `Unix.create_process` or `check-skills` subprocess calls remain in `src/skills/skills_io.ml`.",
+            "`make check` and `./scripts/run-suites --only skills,install,release-sync` pass cleanly."
+          ],
+          "done_when": "`bp3 skills install` validates `SKILL.md` frontmatter in pure OCaml with zero subprocesses, `test_skills.ml` covers all edge cases, and `make check-full` passes.",
+          "trace": [
+            "src/skills/skills.ml",
+            "src/skills/skills_io.ml",
+            "test/unit/test_skills.ml"
           ]
         }
       },
@@ -402,19 +535,20 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-discover-2-rewire-cli-git-discovery-and-mode",
+          "node-discover-2-rewire-core-discovery-and-unit-stubs",
+          "node-skills-check-1-pure-ocaml-skill-frontmatter-check",
           "node-craft-1-enforce-in-process-unit-test-rule"
         ],
-        "intent": "Declare `../../AGENTS.md`, `../../CLAUDE.md`, and `../../.pi/settings.json` in `test/unit/dune` `(deps ...)`, and port the static markdown/skill/AGENTS/CLAUDE contract checks (collapsing 5x repeated harness grep loops into single-pass assertions over `skills/*/SKILL.md` + `Skills.render_skill`) plus in-process `Skills.*` and `Skills_io.{run_check,run_prune_local}` edge-case matrices out of `test/skills.sh` into existing `test/unit/test_skills.ml` (zero `bp3`/`jq`/`grep` forks). Shrink `test/skills.sh` to a thin <=200-line smoke fixture covering real `bp3 skills install`, `scripts/check-skills`, rendered harness parity, and `bash -n`. Commit with a `test:` or `refactor:` subject so `scripts/red-first` validates `green (test-only)`.",
+        "intent": "Declare `../../AGENTS.md`, `../../CLAUDE.md`, and `../../.pi/settings.json` in `test/unit/dune` `(deps ...)`, and port the static markdown/skill/AGENTS/CLAUDE contract checks (collapsing 5x repeated harness grep loops into single-pass assertions over `skills/*/SKILL.md` + `Skills.render_skill`) plus in-process `Skills.*` and `Skills_io.{run_install,run_check,run_prune_local}` edge-case matrices (now 100% zero-fork in-process!) out of `test/skills.sh` into existing `test/unit/test_skills.ml`. Shrink `test/skills.sh` to a thin <=150-line smoke fixture covering real `bp3 skills install` CLI wiring, standalone `scripts/check-skills`, and `bash -n`. Commit with a `test:` or `refactor:` subject so `scripts/red-first` validates `green (test-only)`.",
         "output": "test/unit/test_skills.ml, test/unit/dune, test/skills.sh, test/suites.tsv",
         "acceptance": {
-          "objective": "Eliminate the `test/skills.sh` 60s timeout/fork storm by running all static skill/doc and pure `Skills`/`Skills_io` matrix assertions in-process inside `dune test` while preserving black-box CLI install + `check-skills` + `bash -n` smoke verification.",
+          "objective": "Eliminate the `test/skills.sh` 60s timeout/fork storm by running all static skill/doc and `Skills`/`Skills_io` matrices in-process inside `dune test` while preserving black-box CLI + `scripts/check-skills` + `bash -n` smoke checks.",
           "prove_by": [
-            "Extended `test/unit/test_skills.ml` passes in-process under `dune test` with zero subprocess forks, covering 100% of migrated skill/doc/check/prune-local invariants.",
-            "`wc -l test/skills.sh` is <=200 lines (down from 1,812 lines) and `./scripts/run-suites --only skills` finishes cleanly in <10s.",
+            "Extended `test/unit/test_skills.ml` passes in-process under `dune test` with zero subprocess forks, covering 100% of migrated skill/doc/install/check/prune-local invariants.",
+            "`wc -l test/skills.sh` is <=150 lines (down from 1,812 lines) and `./scripts/run-suites --only skills` finishes cleanly in <10s.",
             "Commit subject starts with `test:` or `refactor:` so `./scripts/red-first HEAD` returns `green (test-only)`, and `make check && make check-full` pass."
           ],
-          "done_when": "`test/skills.sh` is a thin <=200-line smoke fixture, all migrated assertions pass in-process in `test/unit/test_skills.ml`, and `./scripts/receipt` passes.",
+          "done_when": "`test/skills.sh` is a thin <=150-line smoke fixture, all migrated assertions pass in-process in `test/unit/test_skills.ml`, and `./scripts/receipt` passes.",
           "trace": [
             "test/unit/test_skills.ml",
             "test/skills.sh",
@@ -431,11 +565,12 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-discover-2-rewire-cli-git-discovery-and-mode",
+          "node-discover-2-rewire-core-discovery-and-unit-stubs",
+          "node-refs-1-rewire-log-map-registry-and-batch-n1-forks",
           "node-craft-1-enforce-in-process-unit-test-rule"
         ],
-        "intent": "Port the SQLite-backed `Map_store` / `Quest_map` / `Quest_map_io` wave/owns/shared_context/FSM assertion matrix out of `test/map.sh` (1,219 lines) into existing `test/unit/test_map.ml`, and port the `Store` / `Store_db` / `Cli` / `Chapter` / `Context_spec` / `Quest_spec` / `Brief` FSM/lifecycle/chapter assertion matrix out of `test/g.sh` (2,017 lines) into existing `test/unit/test_store.ml` and `test/unit/test_main.ml` (calling OCaml library modules directly with temp SQLite DBs, zero `bp3`/`jq` forks). Shrink `test/map.sh` and `test/g.sh` to thin <=250-line real-CLI/real-git smoke fixtures (preserving one real CLI smoke per `main.ml`-only guard: `--expect-seq`/`--commit` CAS, `E_PROTECTED_FILE`, `human-lgtm-from-llm-session`, `q check --file`), keep `map` and `g` rows in `test/suites.tsv` (checked by `test/check-tiers.sh`) with `budget_s` lowered to 60. Commit with a `test:` or `refactor:` subject so `scripts/red-first` validates `green (test-only)`.",
-        "output": "test/unit/test_map.ml, test/unit/test_store.ml, test/unit/test_main.ml, test/map.sh, test/g.sh, test/suites.tsv",
+        "intent": "Port the SQLite-backed `Map_store` / `Quest_map` / `Quest_map_io` wave/owns/shared_context/FSM assertion matrix out of `test/map.sh` (1,219 lines) into existing `test/unit/test_map.ml`, port the `Store` / `Store_db` / `Cli` / `Chapter` / `Context_spec` / `Quest_spec` / `Brief` FSM/lifecycle/chapter assertion matrix out of `test/g.sh` (2,017 lines) into existing `test/unit/test_store.ml` and `test/unit/test_main.ml` (calling OCaml library modules directly with temp SQLite DBs, zero `bp3`/`jq` forks), and replace the `Sys.command \"git init\"` call in `test/unit/test_scratchpad.ml` with a pure-FS `.git/HEAD` stub. Shrink `test/map.sh` and `test/g.sh` to thin <=250-line real-CLI/real-git smoke fixtures (preserving one real CLI smoke per `main.ml`-only guard: `--expect-seq`/`--commit` CAS, `E_PROTECTED_FILE`, `human-lgtm-from-llm-session`, `q check --file`), keep `map` and `g` rows in `test/suites.tsv` (checked by `test/check-tiers.sh`) with `budget_s` lowered to 60. Commit with a `test:` or `refactor:` subject so `scripts/red-first` validates `green (test-only)`.",
+        "output": "test/unit/test_map.ml, test/unit/test_store.ml, test/unit/test_main.ml, test/unit/test_scratchpad.ml, test/map.sh, test/g.sh, test/suites.tsv",
         "acceptance": {
           "objective": "Eliminate the `test/map.sh` (120s timeout) and `test/g.sh` (103s, 1,099 calls) fork storms by running their library/SQLite/FSM matrices in-process inside `dune test` while preserving real-CLI/real-git smoke checks.",
           "prove_by": [
@@ -451,6 +586,65 @@
             "test/map.sh",
             "test/g.sh",
             "test/suites.tsv"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-unit-1-migrate-warden-matrix-to-dune-test",
+        "node": "warden-unit.1",
+        "title": "migrate-warden-matrix-to-dune-test",
+        "tldr": "Move test/warden.sh detector, threshold, and human-log matrices into existing test/unit/test_warden.ml.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-discover-2-rewire-core-discovery-and-unit-stubs",
+          "node-craft-1-enforce-in-process-unit-test-rule"
+        ],
+        "intent": "Port the synthetic-fixture detector, `backpack.json` threshold override, planned-gate decider attribution, red-ink detector, Warden Chapter, `feedback.json` skip (`--all`/`--last N`), and `warden human-log` extraction matrices out of `test/warden.sh` (1,773 lines, 180s budget — the single slowest suite in `suites.tsv`) into existing `test/unit/test_warden.ml` (calling `Warden` and `Warden_io` directly over temp SQLite DBs + JSONL transcripts with zero `bp3`/`jq` forks). Shrink `test/warden.sh` to a thin <=250-line black-box CLI smoke fixture proving top-level `bp3 warden` JSON/table output, `bp3 warden human-log`, exit code 2 refusals, `-h`, and read-only git invariants; keep the `warden` row in `test/suites.tsv` (checked by `test/check-tiers.sh`) with `budget_s` lowered from 180 to 60. Commit with a `test:` or `refactor:` subject so `scripts/red-first` validates `green (test-only)`.",
+        "output": "test/unit/test_warden.ml, test/warden.sh, test/suites.tsv",
+        "acceptance": {
+          "objective": "Eliminate the `test/warden.sh` (180s budget) fork storm by running its `Warden`/`Warden_io` detector and session matrices in-process inside `dune test` while preserving black-box CLI and read-only git smoke proof.",
+          "prove_by": [
+            "Extended `test/unit/test_warden.ml` passes in-process under `dune test` with zero `bp3`/`jq` subprocesses.",
+            "`wc -l test/warden.sh` <=250 (down from 1,773); `test/suites.tsv` lowers `warden` `budget_s` to 60; `./scripts/run-suites --only warden,check-tiers` passes cleanly.",
+            "Commit subject starts with `test:` or `refactor:` so `./scripts/red-first HEAD` returns `green (test-only)`, and `make check && make check-full` pass."
+          ],
+          "done_when": "`test/warden.sh` is a thin <=250-line smoke fixture with a 60s budget, all migrated matrices pass in-process in `test/unit/test_warden.ml`, and `./scripts/receipt` passes.",
+          "trace": [
+            "test/unit/test_warden.ml",
+            "test/warden.sh",
+            "test/suites.tsv"
+          ]
+        }
+      },
+      {
+        "id": "node-metrics-hooks-unit-1-migrate-metrics-and-hooks-to-dune-test",
+        "node": "metrics-hooks-unit.1",
+        "title": "migrate-metrics-and-hooks-to-dune-test",
+        "tldr": "Move test/metrics.sh, test/pi-metrics.sh, and test/hooks.sh matrices into existing dune test suites.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-discover-2-rewire-core-discovery-and-unit-stubs",
+          "node-craft-1-enforce-in-process-unit-test-rule"
+        ],
+        "intent": "Port the synthetic Claude/Agy/Pi transcript scrape, role-join, cross-dir author attribution, and diagnostic bucket matrices out of `test/metrics.sh` (770 lines) and `test/pi-metrics.sh` (445 lines) into existing `test/unit/test_metrics.ml` and `test/unit/test_pi_tx.ml` (calling `Metrics_io`, `Pi_tx`, `Agy_tx` directly over temp SQLite DBs + JSONL fixtures), and port the stdin-payload fail-open, reentrancy, first-binding-wins, token tally, refused/lint dedupe, and legacy-local-skill warning matrices out of `test/hooks.sh` (489 lines) into existing `test/unit/test_hooks.ml` (calling `Hooks` directly in-process with zero `bp3`/`jq` forks). Shrink `test/metrics.sh` (<=200L), `test/pi-metrics.sh` (<=150L), and `test/hooks.sh` (<=180L) to thin black-box CLI smoke fixtures (keeping `metrics` row in `test/suites.tsv` for `test/check-tiers.sh`). Commit with a `test:` or `refactor:` subject so `scripts/red-first` validates `green (test-only)`.",
+        "output": "test/unit/test_metrics.ml, test/unit/test_pi_tx.ml, test/unit/test_hooks.ml, test/metrics.sh, test/pi-metrics.sh, test/hooks.sh",
+        "acceptance": {
+          "objective": "Eliminate the `metrics.sh`, `pi-metrics.sh`, and `hooks.sh` fork storms (1,704L combined) by running their transcript-scrape and hook-payload matrices in-process inside `dune test` while preserving black-box CLI smoke proof.",
+          "prove_by": [
+            "Extended `test/unit/test_metrics.ml`, `test/unit/test_pi_tx.ml`, and `test/unit/test_hooks.ml` pass in-process under `dune test` with zero `bp3`/`jq` subprocesses.",
+            "`wc -l test/metrics.sh` <=200, `wc -l test/pi-metrics.sh` <=150, `wc -l test/hooks.sh` <=180; `./scripts/run-suites --only metrics,pi-metrics,hooks,check-tiers` passes cleanly.",
+            "Commit subject starts with `test:` or `refactor:` so `./scripts/red-first HEAD` returns `green (test-only)`, and `make check && make check-full` pass."
+          ],
+          "done_when": "`test/metrics.sh`, `test/pi-metrics.sh`, and `test/hooks.sh` are thin smoke fixtures, all migrated matrices pass in-process in `dune test`, and `./scripts/receipt` passes.",
+          "trace": [
+            "test/unit/test_metrics.ml",
+            "test/unit/test_pi_tx.ml",
+            "test/unit/test_hooks.ml",
+            "test/metrics.sh",
+            "test/pi-metrics.sh",
+            "test/hooks.sh"
           ]
         }
       }
