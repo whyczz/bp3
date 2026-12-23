@@ -10,6 +10,18 @@
   (glob_files ../../src/quest/*.ml)
   ../../context.json
   ../../backpack.json
+  ../../AGENTS.md
+  ../../CLAUDE.md
+  ../../RELEASING.md
+  ../../.pi/settings.json
+  ../../completions/_bp3
   ../../docs/maps/sqlite-engine/map.json
-  (source_tree ../../skills))
+  ../../docs/designs/map-spec-v1.md
+  ../../docs/icebox/README.md
+  ../../docs/icebox/2026-12-04-parallel-coder-subworkers.json
+  (source_tree ../../skills)
+  (source_tree ../../.pi/skills)
+  (source_tree ../../.agents/skills)
+  (source_tree ../../.claude/skills)
+  (source_tree ../../extensions/bp3))
  (libraries bp3_cli bp3_quest bp3_warden bp3_db bp3_repo bp3_ticket bp3_skills bp3_map bp3_red_ink bp3_tool bp3_registry bp3_log sqlite3 ounit2 qcheck-core qcheck-ounit yojson str))
