@@ -793,9 +793,243 @@ let case_session_bound_codemode_handoffs _ =
   assert_equal [ { Metrics.aj_cycle = 1; aj_status = "ambiguous"; aj_reason = None;
                    aj_claimants = 2; aj_session = None } ] tally_ambig.author_joins
 
+(* ---------- In-process Bp3_cli Pi metrics scrape & cross-dir matrices (0 forks) ---------- *)
+
+let rec rm_rf_p path =
+  if Sys.file_exists path then begin
+    let is_link =
+      try (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+      with Unix.Unix_error _ -> false in
+    if is_link || not (Sys.is_directory path) then
+      (try Unix.unlink path with Unix.Unix_error _ -> ())
+    else begin
+      Array.iter (fun e -> rm_rf_p (Filename.concat path e)) (Sys.readdir path);
+      (try Unix.rmdir path with Unix.Unix_error _ -> ())
+    end
+  end
+
+let rec mkdir_p_p path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let write_file_p path content =
+  mkdir_p_p (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
+
+let case_cli_pi_metrics_full_matrix _ =
+  let open Yojson.Safe.Util in
+  let base = Filename.temp_file "bp3-pi-metrics-unit-" "" in
+  Sys.remove base; Unix.mkdir base 0o755;
+  Fun.protect ~finally:(fun () -> rm_rf_p base) (fun () ->
+    let repo = Filename.concat base "repo" and home = Filename.concat base "home"
+    and desks = Filename.concat base "desks" and db = Filename.concat base "bp3.sqlite" in
+    mkdir_p_p (Filename.concat repo ".git/refs/heads");
+    mkdir_p_p (Filename.concat repo "plans");
+    mkdir_p_p home; mkdir_p_p desks;
+    write_file_p (Filename.concat repo ".git/HEAD") "ref: refs/heads/master\n";
+    write_file_p (Filename.concat repo "backpack.json") {|{"version":1,"repo":"pi-fx","lifecycle":"alpha"}|};
+    write_file_p (Filename.concat repo "plans/default.yaml")
+      "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\n";
+    let repo_real = Unix.realpath repo in
+    let base_env = [
+      ("BP3_DB", db); ("BP3_ROOT", repo_real); ("HOME", home); ("BP3_DESKS_DIR", desks);
+      ("BP3_HARNESS", "pi"); ("BP3_MODEL", "claude-sonnet-4-6");
+      ("BP3_DECIDER", ""); ("BP3_SESSION_ID", ""); ("PI_SESSION_ID", "");
+    ] in
+    let run_json ?(want_rc = 0) args =
+      let r = Bp3_cli.run_captured ~cwd:repo_real ~env:base_env args in
+      assert_equal ~printer:string_of_int
+        ~msg:(Printf.sprintf "cmd=%s out=%s err=%s" (String.concat " " args) r.stdout r.stderr)
+        want_rc r.exit_code;
+      Yojson.Safe.from_string r.stdout in
+    let repo_id () =
+      Db.with_db ~path:db (fun conn ->
+        match Db.query_rows conn "SELECT repo_id FROM repos LIMIT 1;" [] with
+        | row :: _ -> Db.data_to_int row.(0)
+        | [] -> (Repo_store.upsert_in conn ~root_path:repo_real ~mode:"host" ~ts:"2026-12-11T00:00:00Z" ()).repo_id) in
+    let exec_sql sql = Db.with_db ~path:db (fun conn -> Db.exec_sql conn sql) in
+    let seed_handoff ?sid ~ts ~quest ~node ~sha () =
+      let rid = repo_id () in
+      Db.with_db ~path:db (fun conn ->
+        let nrow = Option.get (Store_db.get_node_in conn ~repo_id:rid ~quest ~node) in
+        let extra = match sid with Some s -> [ ("session_id", `String s) ] | None -> [] in
+        let ev : Store_db.new_event = {
+          ne_ts = ts; ne_edge = "handoff"; ne_from_st = nrow.n_state; ne_to_st = "handed_off";
+          ne_cycle = nrow.n_cycle; ne_commit_sha = Some sha; ne_verdict = None;
+          ne_reason = "ho"; ne_harness = "pi"; ne_model = "claude-sonnet-4-6";
+          ne_decider = "agent"; ne_bp3_version = Gitx.bp3_version; ne_run_id = "";
+          ne_checkpoint = None; ne_extra = extra;
+        } in
+        match Store_db.append_node_event_in conn ~repo_id:rid ~quest ~node
+                ~expect_seq:nrow.n_seq ~next_state:"handed_off" ~next_cycle:nrow.n_cycle
+                ~next_last_commit:sha ~event:ev () with
+        | Ok _ -> () | Error _ -> assert_failure "seed_handoff") in
+    let seed_grade ~ts ~quest ~node ?(verdict = "ship") () =
+      ignore (run_json [ "q"; quest; "n"; node; "e"; "grade"; "--verdict"; verdict; "--reason"; "ok" ]);
+      exec_sql (Printf.sprintf
+        "UPDATE ledger_events SET ts='%s' WHERE quest='%s' AND node='%s' AND id=(SELECT MAX(id) FROM ledger_events WHERE quest='%s' AND node='%s');"
+        ts quest node quest node) in
+    (* 1. Multi-cycle Pi author session + ask_question human-log *)
+    let pi_s = Filename.concat base "pi-sessions" in
+    ignore (run_json [ "q"; "c"; "q-pi"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "q-pi"; "c"; "n1"; "--kind"; "code" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-11T10:00:00Z' WHERE quest='q-pi' AND edge='create';";
+    let sha1 = "1111111111111111111111111111111111111111"
+    and sha2 = "2222222222222222222222222222222222222222" in
+    seed_handoff ~ts:"2026-12-11T10:00:10Z" ~quest:"q-pi" ~node:"n1" ~sha:sha1 ();
+    seed_grade ~ts:"2026-12-11T10:00:15Z" ~quest:"q-pi" ~node:"n1" ~verdict:"needs_fix" ();
+    seed_handoff ~ts:"2026-12-11T10:00:30Z" ~quest:"q-pi" ~node:"n1" ~sha:sha2 ();
+    seed_grade ~ts:"2026-12-11T10:00:35Z" ~quest:"q-pi" ~node:"n1" ();
+    write_file_p (Filename.concat pi_s "2026-12-11T10-00-00-000Z_pi-auth-1.jsonl") (String.concat "\n" [
+      Printf.sprintf {|{"type":"session","id":"pi-auth-1","cwd":"%s"}|} repo_real;
+      {|{"type":"message","id":"u1","timestamp":"2026-12-11T10:00:01.000Z","message":{"role":"user","content":"run q-pi"}}|};
+      Printf.sprintf {|{"type":"message","id":"a1","timestamp":"2026-12-11T10:00:09.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"bp3 q q-pi n n1 e handoff --commit %s --reason c1"}}],"usage":{"input":100,"output":20,"cacheRead":50,"cacheWrite":0,"totalTokens":170}}}|} sha1;
+      Printf.sprintf {|{"type":"message","id":"r1","timestamp":"2026-12-11T10:00:09.500Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"%s\"}"}],"isError":false}}|} sha1;
+      {|{"type":"message","id":"a2","timestamp":"2026-12-11T10:00:20.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"q1","name":"ask_question","arguments":{"prompt":"Ship cycle 2?"}}],"usage":{"input":200,"output":30,"cacheRead":0,"cacheWrite":0,"totalTokens":230}}}|};
+      {|{"type":"message","id":"r2","timestamp":"2026-12-11T10:00:20.500Z","message":{"role":"toolResult","toolCallId":"q1","toolName":"ask_question","content":[{"type":"text","text":"{\"answered\":true,\"selection\":\"yes\"}"}],"isError":false}}|} ;
+      Printf.sprintf {|{"type":"message","id":"a3","timestamp":"2026-12-11T10:00:29.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c2","name":"bash","arguments":{"command":"bp3 q q-pi n n1 e handoff --commit %s --reason c2"}}],"usage":{"input":150,"output":15,"cacheRead":0,"cacheWrite":0,"totalTokens":165}}}|} sha2;
+      Printf.sprintf {|{"type":"message","id":"r3","timestamp":"2026-12-11T10:00:29.500Z","message":{"role":"toolResult","toolCallId":"c2","toolName":"bash","content":[{"type":"text","text":"{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"%s\"}"}],"isError":false}}|} sha2;
+    ] ^ "\n");
+    let sc1 = run_json [ "q"; "q-pi"; "metrics"; "scrape"; "--pi-dir"; pi_s ] in
+    assert_equal 2 (sc1 |> member "nodes" |> member "n1" |> member "authored" |> to_int);
+    let r1 = run_json [ "q"; "q-pi"; "metrics"; "r" ] in
+    assert_equal 100 (r1 |> member "nodes" |> member "n1" |> member "cycles" |> member "1" |> member "author" |> member "tokens_in" |> to_int);
+    assert_equal 350 (r1 |> member "nodes" |> member "n1" |> member "cycles" |> member "2" |> member "author" |> member "tokens_in" |> to_int);
+    assert_equal "pi:pi-auth-1" (r1 |> member "nodes" |> member "n1" |> member "cycles" |> member "1" |> member "author" |> member "run" |> to_string);
+    let hl = run_json [ "warden"; "human-log"; "--session"; "pi-auth-1"; "--pi-dir"; pi_s; "--format"; "json" ] in
+    assert_bool "human-log ask_question yes"
+      (List.exists (fun i -> i |> member "source" |> to_string = "ask_question" && i |> member "human_said" |> to_string = "yes")
+         (hl |> member "interactions" |> to_list));
+    (* 2. Ticket #89 + #99: codemode helper receipt + wrapped/spanning vs read-only *)
+    let pi_cm = Filename.concat base "pi-cm" in
+    ignore (run_json [ "q"; "c"; "q-cm"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "q-cm"; "c"; "n1"; "--kind"; "code" ]);
+    ignore (run_json [ "q"; "q-cm"; "c"; "n2"; "--kind"; "code" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-13T10:00:10Z' WHERE quest='q-cm' AND edge='create';";
+    seed_handoff ~ts:"2026-12-13T10:00:20Z" ~quest:"q-cm" ~node:"n1" ~sha:sha1 ();
+    seed_grade ~ts:"2026-12-13T10:00:25Z" ~quest:"q-cm" ~node:"n1" ();
+    seed_handoff ~ts:"2026-12-13T10:00:35Z" ~quest:"q-cm" ~node:"n2" ~sha:sha2 ();
+    seed_grade ~ts:"2026-12-13T10:00:40Z" ~quest:"q-cm" ~node:"n2" ();
+    let n1_rec = Printf.sprintf {|{"ok":true,"quest":"q-cm","node":"n1","kind":"code","state":"handed_off","cycle":1,"commit":"%s"}|} sha1 in
+    let wrapped = Yojson.Safe.to_string (`Assoc [ ("stdout", `String ("stdout: " ^ n1_rec)); ("exitCode", `Int 0) ]) in
+    let n2_read = Yojson.Safe.to_string (run_json [ "q"; "q-cm"; "n"; "n2"; "r" ]) in
+    write_file_p (Filename.concat pi_cm "2026-12-13_pi-cm-1.jsonl") (String.concat "\n" [
+      Printf.sprintf {|{"type":"session","id":"pi-cm-1","cwd":"%s"}|} repo_real;
+      {|{"type":"message","id":"u1","timestamp":"2026-12-13T10:00:05.000Z","message":{"role":"user","content":"run q-cm"}}|};
+      {|{"type":"message","id":"a1","timestamp":"2026-12-13T10:00:08.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cm1","name":"codemode","arguments":{"code":"return await tools.bash({ command: buildHandoff() });"}}],"usage":{"input":210,"output":45,"cacheRead":15,"cacheWrite":0,"totalTokens":270}}}|};
+      Yojson.Safe.to_string (`Assoc [
+        ("type", `String "message"); ("id", `String "r1"); ("timestamp", `String "2026-12-13T10:00:18.000Z");
+        ("message", `Assoc [ ("role", `String "toolResult"); ("toolCallId", `String "cm1"); ("toolName", `String "codemode");
+          ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String wrapped) ] ]); ("isError", `Bool false) ]);
+      ]);
+      {|{"type":"message","id":"a2","timestamp":"2026-12-13T10:00:32.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cm2","name":"codemode","arguments":{"code":"await readNode();"}}],"usage":{"input":80,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":90}}}|};
+      Yojson.Safe.to_string (`Assoc [
+        ("type", `String "message"); ("id", `String "r2"); ("timestamp", `String "2026-12-13T10:00:33.000Z");
+        ("message", `Assoc [ ("role", `String "toolResult"); ("toolCallId", `String "cm2"); ("toolName", `String "codemode");
+          ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String n2_read) ] ]); ("isError", `Bool false) ]);
+      ]);
+    ] ^ "\n");
+    let sc_cm = run_json [ "q"; "q-cm"; "metrics"; "scrape"; "--pi-dir"; pi_cm ] in
+    assert_equal 1 (sc_cm |> member "nodes" |> member "n1" |> member "authored" |> to_int);
+    assert_equal 0 (sc_cm |> member "nodes" |> member "n2" |> member "authored" |> to_int);
+    assert_equal 1 (sc_cm |> member "nodes" |> member "n2" |> member "author_missing" |> to_int);
+    let r_cm = run_json [ "q"; "q-cm"; "metrics"; "r" ] in
+    assert_equal 210 (r_cm |> member "nodes" |> member "n1" |> member "cycles" |> member "1" |> member "author" |> member "tokens_in" |> to_int);
+    (* 3. Ticket #110 + #149: session-bound cross-dir attribution + explicit --pi-dir isolation *)
+    let repo_slug = "--" ^ String.map (fun c -> if c = '/' || c = ':' || c = '\\' then '-' else c)
+        (String.sub repo_real 1 (String.length repo_real - 1)) ^ "--" in
+    let pi_root = Filename.concat home ".pi/agent/sessions" in
+    write_file_p (Filename.concat pi_root (repo_slug ^ "/2026-12-22_unrelated.jsonl"))
+      (Printf.sprintf {|{"type":"session","id":"unrelated","cwd":"%s"}
+{"type":"message","id":"u1","timestamp":"2026-12-22T09:00:01.000Z","message":{"role":"user","content":"hi"}}
+|} repo_real);
+    write_file_p (Filename.concat pi_root "--outside-caps-dir--/2026-12-22_pi-xdir-1.jsonl") (String.concat "\n" [
+      {|{"type":"session","id":"pi-xdir-1","cwd":"/tmp/outside-caps"}|};
+      {|{"type":"message","id":"u1","timestamp":"2026-12-22T17:41:00.000Z","message":{"role":"user","content":"cd repo && induct"}}|};
+      {|{"type":"message","id":"a1","timestamp":"2026-12-22T17:41:05.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"xd1","name":"codemode","arguments":{"code":"await cdAndHandoff();"}}],"usage":{"input":175,"output":30,"cacheRead":0,"cacheWrite":0,"totalTokens":205}}}|};
+      {|{"type":"message","id":"r1","timestamp":"2026-12-22T17:41:06.000Z","message":{"role":"toolResult","toolCallId":"xd1","toolName":"codemode","content":[{"type":"text","text":"done"}],"isError":false}}|} ;
+    ] ^ "\n");
+    ignore (run_json [ "q"; "c"; "q-xdir"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "q-xdir"; "c"; "n1"; "--kind"; "code" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-22T17:40:55Z' WHERE quest='q-xdir' AND edge='create';";
+    seed_handoff ~sid:"pi-xdir-1" ~ts:"2026-12-22T17:41:10Z" ~quest:"q-xdir" ~node:"n1" ~sha:sha1 ();
+    seed_grade ~ts:"2026-12-22T17:41:20Z" ~quest:"q-xdir" ~node:"n1" ();
+    let sc_xd = run_json [ "q"; "q-xdir"; "metrics"; "scrape" ] in
+    assert_equal 1 (sc_xd |> member "nodes" |> member "n1" |> member "authored" |> to_int);
+    assert_equal `Null (sc_xd |> member "nodes" |> member "n1" |> member "author_joins");
+    assert_bool "outside dir not leaked in pi_dirs"
+      (List.for_all (fun p -> not (Tx.contains (to_string p) "outside-caps")) (sc_xd |> member "pi_dirs" |> to_list));
+    let hl_xd = run_json [ "warden"; "human-log"; "--session"; "pi-xdir-1"; "--format"; "json" ] in
+    assert_equal "pi-xdir-1" (hl_xd |> member "session_id" |> to_string);
+    let empty_pi = Filename.concat base "pi-empty" in mkdir_p_p empty_pi;
+    let sc_iso = run_json [ "q"; "q-xdir"; "metrics"; "scrape"; "--pi-dir"; empty_pi ] in
+    assert_equal 0 (sc_iso |> member "nodes" |> member "n1" |> member "authored" |> to_int);
+    assert_equal "session_not_found" (sc_iso |> member "nodes" |> member "n1" |> member "author_joins" |> index 0 |> member "reason" |> to_string);
+    (* 4. Ticket #152: interrupted codemode wait leaf -> mismatched exit 1 with step + tool_call_id *)
+    let pi_mtr = Filename.concat base "pi-mtr" in
+    ignore (run_json [ "q"; "c"; "q-mtr"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "q-mtr"; "c"; "n1"; "--kind"; "code" ]);
+    seed_handoff ~ts:"2026-12-22T18:00:00Z" ~quest:"q-mtr" ~node:"n1" ~sha:sha1 ();
+    seed_grade ~ts:"2026-12-22T18:00:30Z" ~quest:"q-mtr" ~node:"n1" ();
+    write_file_p (Filename.concat pi_mtr "2026-12-22_3ed34a91-8921-4b8f-b63c-f7a84247b5f2.jsonl") (String.concat "\n" [
+      Printf.sprintf {|{"type":"session","id":"3ed34a91-8921-4b8f-b63c-f7a84247b5f2","cwd":"%s"}|} repo_real;
+      {|{"type":"message","id":"u1","timestamp":"2026-12-22T18:00:05.000Z","message":{"role":"user","content":"Grade n1 [correctness] at 1111111 in quest q-mtr, cycle 1."}}|};
+      {|{"type":"message","id":"a1","timestamp":"2026-12-22T18:00:10.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"call_cm_wait_1","name":"codemode","arguments":{"code":"await waitForReceipt();"}}],"usage":{"input":110,"output":20,"cacheRead":0,"cacheWrite":0,"totalTokens":130}}}|};
+      {|{"type":"message","id":"a2","timestamp":"2026-12-22T18:00:20.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":120,"output":15,"cacheRead":0,"cacheWrite":0,"totalTokens":135}}}|};
+    ] ^ "\n");
+    let sc_mtr = run_json ~want_rc:1 [ "q"; "q-mtr"; "metrics"; "scrape"; "--pi-dir"; pi_mtr ] in
+    let rj0 = sc_mtr |> member "nodes" |> member "n1" |> member "role_joins" |> index 0 in
+    assert_equal "missing_tool_result" (rj0 |> member "reason" |> to_string);
+    assert_equal 3 (rj0 |> member "step" |> to_int);
+    assert_equal "call_cm_wait_1" (rj0 |> member "tool_call_id" |> to_string);
+    (* 5. Ticket #150: micro-lane diagnostics (delay ok, late time_window, absent missing_transcript, wrong role_mismatch, bad bad_usage) *)
+    let pi_mic = Filename.concat base "pi-mic" and pi_mbad = Filename.concat base "pi-mbad" in
+    write_file_p (Filename.concat repo "docs/quests/q-micro/quest.json")
+      {|{"version":1,"quest":"q-micro","status":"proposed","title":"QM","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"nm-delay","title":"nm-delay","lane":"micro","intent":"i","output":"a","acceptance":{"objective":"a","prove_by":["make check"],"done_when":"ok"}},{"id":"nm-late","title":"nm-late","lane":"micro","intent":"i","output":"b","acceptance":{"objective":"b","prove_by":["make check"],"done_when":"ok"}},{"id":"nm-absent","title":"nm-absent","lane":"micro","intent":"i","output":"c","acceptance":{"objective":"c","prove_by":["make check"],"done_when":"ok"}},{"id":"nm-role","title":"nm-role","lane":"micro","intent":"i","output":"d","acceptance":{"objective":"d","prove_by":["make check"],"done_when":"ok"}}]}}|} ;
+    write_file_p (Filename.concat repo "docs/quests/q-micro-bad/quest.json")
+      {|{"version":1,"quest":"q-micro-bad","status":"proposed","title":"QMB","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"nm-bad","title":"nm-bad","lane":"micro","intent":"i","output":"e","acceptance":{"objective":"e","prove_by":["make check"],"done_when":"ok"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "q-micro"; "--type"; "default" ]);
+    List.iter (fun (nd, sha) ->
+      ignore (run_json [ "q"; "q-micro"; "c"; nd; "--kind"; "code" ]);
+      seed_handoff ~ts:"2026-12-22T18:10:00Z" ~quest:"q-micro" ~node:nd ~sha ();
+      seed_grade ~ts:"2026-12-22T18:10:10Z" ~quest:"q-micro" ~node:nd ())
+      [ ("nm-delay", "1111111111111111111111111111111111111111");
+        ("nm-late", "2222222222222222222222222222222222222222");
+        ("nm-absent", "3333333333333333333333333333333333333333");
+        ("nm-role", "4444444444444444444444444444444444444444") ];
+    ignore (run_json [ "q"; "c"; "q-micro-bad"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "q-micro-bad"; "c"; "nm-bad"; "--kind"; "code" ]);
+    seed_handoff ~ts:"2026-12-22T18:10:00Z" ~quest:"q-micro-bad" ~node:"nm-bad" ~sha:"5555555555555555555555555555555555555555" ();
+    seed_grade ~ts:"2026-12-22T18:10:10Z" ~quest:"q-micro-bad" ~node:"nm-bad" ();
+    let write_m dir sid prompt ts1 tot =
+      write_file_p (Filename.concat dir ("2026-12-22_" ^ sid ^ ".jsonl")) (String.concat "\n" [
+        Printf.sprintf {|{"type":"session","id":"%s","cwd":"%s"}|} sid repo_real;
+        Printf.sprintf {|{"type":"message","id":"u1","timestamp":"2026-12-22T18:10:01.000Z","message":{"role":"user","content":"%s"}}|} prompt;
+        Printf.sprintf {|{"type":"message","id":"a1","timestamp":"%s","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"totalTokens":%d}}}|} ts1 tot;
+      ] ^ "\n") in
+    write_m pi_mic "pi-micro-delay" "Grade nm-delay [correctness] at 1111111 in quest q-micro, cycle 1." "2026-12-22T18:10:08.000Z" 120;
+    write_m pi_mic "pi-micro-late" "Grade nm-late [correctness] at 2222222 in quest q-micro, cycle 1." "2026-12-22T18:10:15.000Z" 120;
+    write_m pi_mic "pi-micro-wrong-role" "Grade nm-role [craft] at 4444444 in quest q-micro, cycle 1." "2026-12-22T18:10:08.000Z" 120;
+    write_m pi_mbad "pi-micro-bad" "Grade nm-bad [correctness] at 5555555 in quest q-micro-bad, cycle 1." "2026-12-22T18:10:08.000Z" 999;
+    let sc_m = run_json [ "q"; "q-micro"; "metrics"; "scrape"; "--pi-dir"; pi_mic ] in
+    assert_equal 1 (sc_m |> member "nodes" |> member "nm-delay" |> member "self_checked" |> to_int);
+    assert_equal "time_window" (sc_m |> member "nodes" |> member "nm-late" |> member "role_joins" |> index 0 |> member "reason" |> to_string);
+    assert_equal "missing_transcript" (sc_m |> member "nodes" |> member "nm-absent" |> member "role_joins" |> index 0 |> member "reason" |> to_string);
+    assert_bool "nm-role role_mismatch"
+      (List.exists (fun r -> r |> member "role" |> to_string = "correctness" && r |> member "reason" |> to_string = "role_mismatch")
+         (sc_m |> member "nodes" |> member "nm-role" |> member "role_joins" |> to_list));
+    let sc_mb = run_json ~want_rc:1 [ "q"; "q-micro-bad"; "metrics"; "scrape"; "--pi-dir"; pi_mbad ] in
+    assert_equal "bad_usage" (sc_mb |> member "nodes" |> member "nm-bad" |> member "role_joins" |> index 0 |> member "reason" |> to_string))
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_cli_pi_metrics_full_matrix" >:: case_cli_pi_metrics_full_matrix;
        "case_session_bound_codemode_handoffs" >:: case_session_bound_codemode_handoffs;
        "case_pi_check_integrity_and_has_verdict_output" >:: case_pi_check_integrity_and_has_verdict_output;
        "case_pi_codemode_wrapped_receipts_multistep_and_spanning_window" >:: case_pi_codemode_wrapped_receipts_multistep_and_spanning_window;

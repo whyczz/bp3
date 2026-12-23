@@ -352,9 +352,264 @@ let case_extract_quest_phase_tracks_init_red_ink_induct_and_fin _ =
   assert_bool "readonly q r still advances red-ink -> induct"
     (not (Hooks.should_skip_quest_phase ~last_sid:"s1" ~last_phase:"red-ink" ~sid:"s1" ~phase:"induct" ~readonly:true))
 
+(* ---------- In-process Bp3_cli `q hooks` stdin & registry matrices (0 forks) ---------- *)
+
+let rec rm_rf_h path =
+  if Sys.file_exists path then begin
+    let is_link =
+      try (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+      with Unix.Unix_error _ -> false in
+    if is_link || not (Sys.is_directory path) then
+      (try Unix.unlink path with Unix.Unix_error _ -> ())
+    else begin
+      Array.iter (fun e -> rm_rf_h (Filename.concat path e)) (Sys.readdir path);
+      (try Unix.rmdir path with Unix.Unix_error _ -> ())
+    end
+  end
+
+let rec mkdir_p_h path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p_h (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let write_file_h path content =
+  mkdir_p_h (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
+
+let case_cli_hooks_full_stdin_and_session_matrix _ =
+  let open Yojson.Safe.Util in
+  let base = Filename.temp_file "bp3-hooks-unit-" "" in
+  Sys.remove base; Unix.mkdir base 0o755;
+  Fun.protect ~finally:(fun () -> rm_rf_h base) (fun () ->
+    let repo = Filename.concat base "repo" and home = Filename.concat base "home"
+    and db = Filename.concat base "bp3.sqlite" in
+    mkdir_p_h (Filename.concat repo ".git/refs/heads");
+    mkdir_p_h (Filename.concat repo "plans");
+    mkdir_p_h (Filename.concat repo "bin");
+    mkdir_p_h (Filename.concat repo "docs/quests");
+    mkdir_p_h home;
+    write_file_h (Filename.concat repo ".git/HEAD") "ref: refs/heads/master\n";
+    write_file_h (Filename.concat repo "bin/bp3") "#!/usr/bin/env bash\n";
+    write_file_h (Filename.concat repo "plans/default.yaml")
+      "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\n";
+    let repo_real = Unix.realpath repo in
+    let base_env = [
+      ("BP3_DB", db); ("BP3_ROOT", repo_real); ("HOME", home);
+      ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model");
+    ] in
+    let run_cli ?(cwd = repo_real) ?(env = base_env) ?stdin args =
+      let r = Bp3_cli.run_captured ~cwd ~env ?stdin args in
+      assert_equal ~printer:string_of_int
+        ~msg:(Printf.sprintf "cmd=%s out=%s err=%s" (String.concat " " args) r.stdout r.stderr)
+        0 r.exit_code;
+      Yojson.Safe.from_string r.stdout in
+    let hook ?(cwd = repo_real) ?(env = base_env) payload =
+      run_cli ~cwd ~env ~stdin:payload [ "q"; "hooks" ] in
+    let ledger_events quest node =
+      Db.with_db ~path:db (fun conn ->
+        Db.query_rows conn "SELECT extra_json, edge FROM ledger_events WHERE quest = ? AND node = ? ORDER BY id;"
+          [ Sqlite3.Data.TEXT quest; Sqlite3.Data.TEXT node ]
+        |> List.map (fun row -> (Db.data_to_str row.(0), Db.data_to_str row.(1)))) in
+    let count_event quest node ev_name =
+      List.length (List.filter (fun (ex, _) -> Tx.contains ex ("\"event\":\"" ^ ev_name ^ "\"")) (ledger_events quest node)) in
+    ignore (run_cli [ "q"; "c"; "demo" ]);
+    ignore (run_cli [ "q"; "demo"; "c"; "parser-fix" ]);
+    ignore (run_cli [ "q"; "demo"; "c"; "parallel-node" ]);
+    let before = List.length (ledger_events "demo" "parser-fix") in
+    (* Garbage, foreign dir, unbound, reentrant, missing run folder *)
+    let g_out = hook "not json at all" in
+    assert_equal (`Bool true) (g_out |> member "ok");
+    assert_equal `Null (g_out |> member "event_line");
+    assert_equal before (List.length (ledger_events "demo" "parser-fix"));
+    let foreign = Filename.concat base "foreign" in mkdir_p_h foreign;
+    let f_out = hook (Printf.sprintf {|{"hook_event_name":"SessionStart","session_id":"SX","cwd":"%s"}|} foreign) in
+    assert_equal `Null (f_out |> member "event_line");
+    let u_out = hook (Printf.sprintf {|{"hook_event_name":"PostLLMCall","session_id":"S-unbound","cwd":"%s","usage":{"input_tokens":5,"output_tokens":1,"cached_tokens":0,"reasoning_tokens":0}}|} repo_real) in
+    assert_equal "no binding witnessed for session" (u_out |> member "reason" |> to_string);
+    let run1 = "20260101T000000Z-handoff-muse-code-test-model-c1" in
+    mkdir_p_h (Filename.concat repo_real ("docs/quests/demo/nodes/parser-fix/runs/" ^ run1));
+    let re_out = hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S-re","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=demo BP3_NODE=parser-fix ./bin/bp3 q hooks"}}|} repo_real run1) in
+    assert_equal "reentrant" (re_out |> member "reason" |> to_string);
+    let gone_out = hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S-gone","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=20260101T000000Z-handoff-muse-code-test-model-c9 BP3_QUEST=demo BP3_NODE=parser-fix echo hi"}}|} repo_real) in
+    assert_equal `Null (gone_out |> member "event_line");
+    (* Bound run: run_started, first-wins, usage tally, refused dedupe, lint pass/fail, settle dedupe *)
+    let b_out = hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S1","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=demo BP3_NODE=parser-fix BP3_HARNESS=muse-code BP3_MODEL=test-model ./bin/bp3 q demo r parser-fix"}}|} repo_real run1) in
+    assert_equal "run_started" (b_out |> member "event_line" |> member "event" |> to_string);
+    let c_out = hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S1","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=20260101T000000Z-grade-muse-code-test-model-c1 BP3_QUEST=demo BP3_NODE=parallel-node echo hi"}}|} repo_real) in
+    assert_equal "already bound" (c_out |> member "reason" |> to_string);
+    let mid = List.length (ledger_events "demo" "parser-fix") in
+    ignore (hook (Printf.sprintf {|{"hook_event_name":"PostLLMCall","session_id":"S1","cwd":"%s","usage":{"input_tokens":100,"output_tokens":10,"cached_tokens":3,"reasoning_tokens":2}}|} repo_real));
+    ignore (hook (Printf.sprintf {|{"hook_event_name":"PostLLMCall","session_id":"S1","cwd":"%s","usage":{"input_tokens":50,"output_tokens":5,"cached_tokens":1,"reasoning_tokens":1}}|} repo_real));
+    assert_equal mid (List.length (ledger_events "demo" "parser-fix"));
+    let ref_p = Yojson.Safe.to_string (`Assoc [
+      ("hook_event_name", `String "PostToolUse"); ("session_id", `String "S1"); ("cwd", `String repo_real);
+      ("tool_input", `Assoc [ ("command", `String ("BP3_RUN_ID=" ^ run1 ^ " BP3_QUEST=demo BP3_NODE=parser-fix ./bin/bp3 q demo u parser-fix handoff --commit abc --reason work")) ]);
+      ("tool_response", `String {|{"ok":false,"error":{"code":"E_DIRTY_TREE","facts":{},"guidance":"clean it"}}|});
+    ]) in
+    let r1 = hook ref_p in
+    assert_equal "refused" (r1 |> member "event_line" |> member "event" |> to_string);
+    assert_equal `Null ((hook ref_p) |> member "event_line");
+    assert_equal 1 (count_event "demo" "parser-fix" "refused");
+    let lp = hook (Printf.sprintf {|{"hook_event_name":"PostToolUse","session_id":"S1","cwd":"%s","tool_input":{"command":"make check"},"tool_response":"ok"}|} repo_real) in
+    assert_equal "pass" (lp |> member "event_line" |> member "result" |> to_string);
+    let lf = hook (Printf.sprintf {|{"hook_event_name":"PostToolUseFailure","session_id":"S1","cwd":"%s","tool_input":{"command":"make check"},"error":"exit 1"}|} repo_real) in
+    assert_equal "fail" (lf |> member "event_line" |> member "result" |> to_string);
+    let e1 = hook (Printf.sprintf {|{"hook_event_name":"SessionEnd","session_id":"S1","cwd":"%s"}|} repo_real) in
+    assert_equal "run_settled" (e1 |> member "event_line" |> member "event" |> to_string);
+    assert_equal `Null ((hook (Printf.sprintf {|{"hook_event_name":"SessionEnd","session_id":"S1","cwd":"%s"}|} repo_real)) |> member "event_line");
+    assert_equal 1 (count_event "demo" "parser-fix" "usage_recorded");
+    assert_bool "usage summed 150/15/4/3"
+      (List.exists (fun (ex, _) -> Tx.contains ex "\"input_tokens\":150" && Tx.contains ex "\"output_tokens\":15" && Tx.contains ex "\"cached_tokens\":4" && Tx.contains ex "\"reasoning_tokens\":3")
+         (ledger_events "demo" "parser-fix"));
+    (* Stale sweep + live parallel runs + distinct parallel runs (SubagentStop) *)
+    let reg_path = Filename.concat repo_real ".git/bp3-run-registry.json" in
+    let age_sid sid =
+      let j = Yojson.Safe.from_file reg_path in
+      let sessions = match j |> member "sessions" with
+        | `Assoc fs -> `Assoc (List.map (fun (k, v) ->
+            if k <> sid then (k, v)
+            else match v with
+              | `Assoc bfs -> (k, `Assoc (List.map (fun (bk, bv) ->
+                  if bk = "last_seen_epoch" then (bk, `Float ((to_number bv) -. 7200.)) else (bk, bv)) bfs))
+              | other -> (k, other)) fs)
+        | other -> other in
+      let j' = match j with `Assoc fs -> `Assoc (List.map (fun (k, v) -> if k = "sessions" then (k, sessions) else (k, v)) fs) | x -> x in
+      write_file_h reg_path (Yojson.Safe.to_string j') in
+    let run2 = "20260101T010000Z-handoff-muse-code-test-model-c1" in
+    mkdir_p_h (Filename.concat repo_real ("docs/quests/demo/nodes/parser-fix/runs/" ^ run2));
+    ignore (hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S2","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=demo BP3_NODE=parser-fix echo work"}}|} repo_real run2));
+    age_sid "S2";
+    let sw = hook (Printf.sprintf {|{"hook_event_name":"SessionStart","session_id":"S3","cwd":"%s"}|} repo_real) in
+    assert_equal "run_unsettled" (sw |> member "event_line" |> member "event" |> to_string);
+    assert_equal `Null ((hook (Printf.sprintf {|{"hook_event_name":"SessionStart","session_id":"S3","cwd":"%s"}|} repo_real)) |> member "event_line");
+    (* Parallel live S6 + S7: fresh sweep does nothing, aging S6 sweeps only S6 *)
+    let run5 = "20260101T030000Z-handoff-muse-code-test-model-c1"
+    and run6 = "20260101T030000Z-grade-muse-code-test-model-c1" in
+    mkdir_p_h (Filename.concat repo_real ("docs/quests/demo/nodes/parser-fix/runs/" ^ run5));
+    mkdir_p_h (Filename.concat repo_real ("docs/quests/demo/nodes/parallel-node/runs/" ^ run6));
+    ignore (hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S6","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=demo BP3_NODE=parser-fix echo a"}}|} repo_real run5));
+    ignore (hook (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"S7","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=demo BP3_NODE=parallel-node echo b"}}|} repo_real run6));
+    assert_equal `Null ((hook (Printf.sprintf {|{"hook_event_name":"SessionStart","session_id":"S8","cwd":"%s"}|} repo_real)) |> member "event_line");
+    age_sid "S6";
+    let sw6 = hook (Printf.sprintf {|{"hook_event_name":"SessionStart","session_id":"S8","cwd":"%s"}|} repo_real) in
+    assert_equal run5 (sw6 |> member "event_line" |> member "run_id" |> to_string);
+    assert_equal 0 (count_event "demo" "parallel-node" "run_unsettled");
+    (* SubagentStop settles S7 cleanly *)
+    let ss7 = hook (Printf.sprintf {|{"hook_event_name":"SubagentStop","session_id":"S7","cwd":"%s"}|} repo_real) in
+    assert_equal "run_settled" (ss7 |> member "event_line" |> member "event" |> to_string);
+    (* agy camelCase replies + global host re-root + workspacePaths + non-bp3 dormant *)
+    let run_agy = "20260101T040000Z-handoff-agy-gemini-4-neon-c1" in
+    mkdir_p_h (Filename.concat repo_real ("docs/quests/demo/nodes/parser-fix/runs/" ^ run_agy));
+    assert_equal (`Assoc []) (hook (Printf.sprintf {|{"hookEventName":"SessionStart","conversationId":"CONV1","cwd":"%s"}|} repo_real));
+    assert_equal "allow" ((hook (Printf.sprintf {|{"hookEventName":"PreToolUse","conversationId":"CONV1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_RUN_ID=%s BP3_QUEST=demo BP3_NODE=parser-fix echo hi"}}}|} repo_real run_agy)) |> member "decision" |> to_string);
+    assert_equal (`Assoc []) (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"CONV1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"make check"}}}|} repo_real));
+    assert_equal (`Assoc []) (hook (Printf.sprintf {|{"hookEventName":"Stop","conversationId":"CONV1","cwd":"%s"}|} repo_real));
+    let host = Filename.concat base "host-bp3" and non_bp3 = Filename.concat base "non-bp3" in
+    mkdir_p_h (Filename.concat host ".git/refs/heads");
+    mkdir_p_h (Filename.concat host "plans");
+    write_file_h (Filename.concat host ".git/HEAD") "ref: refs/heads/master\n";
+    write_file_h (Filename.concat host "backpack.json") {|{"version":1,"repo":"host-bp3","lifecycle":"alpha"}|};
+    write_file_h (Filename.concat host "plans/default.yaml") "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\n";
+    mkdir_p_h (Filename.concat non_bp3 ".git/refs/heads");
+    write_file_h (Filename.concat non_bp3 ".git/HEAD") "ref: refs/heads/master\n";
+    let host_real = Unix.realpath host and non_real = Unix.realpath non_bp3 in
+    let host_env = [ ("BP3_DB", db); ("BP3_ROOT", host_real); ("HOME", home) ] in
+    ignore (run_cli ~cwd:host_real ~env:host_env [ "q"; "c"; "qhost" ]);
+    ignore (run_cli ~cwd:host_real ~env:host_env [ "q"; "qhost"; "c"; "nhost" ]);
+    ignore (run_cli ~cwd:host_real ~env:host_env [ "q"; "c"; "qadhoc" ]);
+    let run_host = "20260101T040000Z-handoff-muse-code-test-model-c1" in
+    let run_ws = "20260101T050000Z-handoff-agy-gemini-c1" in
+    mkdir_p_h (Filename.concat host_real ("docs/quests/qhost/nodes/nhost/runs/" ^ run_host));
+    mkdir_p_h (Filename.concat host_real ("docs/quests/qhost/nodes/nhost/runs/" ^ run_ws));
+    let glob_env = [ ("BP3_DB", db); ("BP3_ROOT", ""); ("HOME", home) ] in
+    let h_pre = hook ~cwd:"/tmp" ~env:glob_env
+      (Printf.sprintf {|{"hook_event_name":"PreToolUse","session_id":"SH1","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=qhost BP3_NODE=nhost echo work"}}|} host_real run_host) in
+    assert_equal run_host (h_pre |> member "event_line" |> member "run_id" |> to_string);
+    let h_lint = hook ~cwd:"/tmp" ~env:glob_env
+      (Printf.sprintf {|{"hook_event_name":"PostToolUse","session_id":"SH1","cwd":"%s","tool_input":{"command":"make check"},"tool_response":"ok"}|} host_real) in
+    assert_equal "pass" (h_lint |> member "event_line" |> member "result" |> to_string);
+    let h_end = hook ~cwd:"/tmp" ~env:glob_env
+      (Printf.sprintf {|{"hook_event_name":"SessionEnd","session_id":"SH1","cwd":"%s"}|} host_real) in
+    assert_equal "run_settled" (h_end |> member "event_line" |> member "event" |> to_string);
+    let ws_pre = hook ~cwd:"/tmp" ~env:glob_env
+      (Printf.sprintf {|{"hookEventName":"PreToolUse","conversationId":"CONV-WS","workspacePaths":["%s"],"toolCall":{"name":"run_command","args":{"CommandLine":"BP3_RUN_ID=%s BP3_QUEST=qhost BP3_NODE=nhost echo ws"}}}|} host_real run_ws) in
+    assert_equal "allow" (ws_pre |> member "decision" |> to_string);
+    assert_equal 2 (count_event "qhost" "nhost" "run_started");
+    ignore (hook ~cwd:"/tmp" ~env:glob_env (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"CONV-ADHOC","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q qadhoc r"}}}|} host_real));
+    let qs_cnt = Db.with_db ~path:db (fun conn ->
+      Db.data_to_int (List.hd (Db.query_rows conn "SELECT COUNT(*) FROM quest_sessions WHERE quest='qadhoc' AND session_id='CONV-ADHOC';" [])).(0)) in
+    assert_equal 1 qs_cnt;
+    let non_out = hook ~cwd:"/tmp" ~env:glob_env (Printf.sprintf {|{"hook_event_name":"SessionStart","session_id":"SN1","cwd":"%s"}|} non_real) in
+    assert_equal "not a bp3 repo" (non_out |> member "reason" |> to_string);
+    assert_bool "non-bp3 git repo created no registry" (not (Sys.file_exists (Filename.concat non_real ".git/bp3-run-registry.json")));
+    (* session-to-statusline isolation, release clear rules, traversal, 24h GC, map-backed, map-only, durable quest_sessions *)
+    let sess_dir = Filename.concat repo_real ".git/bp3/session-to-statusline" in
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PreToolUse","conversationId":"conv-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk prepare --quest q-alpha"}}}|} repo_real));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/q-beta/quest.red-ink.json"}}}|} repo_real repo_real));
+    assert_bool "conv-A & conv-B written" (Sys.file_exists (Filename.concat sess_dir "conv-A.json") && Sys.file_exists (Filename.concat sess_dir "conv-B.json"));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release q-alpha --dry-run"}}}|} repo_real));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUseFailure","conversationId":"conv-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release q-alpha"}},"error":"exit 1"}|} repo_real));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PreToolUse","conversationId":"conv-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release q-alpha"}}}|} repo_real));
+    assert_bool "dry-run/fail/pre keep conv-A" (Sys.file_exists (Filename.concat sess_dir "conv-A.json"));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release q-alpha"}}}|} repo_real));
+    assert_bool "post release clears conv-A only" (not (Sys.file_exists (Filename.concat sess_dir "conv-A.json")) && Sys.file_exists (Filename.concat sess_dir "conv-B.json"));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"../escape","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-alpha r"}}}|} repo_real));
+    assert_bool "traversal blocked" (not (Sys.file_exists (Filename.concat repo_real ".git/bp3/escape.json")));
+    write_file_h (Filename.concat sess_dir "stale-old.json")
+      {|{"session_id":"stale-old","target_kind":"quest","quest":"old-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1000}|};
+    ignore (hook (Printf.sprintf {|{"hookEventName":"SessionStart","conversationId":"conv-C","cwd":"%s"}|} repo_real));
+    assert_bool "stale pruned, fresh kept" (not (Sys.file_exists (Filename.concat sess_dir "stale-old.json")) && Sys.file_exists (Filename.concat sess_dir "conv-B.json"));
+    (* Map-backed quest preserves parent map & drops on switch; zero-arg map r + release --map *)
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-QM","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk prepare --quest q-alpha --base map/demo-map"}}}|} repo_real));
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-QM","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-alpha n n1 e handoff --commit abc --reason ok"}}}|} repo_real));
+    assert_equal "demo-map" (Yojson.Safe.from_file (Filename.concat sess_dir "conv-QM.json") |> member "map" |> to_string);
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-QM","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-other r"}}}|} repo_real));
+    assert_equal `Null (Yojson.Safe.from_file (Filename.concat sess_dir "conv-QM.json") |> member "map");
+    write_file_h (Filename.concat repo_real "docs/maps/demo-map/map.json")
+      {|{"version":1,"id":"demo-map","status":"proposed","title":"Demo","tldr":"t","context":"c","tracks":[{"id":"t1","title":"T1"}],"quests":[]}|};
+    ignore (run_cli [ "map"; "start"; "demo-map" ]);
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 map r"}}}|} repo_real));
+    assert_equal "demo-map" (Yojson.Safe.from_file (Filename.concat sess_dir "conv-M1.json") |> member "map" |> to_string);
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release --map demo-map --no-gh"}}}|} repo_real));
+    assert_bool "release --map cleared conv-M1" (not (Sys.file_exists (Filename.concat sess_dir "conv-M1.json")));
+    (* Durable SQLite quest_sessions dedupe + fin protection + nonexistent quest ignored *)
+    let qb_phases () = Db.with_db ~path:db (fun conn ->
+      Db.data_to_str (List.hd (Db.query_rows conn "SELECT phases_json FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';" [])).(0)
+      |> Yojson.Safe.from_string |> to_list |> List.length) in
+    assert_equal 1 (qb_phases ());
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/q-beta/quest.red-ink.json"}}}|} repo_real repo_real));
+    assert_equal 1 (qb_phases ());
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-beta r"}}}|} repo_real));
+    assert_equal 2 (qb_phases ());
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 warden q-beta --format json"}}}|} repo_real));
+    assert_equal 3 (qb_phases ());
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-beta r"}}}|} repo_real));
+    assert_equal 3 (qb_phases ());
+    ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q c five-kinds"}}}|} repo_real));
+    let ghost_cnt = Db.with_db ~path:db (fun conn ->
+      Db.data_to_int (List.hd (Db.query_rows conn "SELECT COUNT(*) FROM quest_sessions WHERE quest='five-kinds';" [])).(0)) in
+    assert_equal 0 ghost_cnt;
+    assert_bool "no legacy sessions/ or quest-sessions/"
+      (not (Sys.file_exists (Filename.concat repo_real ".git/bp3/sessions"))
+       && not (Sys.file_exists (Filename.concat repo_real ".git/bp3/quest-sessions")));
+    (* Map-only repo (docs/maps/, no docs/quests/) *)
+    let mo = Filename.concat base "map-only" in
+    mkdir_p_h (Filename.concat mo ".git/refs/heads");
+    write_file_h (Filename.concat mo ".git/HEAD") "ref: refs/heads/master\n";
+    write_file_h (Filename.concat mo "docs/maps/only-map/map.json")
+      {|{"version":1,"id":"only-map","status":"active","title":"Only","tldr":"t","context":"c","tracks":[],"quests":[]}|};
+    let mo_real = Unix.realpath mo in
+    ignore (hook ~cwd:mo_real ~env:glob_env (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"mo-1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/maps/only-map/map.red-ink.json"}}}|} mo_real mo_real));
+    assert_equal "only-map" (Yojson.Safe.from_file (Filename.concat mo_real ".git/bp3/session-to-statusline/mo-1.json") |> member "map" |> to_string))
+
 let () =
   run_test_tt_main
     ("hooks" >::: [
+       "case_cli_hooks_full_stdin_and_session_matrix" >:: case_cli_hooks_full_stdin_and_session_matrix;
        "case_parse_edge_cycle_reads_the_edge_from_field_2_and_the_cycle_from_the_last_field" >:: case_parse_edge_cycle_reads_the_edge_from_field_2_and_the_cycle_from_the_last_field;
        "case_attempted_edge_finds_the_edge_after_the_u_or_update_verb" >:: case_attempted_edge_finds_the_edge_after_the_u_or_update_verb;
        "case_extract_preset_reads_a_key_value_up_to_a_space_or_quote" >:: case_extract_preset_reads_a_key_value_up_to_a_space_or_quote;
