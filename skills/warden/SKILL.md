@@ -31,7 +31,16 @@ Before any playback or audit, check each node:
 |---|---|
 | Design settled | no open questions in `quest.json`; no unadopted `quest.red-ink.json` / `quest.2b-reviewed.json` working copy |
 | Acceptance met | every Acceptance case has `observed` evidence (run output, ledger line, test), not prose |
-| Review judged the node | the grade verdict binds the bound commit AND the node's acceptance cases |
+| Review judged the node | match the consumed attempt to the exact revision, expected roles and every acceptance case |
+
+Read `bp3 q <quest> n <node> r` by cycle. Compare `grades[]` with
+`evidence[]`: `verified` means proof was checked, not that the gate
+passed. Inspect the binding, challenges, gate, checks and workload.
+Legacy `absent` means no recorded proof, not a failed check or implied
+pass. Require independent historical receipts for those cases; never
+infer grades from transcripts or metrics. Report missing proof separately
+from verified failures, and include retry cost, probe seconds and lookup
+bytes from direct collection when available.
 
 Any node failing a check stops the landing. Do not present a clean
 playback over a failed node: open `/red-ink` on that node (working
@@ -81,7 +90,7 @@ copy, owner as gate) and settle it first.
        `open_questions_survived` (catches `chapters.red_chair.open_questions`
        still open at `goal_fin`);
      - `grade_rule_ids` and cross-quest `feedback_rollup` telemetry
-       aggregated from ledger `e grade --rule-ids` and `feedback.json`
+       aggregated from ledger grade rule IDs and `feedback.json`
        records against `context.json#chapters.grading`;
      - status-immutable `quest.json` (`proposed` until `bp3 release`
        stamps `status: landed` once) plus `feedback.json` / `demo/`
