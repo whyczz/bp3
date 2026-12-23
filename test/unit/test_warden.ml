@@ -3474,8 +3474,1036 @@ let case_partial_specialist_coverage_and_mechanical_delta_roster _ =
   assert_equal 2
     (Warden.effective_cycle_roles ~graders:Backpack.default_execution_graders qe n_mech_no_roles ~cycle:1)
 
+(* ---------- In-process Bp3_cli warden / human-log / query orchestration (0 forks) ---------- *)
+
+let rec rm_rf path =
+  if Sys.file_exists path then begin
+    let is_link =
+      try (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+      with Unix.Unix_error _ -> false in
+    if is_link || not (Sys.is_directory path) then
+      (try Unix.unlink path with Unix.Unix_error _ -> ())
+    else begin
+      (try Unix.chmod path 0o700 with Unix.Unix_error _ -> ());
+      Array.iter (fun e -> rm_rf (Filename.concat path e)) (Sys.readdir path);
+      (try Unix.rmdir path with Unix.Unix_error _ -> ())
+    end
+  end
+
+let rec mkdir_p path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let write_file path content =
+  mkdir_p (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
+
+let with_temp_warden_env f =
+  let base = Filename.temp_file "bp3-warden-unit-" "" in
+  Sys.remove base;
+  Unix.mkdir base 0o755;
+  let repo = Filename.concat base "repo" in
+  let home = Filename.concat base "home" in
+  let desks = Filename.concat base "desks" in
+  let empty = Filename.concat base "empty" in
+  let db = Filename.concat base "bp3.sqlite" in
+  mkdir_p (Filename.concat repo ".git/refs/heads");
+  mkdir_p (Filename.concat repo "plans");
+  mkdir_p (Filename.concat repo "docs/quests");
+  mkdir_p home;
+  mkdir_p desks;
+  mkdir_p empty;
+  write_file (Filename.concat repo ".git/HEAD") "ref: refs/heads/master\n";
+  write_file (Filename.concat repo "a.txt") "base\n";
+  write_file (Filename.concat repo "plans/default.yaml")
+    "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\n";
+  let repo_real = Unix.realpath repo in
+  let base_env = [
+    ("BP3_DB", db);
+    ("BP3_ROOT", repo_real);
+    ("HOME", home);
+    ("BP3_DESKS_DIR", desks);
+    ("BP3_HARNESS", "agy");
+    ("BP3_MODEL", "gemini-3-pro");
+    ("BP3_DECIDER", "");
+    ("BP3_SESSION_ID", "");
+    ("PI_SESSION_ID", "");
+  ] in
+  let run ?(extra = []) args =
+    Bp3_cli.run_captured ~cwd:repo_real ~env:(extra @ base_env) args in
+  let run_json ?(extra = []) ?(want_rc = 0) args =
+    let r = run ~extra args in
+    assert_equal ~printer:string_of_int
+      ~msg:(Printf.sprintf "cmd=%s out=%s err=%s" (String.concat " " args) r.stdout r.stderr)
+      want_rc r.exit_code;
+    Yojson.Safe.from_string r.stdout in
+  let repo_id () =
+    Db.with_db ~path:db (fun conn ->
+      match Db.query_rows conn "SELECT repo_id FROM repos LIMIT 1;" [] with
+      | row :: _ -> Db.data_to_int row.(0)
+      | [] ->
+          let r = Repo_store.upsert_in conn ~root_path:repo_real ~mode:"host" ~ts:"2026-11-23T00:00:00Z" () in
+          r.Repo_store.repo_id) in
+  let exec_sql sql =
+    Db.with_db ~path:db (fun conn -> Db.exec_sql conn sql) in
+  let seed_handoff ?(ts = "2026-11-23T10:00:00Z") ~quest ~node ~sha () =
+    let rid = repo_id () in
+    Db.with_db ~path:db (fun conn ->
+      match Store_db.get_node_in conn ~repo_id:rid ~quest ~node with
+      | None -> assert_failure ("missing node " ^ quest ^ "/" ^ node)
+      | Some nrow ->
+          let ev : Store_db.new_event = {
+            ne_ts = ts; ne_edge = "handoff"; ne_from_st = nrow.n_state; ne_to_st = "handed_off";
+            ne_cycle = nrow.n_cycle; ne_commit_sha = Some sha; ne_verdict = None;
+            ne_reason = "seed"; ne_harness = "agy"; ne_model = "gemini-3-pro";
+            ne_decider = "agent"; ne_bp3_version = Gitx.bp3_version; ne_run_id = "";
+            ne_checkpoint = None; ne_extra = [];
+          } in
+          match Store_db.append_node_event_in conn ~repo_id:rid ~quest ~node
+                  ~expect_seq:nrow.n_seq ~next_state:"handed_off" ~next_cycle:nrow.n_cycle
+                  ~next_last_commit:sha ~event:ev () with
+          | Ok _ -> ()
+          | Error _ -> assert_failure "seed_handoff failed") in
+  let insert_metric ~quest ~node ~ts ~metric ~value ~unit_ ~cycle ~run_id ~harness ~model =
+    let rid = repo_id () in
+    Db.with_db ~path:db (fun conn ->
+      Db.exec_params conn
+        "INSERT INTO metrics (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"
+        [ Sqlite3.Data.INT (Int64.of_int rid); Sqlite3.Data.TEXT quest; Sqlite3.Data.TEXT node;
+          Sqlite3.Data.TEXT ts; Sqlite3.Data.TEXT metric; Sqlite3.Data.TEXT value;
+          Sqlite3.Data.TEXT unit_; Sqlite3.Data.INT (Int64.of_int cycle);
+          Sqlite3.Data.TEXT run_id; Sqlite3.Data.TEXT harness; Sqlite3.Data.TEXT model ]) in
+  let insert_quest_session ~quest ~sid ~harness ~first_seen ~last_seen ~phases_json =
+    let rid = repo_id () in
+    Db.with_db ~path:db (fun conn ->
+      Db.exec_params conn
+        "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?);"
+        [ Sqlite3.Data.INT (Int64.of_int rid); Sqlite3.Data.TEXT quest; Sqlite3.Data.TEXT sid;
+          Sqlite3.Data.TEXT harness; Sqlite3.Data.TEXT first_seen; Sqlite3.Data.TEXT last_seen;
+          Sqlite3.Data.TEXT phases_json ]) in
+  Fun.protect ~finally:(fun () -> rm_rf base) (fun () ->
+    f ~base ~repo:repo_real ~empty ~db ~run ~run_json ~exec_sql ~seed_handoff
+      ~insert_metric ~insert_quest_session)
+
+let json_findings j =
+  Yojson.Safe.Util.(j |> member "findings" |> to_list)
+
+let json_has_finding pred j =
+  List.exists pred (json_findings j)
+
+let json_str_mem k j =
+  match Yojson.Safe.Util.member k j with `String s -> s | _ -> ""
+
+let json_int_mem k j =
+  match Yojson.Safe.Util.member k j with `Int n -> n | _ -> -1
+
+let json_list_strs k j =
+  Yojson.Safe.Util.(j |> member k |> to_list |> List.map to_string)
+
+let case_cli_warden_core_filters_and_refusals _ =
+  with_temp_warden_env (fun ~base ~repo ~empty ~db:_ ~run ~run_json ~exec_sql ~seed_handoff
+      ~insert_metric ~insert_quest_session:_ ->
+    let mk_q slug st =
+      write_file (Filename.concat repo ("docs/quests/" ^ slug ^ "/quest.json"))
+        (Printf.sprintf
+           {|{"version":1,"quest":"%s","status":"%s","title":"%s","tldr":"t","bump":"patch","chapters":{"nodes":[]}}|}
+           slug st slug) in
+    mk_q "2026-11-23-q1" "active";
+    mk_q "2026-11-23-q2" "active";
+    ignore (run_json [ "q"; "c"; "2026-11-23-q1"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "2026-11-23-q1"; "c"; "na" ]);
+    ignore (run_json [ "q"; "2026-11-23-q1"; "c"; "nb" ]);
+    ignore (run_json [ "q"; "c"; "2026-11-23-q2"; "--type"; "default" ]);
+    let sha1 = "1111111111111111111111111111111111111111" in
+    let sha2 = "2222222222222222222222222222222222222222" in
+    let sha3 = "3333333333333333333333333333333333333333" in
+    let sha_nb = "4444444444444444444444444444444444444444" in
+    (* c1 minor bounce, c2 vacuous bounce, c3 Layer-2 anomalies + grade inversion *)
+    seed_handoff ~ts:"2026-11-23T10:01:00Z" ~quest:"2026-11-23-q1" ~node:"na" ~sha:sha1 ();
+    ignore (run_json [ "q"; "2026-11-23-q1"; "n"; "na"; "e"; "grade"; "--verdict"; "needs_fix"; "--reason"; "[minor] rename local variable" ]);
+    seed_handoff ~ts:"2026-11-23T10:02:00Z" ~quest:"2026-11-23-q1" ~node:"na" ~sha:sha2 ();
+    ignore (run_json [ "q"; "2026-11-23-q1"; "n"; "na"; "e"; "grade"; "--verdict"; "needs_fix"; "--reason"; "[major] test stays green under mutation" ]);
+    seed_handoff ~ts:"2026-11-23T10:05:00Z" ~quest:"2026-11-23-q1" ~node:"na" ~sha:sha3 ();
+    ignore (run_json [ "q"; "2026-11-23-q1"; "n"; "na"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    (* Align deterministic timestamps on ledger_events so transcripts join without sleep *)
+    exec_sql "UPDATE ledger_events SET ts='2026-11-23T10:00:00Z' WHERE quest='2026-11-23-q1' AND node='na' AND edge='create';";
+    exec_sql "UPDATE ledger_events SET ts='2026-11-23T10:01:30Z' WHERE quest='2026-11-23-q1' AND node='na' AND edge='grade' AND cycle=2;";
+    exec_sql "UPDATE ledger_events SET ts='2026-11-23T10:02:30Z' WHERE quest='2026-11-23-q1' AND node='na' AND edge='grade' AND cycle=3;";
+    exec_sql "UPDATE ledger_events SET ts='2026-11-23T10:06:00Z' WHERE quest='2026-11-23-q1' AND node='na' AND edge='grade' AND verdict='ship';";
+    seed_handoff ~ts:"2026-11-23T10:07:00Z" ~quest:"2026-11-23-q1" ~node:"nb" ~sha:sha_nb ();
+    ignore (run_json [ "q"; "2026-11-23-q1"; "n"; "nb"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    let agy_dir = Filename.concat base "agy" in
+    write_file (Filename.concat agy_dir "conv-author/.system_generated/logs/transcript.jsonl")
+      (String.concat "\n" [
+        {|{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-20T00:00:00Z","content":"kickoff quest"}|};
+        {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.100Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":10000,"output_tokens":50,"cache_read_tokens":1000}|};
+        {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.150Z","content":"err1"}|};
+        {|{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.200Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":10000,"output_tokens":50,"cache_read_tokens":1000}|};
+        {|{"step_index":4,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.250Z","content":"err2"}|};
+        {|{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.300Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":10000,"output_tokens":50,"cache_read_tokens":1000}|};
+        {|{"step_index":6,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:03:00.350Z","content":"err3"}|};
+        {|{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.400Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}],"input_tokens":20000,"output_tokens":50,"cache_read_tokens":1000}|};
+        {|{"step_index":8,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-23T10:03:00.450Z","content":"ok"}|};
+        {|{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.500Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}],"input_tokens":30000,"output_tokens":50,"cache_read_tokens":1000}|};
+        {|{"step_index":10,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-23T10:03:00.550Z","content":"ok"}|};
+        {|{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-23T10:03:00.600Z","content":"mid-node steer fix"}|};
+        {|{"step_index":12,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:03:00.700Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"./bin/bp3 q 2026-11-23-q1 n na e handoff --commit 3333333 --reason c3\""}}],"input_tokens":510000,"output_tokens":100,"cache_read_tokens":10000}|};
+        {|{"step_index":13,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-23T10:03:00.750Z","content":"{\"ok\":true,\"state\":\"handed_off\"}"}|};
+      ] ^ "\n");
+    write_file (Filename.concat agy_dir "conv-grade/.system_generated/logs/transcript.jsonl")
+      (String.concat "\n" [
+        {|{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-23T10:05:10.100Z","content":"Grade na at 3333333 in quest 2026-11-23-q1, cycle 3."}|};
+        {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:05:10.800Z","model":"gemini-3-pro","tool_calls":[],"input_tokens":10000,"output_tokens":30000,"cache_read_tokens":1000}|};
+      ] ^ "\n");
+    ignore (run_json [ "q"; "2026-11-23-q1"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy_dir ]);
+    let out = run_json [ "warden"; "2026-11-23-q1"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy_dir ] in
+    assert_equal "quest" (json_str_mem "scope" out);
+    assert_equal (`String "W_NO_REPO_CONFIG")
+      Yojson.Safe.Util.(out |> member "warnings" |> index 0 |> member "code");
+    assert_bool "sessions_scanned >= 2" (json_int_mem "sessions_scanned" out >= 2);
+    List.iter (fun r ->
+      assert_bool ("rule " ^ r)
+        (json_has_finding (fun f ->
+           json_str_mem "rule" f = r
+           && String.length (json_str_mem "observed" f) > 0
+           && String.length (json_str_mem "threshold" f) > 0
+           && String.length (json_str_mem "evidence_ref" f) > 0
+           && String.length (json_str_mem "summary" f) > 0) out))
+      [ "missing_repo_config"; "multi_active_quest"; "cycle_outlier"; "minor_only_bounce";
+        "vacuous_test_bounce"; "grade_inversion"; "coverage_gap";
+        "tool_retry_loop"; "full_gate_in_author"; "context_bloat"; "human_steer" ];
+    (* --no-sessions & empty dirs & --format table *)
+    let nos = run_json [ "warden"; "2026-11-23-q1"; "--no-sessions" ] in
+    assert_equal 0 (json_int_mem "sessions_scanned" nos);
+    assert_equal 0 Yojson.Safe.Util.(nos |> member "counts" |> member "by_layer" |> member "session" |> to_int);
+    let emp = run_json [ "warden"; "2026-11-23-q1"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal 0 (json_int_mem "sessions_scanned" emp);
+    let tbl = run [ "warden"; "2026-11-23-q1"; "--no-sessions"; "--format"; "table" ] in
+    assert_equal 0 tbl.exit_code;
+    assert_bool "table headers" (Tx.contains tbl.stdout "RULE" && Tx.contains tbl.stdout "OBSERVED" && Tx.contains tbl.stdout "cycle_outlier");
+    (* feedback.json skip on bare warden vs --all vs explicit vs --last 1 *)
+    write_file (Filename.concat repo "docs/quests/2026-11-23-q1/feedback.json")
+      {|{"version":1,"quest":"2026-11-23-q1","date":"2026-11-23"}|};
+    mk_q "2026-11-23-q3" "landed";
+    ignore (run_json [ "q"; "c"; "2026-11-23-q3"; "--type"; "default" ]);
+    let bare = run_json [ "warden"; "--no-sessions" ] in
+    assert_equal "repo" (json_str_mem "scope" bare);
+    assert_bool "bare skips q1, keeps q2 & q3"
+      (let qs = json_list_strs "quests" bare in
+       (not (List.mem "2026-11-23-q1" qs)) && List.mem "2026-11-23-q2" qs && List.mem "2026-11-23-q3" qs);
+    let all = run_json [ "warden"; "--all"; "--no-sessions" ] in
+    assert_bool "--all includes q1" (List.mem "2026-11-23-q1" (json_list_strs "quests" all));
+    let expl = run_json [ "warden"; "2026-11-23-q1"; "--no-sessions" ] in
+    assert_equal [ "2026-11-23-q1" ] (json_list_strs "quests" expl);
+    let last1 = run_json [ "warden"; "--last"; "1"; "--no-sessions" ] in
+    assert_equal [ "2026-11-23-q3" ] (json_list_strs "quests" last1);
+    (* Refusals + -h *)
+    let e_flag = run_json ~want_rc:2 [ "warden"; "--bad-flag" ] in
+    assert_equal "E_USAGE" (json_str_mem "code" (Yojson.Safe.Util.member "error" e_flag));
+    let e_unk = run_json ~want_rc:2 [ "warden"; "no-such-quest" ] in
+    assert_equal "E_NOT_FOUND" (json_str_mem "code" (Yojson.Safe.Util.member "error" e_unk));
+    let e_both = run_json ~want_rc:2 [ "warden"; "2026-11-23-q1"; "--all" ] in
+    assert_equal "E_USAGE" (json_str_mem "code" (Yojson.Safe.Util.member "error" e_both));
+    let h = run [ "warden"; "-h" ] in
+    assert_equal 0 h.exit_code;
+    assert_bool "-h help" (Tx.contains h.stdout "bp3 warden" && Tx.contains h.stdout "--no-sessions");
+    (* backpack.json clears missing_repo_config & honors warden.grade_wall_s *)
+    ignore (run_json [ "q"; "2026-11-23-q3"; "c"; "nslow" ]);
+    seed_handoff ~ts:"2026-11-25T10:00:00Z" ~quest:"2026-11-23-q3" ~node:"nslow" ~sha:sha1 ();
+    ignore (run_json [ "q"; "2026-11-23-q3"; "n"; "nslow"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    insert_metric ~quest:"2026-11-23-q3" ~node:"nslow" ~ts:"2026-11-25T10:07:30Z"
+      ~metric:"grade.wall_s" ~value:"450.0" ~unit_:"s" ~cycle:1 ~run_id:"agy:c1"
+      ~harness:"grade-transcripts" ~model:"gemini-3-pro";
+    let def_w = run_json [ "warden"; "2026-11-23-q3"; "--no-sessions" ] in
+    assert_bool "default 300s flags 450s"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "cycle_outlier" && json_str_mem "node" f = "nslow") def_w);
+    write_file (Filename.concat repo "backpack.json")
+      {|{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":600}}|};
+    let w600 = run_json [ "warden"; "2026-11-23-q3"; "--no-sessions" ] in
+    assert_equal `Null (Yojson.Safe.Util.member "warnings" w600);
+    assert_bool "600s clears missing_repo_config and cycle_outlier"
+      (not (json_has_finding (fun f -> let r = json_str_mem "rule" f in r = "missing_repo_config" || r = "cycle_outlier") w600));
+    write_file (Filename.concat repo "backpack.json")
+      {|{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":400}}|};
+    let w400 = run_json [ "warden"; "2026-11-23-q3"; "--no-sessions" ] in
+    assert_bool "400s flags 450s"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "cycle_outlier" && json_str_mem "threshold" f = "> 400s grade wall") w400);
+    (* planned_gates[] for human-gate + human-actor (Ticket #143) + proposed quest *)
+    mk_q "2026-11-26-qgate" "proposed";
+    ignore (run_json [ "q"; "c"; "2026-11-26-qgate"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "2026-11-26-qgate"; "c"; "av-gate"; "--kind"; "human-gate" ]);
+    ignore (run_json ~extra:[ ("BP3_DECIDER", "human") ]
+              [ "q"; "2026-11-26-qgate"; "n"; "av-gate"; "e"; "approve"; "--reason"; "AV approved" ]);
+    exec_sql "UPDATE quests SET status='landed' WHERE slug IN ('2026-11-23-q1','2026-11-23-q2','2026-11-23-q3');";
+    let wg1 = run_json [ "warden"; "2026-11-26-qgate"; "--no-sessions" ] in
+    assert_equal 0 (List.length (json_findings wg1));
+    assert_equal 1 (List.length Yojson.Safe.Util.(wg1 |> member "planned_gates" |> to_list));
+    let wg1_tbl = run [ "warden"; "2026-11-26-qgate"; "--no-sessions"; "--format"; "table" ] in
+    assert_bool "(1 planned gate)" (Tx.contains wg1_tbl.stdout "(1 planned gate)");
+    ignore (run_json [ "q"; "2026-11-26-qgate"; "c"; "av-actor"; "--kind"; "human-actor" ]);
+    ignore (run_json ~extra:[ ("BP3_DECIDER", "human-lgtm-from-llm-session") ]
+              [ "q"; "2026-11-26-qgate"; "n"; "av-actor"; "e"; "approve"; "--reason"; "owner LGTM in chat" ]);
+    let wg2 = run_json [ "warden"; "2026-11-26-qgate"; "--no-sessions" ] in
+    assert_equal 0 (List.length (json_findings wg2));
+    let pgs = Yojson.Safe.Util.(wg2 |> member "planned_gates" |> to_list) in
+    assert_equal 2 (List.length pgs);
+    assert_bool "human-actor decider distinct"
+      (List.exists (fun p -> json_str_mem "node" p = "av-actor" && json_str_mem "decider" p = "human-lgtm-from-llm-session") pgs);
+    mk_q "2026-11-26-qproposed" "proposed";
+    let wprop = run_json [ "warden"; "2026-11-26-qproposed"; "--no-sessions" ] in
+    assert_equal [ "2026-11-26-qproposed" ] (json_list_strs "quests" wprop);
+    assert_equal 0 (List.length (json_findings wprop)))
+
+let case_cli_warden_human_log_query_and_bleed _ =
+  with_temp_warden_env (fun ~base ~repo ~empty ~db:_ ~run ~run_json ~exec_sql ~seed_handoff
+      ~insert_metric:_ ~insert_quest_session ->
+    write_file (Filename.concat repo "backpack.json")
+      {|{"version":1,"repo":"warden-fx","lifecycle":"alpha"}|};
+    let mk_q slug st =
+      write_file (Filename.concat repo ("docs/quests/" ^ slug ^ "/quest.json"))
+        (Printf.sprintf
+           {|{"version":1,"quest":"%s","status":"%s","title":"%s","tldr":"t","bump":"patch","chapters":{"nodes":[]}}|}
+           slug st slug) in
+    mk_q "2026-11-26-qproposed" "proposed";
+    let hl_agy = Filename.concat base "hl-agy" in
+    let f_ri = Filename.concat hl_agy "conv-redink/.system_generated/logs/transcript.jsonl" in
+    let f_ret = Filename.concat hl_agy "conv-retro/.system_generated/logs/transcript.jsonl" in
+    write_file f_ri (String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T10:00:05Z","content":"let's red-ink qproposed"}|};
+      {|{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T10:00:10Z","model":"gemini-3-pro","tool_calls":[{"name":"ask_question","args":{"questions":"[{\"question\":\"Kill --planned?\"}]"}}],"input_tokens":500,"output_tokens":50,"cache_read_tokens":100}|};
+      {|{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-27T10:00:20Z","content":"Created At: 2026-11-27\nCompleted At: 2026-11-27\nA1: Yes kill --planned"}|};
+      {|{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T10:05:00Z","content":"now start inducting"}|};
+    ] ^ "\n");
+    write_file f_ret (String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T11:00:00Z","content":"please inspect docs/quests/2026-11-26-qproposed/QUEST.md"}|};
+      {|{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T11:00:05Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":500,"output_tokens":20,"cache_read_tokens":0}|};
+      {|{"step_index":3,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:06Z","content":"err1"}|};
+      {|{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T11:00:07Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":500,"output_tokens":20,"cache_read_tokens":0}|};
+      {|{"step_index":5,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:08Z","content":"err2"}|};
+      {|{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T11:00:09Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"dune build\""}}],"input_tokens":500,"output_tokens":20,"cache_read_tokens":0}|};
+      {|{"step_index":7,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:10Z","content":"err3"}|};
+    ] ^ "\n");
+    Unix.utimes f_ri 1795687200. 1795687200.;
+    Unix.utimes f_ret 1795690800. 1795690800.;
+    let t_ri = int_of_float (Option.get (Tx.seconds "2026-11-27T10:00:00Z")) in
+    let t_in = int_of_float (Option.get (Tx.seconds "2026-11-27T10:04:00Z")) in
+    insert_quest_session ~quest:"2026-11-26-qproposed" ~sid:"conv-redink" ~harness:"agy"
+      ~first_seen:"2026-11-27T10:00:00Z" ~last_seen:"2026-11-27T10:04:00Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"red-ink","ts":%d},{"phase":"induct","ts":%d}]|} t_ri t_in);
+    let wf = run_json [ "warden"; "2026-11-26-qproposed"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal 3 (json_int_mem "human_turns_count" wf);
+    let hl = run_json [ "warden"; "human-log"; "2026-11-26-qproposed"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal 2 (List.length (json_list_strs "sessions" hl));
+    let ints = Yojson.Safe.Util.(hl |> member "interactions" |> to_list) in
+    assert_equal 4 (List.length ints);
+    assert_bool "ask_question + induct"
+      (List.exists (fun i -> json_str_mem "source" i = "ask_question" && json_str_mem "phase" i = "red-ink") ints
+       && List.exists (fun i -> json_str_mem "phase" i = "induct" && json_str_mem "human_said" i = "now start inducting") ints);
+    let hl_ri = run_json [ "warden"; "human-log"; "2026-11-26-qproposed"; "--phase"; "red-ink"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal 2 (List.length Yojson.Safe.Util.(hl_ri |> member "interactions" |> to_list));
+    let hl_lim = run_json [ "warden"; "human-log"; "2026-11-26-qproposed"; "--limit"; "1"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal (`Bool true) (Yojson.Safe.Util.member "truncated" hl_lim);
+    let tbl_hl = run [ "warden"; "human-log"; "2026-11-26-qproposed"; "--limit"; "1"; "--format"; "table"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_bool "hl table" (Tx.contains tbl_hl.stdout "HUMAN SAID" && Tx.contains tbl_hl.stdout "truncated");
+    let lat = run_json [ "warden"; "human-log"; "--session"; "latest"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal "conv-retro" (json_str_mem "session_id" lat);
+    let ws = run_json [ "warden"; "--session"; "latest"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_bool "session retry loop no steer"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "tool_retry_loop") ws
+       && not (json_has_finding (fun f -> json_str_mem "rule" f = "human_steer") ws));
+    let q_res = run_json [ "warden"; "query"; "conv-redink"; "--around"; "3"; "--window"; "1"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal 3 (List.length Yojson.Safe.Util.(q_res |> member "steps" |> to_list));
+    let q_tbl = run [ "warden"; "query"; "latest"; "--around"; "1"; "--window"; "1"; "--format"; "table"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_bool "query table" (Tx.contains q_tbl.stdout "conv-retro" && Tx.contains q_tbl.stdout "#1 [user]");
+    (* Refusals *)
+    ignore (run_json ~want_rc:2 [ "warden"; "query"; "latest" ]);
+    ignore (run_json ~want_rc:2 [ "warden"; "human-log"; "2026-11-26-qproposed"; "--session"; "latest" ]);
+    ignore (run_json ~want_rc:2 [ "warden"; "human-log"; "2026-11-26-qproposed"; "--phase"; "bogus" ]);
+    let q_nf = run_json ~want_rc:2 [ "warden"; "query"; "no-such-session"; "--around"; "1"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; hl_agy ] in
+    assert_equal "E_NOT_FOUND" (json_str_mem "code" (Yojson.Safe.Util.member "error" q_nf));
+    (* Section 12: pre-quest chatter excluded *)
+    let mq_agy = Filename.concat base "mq-agy" in
+    write_file (Filename.concat mq_agy "conv-multi/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T08:00:00Z","content":"<USER_REQUEST>\nearlier unrelated quest\n</USER_REQUEST>"}|};
+      {|{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T11:00:00Z","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>"}|};
+      {|{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T11:01:00Z","content":"<USER_REQUEST>\ninspect docs/quests/2026-11-26-qproposed/QUEST.md\n</USER_REQUEST>"}|};
+    ] ^ "\n");
+    let mq = run_json [ "warden"; "human-log"; "2026-11-26-qproposed"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; mq_agy ] in
+    assert_equal 1 (List.length Yojson.Safe.Util.(mq |> member "interactions" |> to_list));
+    (* Section 13 + 14: cap starvation + --after-step + bystander non-bleed *)
+    mk_q "2026-11-29-qmulti" "landed";
+    ignore (run_json [ "q"; "c"; "2026-11-29-qmulti"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "2026-11-29-qmulti"; "c"; "nm" ]);
+    seed_handoff ~ts:"2026-11-29T12:00:00Z" ~quest:"2026-11-29-qmulti" ~node:"nm" ~sha:"5555555555555555555555555555555555555555" ();
+    ignore (run_json [ "q"; "2026-11-29-qmulti"; "n"; "nm"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-11-29T12:00:00Z' WHERE quest='2026-11-29-qmulti';";
+    exec_sql "UPDATE quests SET status='landed' WHERE slug='2026-11-29-qmulti';";
+    let cap_agy = Filename.concat base "cap-agy" in
+    let old_lines = List.init 205 (fun i ->
+      let idx = i + 1 in
+      let msg = if idx = 5 then "plan docs/quests/2026-11-29-qmulti/QUEST.md later" else Printf.sprintf "earlier quest turn %d" idx in
+      Printf.sprintf
+        {|{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-20T01:%02d:%02dZ","content":"<USER_REQUEST>\n%s\n</USER_REQUEST>"}|}
+        idx ((idx - 1) / 60) ((idx - 1) mod 60) msg) in
+    let cur_lines = [
+      {|{"step_index":4100,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-29T12:00:10Z","content":"<USER_REQUEST>\nqmulti turn one\n</USER_REQUEST>"}|};
+      {|{"step_index":4120,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-29T12:00:20Z","content":"<USER_REQUEST>\nqmulti turn two\n</USER_REQUEST>"}|};
+      {|{"step_index":4150,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-29T12:00:30Z","content":"<USER_REQUEST>\nqmulti turn three\n</USER_REQUEST>"}|};
+      {|{"step_index":5001,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:00:00Z","content":"<USER_REQUEST>\nlater quest 5 turn 1\n</USER_REQUEST>"}|};
+      {|{"step_index":5002,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:01:00Z","content":"<USER_REQUEST>\nlater quest 5 turn 2\n</USER_REQUEST>"}|};
+    ] in
+    write_file (Filename.concat cap_agy "conv-cap/.system_generated/logs/transcript.jsonl")
+      (String.concat "\n" (old_lines @ cur_lines) ^ "\n");
+    write_file (Filename.concat cap_agy "conv-parallel-bystander/.system_generated/logs/transcript.jsonl")
+      (String.concat "\n" [
+        {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-29T12:00:10Z","content":"<USER_REQUEST>\nwork on unrelated fast-statusline quest\n</USER_REQUEST>"}|};
+        {|{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-29T12:00:15Z","tool_calls":[{"name":"read_file","args":{"Path":"\"docs/quests/2026-11-29-qmulti/QUEST.md\""}}]}|};
+        {|{"step_index":3,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-29T12:00:20Z","content":"git log: docs/quests/2026-11-29-qmulti/QUEST.md bp3 q 2026-11-29-qmulti r"}|};
+      ] ^ "\n");
+    let t_qm = int_of_float (Option.get (Tx.seconds "2026-11-29T12:00:00Z")) in
+    insert_quest_session ~quest:"2026-11-29-qmulti" ~sid:"conv-cap" ~harness:"agy"
+      ~first_seen:"2026-11-29T12:00:00Z" ~last_seen:"2026-11-29T12:00:30Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"induct","ts":%d}]|} t_qm);
+    let cap = run_json [ "warden"; "human-log"; "2026-11-29-qmulti"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; cap_agy ] in
+    let steps_of j = Yojson.Safe.Util.(j |> member "interactions" |> to_list |> List.map (fun x -> x |> member "step" |> to_int)) in
+    assert_equal [ 4100; 4120; 4150 ] (steps_of cap);
+    assert_bool "bystander excluded" (not (List.mem "conv-parallel-bystander" (json_list_strs "sessions" cap)));
+    let page = run_json [ "warden"; "human-log"; "2026-11-29-qmulti"; "--after-step"; "4100"; "--limit"; "1"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; cap_agy ] in
+    assert_equal [ 4120 ] (steps_of page);
+    let page_tbl = run [ "warden"; "human-log"; "2026-11-29-qmulti"; "--after-step"; "4100"; "--limit"; "1"; "--format"; "table"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; cap_agy ] in
+    assert_bool "--after-step hint" (Tx.contains page_tbl.stdout "--after-step 4120");
+    let spage = run_json [ "warden"; "human-log"; "--session"; "conv-cap"; "--after-step"; "204"; "--limit"; "10"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; cap_agy ] in
+    assert_equal [ 205; 4100; 4120; 4150; 5001; 5002 ] (steps_of spage);
+    ignore (run_json ~want_rc:2 [ "warden"; "human-log"; "2026-11-29-qmulti"; "--after-step"; "-1" ]);
+    (* Section 15: scratchpad gotchas read-only *)
+    ignore (run_json [ "q"; "2026-11-26-qproposed"; "scratchpad"; "add"; "--node"; "n1"; "--kind"; "gotcha"; "--key"; "mac-sym"; "--refs"; "src/quest/hooks.ml"; "--body"; "use canon_path_deep" ]);
+    ignore (run_json [ "q"; "2026-11-26-qproposed"; "scratchpad"; "add"; "--kind"; "gotcha"; "--key"; "old-g"; "--body"; "fixed" ]);
+    ignore (run_json [ "q"; "2026-11-26-qproposed"; "scratchpad"; "resolve"; "--key"; "old-g"; "--reason"; "fixed" ]);
+    ignore (run_json [ "q"; "2026-11-26-qproposed"; "scratchpad"; "add"; "--kind"; "fact"; "--body"; "info" ]);
+    let wsp = run_json [ "warden"; "2026-11-26-qproposed"; "--no-sessions" ] in
+    assert_equal 0 (List.length (json_findings wsp));
+    assert_equal 1 (List.length Yojson.Safe.Util.(wsp |> member "scratchpad_gotchas" |> to_list));
+    let wsp_tbl = run [ "warden"; "2026-11-26-qproposed"; "--no-sessions"; "--format"; "table" ] in
+    assert_bool "(1 open gotcha)" (Tx.contains wsp_tbl.stdout "(1 open gotcha)");
+    ignore (run_json [ "q"; "2026-11-26-qproposed"; "scratchpad"; "resolve"; "--key"; "mac-sym"; "--reason"; "settled" ]);
+    let wsp2 = run_json [ "warden"; "2026-11-26-qproposed"; "--no-sessions" ] in
+    assert_equal 0 (List.length Yojson.Safe.Util.(wsp2 |> member "scratchpad_gotchas" |> to_list));
+    assert_bool "no legacy scratchpad jsonl" (not (Sys.file_exists (Filename.concat repo ".git/bp3/scratchpad/2026-11-26-qproposed.jsonl")));
+    (* Section 20 (#49): secret redaction in JSON and table *)
+    let sec_agy = Filename.concat base "sec-agy" in
+    write_file (Filename.concat sec_agy "conv-sec-49/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-01T10:00:00Z","content":"<USER_REQUEST>\nUse https://discord.com/api/v10/webhooks/123456789/SecretTokenValue999 and ghp_1234567890abcdefghij123456\n</USER_REQUEST>"}
+|};
+    let sec_j = run_json [ "warden"; "human-log"; "--session"; "conv-sec-49"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; sec_agy ] in
+    let said = json_str_mem "human_said" (List.hd Yojson.Safe.Util.(sec_j |> member "interactions" |> to_list)) in
+    assert_bool "webhook redacted" (Tx.contains said "https://discord.com/api/webhooks/[REDACTED]");
+    assert_bool "secret scrubbed" (not (Tx.contains said "SecretTokenValue999") && not (Tx.contains said "ghp_1234567890abcdefghij123456"));
+    let sec_t = run [ "warden"; "human-log"; "--session"; "conv-sec-49"; "--format"; "table"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; sec_agy ] in
+    assert_bool "table scrubbed" (Tx.contains sec_t.stdout "discord.com/api/webhooks/[REDACTED]" && not (Tx.contains sec_t.stdout "SecretTokenValue999"));
+    (* Section 22 (#79): cold Pi grader/pass sessions excluded *)
+    let pi_sub = Filename.concat base "pi-sub" in
+    let f_hum = Filename.concat pi_sub "2026-12-12T10-00-00Z_human-sess-1.jsonl" in
+    let f_grd = Filename.concat pi_sub "2026-12-12T10-05-00Z_cold-grade-1.jsonl" in
+    let f_pas = Filename.concat pi_sub "2026-12-12T10-06-00Z_cold-pass-1.jsonl" in
+    write_file f_hum (String.concat "\n" [
+      {|{"type":"session","version":3,"id":"human-sess-1","timestamp":"2026-12-12T10:00:00Z","cwd":"/tmp"}|};
+      {|{"type":"message","id":"m1","timestamp":"2026-12-12T10:00:02Z","message":{"role":"user","content":[{"type":"text","text":"/induct 2026-11-26-qproposed"}]}}|};
+      {|{"type":"message","id":"m2","timestamp":"2026-12-12T10:00:04Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}|};
+    ] ^ "\n");
+    write_file f_grd (String.concat "\n" [
+      {|{"type":"session","version":3,"id":"cold-grade-1","timestamp":"2026-12-12T10:05:00Z","cwd":"/tmp"}|};
+      {|{"type":"message","id":"m1","timestamp":"2026-12-12T10:05:01Z","message":{"role":"user","content":[{"type":"text","text":"Grade n1 [correctness] at abc1234 (full SHA abc1234567890) in quest 2026-11-26-qproposed, cycle 1.\nBrief file: /tmp/brief.md"}]}}|};
+      {|{"type":"message","id":"m2","timestamp":"2026-12-12T10:05:02Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}|};
+    ] ^ "\n");
+    write_file f_pas (String.concat "\n" [
+      {|{"type":"session","version":3,"id":"cold-pass-1","timestamp":"2026-12-12T10:06:00Z","cwd":"/tmp"}|};
+      {|{"type":"message","id":"m1","timestamp":"2026-12-12T10:06:01Z","message":{"role":"user","content":[{"type":"text","text":"Pass quest/exit [red-chair] (quest 2026-11-26-qproposed)\nRead brief."}]}}|};
+      {|{"type":"message","id":"m2","timestamp":"2026-12-12T10:06:02Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}|};
+    ] ^ "\n");
+    Unix.utimes f_hum 1797069600. 1797069600.;
+    Unix.utimes f_grd 1797069900. 1797069900.;
+    Unix.utimes f_pas 1797069960. 1797069960.;
+    let hl_lat = run_json [ "warden"; "human-log"; "--session"; "latest"; "--dir"; empty; "--pi-dir"; pi_sub; "--agy-dir"; empty ] in
+    assert_equal "human-sess-1" (json_str_mem "session_id" hl_lat);
+    let hl_cold = run_json [ "warden"; "human-log"; "--session"; "cold-grade-1"; "--dir"; empty; "--pi-dir"; pi_sub; "--agy-dir"; empty ] in
+    assert_equal [] (json_list_strs "sessions" hl_cold);
+    let w_cold = run_json [ "warden"; "--session"; "cold-grade-1"; "--dir"; empty; "--pi-dir"; pi_sub; "--agy-dir"; empty ] in
+    assert_equal 0 (json_int_mem "human_turns_count" w_cold))
+
+let case_cli_warden_chapters_red_ink_and_maps _ =
+  with_temp_warden_env (fun ~base ~repo ~empty ~db:_ ~run ~run_json ~exec_sql ~seed_handoff
+      ~insert_metric ~insert_quest_session ->
+    write_file (Filename.concat repo "backpack.json")
+      {|{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":400}}|};
+    (* Section 16: JSON-only discovery, retro phases, bp3 q d lw_terminal, Warden chapters *)
+    write_file (Filename.concat repo "docs/quests/2026-12-02-jprop/quest.json")
+      {|{"version":1,"quest":"2026-12-02-jprop","status":"proposed","title":"JP","tldr":"t","bump":"patch","chapters":{"nodes":[]}}|};
+    let jri = Filename.concat base "jri-agy" in
+    write_file (Filename.concat jri "c1/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:00:00Z","content":"review docs/quests/2026-12-02-jprop/quest.red-ink.json"}
+|};
+    write_file (Filename.concat jri "c2/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:01:00Z","content":"diff docs/quests/2026-12-02-jprop/quest.2b-reviewed.json"}
+|};
+    write_file (Filename.concat jri "c3/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:02:00Z","content":"inspect docs/quests/2026-12-02-jprop/feedback.json"}
+|};
+    let jhl = run_json [ "warden"; "human-log"; "2026-12-02-jprop"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; jri ] in
+    assert_equal [ "red-ink"; "red-ink"; "fin" ]
+      (List.map (json_str_mem "phase") Yojson.Safe.Util.(jhl |> member "interactions" |> to_list));
+    (* Status-immutable canceled quest sets lw_terminal=true *)
+    write_file (Filename.concat repo "docs/quests/2026-12-02-jcancel/quest.json")
+      {|{"version":1,"quest":"2026-12-02-jcancel","status":"proposed","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-02-jcancel"; "--file"; "docs/quests/2026-12-02-jcancel/quest.json" ]);
+    ignore (run_json [ "q"; "d"; "2026-12-02-jcancel"; "--reason"; "canceled" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-02T12:00:00Z' WHERE quest='2026-12-02-jcancel';";
+    let jcan = Filename.concat base "jcan-agy" in
+    write_file (Filename.concat jcan "conv-jcan/.system_generated/logs/transcript.jsonl")
+      (String.concat "\n" [
+        {|{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T12:00:05Z","content":"cancel docs/quests/2026-12-02-jcancel/quest.json"}|};
+        {|{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:00:00Z","content":"unrelated future turn after cancel"}|};
+      ] ^ "\n");
+    insert_quest_session ~quest:"2026-12-02-jcancel" ~sid:"conv-jcan" ~harness:"agy"
+      ~first_seen:"2026-12-02T12:00:00Z" ~last_seen:"2026-12-02T12:00:10Z"
+      ~phases_json:{|[{"phase":"induct","ts":1796212800}]|};
+    let jcan_hl = run_json [ "warden"; "human-log"; "2026-12-02-jcancel"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; jcan ] in
+    assert_equal [ 10 ]
+      (List.map (json_int_mem "step") Yojson.Safe.Util.(jcan_hl |> member "interactions" |> to_list));
+    (* Warden chapters: design_followup_unlanded, open_questions_survived, grade_rule_ids, feedback_rollup *)
+    write_file (Filename.concat repo "docs/quests/2026-12-02-jfollow/quest.json")
+      {|{"version":1,"quest":"2026-12-02-jfollow","status":"active","title":"Followup","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"red_chair":{"findings":[{"id":"RC-9","rule_id":"r1","layer":"llm","severity":"major","claim":"Need followup","evidence":"src/a.ml","disposition":"followup_node","resolution":"node-missing"}],"open_questions":[{"question":"Left open?","owner":"owner"}]},"nodes":[{"id":"node-j1","title":"J1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-02-jfollow"; "--file"; "docs/quests/2026-12-02-jfollow/quest.json" ]);
+    seed_handoff ~ts:"2026-12-02T10:00:00Z" ~quest:"2026-12-02-jfollow" ~node:"node-j1" ~sha:"1111111111111111111111111111111111111111" ();
+    ignore (run_json [ "q"; "2026-12-02-jfollow"; "n"; "node-j1"; "e"; "grade"; "--verdict"; "ship"; "--rule-ids"; "constraints-signoff"; "--reason"; "ok" ]);
+    write_file (Filename.concat repo "docs/quests/2026-12-02-jfollow/feedback.json")
+      {|{"rule_ids":["constraints-signoff"],"findings":[{"rule_id":"cycle_outlier"}]}|};
+    let jf = run_json [ "warden"; "2026-12-02-jfollow"; "--no-sessions" ] in
+    assert_bool "followup + open_questions"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "design_followup_unlanded") jf
+       && json_has_finding (fun f -> json_str_mem "rule" f = "open_questions_survived") jf);
+    assert_equal (`Int 1) Yojson.Safe.Util.(jf |> member "grade_rule_ids" |> member "constraints-signoff");
+    assert_bool "feedback_rollup"
+      (List.exists (fun r -> json_str_mem "rule_id" r = "cycle_outlier") Yojson.Safe.Util.(jf |> member "feedback_rollup" |> to_list));
+    exec_sql "UPDATE quests SET status='landed' WHERE slug='2026-12-02-jfollow';";
+    (* Section 17: grade.active_s vs stalled grade.wall_s *)
+    write_file (Filename.concat repo "docs/quests/2026-11-29-qact/quest.json")
+      {|{"version":1,"quest":"2026-11-29-qact","status":"landed","title":"qact","tldr":"t","bump":"minor","chapters":{"nodes":[]}}|};
+    ignore (run_json [ "q"; "c"; "2026-11-29-qact"; "--type"; "default" ]);
+    ignore (run_json [ "q"; "2026-11-29-qact"; "c"; "nstall" ]);
+    ignore (run_json [ "q"; "2026-11-29-qact"; "c"; "nslowact" ]);
+    List.iter (fun nd ->
+      seed_handoff ~ts:"2026-11-29T10:00:00Z" ~quest:"2026-11-29-qact" ~node:nd ~sha:"1111111111111111111111111111111111111111" ();
+      ignore (run_json [ "q"; "2026-11-29-qact"; "n"; nd; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]))
+      [ "nstall"; "nslowact" ];
+    let pm nd m v r = insert_metric ~quest:"2026-11-29-qact" ~node:nd ~ts:"2026-11-29T10:00:00Z"
+        ~metric:m ~value:v ~unit_:"s" ~cycle:1 ~run_id:r ~harness:"grade-transcripts" ~model:"gemini-4-flash" in
+    pm "nstall" "grade.wall_s" "1312.0" "agy:c1";
+    pm "nstall" "grade.active_s" "95.0" "agy:c1";
+    pm "nstall" "author.wall_s" "623.0" "agy:a1";
+    pm "nstall" "author.active_s" "540.0" "agy:a1";
+    pm "nslowact" "grade.wall_s" "450.0" "agy:c2";
+    pm "nslowact" "grade.active_s" "420.0" "agy:c2";
+    pm "nslowact" "author.wall_s" "500.0" "agy:a2";
+    pm "nslowact" "author.active_s" "480.0" "agy:a2";
+    let wact = run_json [ "warden"; "2026-11-29-qact"; "--no-sessions" ] in
+    assert_bool "nstall clean, nslowact active outlier"
+      (not (json_has_finding (fun f -> json_str_mem "node" f = "nstall") wact)
+       && json_has_finding (fun f -> json_str_mem "rule" f = "cycle_outlier" && json_str_mem "observed" f = "420s grade active") wact);
+    exec_sql "UPDATE quests SET status='landed' WHERE slug='2026-11-29-qact';";
+    (* Section 18 (Ticket #36): red-ink Layer 1 & Layer 2 + AskUserQuestion TOOL_RESULT *)
+    write_file (Filename.concat repo "docs/quests/2026-12-06-qri/quest.json")
+      {|{"version":1,"quest":"2026-12-06-qri","status":"proposed","date":"2026-12-06","title":"RI","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"baseline problem one","goal":"baseline goal one","success_picture":["baseline sp1","baseline sp2"]},"scope":{"in":["baseline in1","baseline in2"],"out":["baseline out1"]},"nodes":[{"id":"node-ri-1","title":"RI1","tldr":"Exercise red-ink.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    let ri_env = [ ("BP3_SESSION_ID", "conv-ri-draft") ] in
+    ignore (run_json ~extra:ri_env [ "red-ink"; "start"; "--quest"; "2026-12-06-qri" ]);
+    ignore (run_json ~extra:ri_env [ "red-ink"; "tick"; "2026-12-06-qri" ]);
+    ignore (run_json ~extra:ri_env [ "red-ink"; "advance"; "2026-12-06-qri"; "--owner-quote"; "yes shape approved" ]);
+    ignore (run_json ~extra:ri_env [ "red-ink"; "advance"; "2026-12-06-qri"; "--owner-quote"; "fabricated lgtm quote" ]);
+    ignore (run_json ~extra:ri_env [ "red-ink"; "back"; "2026-12-06-qri"; "--to"; "shape"; "--reason"; "reframe" ]);
+    write_file (Filename.concat repo "docs/quests/2026-12-06-qri/quest.red-ink.json")
+      {|{"version":1,"quest":"2026-12-06-qri","status":"proposed","date":"2026-12-06","title":"RI","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"completely rewritten problem","goal":"completely rewritten goal","success_picture":["rewritten sp1","rewritten sp2"]},"scope":{"in":["rewritten in1","rewritten in2"],"out":["baseline out1"]},"nodes":[{"id":"node-ri-1","title":"RI1","tldr":"Exercise red-ink.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    exec_sql "UPDATE red_ink_events SET ts='2026-12-06T10:00:00Z' WHERE target_slug='2026-12-06-qri';";
+    let ri_agy = Filename.concat base "ri-agy" in
+    write_file (Filename.concat ri_agy "conv-ri-draft/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-06T10:00:05Z","content":"<USER_REQUEST>\n/red-ink 2026-12-06-qri on /tmp/bp3-desks/bp3-abc/drafts/red-ink-2026-12-06-qri\n</USER_REQUEST>"}|};
+      {|{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T10:00:10Z","model":"gemini-3-pro","tool_calls":[{"name":"AskUserQuestion","args":{"questions":[{"question":"Approve shape?"}]}}],"input_tokens":400,"output_tokens":30,"cache_read_tokens":0}|};
+      {|{"step_index":3,"source":"TOOL","type":"TOOL_RESULT","status":"DONE","created_at":"2026-12-06T10:00:15Z","content":"Created At: 2026-12-06\nCompleted At: 2026-12-06\nA1: Yes shape approved!"}|};
+      {|{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-06T10:00:20Z","content":"output question 1"}|};
+    ] ^ "\n");
+    let ri_hl = run_json [ "warden"; "human-log"; "--session"; "conv-ri-draft"; "--phase"; "red-ink"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; ri_agy ] in
+    assert_equal 3 (List.length Yojson.Safe.Util.(ri_hl |> member "interactions" |> to_list));
+    let ri_l1 = run_json [ "warden"; "2026-12-06-qri"; "--no-sessions" ] in
+    assert_bool "L1 thrash + rewrite"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_slice_thrash") ri_l1
+       && json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_baseline_rewrite" && json_str_mem "severity" f = "major") ri_l1);
+    let ri_l2 = run_json [ "warden"; "2026-12-06-qri"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; ri_agy ] in
+    assert_bool "L2 forged output LGTM caught"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_lgtm_unverified" && json_str_mem "evidence_ref" f = "red-ink:2026-12-06-qri#output") ri_l2);
+    (* Section 19 (Ticket #37(1)): shared multi-quest session with transcript_full.jsonl *)
+    write_file (Filename.concat repo "docs/quests/2026-12-04-qalpha/quest.json")
+      {|{"version":1,"quest":"2026-12-04-qalpha","status":"proposed","date":"2026-12-04","title":"A","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-a-1","title":"A1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    write_file (Filename.concat repo "docs/quests/2026-12-05-qbeta/quest.json")
+      {|{"version":1,"quest":"2026-12-05-qbeta","status":"proposed","date":"2026-12-05","title":"B","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-b-1","title":"B1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    let bleed_env = [ ("BP3_SESSION_ID", "conv-c48968f5") ] in
+    ignore (run_json ~extra:bleed_env [ "red-ink"; "start"; "--quest"; "2026-12-04-qalpha" ]);
+    ignore (run_json ~extra:bleed_env [ "red-ink"; "tick"; "2026-12-04-qalpha" ]);
+    ignore (run_json ~extra:bleed_env [ "red-ink"; "advance"; "2026-12-04-qalpha"; "--owner-quote"; "alpha shape ok" ]);
+    ignore (run_json ~extra:bleed_env [ "red-ink"; "finish"; "2026-12-04-qalpha"; "--cancel" ]);
+    exec_sql "UPDATE red_ink_events SET ts='2026-12-04T09:50:00Z' WHERE target_slug='2026-12-04-qalpha';";
+    ignore (run_json [ "q"; "c"; "2026-12-04-qalpha"; "--file"; "docs/quests/2026-12-04-qalpha/quest.json" ]);
+    seed_handoff ~ts:"2026-12-04T10:00:10Z" ~quest:"2026-12-04-qalpha" ~node:"node-a-1" ~sha:"1111111111111111111111111111111111111111" ();
+    ignore (run_json [ "q"; "2026-12-04-qalpha"; "n"; "node-a-1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-04T10:00:00Z' WHERE quest='2026-12-04-qalpha';";
+    let t_ind = int_of_float (Option.get (Tx.seconds "2026-12-04T10:00:00Z")) in
+    let t_q2 = int_of_float (Option.get (Tx.seconds "2026-12-04T10:05:00Z")) in
+    let t_fin = int_of_float (Option.get (Tx.seconds "2026-12-04T10:10:00Z")) in
+    insert_quest_session ~quest:"2026-12-04-qalpha" ~sid:"conv-c48968f5" ~harness:"agy"
+      ~first_seen:"2026-12-04T10:00:00Z" ~last_seen:"2026-12-04T10:10:00Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"induct","ts":%d},{"phase":"fin","ts":%d}]|} t_ind t_fin);
+    insert_quest_session ~quest:"2026-12-05-qbeta" ~sid:"conv-c48968f5" ~harness:"agy"
+      ~first_seen:"2026-12-04T10:05:00Z" ~last_seen:"2026-12-04T10:06:00Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"red-ink","ts":%d}]|} t_q2);
+    let bleed_agy = Filename.concat base "bleed-agy" in
+    let mk_bleed full = String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T09:50:00Z","content":"<USER_REQUEST>\n/red-ink 2026-12-04-qalpha\n</USER_REQUEST>"}|};
+      {|{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T09:50:15Z","content":"<USER_REQUEST>\nalpha shape ok\n</USER_REQUEST>"}|};
+      {|{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T10:00:00Z","content":"<USER_REQUEST>\n/induct 2026-12-04-qalpha\n</USER_REQUEST>"}|};
+      {|{"step_index":20,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T10:00:30Z","content":"<USER_REQUEST>\nalpha induct looks good\n</USER_REQUEST>"}|};
+      {|{"step_index":764,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T10:05:00Z","content":"<USER_REQUEST>\nlet's red-ink beta now\n</USER_REQUEST>"}|};
+      (if full then {|{"step_index":765,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T10:05:05Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink start --quest 2026-12-05-qbeta\""}}]}|}
+       else {|{"step_index":765,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T10:05:05Z","truncated_fields":["tool_calls"],"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink ...\""}}]}|});
+      {|{"step_index":770,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T10:05:20Z","content":"<USER_REQUEST>\nbeta turn 2\n</USER_REQUEST>"}|};
+      {|{"step_index":852,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T10:05:40Z","content":"<USER_REQUEST>\nbeta turn 3\n</USER_REQUEST>"}|};
+      {|{"step_index":860,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T10:10:00Z","content":"<USER_REQUEST>\n/warden 2026-12-04-qalpha\n</USER_REQUEST>"}|};
+    ] ^ "\n" in
+    write_file (Filename.concat bleed_agy "conv-c48968f5/.system_generated/logs/transcript.jsonl") (mk_bleed false);
+    write_file (Filename.concat bleed_agy "conv-c48968f5/.system_generated/logs/transcript_full.jsonl") (mk_bleed true);
+    let qa_hl = run_json [ "warden"; "human-log"; "2026-12-04-qalpha"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; bleed_agy ] in
+    assert_equal [ 1; 2; 10; 20; 860 ]
+      (List.map (json_int_mem "step") Yojson.Safe.Util.(qa_hl |> member "interactions" |> to_list));
+    let qb_hl = run_json [ "warden"; "human-log"; "2026-12-05-qbeta"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; bleed_agy ] in
+    assert_equal [ 764; 770; 852 ]
+      (List.map (json_int_mem "step") Yojson.Safe.Util.(qb_hl |> member "interactions" |> to_list));
+    (* Section 21 (Ticket #43): chmod 000 W_TRANSCRIPT_UNREADABLE *)
+    let unrd = Filename.concat base "unreadable-agy" in
+    mkdir_p unrd;
+    Unix.chmod unrd 0o000;
+    Fun.protect ~finally:(fun () -> try Unix.chmod unrd 0o700 with Unix.Unix_error _ -> ()) (fun () ->
+      let check_warn j =
+        let ws = Yojson.Safe.Util.(j |> member "warnings" |> to_list) in
+        assert_bool "W_TRANSCRIPT_UNREADABLE"
+          (List.exists (fun w -> json_str_mem "code" w = "W_TRANSCRIPT_UNREADABLE" && json_str_mem "dir" w = unrd) ws) in
+      check_warn (run_json [ "warden"; "2026-12-04-qalpha"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; unrd ]);
+      let utbl = run [ "warden"; "2026-12-04-qalpha"; "--format"; "table"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; unrd ] in
+      assert_bool "table warning" (Tx.contains utbl.stdout "warning: W_TRANSCRIPT_UNREADABLE");
+      check_warn (run_json [ "warden"; "human-log"; "2026-12-04-qalpha"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; unrd ]);
+      let uses = run_json ~want_rc:2 [ "warden"; "--session"; "latest"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; unrd ] in
+      assert_equal "E_NOT_FOUND" (json_str_mem "code" (Yojson.Safe.Util.member "error" uses));
+      let unos = run_json [ "warden"; "2026-12-04-qalpha"; "--no-sessions"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; unrd ] in
+      assert_equal `Null (Yojson.Safe.Util.member "warnings" unos));
+    let ueno = run_json [ "warden"; "2026-12-04-qalpha"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; Filename.concat base "no-such-agy" ] in
+    assert_equal `Null (Yojson.Safe.Util.member "warnings" ueno);
+    (* Section 23 (#47+#48): simplifier cut + mid-walk /auto-red-ink across compact *)
+    write_file (Filename.concat repo "docs/quests/2026-12-11-qsimp/quest.json")
+      {|{"version":1,"quest":"2026-12-11-qsimp","status":"proposed","date":"2026-12-11","title":"Simp","tldr":"t","bump":"minor","lifecycle":"alpha","chapters":{"shape":{"problem":"Build 6-dim DuckDB factory with parquet","goal":"Analyze trades with DuckDB Parquet --emit-desk","success_picture":["DuckDB rollup","Parquet export"]},"scope":{"in":["duckdb ingest","parquet export","emit desk"],"out":["gui"]},"contract":{"inputs":["--emit-desk","--out","--db"],"outputs":["parquet table","rollup json"],"error_codes":["E_DUCKDB","E_PARQUET","E_EMIT","E_BAD_SQL"]},"nodes":[{"id":"node-s-1","title":"S1","tldr":"Trade viewer core.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    let se = [ ("BP3_SESSION_ID", "conv-simp-compact") ] in
+    ignore (run_json ~extra:se [ "red-ink"; "start"; "--quest"; "2026-12-11-qsimp" ]);
+    ignore (run_json ~extra:se [ "red-ink"; "advance"; "2026-12-11-qsimp"; "--owner-quote"; "shape ok initially" ]);
+    ignore (run_json ~extra:se [ "red-ink"; "back"; "2026-12-11-qsimp"; "--to"; "shape"; "--reason"; "cut duckdb" ]);
+    write_file (Filename.concat repo "docs/quests/2026-12-11-qsimp/quest.red-ink.json")
+      {|{"version":1,"quest":"2026-12-11-qsimp","status":"proposed","date":"2026-12-11","title":"Simp","tldr":"t","bump":"minor","lifecycle":"alpha","chapters":{"shape":{"problem":"Read-only SQLite viewer","goal":"Inspect trades from SQLite","success_picture":["SQLite view"]},"scope":{"in":["sqlite rollup"],"out":["gui","duckdb","parquet","--emit-desk","--out"]},"contract":{"inputs":["--db"],"outputs":["rollup json"],"error_codes":["E_BAD_SQL"]},"decisions":[{"topic":"simplifier","before":"duckdb","after":"sqlite","owner_words":"cut it","date":"2026-12-11"}],"nodes":[{"id":"node-s-1","title":"S1","tldr":"Trade viewer core.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json ~extra:se [ "red-ink"; "advance"; "2026-12-11-qsimp"; "--owner-quote"; "lgtm shrunk shape" ]);
+    ignore (run_json ~extra:se [ "red-ink"; "advance"; "2026-12-11-qsimp"; "--owner-quote"; "lgtm output" ]);
+    let deleg = "can we auto red ink the rest? this should be straightforward" in
+    for _ = 1 to 8 do
+      ignore (run_json ~extra:se [ "red-ink"; "advance"; "2026-12-11-qsimp"; "--owner-quote"; deleg ])
+    done;
+    for seq_idx = 1 to 13 do
+      let s = seq_idx * 10 in
+      let ts_i = Printf.sprintf "2026-12-11T09:%02d:%02dZ" (45 + s / 60) (s mod 60) in
+      exec_sql (Printf.sprintf "UPDATE red_ink_events SET ts='%s' WHERE target_slug='2026-12-11-qsimp' AND seq=%d;" ts_i seq_idx)
+    done;
+    let t_simp_base = int_of_float (Option.get (Tx.seconds "2026-12-11T10:00:00Z")) in
+    insert_quest_session ~quest:"2026-12-11-qsimp" ~sid:"conv-simp-compact" ~harness:"agy"
+      ~first_seen:"2026-12-11T10:00:00Z" ~last_seen:"2026-12-11T10:00:30Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"induct","ts":%d}]|} t_simp_base);
+    let simp_agy = Filename.concat base "simp-agy" in
+    write_file (Filename.concat simp_agy "conv-simp-compact/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:45:15Z","content":"<USER_REQUEST>\nshape ok initially\n</USER_REQUEST>"}|};
+      {|{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:45:35Z","content":"<USER_REQUEST>\nlgtm shrunk shape\n</USER_REQUEST>"}|};
+      {|{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:45:45Z","content":"<USER_REQUEST>\nlgtm output\n</USER_REQUEST>"}|};
+      {|{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:45:55Z","content":"<USER_REQUEST>\ncan we auto red ink the rest? this should be straightforward\n</USER_REQUEST>"}|};
+      {|{"step_index":5,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T09:59:00Z","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>"}|};
+      {|{"step_index":6,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T10:00:00Z","content":"<USER_REQUEST>\n/induct-yolo 2026-12-11-qsimp\n</USER_REQUEST>"}|};
+    ] ^ "\n");
+    let wsimp = run_json [ "warden"; "2026-12-11-qsimp"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; simp_agy ] in
+    assert_bool "simplification-cut minor + verified delegation"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_baseline_rewrite" && json_str_mem "severity" f = "minor" && Tx.contains (json_str_mem "observed" f) "[simplification-cut]") wsimp
+       && json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_slice_thrash" && json_str_mem "severity" f = "minor") wsimp
+       && not (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_lgtm_unverified") wsimp));
+    (* Section 24 (Ticket #92): pre- vs post-Shape-LGTM split *)
+    write_file (Filename.concat repo "docs/quests/2026-12-13-qphase/quest.json")
+      {|{"version":1,"quest":"2026-12-13-qphase","status":"proposed","date":"2026-12-13","title":"PS","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"orig problem","goal":"orig goal","success_picture":["orig sp1","orig sp2"]},"scope":{"in":["orig in1","orig in2"],"out":["shared out"]},"nodes":[{"id":"node-ph-1","title":"PH1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "red-ink"; "start"; "--quest"; "2026-12-13-qphase" ]);
+    write_file (Filename.concat repo "docs/quests/2026-12-13-qphase/quest.red-ink.json")
+      {|{"version":1,"quest":"2026-12-13-qphase","status":"proposed","date":"2026-12-13","title":"PS","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"shaped problem","goal":"shaped goal","success_picture":["shaped sp1","shaped sp2"]},"scope":{"in":["shaped in1","shaped in2"],"out":["shared out"]},"nodes":[{"id":"node-ph-1","title":"PH1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "red-ink"; "advance"; "2026-12-13-qphase"; "--owner-quote"; "shape lgtm" ]);
+    let wph1 = run_json [ "warden"; "2026-12-13-qphase"; "--no-sessions" ] in
+    assert_bool "pre-shape Minor only"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_baseline_rewrite" && json_str_mem "severity" f = "minor" && json_str_mem "evidence_ref" f = "red-ink:2026-12-13-qphase#shape") wph1
+       && not (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_baseline_rewrite" && json_str_mem "severity" f = "major") wph1));
+    write_file (Filename.concat repo "docs/quests/2026-12-13-qphase/quest.red-ink.json")
+      {|{"version":1,"quest":"2026-12-13-qphase","status":"proposed","date":"2026-12-13","title":"PS","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"late problem","goal":"late goal","success_picture":["late sp1","late sp2"]},"scope":{"in":["late in1","late in2"],"out":["shared out"]},"nodes":[{"id":"node-ph-1","title":"PH1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    let wph2 = run_json [ "warden"; "2026-12-13-qphase"; "--no-sessions" ] in
+    assert_bool "post-shape Major fires"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_baseline_rewrite" && json_str_mem "severity" f = "major" && json_str_mem "evidence_ref" f = "red-ink:2026-12-13-qphase#post-shape") wph2);
+    (* Section 26 (Ticket #96): warden <map>, statusline discovery, E_CONFLICT *)
+    write_file (Filename.concat repo "docs/quests/child-q1/quest.json")
+      {|{"version":1,"quest":"child-q1","status":"proposed","date":"2026-12-13","title":"C1","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-c-1","title":"C1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    write_file (Filename.concat repo "docs/maps/pred-term/map.json")
+      {|{"version":1,"id":"pred-term","title":"PT","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"core","title":"Core"}],"quests":[{"slug":"child-q1","track":"core","summary":"C1","depends_on":[],"owns":["src/c1/**"]}]}|} ;
+    let me = [ ("BP3_SESSION_ID", "map-s1") ] in
+    ignore (run_json ~extra:me [ "red-ink"; "start"; "--map"; "pred-term" ]);
+    ignore (run_json ~extra:me [ "red-ink"; "advance"; "pred-term"; "--owner-quote"; "shape lgtm" ]);
+    ignore (run_json ~extra:me [ "red-ink"; "advance"; "pred-term"; "--owner-quote"; "child q1 plan lgtm" ]);
+    ignore (run_json ~extra:me [ "red-ink"; "back"; "pred-term"; "--to"; "shape"; "--reason"; "rethink" ]);
+    List.iter (fun (seq_idx, ts_i) ->
+      exec_sql (Printf.sprintf "UPDATE red_ink_events SET ts='%s' WHERE target_slug='pred-term' AND seq=%d;" ts_i seq_idx))
+      [ (1, "2026-12-13T10:00:00Z"); (2, "2026-12-13T10:00:10Z"); (3, "2026-12-13T10:00:20Z"); (4, "2026-12-13T10:00:30Z") ];
+    let pi_map = Filename.concat base "pi_map" in
+    write_file (Filename.concat pi_map "map-s1.jsonl") (String.concat "\n" [
+      {|{"type":"session","id":"map-s1","timestamp":"2026-12-13T10:00:00Z"}|};
+      {|{"type":"message","timestamp":"2026-12-13T10:00:05Z","message":{"role":"user","content":[{"type":"text","text":"bp3 red-ink start --map pred-term shape lgtm"}]}}|};
+      {|{"type":"message","timestamp":"2026-12-13T10:00:10Z","message":{"role":"assistant","content":[{"type":"toolCall","name":"edit_file","arguments":{"Path":"docs/quests/child-q1/quest.red-ink.json"}}]}}|} ;
+      {|{"type":"message","timestamp":"2026-12-13T10:00:15Z","message":{"role":"user","content":[{"type":"text","text":"child q1 plan lgtm"}]}}|};
+    ] ^ "\n");
+    let wmap = run_json [ "warden"; "pred-term"; "--dir"; empty; "--pi-dir"; pi_map; "--agy-dir"; empty ] in
+    assert_equal "map" (json_str_mem "scope" wmap);
+    assert_equal "pred-term" (json_str_mem "map" wmap);
+    assert_bool "map thrash, verified lgtm"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_slice_thrash") wmap
+       && not (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_lgtm_unverified") wmap));
+    write_file (Filename.concat repo "docs/maps/pred-sts/map.json")
+      {|{"version":1,"id":"pred-sts","title":"S","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"c","title":"C"}],"quests":[]}|};
+    write_file (Filename.concat repo ".git/bp3/session-to-statusline/sts-map-s2.json")
+      {|{"session_id":"sts-map-s2","target_kind":"map","quest":null,"map":"pred-sts","mode":"red-ink","desk":null,"red_ink_path":"docs/maps/pred-sts/map.red-ink.json","updated_ts":1797156999}|};
+    write_file (Filename.concat pi_map "sts-map-s2.jsonl") (String.concat "\n" [
+      {|{"type":"session","id":"sts-map-s2","timestamp":"2026-12-13T10:00:00Z"}|};
+      {|{"type":"message","timestamp":"2026-12-13T10:00:05Z","message":{"role":"user","content":[{"type":"text","text":"statusline map looks great"}]}}|};
+    ] ^ "\n");
+    let hlsts = run_json [ "warden"; "human-log"; "pred-sts"; "--phase"; "red-ink"; "--dir"; empty; "--pi-dir"; pi_map; "--agy-dir"; empty ] in
+    assert_bool "statusline map discovered" (List.mem "sts-map-s2" (json_list_strs "sessions" hlsts));
+    write_file (Filename.concat repo "docs/quests/collide-slug/quest.json")
+      {|{"version":1,"quest":"collide-slug","status":"proposed","title":"Q","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[]}}|};
+    write_file (Filename.concat repo "docs/maps/collide-slug/map.json")
+      {|{"version":1,"id":"collide-slug","title":"M","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"c","title":"C"}],"quests":[]}|};
+    let ec1 = run_json ~want_rc:1 [ "warden"; "collide-slug"; "--no-sessions" ] in
+    assert_equal "E_CONFLICT" (json_str_mem "code" (Yojson.Safe.Util.member "error" ec1));
+    let ec2 = run_json ~want_rc:1 [ "warden"; "human-log"; "collide-slug"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal "E_CONFLICT" (json_str_mem "code" (Yojson.Safe.Util.member "error" ec2));
+    (* Section 31 (Ticket #115): compacted multi-session red-ink join + negative bystander/induct-only *)
+    let q115_json slug = Printf.sprintf
+      {|{"version":1,"quest":"%s","status":"proposed","date":"2026-12-18","title":"RI115","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1","node":"ri.1","title":"compact-join","tldr":"Land compact red-ink join node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+      slug in
+    write_file (Filename.concat repo "docs/quests/2026-12-18-qri-compact/quest.json") (q115_json "2026-12-18-qri-compact");
+    write_file (Filename.concat repo "docs/quests/2026-12-18-qri-unrel/quest.json") (q115_json "2026-12-18-qri-unrel");
+    ignore (run_json ~extra:[ ("BP3_SESSION_ID", "conv-ri-s1") ] [ "red-ink"; "start"; "--quest"; "2026-12-18-qri-compact" ]);
+    ignore (run_json ~extra:[ ("BP3_SESSION_ID", "conv-ri-s1") ] [ "red-ink"; "tick"; "2026-12-18-qri-compact" ]);
+    ignore (run_json ~extra:[ ("BP3_SESSION_ID", "conv-ri-s1") ] [ "red-ink"; "advance"; "2026-12-18-qri-compact"; "--owner-quote"; "shape lgtm from s1" ]);
+    ignore (run_json ~extra:[ ("PI_SESSION_ID", "pi-ri-s2") ] [ "red-ink"; "tick"; "2026-12-18-qri-compact" ]);
+    ignore (run_json ~extra:[ ("PI_SESSION_ID", "pi-ri-s2") ] [ "red-ink"; "advance"; "2026-12-18-qri-compact"; "--owner-quote"; "output lgtm from compacted s2" ]);
+    ignore (run_json ~extra:[ ("PI_SESSION_ID", "pi-ri-s2") ] [ "red-ink"; "finish"; "2026-12-18-qri-compact" ]);
+    List.iter (fun (seq_idx, secs) ->
+      let ts_i = Printf.sprintf "2026-12-18T08:%02d:%02dZ" (secs / 60) (secs mod 60) in
+      exec_sql (Printf.sprintf "UPDATE red_ink_events SET ts='%s' WHERE target_slug='2026-12-18-qri-compact' AND seq=%d;" ts_i seq_idx))
+      [ (1, 0); (2, 10); (3, 20); (4, 40); (5, 60); (6, 70) ];
+    ignore (run_json [ "q"; "c"; "2026-12-18-qri-compact"; "--file"; "docs/quests/2026-12-18-qri-compact/quest.json" ]);
+    seed_handoff ~ts:"2026-12-18T10:00:00Z" ~quest:"2026-12-18-qri-compact" ~node:"node-ri-1" ~sha:"1111111111111111111111111111111111111111" ();
+    ignore (run_json [ "q"; "2026-12-18-qri-compact"; "n"; "node-ri-1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qri-compact';";
+    let t_rc_ind = int_of_float (Option.get (Tx.seconds "2026-12-18T10:00:00Z")) in
+    insert_quest_session ~quest:"2026-12-18-qri-compact" ~sid:"conv-induct-s3" ~harness:"agy"
+      ~first_seen:"2026-12-18T10:00:00Z" ~last_seen:"2026-12-18T10:00:00Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"induct","ts":%d}]|} t_rc_ind);
+    let rc_agy = Filename.concat base "rc-agy" and rc_pi = Filename.concat base "rc-pi" in
+    write_file (Filename.concat rc_agy "conv-ri-s1/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T08:00:15Z","content":"<USER_REQUEST>\nshape lgtm from s1\n</USER_REQUEST>"}
+|};
+    write_file (Filename.concat rc_pi "2026-12-18_pi-ri-s2.jsonl") (String.concat "\n" [
+      {|{"type":"session","version":3,"id":"pi-ri-s2","timestamp":"2026-12-18T08:00:35Z","cwd":"/r"}|};
+      {|{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-18T08:00:50Z","message":{"role":"user","content":"output lgtm from compacted s2"}}|};
+    ] ^ "\n");
+    write_file (Filename.concat rc_agy "conv-induct-s3/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T10:00:00Z","content":"<USER_REQUEST>\n/induct 2026-12-18-qri-compact\n</USER_REQUEST>"}
+|};
+    let wrc = run_json [ "warden"; "2026-12-18-qri-compact"; "--dir"; empty; "--pi-dir"; rc_pi; "--agy-dir"; rc_agy ] in
+    assert_bool "compacted s1+s2 LGTMs verified"
+      (not (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_lgtm_unverified") wrc));
+    ignore (run_json ~extra:[ ("BP3_SESSION_ID", "conv-ri-real") ] [ "red-ink"; "start"; "--quest"; "2026-12-18-qri-unrel" ]);
+    ignore (run_json ~extra:[ ("BP3_SESSION_ID", "conv-ri-real") ] [ "red-ink"; "advance"; "2026-12-18-qri-unrel"; "--owner-quote"; "lgtm" ]);
+    ignore (run_json ~extra:[ ("BP3_SESSION_ID", "conv-ri-real") ] [ "red-ink"; "finish"; "2026-12-18-qri-unrel"; "--cancel" ]);
+    exec_sql "UPDATE red_ink_events SET ts='2026-12-18T10:00:00Z' WHERE target_slug='2026-12-18-qri-unrel';";
+    let t_un_ind = int_of_float (Option.get (Tx.seconds "2026-12-18T10:01:00Z")) in
+    insert_quest_session ~quest:"2026-12-18-qri-unrel" ~sid:"conv-induct-only-unrel" ~harness:"agy"
+      ~first_seen:"2026-12-18T10:01:00Z" ~last_seen:"2026-12-18T10:01:00Z"
+      ~phases_json:(Printf.sprintf {|[{"phase":"induct","ts":%d}]|} t_un_ind);
+    let un_agy = Filename.concat base "unrel-agy" in
+    write_file (Filename.concat un_agy "conv-ri-real/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T10:00:05Z","content":"<USER_REQUEST>\n/red-ink 2026-12-18-qri-unrel\n</USER_REQUEST>"}
+|};
+    write_file (Filename.concat un_agy "conv-bystander-lgtm/.system_generated/logs/transcript.jsonl")
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T10:00:05Z","content":"<USER_REQUEST>\nlgtm\n</USER_REQUEST>"}
+|};
+    write_file (Filename.concat un_agy "conv-induct-only-unrel/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T10:00:05Z","content":"<USER_REQUEST>\nlgtm\n</USER_REQUEST>"}|};
+      {|{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T10:01:00Z","content":"<USER_REQUEST>\n/induct 2026-12-18-qri-unrel\n</USER_REQUEST>"}|};
+    ] ^ "\n");
+    let wun = run_json [ "warden"; "2026-12-18-qri-unrel"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; un_agy ] in
+    assert_bool "bystander + induct-only do not satisfy LGTM"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "red_ink_lgtm_unverified" && json_str_mem "evidence_ref" f = "red-ink:2026-12-18-qri-unrel#shape") wun))
+
+let case_cli_warden_calibration_tickets_and_formats _ =
+  with_temp_warden_env (fun ~base ~repo ~empty ~db:_ ~run ~run_json ~exec_sql ~seed_handoff
+      ~insert_metric ~insert_quest_session:_ ->
+    write_file (Filename.concat repo "backpack.json")
+      {|{"version":1,"repo":"warden-fx","lifecycle":"alpha"}|};
+    (* Section 22 (#40 & #38): 3-role scrape + --no-sessions Layer-1 parity *)
+    write_file (Filename.concat repo "docs/quests/2026-12-10-qolap/quest.json")
+      {|{"version":1,"quest":"2026-12-10-qolap","status":"proposed","date":"2026-12-10","title":"Olap","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-olap-5","title":"Olap5","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-10-qolap"; "--file"; "docs/quests/2026-12-10-qolap/quest.json" ]);
+    let sha_o5 = "5555555555555555555555555555555555555555" in
+    seed_handoff ~ts:"2026-12-10T10:05:00Z" ~quest:"2026-12-10-qolap" ~node:"node-olap-5" ~sha:sha_o5 ();
+    ignore (run_json [ "q"; "2026-12-10-qolap"; "n"; "node-olap-5"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-10T10:00:00Z' WHERE quest='2026-12-10-qolap' AND edge='create';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-10T10:12:00Z' WHERE quest='2026-12-10-qolap' AND edge='grade';";
+    let olap = Filename.concat base "olap-agy" in
+    write_file (Filename.concat olap "c-auth/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T09:59:00Z","content":"kickoff"}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:10Z","model":"gemini-3-pro","input_tokens":10000,"output_tokens":15000,"cache_read_tokens":0,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check\""}}]}|};
+      {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:30Z","content":"ok"}|};
+      {|{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:04:40Z","model":"gemini-3-pro","input_tokens":290000,"output_tokens":20914,"cache_read_tokens":6086,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-10-qolap n node-olap-5 e handoff --commit 5555555 --reason olap5\""}}]}|};
+      {|{"step_index":4,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:55Z","content":"{\"ok\":true,\"state\":\"handed_off\"}"}|};
+    ] ^ "\n");
+    write_file (Filename.concat olap "c-corr/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T10:05:10Z","content":"Grade node-olap-5 [correctness] at 5555555 in quest 2026-12-10-qolap, cycle 1."}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:10Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":20000,"cache_read_tokens":0,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}]}|};
+      {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:10:10Z","content":"ok"}|};
+      {|{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:11:10Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":23085,"cache_read_tokens":0,"tool_calls":[]}|};
+    ] ^ "\n");
+    write_file (Filename.concat olap "c-craft/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T10:05:10Z","content":"Grade node-olap-5 [craft] at 5555555 in quest 2026-12-10-qolap, cycle 1."}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:00Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":40000,"cache_read_tokens":0,"tool_calls":[]}|};
+    ] ^ "\n");
+    write_file (Filename.concat olap "c-rc/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T10:05:10Z","content":"Grade node-olap-5 [red-chair] at 5555555 in quest 2026-12-10-qolap, cycle 1."}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:00Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":40000,"cache_read_tokens":0,"tool_calls":[]}|};
+    ] ^ "\n");
+    ignore (run_json [ "q"; "2026-12-10-qolap"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; olap ]);
+    let mr = run_json [ "q"; "2026-12-10-qolap"; "metrics"; "r" ] in
+    let g1 = Yojson.Safe.Util.(mr |> member "nodes" |> member "node-olap-5" |> member "cycles" |> member "1" |> member "grade") in
+    assert_equal (`Int 3) (Yojson.Safe.Util.member "roles" g1);
+    let w_o5 = run_json [ "warden"; "2026-12-10-qolap"; "--dir"; empty; "--pi-dir"; empty; "--agy-dir"; olap ] in
+    let w_o5_ns = run_json [ "warden"; "2026-12-10-qolap"; "--no-sessions" ] in
+    assert_bool "3-role clears outlier/inversion/bloat"
+      (not (json_has_finding (fun f -> List.mem (json_str_mem "rule" f) [ "grade_inversion"; "cycle_outlier"; "context_bloat" ]) w_o5));
+    let git_layer j = List.filter (fun f -> json_str_mem "layer" f = "git") (json_findings j) in
+    assert_equal (git_layer w_o5) (git_layer w_o5_ns);
+    exec_sql "UPDATE quests SET status='landed' WHERE status='active';";
+    (* Section 23 (#44 & #45): disjoint vs overlapping map wave multi_active_quest *)
+    write_file (Filename.concat repo "docs/quests/2026-12-10-w1a/quest.json")
+      {|{"version":1,"quest":"2026-12-10-w1a","status":"proposed","date":"2026-12-10","title":"W1A","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    write_file (Filename.concat repo "docs/quests/2026-12-10-w1b/quest.json")
+      {|{"version":1,"quest":"2026-12-10-w1b","status":"proposed","date":"2026-12-10","title":"W1B","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"code","intent":"i","output":"b.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    write_file (Filename.concat repo "docs/maps/wave-ok/map.json")
+      {|{"version":1,"id":"wave-ok","title":"Disjoint","tldr":"t","context":"c","status":"proposed","overlap_files":["dune"],"tracks":[{"id":"t1","title":"T1"},{"id":"t2","title":"T2"}],"quests":[{"slug":"2026-12-10-w1a","track":"t1","summary":"A","owns":["src/a/**","dune"]},{"slug":"2026-12-10-w1b","track":"t2","summary":"B","owns":["src/b/**","dune"]}]}|} ;
+    write_file (Filename.concat repo "docs/maps/wave-bad/map.json")
+      {|{"version":1,"id":"wave-bad","title":"Overlap","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t1","title":"T1"},{"id":"t2","title":"T2"}],"quests":[{"slug":"2026-12-10-w1a","track":"t1","summary":"A","owns":["src/shared/**"]},{"slug":"2026-12-10-w1b","track":"t2","summary":"B","owns":["src/shared/core.ml"]}]}|} ;
+    ignore (run_json [ "map"; "start"; "wave-ok" ]);
+    ignore (run_json [ "q"; "c"; "2026-12-10-w1a"; "--file"; "docs/quests/2026-12-10-w1a/quest.json" ]);
+    ignore (run_json [ "q"; "c"; "2026-12-10-w1b"; "--file"; "docs/quests/2026-12-10-w1b/quest.json" ]);
+    assert_bool "disjoint wave clears multi_active_quest"
+      (not (json_has_finding (fun f -> json_str_mem "rule" f = "multi_active_quest")
+              (run_json [ "warden"; "2026-12-10-w1a"; "--no-sessions" ])));
+    ignore (run_json [ "q"; "c"; "2026-12-10-wrogue"; "--type"; "default" ]);
+    assert_bool "rogue fires 3 active quests (2 independent units)"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "multi_active_quest" && json_str_mem "observed" f = "3 active quests (2 independent units)")
+         (run_json [ "warden"; "2026-12-10-w1a"; "--no-sessions" ]));
+    ignore (run_json [ "q"; "d"; "2026-12-10-wrogue"; "--reason"; "clean" ]);
+    ignore (run_json [ "map"; "cancel"; "wave-ok"; "--reason"; "switch" ]);
+    ignore (run_json [ "map"; "start"; "wave-bad" ]);
+    assert_bool "overlapping wave fires multi_active_quest"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "multi_active_quest" && json_str_mem "observed" f = "2 active quests")
+         (run_json [ "warden"; "2026-12-10-w1a"; "--no-sessions" ]));
+    ignore (run_json [ "map"; "cancel"; "wave-bad"; "--reason"; "clean" ]);
+    ignore (run_json [ "q"; "d"; "2026-12-10-w1a"; "--reason"; "clean" ]);
+    ignore (run_json [ "q"; "d"; "2026-12-10-w1b"; "--reason"; "clean" ]);
+    (* Section 25 & 25b (#94 & #98): vacuous_test_bounce FINDINGS vs CHECKED / blocked vs survived *)
+    write_file (Filename.concat repo "docs/quests/2026-12-13-qvac/quest.json")
+      {|{"version":1,"quest":"2026-12-13-qvac","status":"proposed","date":"2026-12-13","title":"Vac","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"v-fp","title":"FP","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"v-tp","title":"TP","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"m-blk","title":"MB","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"m-sur","title":"MS","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-13-qvac"; "--file"; "docs/quests/2026-12-13-qvac/quest.json" ]);
+    let bounce_and_ship nd reason =
+      seed_handoff ~ts:"2026-12-13T10:00:00Z" ~quest:"2026-12-13-qvac" ~node:nd ~sha:"1111111111111111111111111111111111111111" ();
+      ignore (run_json [ "q"; "2026-12-13-qvac"; "n"; nd; "e"; "grade"; "--verdict"; "needs_fix"; "--reason"; reason ]);
+      seed_handoff ~ts:"2026-12-13T10:01:00Z" ~quest:"2026-12-13-qvac" ~node:nd ~sha:"2222222222222222222222222222222222222222" ();
+      ignore (run_json [ "q"; "2026-12-13-qvac"; "n"; nd; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]) in
+    bounce_and_ship "v-fp" "VERDICT: needs_fix\nFINDINGS:\n1. [major] stale desk\nCHECKED: All five Parquet mutant families passed.";
+    bounce_and_ship "v-tp" "VERDICT: needs_fix\nFINDINGS:\n1. [major] terminal-cli test stays green under mutant deletion\nCHECKED: build ok";
+    bounce_and_ship "m-blk" "VERDICT: needs_fix\nFINDINGS:\n1. [major] old fixtures preventing the existing frontier mutant tests from running; mutant suite could not start.\nCHECKED: lint ok";
+    bounce_and_ship "m-sur" "VERDICT: needs_fix\nFINDINGS:\n1. [major] frontier mutant survived because test did not assert output values.\nCHECKED: build ok";
+    let wvac = run_json [ "warden"; "2026-12-13-qvac"; "--no-sessions" ] in
+    assert_bool "v-fp and m-blk clean; v-tp and m-sur fire"
+      (not (json_has_finding (fun f -> json_str_mem "rule" f = "vacuous_test_bounce" && (json_str_mem "node" f = "v-fp" || json_str_mem "node" f = "m-blk")) wvac)
+       && json_has_finding (fun f -> json_str_mem "rule" f = "vacuous_test_bounce" && json_str_mem "node" f = "v-tp") wvac
+       && json_has_finding (fun f -> json_str_mem "rule" f = "vacuous_test_bounce" && json_str_mem "node" f = "m-sur") wvac);
+    exec_sql "UPDATE quests SET status='landed' WHERE slug='2026-12-13-qvac';";
+    (* Section 27 (#100): Pi session mid-author steer vs clean companion *)
+    let run_t100 slug with_steer =
+      ignore (run_json [ "q"; "c"; slug; "--type"; "default" ]);
+      ignore (run_json [ "q"; slug; "c"; "n1"; "--kind"; "code" ]);
+      let sha = "6666666666666666666666666666666666666666" in
+      seed_handoff ~ts:"2026-12-13T10:00:15Z" ~quest:slug ~node:"n1" ~sha ();
+      ignore (run_json [ "q"; slug; "n"; "n1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
+      exec_sql (Printf.sprintf "UPDATE ledger_events SET ts='2026-12-13T10:00:00Z' WHERE quest='%s' AND edge='create';" slug);
+      exec_sql (Printf.sprintf "UPDATE ledger_events SET ts='2026-12-13T10:00:20Z' WHERE quest='%s' AND edge='grade';" slug);
+      let pdir = Filename.concat base ("pi-" ^ slug) in
+      let receipt = Printf.sprintf {|{\"ok\":true,\"quest\":\"%s\",\"node\":\"n1\",\"state\":\"handed_off\",\"commit\":\"%s\"}|} slug sha in
+      let lines = [
+        Printf.sprintf {|{"type":"session","id":"%s","timestamp":"2026-12-13T10:00:00.000Z","cwd":"%s"}|} slug repo;
+        {|{"type":"message","id":"u1","timestamp":"2026-12-13T10:00:01.000Z","message":{"role":"user","content":"start"}}|};
+        Printf.sprintf {|{"type":"message","id":"a0","timestamp":"2026-12-13T10:00:02.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c0","name":"codemode","arguments":{"code":"await tools.bash({ command: 'bp3 q c %s' });"}}],"usage":{"input":50,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":60}}}|} slug;
+        {|{"type":"message","id":"r0","timestamp":"2026-12-13T10:00:02.500Z","message":{"role":"toolResult","toolCallId":"c0","toolName":"codemode","content":[{"type":"text","text":"{\"ok\":true}"}],"isError":false}}|};
+        Printf.sprintf {|{"type":"message","id":"u2","timestamp":"2026-12-13T10:00:04.000Z","message":{"role":"user","content":"/auto-red-ink %s"}}|} slug;
+        {|{"type":"message","id":"u3","timestamp":"2026-12-13T10:00:05.000Z","message":{"role":"user","content":"tighten slice 2"}}|};
+        {|{"type":"message","id":"u4","timestamp":"2026-12-13T10:00:06.000Z","message":{"role":"user","content":"/quest 2026-12-13-foreign"}}|};
+        Printf.sprintf {|{"type":"message","id":"u6","timestamp":"2026-12-13T10:00:10.000Z","message":{"role":"user","content":"/induct %s"}}|} slug;
+      ] @ (if with_steer then [ {|{"type":"message","id":"u7","timestamp":"2026-12-13T10:00:12.000Z","message":{"role":"user","content":"stop and handle empty branch"}}|} ] else []) @ [
+        Printf.sprintf {|{"type":"message","id":"a2","timestamp":"2026-12-13T10:00:14.000Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c1","name":"codemode","arguments":{"code":"await tools.bash({ command: 'bp3 q %s n n1 e handoff --commit %s' });"}}],"usage":{"input":120,"output":25,"cacheRead":0,"cacheWrite":0,"totalTokens":145}}}|} slug sha;
+        Printf.sprintf {|{"type":"message","id":"r2","timestamp":"2026-12-13T10:00:14.500Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"codemode","content":[{"type":"text","text":"%s"}],"isError":false}}|} receipt;
+      ] in
+      write_file (Filename.concat pdir ("2026-12-13_" ^ slug ^ ".jsonl")) (String.concat "\n" lines ^ "\n");
+      run_json [ "warden"; slug; "--dir"; empty; "--pi-dir"; pdir; "--agy-dir"; empty ] in
+    let w_st = run_t100 "2026-12-13-q-t100" true in
+    let w_cl = run_t100 "2026-12-13-q-t100-clean" false in
+    assert_equal 1 (List.length (List.filter (fun f -> json_str_mem "rule" f = "human_steer") (json_findings w_st)));
+    assert_equal 0 (List.length (List.filter (fun f -> json_str_mem "rule" f = "human_steer") (json_findings w_cl)));
+    (* Section 28 (#105): model-aware context limits *)
+    write_file (Filename.concat repo "docs/quests/2026-12-18-qmctx/quest.json")
+      {|{"version":1,"quest":"2026-12-18-qmctx","status":"proposed","date":"2026-12-18","title":"M","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-18-qmctx"; "--file"; "docs/quests/2026-12-18-qmctx/quest.json" ]);
+    let sha_mc = "7777777777777777777777777777777777777777" in
+    seed_handoff ~ts:"2026-12-18T10:05:00Z" ~quest:"2026-12-18-qmctx" ~node:"n1" ~sha:sha_mc ();
+    ignore (run_json [ "q"; "2026-12-18-qmctx"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qmctx' AND edge='create';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T10:06:00Z' WHERE quest='2026-12-18-qmctx' AND edge='grade';";
+    let mctx label model in_tok =
+      let pdir = Filename.concat base ("mctx-" ^ label) in
+      write_file (Filename.concat pdir ("2026-12-18_" ^ label ^ ".jsonl")) (String.concat "\n" [
+        Printf.sprintf {|{"type":"session","version":3,"id":"%s","timestamp":"2026-12-18T09:59:00.000Z","cwd":"%s"}|} label repo;
+        {|{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-18T09:59:05.000Z","message":{"role":"user","content":"work"}}|};
+        Printf.sprintf {|{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-18T10:04:40.000Z","message":{"role":"assistant","model":"%s","provider":"test","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"bp3 q 2026-12-18-qmctx n n1 e handoff --commit 7777777 --reason mctx"}}],"usage":{"input":%d,"output":500,"cacheRead":0,"cacheWrite":0,"totalTokens":%d}}}|} model in_tok (in_tok + 500);
+        Printf.sprintf {|{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-12-18T10:04:50.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"%s\"}"}],"isError":false}}|} sha_mc;
+      ] ^ "\n");
+      run_json [ "warden"; "2026-12-18-qmctx"; "--dir"; empty; "--pi-dir"; pdir; "--agy-dir"; empty ] in
+    assert_bool "neon 140k clean" (not (json_has_finding (fun f -> let r = json_str_mem "rule" f in r = "compact_advisory" || r = "context_bloat") (mctx "n140" "gemini-4-neon" 139500)));
+    assert_bool "carbon 140k clean" (not (json_has_finding (fun f -> let r = json_str_mem "rule" f in r = "compact_advisory" || r = "context_bloat") (mctx "c140" "carbon" 139500)));
+    assert_bool "neon 330k advisory 320k" (json_has_finding (fun f -> json_str_mem "rule" f = "compact_advisory" && Tx.contains (json_str_mem "threshold" f) "320k") (mctx "n330" "gemini-4-neon" 329500));
+    assert_bool "neon 410k bloat 400k" (json_has_finding (fun f -> json_str_mem "rule" f = "context_bloat" && Tx.contains (json_str_mem "threshold" f) "400k") (mctx "n410" "gemini-4-neon" 409500));
+    assert_bool "astra 165k advisory 160k" (json_has_finding (fun f -> json_str_mem "rule" f = "compact_advisory" && Tx.contains (json_str_mem "threshold" f) "160k") (mctx "a165" "astra" 164500));
+    assert_bool "sonnet 165k advisory 160k" (json_has_finding (fun f -> json_str_mem "rule" f = "compact_advisory" && Tx.contains (json_str_mem "threshold" f) "160k") (mctx "s165" "claude-sonnet-4-6" 164500));
+    (* Section 29 (#117 & #133): paired grade_inversion + blocked_s=11884 *)
+    write_file (Filename.concat repo "docs/quests/2026-12-18-qcycles/quest.json")
+      {|{"version":1,"quest":"2026-12-18-qcycles","status":"proposed","date":"2026-12-18","title":"C","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"nblk","title":"B","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"ninv","title":"I","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-18-qcycles"; "--file"; "docs/quests/2026-12-18-qcycles/quest.json" ]);
+    seed_handoff ~ts:"2026-12-18T10:05:00Z" ~quest:"2026-12-18-qcycles" ~node:"nblk" ~sha:"1111111111111111111111111111111111111111" ();
+    ignore (run_json [ "q"; "2026-12-18-qcycles"; "n"; "nblk"; "e"; "grade"; "--verdict"; "needs_fix"; "--reason"; "[major] fix" ]);
+    ignore (run_json [ "q"; "2026-12-18-qcycles"; "n"; "nblk"; "e"; "block"; "--reason"; "owner pause" ]);
+    ignore (run_json ~extra:[ ("BP3_DECIDER", "human") ] [ "q"; "2026-12-18-qcycles"; "n"; "nblk"; "e"; "resume"; "--reason"; "owner resumed" ]);
+    seed_handoff ~ts:"2026-12-18T13:30:04Z" ~quest:"2026-12-18-qcycles" ~node:"nblk" ~sha:"2222222222222222222222222222222222222222" ();
+    ignore (run_json [ "q"; "2026-12-18-qcycles"; "n"; "nblk"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='create';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T10:06:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='grade' AND verdict='needs_fix';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T10:08:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='block';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T13:26:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='resume';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T13:30:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='handoff' AND commit_sha='2222222222222222222222222222222222222222';";
+    exec_sql "UPDATE ledger_events SET ts='2026-12-18T13:32:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='grade' AND verdict='ship';";
+    seed_handoff ~ts:"2026-12-18T11:00:00Z" ~quest:"2026-12-18-qcycles" ~node:"ninv" ~sha:"3333333333333333333333333333333333333333" ();
+    ignore (run_json [ "q"; "2026-12-18-qcycles"; "n"; "ninv"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
+    let pmc m v u c r h = insert_metric ~quest:"2026-12-18-qcycles" ~node:"ninv" ~ts:"2026-12-18T11:00:00Z"
+        ~metric:m ~value:v ~unit_:u ~cycle:c ~run_id:r ~harness:h ~model:"gemini-4-neon" in
+    pmc "grade.active_s" "100" "s" 1 "pi:g1" "grade-transcripts";
+    pmc "author.active_s" "150" "s" 1 "pi:a1" "author-window";
+    pmc "grade.active_s" "120" "s" 2 "pi:g2" "grade-transcripts";
+    pmc "grade.active_s" "140" "s" 3 "pi:g3" "grade-transcripts";
+    pmc "grade.tokens_out" "12000" "tokens" 1 "pi:g1" "grade-transcripts";
+    pmc "author.tokens_out" "15000" "tokens" 1 "pi:a1" "author-window";
+    pmc "grade.tokens_out" "15000" "tokens" 2 "pi:g2" "grade-transcripts";
+    pmc "grade.tokens_out" "18000" "tokens" 3 "pi:g3" "grade-transcripts";
+    let qcm = run_json [ "q"; "2026-12-18-qcycles"; "metrics"; "r" ] in
+    assert_equal (`Int 11884)
+      Yojson.Safe.Util.(qcm |> member "nodes" |> member "nblk" |> member "cycles" |> member "2" |> member "timing" |> member "blocked_s");
+    let qcw = run_json [ "warden"; "2026-12-18-qcycles"; "--no-sessions" ] in
+    assert_bool "nblk human_steer, 0 outlier/inversion"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "human_steer" && json_str_mem "node" f = "nblk") qcw
+       && not (json_has_finding (fun f -> let r = json_str_mem "rule" f in r = "cycle_outlier" || r = "grade_inversion") qcw));
+    (* Section 32 (#108 & #113): partial 1/2 coverage_gap + mechanical_delta c2 + legacy *)
+    write_file (Filename.concat repo "docs/quests/2026-12-18-qcov/quest.json")
+      {|{"version":1,"quest":"2026-12-18-qcov","status":"proposed","date":"2026-12-18","title":"Cov","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"npart","title":"P","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"nmech","title":"M","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"nleg","title":"L","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "2026-12-18-qcov"; "--file"; "docs/quests/2026-12-18-qcov/quest.json" ]);
+    seed_handoff ~ts:"2026-12-18T12:00:00Z" ~quest:"2026-12-18-qcov" ~node:"npart" ~sha:"1111111111111111111111111111111111111111" ();
+    ignore (run_json [ "q"; "2026-12-18-qcov"; "n"; "npart"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
+    seed_handoff ~ts:"2026-12-18T12:01:00Z" ~quest:"2026-12-18-qcov" ~node:"nmech" ~sha:"2222222222222222222222222222222222222222" ();
+    ignore (run_json [ "q"; "2026-12-18-qcov"; "n"; "nmech"; "e"; "grade"; "--verdict"; "needs_fix"; "--mechanical"; "--reason"; "mech" ]);
+    seed_handoff ~ts:"2026-12-18T12:02:00Z" ~quest:"2026-12-18-qcov" ~node:"nmech" ~sha:"3333333333333333333333333333333333333333" ();
+    ignore (run_json [ "q"; "2026-12-18-qcov"; "n"; "nmech"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
+    seed_handoff ~ts:"2026-12-18T12:03:00Z" ~quest:"2026-12-18-qcov" ~node:"nleg" ~sha:"4444444444444444444444444444444444444444" ();
+    ignore (run_json [ "q"; "2026-12-18-qcov"; "n"; "nleg"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
+    let pmv nd m v u c r h = insert_metric ~quest:"2026-12-18-qcov" ~node:nd ~ts:"2026-12-18T12:00:00Z"
+        ~metric:m ~value:v ~unit_:u ~cycle:c ~run_id:r ~harness:h ~model:"gemini-4-flash" in
+    pmv "npart" "grade.wall_s" "40" "s" 1 "pi:p1" "grade-transcripts";
+    pmv "npart" "grade.roles" "1" "count" 1 "pi:p1" "grade-transcripts";
+    pmv "npart" "grade.role.correctness" "1" "count" 1 "pi:p1" "grade-transcripts";
+    pmv "npart" "author.wall_s" "100" "s" 1 "pi:pa1" "author-window";
+    pmv "nmech" "grade.wall_s" "40" "s" 1 "pi:m1" "grade-transcripts";
+    pmv "nmech" "grade.roles" "2" "count" 1 "pi:m1" "grade-transcripts";
+    pmv "nmech" "grade.role.correctness" "1" "count" 1 "pi:m1" "grade-transcripts";
+    pmv "nmech" "grade.role.craft" "1" "count" 1 "pi:m1" "grade-transcripts";
+    pmv "nmech" "grade.wall_s" "20" "s" 2 "pi:m2" "grade-transcripts";
+    pmv "nmech" "grade.roles" "1" "count" 2 "pi:m2" "grade-transcripts";
+    pmv "nmech" "grade.role.correctness" "1" "count" 2 "pi:m2" "grade-transcripts";
+    pmv "nmech" "author.wall_s" "100" "s" 1 "pi:ma1" "author-window";
+    pmv "nleg" "grade.wall_s" "50" "s" 1 "pi:l1" "grade-transcripts";
+    pmv "nleg" "grade.roles" "2" "count" 1 "pi:l1" "grade-transcripts";
+    pmv "nleg" "author.wall_s" "100" "s" 1 "pi:la1" "author-window";
+    let wcov = run_json [ "warden"; "2026-12-18-qcov"; "--no-sessions" ] in
+    assert_bool "npart flags craft coverage_gap; nmech/nleg clean"
+      (json_has_finding (fun f -> json_str_mem "rule" f = "coverage_gap" && json_str_mem "node" f = "npart" && Tx.contains (json_str_mem "observed" f) "craft") wcov
+       && not (json_has_finding (fun f -> json_str_mem "rule" f = "coverage_gap" && json_str_mem "node" f <> "npart") wcov));
+    (* Section 33: --format=table, duplicate --format, --format list refusal *)
+    let weq = run [ "warden"; "2026-12-18-qcov"; "--no-sessions"; "--format=table" ] in
+    assert_equal 0 weq.exit_code;
+    assert_bool "--format=table renders coverage_gap" (Tx.contains weq.stdout "coverage_gap");
+    List.iter (fun args ->
+      let ej = run_json ~want_rc:2 args in
+      assert_equal "E_USAGE" (json_str_mem "code" (Yojson.Safe.Util.member "error" ej)))
+      [ [ "warden"; "2026-12-18-qcov"; "--no-sessions"; "--format=json"; "--format"; "table" ];
+        [ "warden"; "2026-12-18-qcov"; "--no-sessions"; "--format"; "list" ];
+        [ "warden"; "human-log"; "2026-12-18-qcov"; "--format=json"; "--format"; "table" ];
+        [ "warden"; "human-log"; "2026-12-18-qcov"; "--format=list" ];
+        [ "warden"; "query"; "s1"; "--around"; "1"; "--format=json"; "--format"; "table" ];
+        [ "warden"; "query"; "s1"; "--around"; "1"; "--format"; "list" ] ])
+
 let suite =
   "warden" >::: [
+    "case_cli_warden_core_filters_and_refusals" >:: case_cli_warden_core_filters_and_refusals;
+    "case_cli_warden_human_log_query_and_bleed" >:: case_cli_warden_human_log_query_and_bleed;
+    "case_cli_warden_chapters_red_ink_and_maps" >:: case_cli_warden_chapters_red_ink_and_maps;
+    "case_cli_warden_calibration_tickets_and_formats" >:: case_cli_warden_calibration_tickets_and_formats;
     "case_partial_specialist_coverage_and_mechanical_delta_roster" >:: case_partial_specialist_coverage_and_mechanical_delta_roster;
     "case_ticket_115_red_ink_window_bounds_and_unverified_negative" >:: case_ticket_115_red_ink_window_bounds_and_unverified_negative;
     "case_ticket_118_stacked_ancestor_multi_active_quest" >:: case_ticket_118_stacked_ancestor_multi_active_quest;

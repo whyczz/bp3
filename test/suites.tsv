@@ -40,7 +40,7 @@ pi-metrics	fixture	./test/pi-metrics.sh	60	0	-	src/quest/pi_tx.ml,src/quest/metr
 red-first	fixture	./test/red-first.sh	60	0	-	scripts/red-first,test/red-first.sh
 receipt	fixture	./test/receipt.sh	60	0	-	scripts/receipt,scripts/red-first,test/receipt.sh
 agy-statusline	fixture	./test/agy-statusline.sh	60	0	-	scripts/agy-statusline,test/agy-statusline.sh
-warden	fixture	./test/warden.sh	180	0	-	src/*,bin/bp3,test/warden.sh
+warden	fixture	./test/warden.sh	60	0	-	src/*,bin/bp3,test/warden.sh
 release-door	fixture	./test/release-door.sh	150	0	-	src/*,bin/bp3,test/release-door.sh
 release-sync	fixture	./test/release-sync.sh	60	0	-	src/*,bin/bp3,scripts/install-bp3.sh,test/release-sync.sh
 repo	fixture	./test/repo.sh	60	0	-	src/repo/*,src/db/*,bin/bp3,test/repo.sh
