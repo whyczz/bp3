@@ -72,11 +72,18 @@ type desk_info = {
   di_missing : bool;
 }
 
+type commit_file = {
+  cf_path : string;
+  cf_status : string;
+  cf_mode : string;
+  cf_churn : (int * int) option;
+}
+
 type post_land_commit = {
   plc_sha : string;
   plc_subject : string;
   plc_ts : float option;
-  plc_files : (string * (int * int) option) list option;
+  plc_files : commit_file list option;
   plc_patch : string option;
 }
 
@@ -1586,24 +1593,124 @@ let is_strengthening_test_files ~single_file (files : (string * diff_hunk list) 
   files <> []
   && List.for_all (is_strengthening_test_file ~single_file) files
 
+let strip_cr_line s =
+  let n = String.length s in
+  if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
+
+(* Parse combined `git diff-tree --no-commit-id --raw --numstat --no-renames -r`
+   output into unified commit_file entries. Fails closed (None) on any malformed
+   line, missing section, or path-set mismatch between --raw and --numstat. *)
+let parse_raw_and_numstat out =
+  let lines =
+    String.split_on_char '\n' out
+    |> List.map strip_cr_line
+    |> List.filter (fun l -> l <> "") in
+  let raw_lines, num_lines =
+    List.partition (fun l -> String.length l > 0 && l.[0] = ':') lines in
+  let parse_raw_line line =
+    match String.index_opt line '\t' with
+    | None -> None
+    | Some tab ->
+        let meta = String.sub line 1 (tab - 1) in
+        let path = String.sub line (tab + 1) (String.length line - tab - 1) in
+        if path = "" then None
+        else
+          match String.split_on_char ' ' meta |> List.filter (fun s -> s <> "") with
+          | [ _old_mode; new_mode; _old_sha; _new_sha; status ]
+            when String.length new_mode = 6 && String.length status >= 1 ->
+              Some (path, status, new_mode)
+          | _ -> None in
+  let parse_num_line line =
+    match String.index_opt line '\t' with
+    | None -> None
+    | Some i1 ->
+        (match String.index_from_opt line (i1 + 1) '\t' with
+         | None -> None
+         | Some i2 ->
+             let a_s = String.sub line 0 i1 in
+             let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
+             let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
+             if path = "" then None
+             else if a_s = "-" && d_s = "-" then Some (path, None)
+             else
+               (match int_of_string_opt a_s, int_of_string_opt d_s with
+                | Some a, Some d when a >= 0 && d >= 0 -> Some (path, Some (a, d))
+                | _ -> None)) in
+  let rec parse_all f acc = function
+    | [] -> Some (List.rev acc)
+    | x :: xs -> (match f x with Some v -> parse_all f (v :: acc) xs | None -> None) in
+  match parse_all parse_raw_line [] raw_lines, parse_all parse_num_line [] num_lines with
+  | Some (_ :: _ as raws), Some (_ :: _ as nums) when List.length raws = List.length nums ->
+      let num_map = Hashtbl.create (List.length nums) in
+      List.iter (fun (p, ch) -> Hashtbl.replace num_map p ch) nums;
+      let raw_paths = List.map (fun (p, _, _) -> p) raws |> List.sort String.compare in
+      let num_paths = List.map fst nums |> List.sort String.compare in
+      if raw_paths <> num_paths || Hashtbl.length num_map <> List.length nums then None
+      else
+        Some (List.map (fun (cf_path, cf_status, cf_mode) ->
+            { cf_path; cf_status; cf_mode; cf_churn = Hashtbl.find num_map cf_path }) raws)
+  | _ -> None
+
+let inert_receipt_suffixes = [
+  ".cast"; ".txt"; ".log"; ".md"; ".json"; ".jsonl"; ".jsonl.gz"; ".gz";
+  ".sha256"; ".csv"; ".tsv"; ".svg"; ".png"; ".jpg"; ".jpeg"; ".webp"; ".pdf";
+]
+
+let governance_basenames = [
+  "quest.json"; "map.json"; "backpack.json"; "context.json"; "feedback.json";
+  "log.json"; "agents.md"; "claude.md"; "makefile"; "dune"; "dune-project";
+]
+
+let has_safe_receipt_segments path =
+  path <> "" && path.[0] <> '/' && not (String.contains path '\\')
+  && List.for_all (fun seg -> seg <> "" && seg <> "." && seg <> "..")
+       (String.split_on_char '/' path)
+
+let is_receipt_path ~quest path =
+  let q_prefix = Layout.quests_root ^ "/" ^ quest ^ "/receipts/" in
+  (String.starts_with ~prefix:q_prefix path && String.length path > String.length q_prefix)
+  || (String.starts_with ~prefix:"receipts/" path && String.length path > String.length "receipts/")
+
+let is_inert_receipt_file path =
+  let lower = String.lowercase_ascii path in
+  let base = Filename.basename lower in
+  not (List.mem base governance_basenames)
+  && List.exists (Filename.check_suffix lower) inert_receipt_suffixes
+
+(* Ticket #162: exempt strictly additive (A), regular non-executable (100644),
+   allowlisted-suffix Stage A receipt commits; fail closed on any M/D/T/R,
+   executable/symlink mode, script/governance file, or mixed commit. *)
+let is_additive_inert_receipt_commit ~quest (c : post_land_commit) =
+  match c.plc_files with
+  | Some (_ :: _ as fs) ->
+      List.for_all
+        (fun (f : commit_file) ->
+          f.cf_status = "A"
+          && f.cf_mode = "100644"
+          && has_safe_receipt_segments f.cf_path
+          && is_receipt_path ~quest f.cf_path
+          && is_inert_receipt_file f.cf_path)
+        fs
+  | _ -> false
+
 let is_additive_test_only_commit (c : post_land_commit) =
   match c.plc_files with
   | Some (_ :: _ as fs) ->
       let strictly_additive =
         List.for_all
           (function
-            | (p, Some (a, 0)) -> is_test_path p && a > 0
+            | { cf_path = p; cf_churn = Some (a, 0); _ } -> is_test_path p && a > 0
             | _ -> false)
           fs in
       if strictly_additive then true
       else
-        let has_test = List.exists (fun (p, _) -> is_test_path p) fs in
+        let has_test = List.exists (fun f -> is_test_path f.cf_path) fs in
         let stats_valid =
           List.for_all
             (function
-              | (p, Some (a, _)) when is_test_path p -> a > 0
-              | (_, Some _) -> true
-              | (_, None) -> false)
+              | { cf_path = p; cf_churn = Some (a, _); _ } when is_test_path p -> a > 0
+              | { cf_churn = Some _; _ } -> true
+              | { cf_churn = None; _ } -> false)
             fs in
         if not (has_test && stats_valid) then false
         else
@@ -1613,7 +1720,7 @@ let is_additive_test_only_commit (c : post_land_commit) =
                (match parse_u0_hunks patch with
                 | None -> false
                 | Some file_hunks ->
-                    let file_paths = List.map fst fs |> List.sort String.compare in
+                    let file_paths = List.map (fun f -> f.cf_path) fs |> List.sort String.compare in
                     let patch_paths = List.map fst file_hunks |> List.sort String.compare in
                     if file_paths <> patch_paths then false
                     else
@@ -1627,8 +1734,11 @@ let is_additive_test_only_commit (c : post_land_commit) =
 
 let plug_post_land_commits ev =
   List.concat_map (fun qe ->
+      let non_receipt_commits =
+        List.filter (fun c -> not (is_additive_inert_receipt_commit ~quest:qe.qe_quest c))
+          qe.qe_post_land_commits in
       let (gate_fixes, post_goal_fixes) =
-        classify_post_land_commits qe.qe_nodes qe.qe_post_land_commits in
+        classify_post_land_commits qe.qe_nodes non_receipt_commits in
       let applied = applied_shas_for_quest ev qe.qe_quest in
       let unexempt_post =
         List.filter (fun c -> not (is_applied_sha applied c.plc_sha)) post_goal_fixes in

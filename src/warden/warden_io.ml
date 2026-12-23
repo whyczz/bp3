@@ -172,28 +172,32 @@ let is_release_only_path q path =
   || path = "src/quest/gitx.ml"
   || path = "VERSION"
 
-(* Single git diff-tree --numstat --no-renames call per post-land commit,
-   plus a gated -p -U0 fetch whenever at least one touched file is a test path:
+(* Single git diff-tree --raw --numstat --no-renames call per post-land commit,
+   plus a gated -p -U0 fetch only when at least one touched file is a test path
+   and the commit is not already exempt as an additive inert receipt:
    - None => exempt status-only or release-only commit
-   - Some plc => non-exempt commit (plc_files = None on git/numstat failure,
+   - Some plc => non-exempt commit (plc_files = None on git/raw/numstat failure,
      failing closed to Major post_land_bugfix). *)
 let inspect_post_land_commit ~q ~sha ~subj ~ts : Warden.post_land_commit option =
   let mk plc_files plc_patch =
     Some { Warden.plc_sha = sha; plc_subject = subj; plc_ts = ts; plc_files; plc_patch } in
-  let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--numstat"; "--no-renames"; "-r"; sha ] in
+  let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--raw"; "--numstat"; "--no-renames"; "-r"; sha ] in
   if code <> 0 then mk None None
   else
-    match parse_numstat_entries out with
+    match Warden.parse_raw_and_numstat out with
     | None | Some [] -> mk None None
     | Some entries ->
-        let files = List.map fst entries in
+        let files = List.map (fun (f : Warden.commit_file) -> f.cf_path) entries in
         let exempt =
           List.for_all (is_status_only_path q) files
           || (is_release_subject subj && List.for_all (is_release_only_path q) files) in
         if exempt then None
         else
+          let cand = { Warden.plc_sha = sha; plc_subject = subj; plc_ts = ts;
+                       plc_files = Some entries; plc_patch = None } in
           let plc_patch =
-            if List.exists (fun (p, _) -> Warden.is_test_path p) entries then
+            if not (Warden.is_additive_inert_receipt_commit ~quest:q cand)
+               && List.exists (fun (f : Warden.commit_file) -> Warden.is_test_path f.cf_path) entries then
               let pout, pcode =
                 git_out [ "diff-tree"; "--no-commit-id"; "-p"; "-U0"; "--no-renames"; "-r"; sha ] in
               if pcode = 0 && String.trim pout <> "" then Some pout else None

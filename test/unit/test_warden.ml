@@ -2786,8 +2786,11 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
   assert_equal None (Warden_io.parse_numstat_entries "-\t0\ttest/half.bin");
   assert_equal None (Warden_io.parse_numstat_entries "1\t2\t");
   (* 3. Strictly additive test-only commit -> Minor post_land_test_coverage, 0 post_land_bugfix *)
+  let to_cf (p, ch) : Warden.commit_file =
+    { cf_path = p; cf_status = "M"; cf_mode = "100644"; cf_churn = ch } in
   let mk_plc ?(patch = None) sha subj files =
-    { Warden.plc_sha = sha; plc_subject = subj; plc_ts = None; plc_files = files; plc_patch = patch } in
+    { Warden.plc_sha = sha; plc_subject = subj; plc_ts = None;
+      plc_files = Option.map (List.map to_cf) files; plc_patch = patch } in
   let c_add_test =
     mk_plc "aaaa11112222" "test: add materials regression"
       (Some [ ("test/test_materials.ml", Some (18, 0)); ("extension.test.mjs", Some (5, 0)) ]) in
@@ -3133,10 +3136,13 @@ let law_additive_test_only_fails_closed =
      +let _ = y;\n" in
   let patch_gen = oneof [ return None; return (Some good_patch); return (Some bad_patch) ] in
   QCheck2.Test.make ~count:250 ~name:"law_additive_test_only_fails_closed" (pair files_gen patch_gen)
-    (fun (plc_files, plc_patch) ->
+    (fun (raw_files, plc_patch) ->
+       let to_cf (p, ch) : Warden.commit_file =
+         { cf_path = p; cf_status = "M"; cf_mode = "100644"; cf_churn = ch } in
+       let plc_files = Option.map (List.map to_cf) raw_files in
        let c = { Warden.plc_sha = "abcdef1234"; plc_subject = "t"; plc_ts = None; plc_files; plc_patch } in
        let expected =
-         match plc_files with
+         match raw_files with
          | Some (_ :: _ as fs) ->
              let strictly_add =
                List.for_all
@@ -3154,6 +3160,72 @@ let law_additive_test_only_fails_closed =
                matches_good_patch
          | _ -> false in
        Warden.is_additive_test_only_commit c = expected)
+
+(* Ticket #162: parse_raw_and_numstat + additive 100644 inert receipt classification *)
+let case_additive_inert_post_land_receipts_and_fail_closed _ =
+  let raw_ok = String.concat "\n" [
+    ":000000 100644 0000000 1111111 A\treceipts/demo.cast";
+    ":000000 100644 0000000 2222222 A\treceipts/batches/6a6e5de-grade/qualification.txt";
+    ":000000 100644 0000000 3333333 A\treceipts/batches/6a6e5de-grade/series-hard.jsonl.gz";
+    ":000000 100644 0000000 4444444 A\treceipts/batches/6a6e5de-grade/series-hard.sha256";
+    "42\t0\treceipts/demo.cast";
+    "10\t0\treceipts/batches/6a6e5de-grade/qualification.txt";
+    "-\t-\treceipts/batches/6a6e5de-grade/series-hard.jsonl.gz";
+    "1\t0\treceipts/batches/6a6e5de-grade/series-hard.sha256";
+  ] in
+  let parsed = Warden.parse_raw_and_numstat raw_ok in
+  assert_bool "parse_raw_and_numstat succeeds on valid --raw + --numstat" (parsed <> None);
+  let files = Option.get parsed in
+  assert_equal ~printer:string_of_int 4 (List.length files);
+  assert_equal None (Warden.parse_raw_and_numstat "10\t0\treceipts/only-numstat.txt\n");
+  assert_equal None (Warden.parse_raw_and_numstat ":000000 100644 0000000 1111111 A\ta.txt\n1\t0\tb.txt\n");
+  assert_equal None (Warden.parse_raw_and_numstat "garbage");
+  let mk_cf ?(status = "A") ?(mode = "100644") ?(churn = Some (5, 0)) path : Warden.commit_file =
+    { cf_path = path; cf_status = status; cf_mode = mode; cf_churn = churn } in
+  let mk_c ?(ts = None) fs =
+    { Warden.plc_sha = "709031c00000"; plc_subject = "chore: stage A receipts";
+      plc_ts = ts; plc_files = fs; plc_patch = None } in
+  (* Positive 1: Predictor Film Room exact additive Stage A receipt commit -> 0 post_land_bugfix *)
+  let fs_pred = Warden.run (mk_ev [ mk_quest ~quest:"2026-12-19-queue-game-reports" ~post_land:[ mk_c (Some files) ] () ]) in
+  assert_bool "additive Predictor receipts produce 0 post_land_bugfix" (not (has_rule "post_land_bugfix" fs_pred));
+  assert_bool "additive Predictor receipts produce 0 post_land_test_coverage" (not (has_rule "post_land_test_coverage" fs_pred));
+  (* Positive 2: Quest-scoped docs/quests/<q>/receipts/... additive commit -> 0 findings *)
+  let q_files = [ mk_cf "docs/quests/2026-12-19-queue-game-reports/receipts/demo.cast" ] in
+  let fs_qrel = Warden.run (mk_ev [ mk_quest ~quest:"2026-12-19-queue-game-reports" ~post_land:[ mk_c (Some q_files) ] () ]) in
+  assert_bool "quest-scoped additive receipt produces 0 post_land_bugfix" (not (has_rule "post_land_bugfix" fs_qrel));
+  (* Positive 3: Pre-trailing-human-gate additive inert receipt produces 0 human_gate_fix AND 0 post_land_bugfix *)
+  let sec ts = Option.get (Tx.seconds ts) in
+  let n_code = clean_node ~node:"n1" ~entries:[
+      entry ~ts:"2026-12-19T10:00:00Z" ~to_:"todo" "create";
+      entry ~ts:"2026-12-19T10:01:00Z" ~cycle:1 ~to_:"handed_off" ~commit:"1111111" "handoff";
+      entry ~ts:"2026-12-19T10:02:00Z" ~cycle:1 ~to_:"landed" ~verdict:"ship" "grade";
+    ] () in
+  let n_gate = { (clean_node ~node:"g1" ~entries:[
+      entry ~ts:"2026-12-19T10:00:00Z" ~to_:"todo" "create";
+      entry ~ts:"2026-12-19T10:10:00Z" ~cycle:1 ~to_:"landed" ~decider:"human" ~reason:"ok" "approve";
+    ] ()) with ne_kind = "human-gate" } in
+  let c_pre_gate = mk_c ~ts:(Some (sec "2026-12-19T10:05:00Z")) (Some files) in
+  let fs_gate = Warden.run (mk_ev [ mk_quest ~quest:"2026-12-19-queue-game-reports" ~nodes:[ n_code; n_gate ] ~post_land:[ c_pre_gate ] () ]) in
+  assert_bool "pre-gate additive receipt produces 0 human_gate_fix" (not (has_rule "human_gate_fix" fs_gate));
+  assert_bool "pre-gate additive receipt produces 0 post_land_bugfix" (not (has_rule "post_land_bugfix" fs_gate));
+  (* Fail-closed negatives: replaced/modified M, deleted D, executable 100755, symlink 120000, scripts, governance, other quest, traversal, mixed, None *)
+  List.iter (fun (label, fs_opt) ->
+      let fs = Warden.run (mk_ev [ mk_quest ~quest:"2026-12-19-queue-game-reports" ~post_land:[ mk_c fs_opt ] () ]) in
+      assert_bool ("must fail closed to post_land_bugfix: " ^ label) (has_rule "post_land_bugfix" fs))
+    [ ("modified receipt (M)", Some [ mk_cf ~status:"M" "receipts/demo.cast" ]);
+      ("deleted receipt (D)", Some [ mk_cf ~status:"D" "receipts/demo.cast" ]);
+      ("typechange (T)", Some [ mk_cf ~status:"T" "receipts/demo.cast" ]);
+      ("executable 100755", Some [ mk_cf ~mode:"100755" "receipts/demo.cast" ]);
+      ("symlink 120000", Some [ mk_cf ~mode:"120000" "receipts/demo.cast" ]);
+      ("shell script .sh", Some [ mk_cf "receipts/run.sh" ]);
+      ("python script .py", Some [ mk_cf "receipts/check.py" ]);
+      ("ocaml code .ml", Some [ mk_cf "receipts/helper.ml" ]);
+      ("governance quest.json inside receipts", Some [ mk_cf "receipts/quest.json" ]);
+      ("governance feedback.json inside receipts", Some [ mk_cf "receipts/feedback.json" ]);
+      ("other quest receipts dir", Some [ mk_cf "docs/quests/other-quest/receipts/demo.cast" ]);
+      ("path traversal ..", Some [ mk_cf "receipts/../src/foo.txt" ]);
+      ("mixed receipt + runtime file", Some [ mk_cf "receipts/demo.cast"; mk_cf "src/app.ml" ]);
+      ("unparseable None", None) ]
 
 let case_map_target_red_ink_plugs_scope_and_attribution _ =
   let start_payload =
@@ -4627,6 +4699,7 @@ let suite =
     "case_plug_6_coverage_gap" >:: case_plug_6_coverage_gap;
     "case_plug_7_desk_leak" >:: case_plug_7_desk_leak;
     "case_plug_8_post_land_bugfix" >:: case_plug_8_post_land_bugfix;
+    "case_additive_inert_post_land_receipts_and_fail_closed" >:: case_additive_inert_post_land_receipts_and_fail_closed;
     "case_plug_9_tool_retry_loop" >:: case_plug_9_tool_retry_loop;
     "case_plug_9_groups_same_turn_parallel_errors" >:: case_plug_9_groups_same_turn_parallel_errors;
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;

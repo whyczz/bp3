@@ -114,10 +114,15 @@ printf 'let case_add _ = assert_equal 1 1\n' > test/test_add.ml
 git add src/ev.ml test/test_add.ml && git commit -qm "test: additive + OCaml comment"
 printf 'let mk ?(s = 1) name = (name, s)\nlet check () = assert_equal 1 (snd (mk "a"))\nlet c1 _ = assert_equal 2 (snd (mk ~s:2 "b"))\nlet c2 _ = assert_equal 3 (snd (mk ~s:3 "c"))\nlet c3 _ = assert_equal 4 (snd (mk ~s:4 "d"))\nlet c4 _ = assert_equal 5 (snd (mk ~s:5 "e"))\n' > test/test_p.ml
 git add test/test_p.ml && git commit -qm "test: extend fixture"
-bp warden 2026-12-18-qcov --no-sessions | jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "2 commits") and all(.findings[]; .rule != "post_land_bugfix")' >/dev/null || fail "post_land_test_coverage"
+mkdir -p receipts/batches/6a6e5de-grade
+printf '{"version":2}\n' > receipts/demo.cast && printf 'ok\n' > receipts/batches/6a6e5de-grade/qualification.txt && printf '\x1f\x8b\x08\x00' > receipts/batches/6a6e5de-grade/series-hard.jsonl.gz && printf 'abc\n' > receipts/batches/6a6e5de-grade/series-hard.sha256
+git add receipts && git commit -qm "chore: stage A receipts"
+bp warden 2026-12-18-qcov --no-sessions | jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "2 commits") and all(.findings[]; .rule != "post_land_bugfix")' >/dev/null || fail "post_land_test_coverage + additive receipts"
+echo replaced >> receipts/demo.cast && git add receipts/demo.cast && git commit -qm "chore: overwrite receipt"
+bp warden 2026-12-18-qcov --no-sessions | jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' >/dev/null || fail "modified receipt bugfix"
 sed 's/(\* old comment \*)/(* new comment *)/' src/ev.ml > "$work/ev.tmp" && mv "$work/ev.tmp" src/ev.ml
 git add src/ev.ml && git commit -qm "fix: change string literal"
-bp warden 2026-12-18-qcov --no-sessions | jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' >/dev/null || fail "string literal bugfix"
+bp warden 2026-12-18-qcov --no-sessions | jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "2 commits")' >/dev/null || fail "string literal bugfix"
 git checkout -q master && sqlite3 "$BP3_DB" "UPDATE quests SET status='landed';"
 
 # 4. Ticket #118: stacked ancestor folding (active successor + merged into master + unrelated rogue)
