@@ -190,31 +190,49 @@ let optional_blob root revision path =
 
 (* Read configuration from the committed default branch, never from the
    candidate. A checkout override is not a change to the approval root. *)
+let bad_config msg = cli_error Names.e_invalid_config (`Assoc []) msg 1
+
+let committed_target root head =
+  let* manifest = optional_blob root head Layout.manifest_file in
+  match manifest with
+  | None -> Ok None
+  | Some raw ->
+      match Backpack.parse raw with
+      | Ok cfg -> Ok cfg.release_target
+      | Error msg -> bad_config msg
+
+let independent name = name <> "" && not (List.exists (fun prefix ->
+  String.starts_with ~prefix name) ["map/";"quest/";"draft/"])
+
+let custom_default root =
+  let* names = git_read root "branches"
+      ["for-each-ref"; "--format=%(refname:strip=2)"; "refs/heads/"] in
+  let branches = List.filter independent (String.split_on_char '\n' names) in
+  let inspect acc branch =
+    let* heads, targets = acc in
+    let* tip = fresh_tip ~root branch in
+    let* target = committed_target root tip in
+    Ok (tip::heads, Option.to_list target @ targets) in
+  let* heads, targets = List.fold_left inspect (Ok ([],[])) branches in
+  match List.sort_uniq compare targets, List.sort_uniq compare heads, branches with
+  | [target], _, _ when List.mem target branches -> Ok target
+  | [], [Some _], name::_ -> Ok name
+  | _ -> bad_config "No unambiguous committed default branch for map policy"
+
 let target_branch root =
   let* master = fresh_tip ~root "master" in
   let* main = fresh_tip ~root "main" in
   let* default =
     if master <> None then Ok "master" else if main <> None then Ok "main"
-    else
-      let* names = git_read root "branches"
-          ["for-each-ref"; "--format=%(refname:strip=2)"; "refs/heads/"] in
-      let independent name = name <> "" && not (List.exists (fun prefix ->
-        String.starts_with ~prefix name) ["map/";"quest/";"draft/"]) in
-      match List.filter independent (String.split_on_char '\n' names) with
-      | [name] -> Ok name
-      | _ -> cli_error Names.e_invalid_config (`Assoc [])
-          "No unique independent default branch for map policy" 1 in
+    else custom_default root in
   let* head = fresh_tip ~root default in
-  let* manifest = optional_blob root head Layout.manifest_file in
-  let bad msg = cli_error Names.e_invalid_config (`Assoc []) msg 1 in
-  let target (cfg:Backpack.t) = Option.value cfg.release_target ~default in
-  let* trusted = match manifest with
-    | None -> Ok default
-    | Some raw -> (match Backpack.parse raw with Ok cfg -> Ok (target cfg) | Error e -> bad e) in
-  if String.starts_with ~prefix:"map/" trusted then bad "A map branch cannot approve itself"
+  let* configured = committed_target root head in
+  let trusted = Option.value configured ~default in
+  if not (independent trusted) then bad_config "A managed branch cannot approve itself"
   else match Backpack.load_opt root with
-  | Error msg -> bad msg
-  | Ok (Some cfg) when target cfg <> trusted -> bad "Release target differs from committed configuration"
+  | Error msg -> bad_config msg
+  | Ok (Some cfg) when Option.value cfg.release_target ~default <> trusted ->
+      bad_config "Release target differs from committed configuration"
   | Ok _ -> Ok trusted
 
 let legacy_metadata =

@@ -1106,7 +1106,11 @@ done
     jq '.release.target="trunk"' backpack.json > new && mv new backpack.json
     git commit -qam trunk
     export BP3_DB="$work/trunk.sqlite"
+    git branch topic
     "$bin" map start pin | jq -e '.ok' >/dev/null
+    git commit -q --allow-empty -m "unrelated work"
+    "$bin" map start pin | jq -e '.idempotent' >/dev/null
+    git branch -d topic >/dev/null
     "$bin" harness desk prepare --map pin | jq -e '.ok' >/dev/null
     "$bin" harness desk release --map pin >/dev/null
     git branch -d map/pin >/dev/null
@@ -1126,7 +1130,7 @@ done
     git branch -D map/pin >/dev/null
     git revert --no-edit HEAD >/dev/null
     git branch -m master
-    git restore --source=HEAD~3 backpack.json
+    git restore --source=HEAD~4 backpack.json
     git commit -qam "restore manifest"
   )
   git branch old
