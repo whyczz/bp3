@@ -152,7 +152,7 @@ let read_symref info refname =
         | None -> None)
     | None -> None
 
-let lookup_packed_refs info refname =
+let scan_packed_refs info ~f =
   let packed = Filename.concat info.common_dir "packed-refs" in
   if not (is_file packed) then None
   else
@@ -173,11 +173,17 @@ let lookup_packed_refs info refname =
                   | Some sp ->
                       let oid = String.sub line 0 sp in
                       let name = String.trim (String.sub line (sp + 1) (String.length line - sp - 1)) in
-                      if name = refname && is_hex_oid oid then Some oid
+                      if is_hex_oid oid then
+                        match f ~oid ~name with
+                        | Some _ as hit -> hit
+                        | None -> scan ()
                       else scan ()
           in
           scan ())
     with Sys_error _ | Unix.Unix_error _ -> None
+
+let lookup_packed_refs info refname =
+  scan_packed_refs info ~f:(fun ~oid ~name -> if name = refname then Some oid else None)
 
 let rec resolve_ref_depth info refname depth =
   if is_reftable info || depth > 8 || not (is_safe_ref refname) then None
@@ -227,31 +233,9 @@ let rec dir_has_regular_file dir =
       entries
 
 let packed_has_local_branch info =
-  let packed = Filename.concat info.common_dir "packed-refs" in
-  if not (is_file packed) then false
-  else
-    try
-      let ic = open_in packed in
-      Fun.protect
-        ~finally:(fun () -> close_in_noerr ic)
-        (fun () ->
-          let rec scan () =
-            match input_line ic with
-            | exception End_of_file -> false
-            | raw ->
-                let line = String.trim raw in
-                if line = "" || line.[0] = '#' || line.[0] = '^' then scan ()
-                else
-                  match String.index_opt line ' ' with
-                  | None -> scan ()
-                  | Some sp ->
-                      let oid = String.sub line 0 sp in
-                      let name = String.trim (String.sub line (sp + 1) (String.length line - sp - 1)) in
-                      if is_hex_oid oid && strip_prefix ~prefix:"refs/heads/" name <> None then true
-                      else scan ()
-          in
-          scan ())
-    with Sys_error _ | Unix.Unix_error _ -> false
+  scan_packed_refs info ~f:(fun ~oid:_ ~name ->
+      if strip_prefix ~prefix:"refs/heads/" name <> None then Some () else None)
+  <> None
 
 let has_local_branch info =
   if is_reftable info then false
