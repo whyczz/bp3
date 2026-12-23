@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-23-zero-fork-cli-and-tests",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-23",
   "title": "Eliminate redundant CLI/statusline/lint forks and move bash test matrices into in-process OCaml via Bp3_cli",
   "tldr": "Eliminate live CLI git discovery/ref/N+1 forks, replace scripts/check-skills in install and make lint with pure-OCaml bp3, add native bp3 harness statusline for agy and Pi (5 forks -> 1), extract in-process Bp3_cli, codify craft.in-process-unit-tests, and migrate 20 bash test suites (11,763L -> <=2,000L) into dune test.",
@@ -28,46 +28,23 @@
         "mode": "full",
         "summary": "Entry pass (955e483e, db2e90b8, 7a932f4c), exit pass (5177f805, bffb07b7), headless `/auto-red-ink` (`expert-cli`), and targeted follow-up inspection of `extensions/bp3/index.ts`, `extensions/bp3/statusline.ts`, `extensions/bp3/fsm.ts`, `scripts/agy-statusline`, `scripts/check-gates`, `scripts/install-bp3.sh`, `test/check-tiers.sh`, and `src/quest/main.ml` confirmed every remaining fork factory. Key findings: (1) `extensions/bp3/index.ts:174-210` spawns 5 sequential forks (`git rev-parse`, `bp3 harness desk list`, `bp3 q r`, `bp3 map r`, `bp3 red-ink status`) per refresh; one `bp3 harness statusline --format json` collapses all 5 to 1 call with zero new top-level CLI surface (`harness` already exists). (2) `src/quest/main.ml` has zero internal `exit` calls outside lines 2282/2285 and all doors return `int` or raise `Verdict`, so extracting `src/cli/bp3_cli.ml` (`bp3_cli` library) with temp-file fd capture (`Bp3_cli.run_captured`) avoids circular deps with `bp3_quest` and 64KB pipe deadlocks. (3) Replacing `Makefile:40` with `$(DUNE_BUILD) src/quest/main.exe && ./bin/bp3 skills check --frontmatter skills .pi/skills .agents/skills .claude/skills` keeps `make check` at exact 8 steps and `make check-full` at exact 9 steps (matching `test/check-tiers.sh:72,76,78`), works on fresh clones, and eliminates ~120 `yq`/`jq`/`awk` forks per `make check`.",
         "files_read": [
-          "bin/bp3",
-          "context.json",
-          "Makefile",
-          "scripts/check-skills",
-          "scripts/check-gates",
-          "scripts/install-bp3.sh",
-          "scripts/agy-statusline",
-          "extensions/bp3/index.ts",
-          "extensions/bp3/statusline.ts",
-          "extensions/bp3/fsm.ts",
-          "src/db/dune",
-          "src/db/db.ml",
-          "src/quest/dune",
-          "src/quest/gitx.ml",
-          "src/quest/hooks.ml",
-          "src/quest/store.ml",
-          "src/quest/worktree.ml",
-          "src/quest/main.ml",
-          "src/quest/release_io.ml",
-          "src/quest/context_spec.ml",
-          "src/repo/repo_store.ml",
-          "src/skills/dune",
-          "src/skills/skills.ml",
-          "src/skills/skills_io.ml",
-          "src/map/quest_map_io.ml",
-          "src/warden/dune",
-          "src/registry/registry_io.ml",
-          "src/log/log_io.ml",
-          "src/tool/tool_io.ml",
-          "test/suites.tsv",
-          "test/unit/dune",
-          "test/unit/test_repo.ml",
-          "test/unit/test_ticket.ml",
-          "test/unit/test_scratchpad.ml",
-          "test/unit/test_main.ml",
-          "test/warden.sh",
-          "test/hooks.sh",
-          "test/mode.sh",
-          "test/config.sh",
-          "test/check-tiers.sh"
+          "bin/bp3", "context.json", "Makefile", "scripts/check-skills",
+          "scripts/check-gates", "scripts/install-bp3.sh",
+          "scripts/agy-statusline", "extensions/bp3/index.ts",
+          "extensions/bp3/statusline.ts", "extensions/bp3/fsm.ts",
+          "src/db/dune", "src/db/db.ml", "src/quest/dune",
+          "src/quest/gitx.ml", "src/quest/hooks.ml", "src/quest/store.ml",
+          "src/quest/worktree.ml", "src/quest/main.ml",
+          "src/quest/release_io.ml", "src/quest/context_spec.ml",
+          "src/repo/repo_store.ml", "src/skills/dune",
+          "src/skills/skills.ml", "src/skills/skills_io.ml",
+          "src/map/quest_map_io.ml", "src/warden/dune",
+          "src/registry/registry_io.ml", "src/log/log_io.ml",
+          "src/tool/tool_io.ml", "test/suites.tsv", "test/unit/dune",
+          "test/unit/test_repo.ml", "test/unit/test_ticket.ml",
+          "test/unit/test_scratchpad.ml", "test/unit/test_main.ml",
+          "test/warden.sh", "test/hooks.sh", "test/mode.sh",
+          "test/config.sh", "test/check-tiers.sh"
         ],
         "sota_refs": [
           {
@@ -188,24 +165,18 @@
         "Unified native statusline (`bp3 harness statusline`): one read-only OCaml collector over `Git_discover` + `bp3.sqlite` serves both `agy` ANSI output (0 sub-forks) and Pi's `extensions/bp3/index.ts` JSON snapshot (collapsing 5 sequential forks to 1)."
       ],
       "pseudocode": [
-        "@dataclass(frozen=True)",
-        "class CliResult:",
-        "    exit_code: int",
-        "    stdout: str",
-        "    stderr: str",
-        "",
+        "@dataclass(frozen=True)", "class CliResult:", "    exit_code: int",
+        "    stdout: str", "    stderr: str", "",
         "def run_captured(argv: list[str], cwd: str | None = None, env: dict[str, str] = {}, stdin: str | None = None) -> CliResult:",
         "    saved = save_fds_cwd_env(env.keys())",
         "    out_fd, err_fd, in_fd = open_temp_capture_files(stdin)  # temp files: zero 64KB pipe deadlock, zero fork",
-        "    try:",
-        "        dup2_stdio(in_fd, out_fd, err_fd)",
+        "    try:", "        dup2_stdio(in_fd, out_fd, err_fd)",
         "        apply_env_and_cwd(env, cwd)",
         "        reset_gitx_and_store_caches()",
         "        code = dispatch_catching_verdict(argv)",
         "        flush_stdio()",
         "        return CliResult(code, read_from_start(out_fd), read_from_start(err_fd))",
-        "    finally:",
-        "        restore_fds_cwd_env(saved)",
+        "    finally:", "        restore_fds_cwd_env(saved)",
         "        close_and_unlink(out_fd, err_fd, in_fd)",
         "        reset_gitx_and_store_caches()"
       ],
@@ -219,8 +190,7 @@
             "  bp3 skills install: ~75 yq/jq/awk forks; make lint: ~120 yq/jq/awk forks",
             "  agy-statusline (1,436L bash): 4-7 forks/tick; Pi index.ts: 5 sequential forks/refresh",
             "  20 bash test suites: 11,763L bash/bp3/jq -> load-96 timeouts; dune test: git init forks",
-            "",
-            "AFTER (single-process / zero-fork architecture):",
+            "", "AFTER (single-process / zero-fork architecture):",
             "  bin/bp3 (<=20L) -> main.exe -> bp3_db.Git_discover (0 discovery/ref forks) + Skills.validate_skill_md (0 forks)",
             "  make lint -> dune build main.exe && ./bin/bp3 skills check --frontmatter (exact 8 steps, 0 yq/jq forks)",
             "  agy-statusline (<=15L shim) -> bp3 harness statusline (0 sub-forks, ~3ms)",
@@ -365,8 +335,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
+        "context.json#chapters.rules", "context.json#chapters.craft",
         "context.json#chapters.claims"
       ]
     },
@@ -390,10 +359,8 @@
           ],
           "done_when": "`Git_discover` passes all discovery and ref/HEAD unit tests in-process with zero forks, `bin/bp3` has zero git forks, and `make check-full` is green.",
           "trace": [
-            "src/db/git_discover.ml",
-            "test/unit/test_git_discover.ml",
-            "bin/bp3",
-            "test/config.sh"
+            "src/db/git_discover.ml", "test/unit/test_git_discover.ml",
+            "bin/bp3", "test/config.sh"
           ]
         }
       },
@@ -416,11 +383,8 @@
           ],
           "done_when": "Both `bp3 skills install` and `make lint` validate `SKILL.md` frontmatter via zero-fork pure OCaml, `check-tiers` is green, and `make check-full` passes.",
           "trace": [
-            "src/skills/skills.ml",
-            "src/skills/skills_io.ml",
-            "src/quest/main.ml",
-            "Makefile",
-            "scripts/check-gates",
+            "src/skills/skills.ml", "src/skills/skills_io.ml",
+            "src/quest/main.ml", "Makefile", "scripts/check-gates",
             "test/unit/test_skills.ml"
           ]
         }
@@ -444,8 +408,7 @@
           ],
           "done_when": "`craft.in-process-unit-tests` is active in `context.json#chapters.craft`, validated by `Context_spec`, rendered in craft grader briefs, and `make check-full` passes.",
           "trace": [
-            "src/quest/context_spec.ml",
-            "context.json",
+            "src/quest/context_spec.ml", "context.json",
             "test/unit/test_context_spec.ml"
           ]
         }
@@ -471,14 +434,10 @@
           ],
           "done_when": "All 6 core discovery/ref modules run zero discovery/HEAD forks via `Git_discover` + `Db.detect_mode_fs`, redundant wrappers and `test_repo`/`test_ticket` `git init` forks are deleted, and `make check-full` passes.",
           "trace": [
-            "src/quest/gitx.ml",
-            "src/repo/repo_store.ml",
-            "src/quest/hooks.ml",
-            "src/skills/skills_io.ml",
-            "src/quest/worktree.ml",
-            "src/quest/store.ml",
-            "test/unit/test_repo.ml",
-            "test/unit/test_ticket.ml"
+            "src/quest/gitx.ml", "src/repo/repo_store.ml",
+            "src/quest/hooks.ml", "src/skills/skills_io.ml",
+            "src/quest/worktree.ml", "src/quest/store.ml",
+            "test/unit/test_repo.ml", "test/unit/test_ticket.ml"
           ]
         }
       },
@@ -503,12 +462,9 @@
           ],
           "done_when": "All 6 live ref/N+1 fork sites run on `Git_discover` or batched single git calls with unit tests and `make check-full` green.",
           "trace": [
-            "src/log/log_io.ml",
-            "src/map/quest_map_io.ml",
-            "src/registry/registry_io.ml",
-            "src/tool/tool_io.ml",
-            "src/quest/main.ml",
-            "src/quest/release_io.ml"
+            "src/log/log_io.ml", "src/map/quest_map_io.ml",
+            "src/registry/registry_io.ml", "src/tool/tool_io.ml",
+            "src/quest/main.ml", "src/quest/release_io.ml"
           ]
         }
       },
@@ -534,12 +490,8 @@
           ],
           "done_when": "`bp3_cli` is linked by both `main.exe` and `test/unit/dune`, `Bp3_cli.run_captured` passes all isolation/capture unit tests with zero forks, and `make check-full` is green.",
           "trace": [
-            "src/cli/dune",
-            "src/cli/bp3_cli.ml",
-            "src/quest/dune",
-            "src/quest/main.ml",
-            "test/unit/dune",
-            "test/unit/test_main.ml"
+            "src/cli/dune", "src/cli/bp3_cli.ml", "src/quest/dune",
+            "src/quest/main.ml", "test/unit/dune", "test/unit/test_main.ml"
           ]
         }
       },
@@ -565,10 +517,8 @@
           ],
           "done_when": "`bp3 harness statusline` passes all ANSI and JSON unit tests in-process with zero sub-forks and `make check-full` is green.",
           "trace": [
-            "src/quest/statusline.ml",
-            "src/quest/statusline_io.ml",
-            "src/cli/bp3_cli.ml",
-            "test/unit/test_statusline.ml",
+            "src/quest/statusline.ml", "src/quest/statusline_io.ml",
+            "src/cli/bp3_cli.ml", "test/unit/test_statusline.ml",
             "test/unit/dune"
           ]
         }
@@ -595,10 +545,8 @@
           ],
           "done_when": "`scripts/agy-statusline` is a <=15L exec shim, Pi `extensions/bp3/index.ts` runs 1 call instead of 5 forks, and `make check-full` is green.",
           "trace": [
-            "scripts/agy-statusline",
-            "test/agy-statusline.sh",
-            "extensions/bp3/index.ts",
-            "extensions/bp3/fsm.ts"
+            "scripts/agy-statusline", "test/agy-statusline.sh",
+            "extensions/bp3/index.ts", "extensions/bp3/fsm.ts"
           ]
         }
       },
@@ -625,9 +573,7 @@
           ],
           "done_when": "`test/skills.sh` is a thin <=120-line smoke fixture, all migrated assertions pass in-process in `test/unit/test_skills.ml`, and `./scripts/receipt` passes.",
           "trace": [
-            "test/unit/test_skills.ml",
-            "test/skills.sh",
-            "test/unit/dune",
+            "test/unit/test_skills.ml", "test/skills.sh", "test/unit/dune",
             "test/suites.tsv"
           ]
         }
@@ -655,13 +601,9 @@
           ],
           "done_when": "`test/map.sh` and `test/g.sh` are thin <=150-line smoke fixtures with 60s budgets, all migrated matrices pass in-process in `dune test`, and `./scripts/receipt` passes.",
           "trace": [
-            "test/unit/test_map.ml",
-            "test/unit/test_store.ml",
-            "test/unit/test_main.ml",
-            "test/unit/test_scratchpad.ml",
-            "test/map.sh",
-            "test/g.sh",
-            "test/suites.tsv"
+            "test/unit/test_map.ml", "test/unit/test_store.ml",
+            "test/unit/test_main.ml", "test/unit/test_scratchpad.ml",
+            "test/map.sh", "test/g.sh", "test/suites.tsv"
           ]
         }
       },
@@ -688,9 +630,7 @@
           ],
           "done_when": "`test/warden.sh` is a thin <=150-line smoke fixture with a 60s budget, all migrated matrices pass in-process in `test/unit/test_warden.ml`, and `./scripts/receipt` passes.",
           "trace": [
-            "test/unit/test_warden.ml",
-            "test/warden.sh",
-            "test/suites.tsv"
+            "test/unit/test_warden.ml", "test/warden.sh", "test/suites.tsv"
           ]
         }
       },
@@ -717,12 +657,9 @@
           ],
           "done_when": "`test/metrics.sh`, `test/pi-metrics.sh`, and `test/hooks.sh` are thin smoke fixtures, all migrated matrices pass in-process in `dune test`, and `./scripts/receipt` passes.",
           "trace": [
-            "test/unit/test_metrics.ml",
-            "test/unit/test_pi_tx.ml",
-            "test/unit/test_hooks.ml",
-            "test/metrics.sh",
-            "test/pi-metrics.sh",
-            "test/hooks.sh"
+            "test/unit/test_metrics.ml", "test/unit/test_pi_tx.ml",
+            "test/unit/test_hooks.ml", "test/metrics.sh",
+            "test/pi-metrics.sh", "test/hooks.sh"
           ]
         }
       },
@@ -749,13 +686,9 @@
           ],
           "done_when": "All 6 quest-door suites are thin smoke fixtures, full matrices pass in `test_cli_doors.ml`, and `./scripts/receipt` passes.",
           "trace": [
-            "test/unit/test_cli_doors.ml",
-            "test/ready.sh",
-            "test/blocked.sh",
-            "test/diagram.sh",
-            "test/scratchpad.sh",
-            "test/red-ink.sh",
-            "test/pass.sh"
+            "test/unit/test_cli_doors.ml", "test/ready.sh",
+            "test/blocked.sh", "test/diagram.sh", "test/scratchpad.sh",
+            "test/red-ink.sh", "test/pass.sh"
           ]
         }
       },
@@ -782,13 +715,9 @@
           ],
           "done_when": "All 6 control-plane suites are thin smoke fixtures, full matrices pass in `test_cli_control.ml`, and `./scripts/receipt` passes.",
           "trace": [
-            "test/unit/test_cli_control.ml",
-            "test/ticket.sh",
-            "test/repo.sh",
-            "test/db-backup.sh",
-            "test/config.sh",
-            "test/mode.sh",
-            "test/migrate-md.sh"
+            "test/unit/test_cli_control.ml", "test/ticket.sh",
+            "test/repo.sh", "test/db-backup.sh", "test/config.sh",
+            "test/mode.sh", "test/migrate-md.sh"
           ]
         }
       }
