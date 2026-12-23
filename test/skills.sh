@@ -64,7 +64,7 @@ for md in "$repo"/skills/*/SKILL.md; do
   done < "$md"
 done
 
-# 4. Execute induct-map's embedded jq wave-decision policy against real jq
+# 4. Execute induct-map's embedded jq wave-decision policy against real jq (full 13-case matrix)
 policy=$(awk '/^```jq$/ { inside=1; next } inside && /^```$/ { exit } inside' "$repo/skills/induct-map/SKILL.md")
 assert test -n "$policy"
 assert jq -en "def decide: ($policy);"'
@@ -72,11 +72,21 @@ assert jq -en "def decide: ($policy);"'
   def saved: green + {passed:true,complete:false};
   def expect($v; $a): ($v | decide) == $a;
   expect(green; "pass") and
+  expect(green + {advisory:["optional"]}; "pass") and
   expect(green + {required:["owner action"],ready_for_gate:false}; "handoff") and
+  expect(saved + {required:["required Warden decision"]}; "handoff") and
+  expect(green + {required:["approve","unlock"],independent:true}; "handoff") and
   expect(green + {failed:true}; "stop") and
+  expect(green + {verified:false}; "stop") and
+  expect(green + {ready_for_gate:false}; "stop") and
+  expect({}; "stop") and
   expect(saved + {one_wave:true}; "checkpoint") and
   expect(saved + {complete:true,one_wave:true}; "preview") and
-  expect(saved + {wave:1,complete:false}; "continue")
+  expect(saved + {passed:null}; "stop") and
+  all((1,4); . as $start |
+    [range($start;9) as $wave |
+      (saved + {wave:$wave,complete:($wave==8),advisory:["optional"]} | decide)]
+    == ([range($start;8) | "continue"] + ["preview"]))
 ' >/dev/null
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

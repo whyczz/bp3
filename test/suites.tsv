@@ -18,6 +18,7 @@
 # The OCaml unit tests run through `dune test` (make check), not as a row.
 eval-consumer	slow	dune exec test/eval_consumer/probe.exe	60	1	Real Dune install and external compiler processes	evals/*,dune-project,test/eval_consumer/*,test/suites.tsv
 skills	fixture	./test/skills.sh	60	1	-	skills/*,.pi/skills/*,.agents/skills/*,.claude/skills/*,bin/bp3,test/skills.sh
+pitch	fixture	./test/pitch.sh	60	0	-	skills/pitch/SKILL.md,test/pitch.sh
 g	fixture	./test/g.sh	150	0	-	src/*,bin/bp3,test/g.sh
 ready	fixture	./test/ready.sh	60	0	-	src/*,bin/bp3,test/ready.sh
 diagram	fixture	./test/diagram.sh	60	0	-	src/*,bin/bp3,test/diagram.sh

@@ -619,7 +619,12 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     "moves no edge;"; "fresh grader in the background"; "Prepare the quest desk";
     "`bp3 harness desk prepare --quest <quest>`"; "**Never attest as human**: `BP3_DECIDER=human` is never set";
     "**Park, never page**"; "## Check-in report"; "./scripts/receipt"; "Severity gate";
-    "invoke_subagent"; "mechanical delta re-grades"; "auto-lands directly"; "E_MISSING_ANCESTOR";
+    "invoke_subagent"; "\"flash\""; "\"pro\""; "Model: \"flash\"";
+    "pi -p --tools read,bash --session-id <fresh id> \"<cold brief>\"";
+    "session per grade: a fresh `--session-id` each time, never";
+    "whose first line names the node id";
+    "The verdict is the printed text, cast as returned.";
+    "mechanical delta re-grades"; "auto-lands directly"; "E_MISSING_ANCESTOR";
     "E_PROTECTED_FILE"; "E_DOC_ONLY_NODE"; "E_EXPLORE_BOUND"; "BP3_DECIDER=human-approved-llm-yolo";
     "planned_gates"; "`human-actor`"; "ALWAYS park in `todo`"; "E_HUMAN_REQUIRED";
     "bp3 q <quest> scratchpad add"; "cold-grader briefs"; "never committed";
@@ -711,7 +716,23 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
   let pitch = skill_text "pitch" in
   assert_has ~label:"pitch" pitch "Use /pitch";
   assert_has ~label:"pitch" pitch "By default run `margin canvas";
-  assert_has ~label:"pitch" pitch "Store.lookup_receipt"
+  assert_has ~label:"pitch" pitch "Store.lookup_receipt";
+  let ib = skill_text "icebox" in
+  List.iter (assert_has ~label:"icebox" ib) [
+    "target_dirty"; "bp3 harness desk prepare --draft"; "bp3 harness desk land --draft";
+    "docs/icebox/YYYY-MM-DD-<slug>.json"; "icebox.json"; "bp3 harness desk list --format json";
+  ];
+  assert_lacks ~label:"icebox" ib "branches, ledger lines";
+  let mp = skill_text "map" in
+  List.iter (assert_has ~label:"map" mp) [
+    "overlap_files"; "proposed \\| active \\| landed \\| canceled"; "ROADMAP.md";
+    "bp3 map check"; "bp3 map diagram"; "bp3 harness desk prepare --draft map-<slug>";
+    "\"lifecycle\": \"alpha\""; "context.json"; "blast_radius"; "W_PRE_PROD_MAJOR_CLAMPED";
+    "shared_context"; "diagrams[].lines"; "metadata"; "E_INVALID_SPEC";
+    "docs/icebox/*.json"; "bp3 pass render map --stage entry";
+    "bp3 pass render map --stage exit"; "planning.passes";
+  ];
+  assert_lacks ~label:"map" mp "--partial"
 
 let case_bp3_cli_skills_lifecycle_in_process _ =
   with_temp_dir "bp3-skills-unit" (fun work ->
@@ -770,6 +791,40 @@ let case_bp3_cli_skills_lifecycle_in_process _ =
       assert_bool "yap skill kept" (Sys.file_exists (Filename.concat home ".gemini/config/skills/yap-commit/SKILL.md"));
       assert_bool "yap lockfile kept" (Sys.file_exists (Filename.concat home ".gemini/config/skills/yap-skills.lock.json"));
       assert_bool "legacy workflows dir pruned" (not (Sys.file_exists (Filename.concat root ".agents/workflows")));
+      (* Assert on planted .pi/settings.json, .claude/settings.json, .gemini/config/hooks.json, .muse/hooks.json *)
+      let pi_set = Yojson.Safe.from_string (read_file (Filename.concat root ".pi/settings.json")) in
+      assert_equal "keep" Yojson.Safe.Util.(pi_set |> member "defaultModel" |> to_string);
+      assert_equal
+        [ "/extra"; "!**/ignored/**";
+          "!**/.agents/skills/add-bp3-skill/SKILL.md";
+          "!**/.agents/skills/add-yap-skill/SKILL.md";
+          "!**/.agents/skills/using-bp3/SKILL.md" ]
+        Yojson.Safe.Util.(pi_set |> member "skills" |> to_list |> List.map to_string);
+      let cl_set = Yojson.Safe.from_string (read_file (Filename.concat home ".claude/settings.json")) in
+      assert_equal true Yojson.Safe.Util.(cl_set |> member "keepMe" |> to_bool);
+      assert_equal 2 Yojson.Safe.Util.(cl_set |> member "hooks" |> member "SessionStart" |> to_list |> List.length);
+      assert_equal 2 Yojson.Safe.Util.(cl_set |> member "hooks" |> member "PreToolUse" |> to_list |> List.length);
+      assert_equal `Null Yojson.Safe.Util.(cl_set |> member "hooks" |> member "PostLLMCall");
+      (* Idempotent re-install does not duplicate Claude hooks *)
+      assert_equal ~printer:string_of_int 0 (run [ "skills"; "install"; "--harness=claude" ]).exit_code;
+      let cl_set2 = Yojson.Safe.from_string (read_file (Filename.concat home ".claude/settings.json")) in
+      assert_equal 2 Yojson.Safe.Util.(cl_set2 |> member "hooks" |> member "SessionStart" |> to_list |> List.length);
+      let agy_hk = Yojson.Safe.from_string (read_file (Filename.concat home ".gemini/config/hooks.json")) in
+      assert_bool "custom agy hook kept" (Yojson.Safe.Util.member "my-custom-hook" agy_hk <> `Null);
+      assert_bool "bp3 agy hook written" (Yojson.Safe.Util.member "bp3" agy_hk <> `Null);
+      let muse_hk = Yojson.Safe.from_string (read_file (Filename.concat home ".muse/hooks.json")) in
+      assert_bool "muse has PostLLMCall" (Yojson.Safe.Util.(muse_hk |> member "hooks" |> member "PostLLMCall") <> `Null);
+      (* Retired induct-inline* & induct*-yolo global renders pruned automatically *)
+      List.iter (fun s ->
+          write_file (Filename.concat home (Printf.sprintf ".claude/skills/%s/SKILL.md" s))
+            (Printf.sprintf "---\nname: %s\n---\n<!-- GENERATED from skills/%s/SKILL.md by: bp3 skills install --harness=claude. Edit the source, then re-run. -->\nold\n" s s))
+        [ "induct-inline"; "induct-inline-yolo"; "induct-yolo"; "induct-quest-yolo"; "induct-map-yolo" ];
+      let r_pr_ret = run [ "skills"; "install"; "--harness=claude" ] in
+      assert_equal ~printer:string_of_int 0 r_pr_ret.exit_code;
+      List.iter (fun s ->
+          assert_bool (s ^ " pruned") (not (Sys.file_exists (Filename.concat home (".claude/skills/" ^ s))));
+          assert_has ~label:("pruned " ^ s) r_pr_ret.stdout ("pruned " ^ s))
+        [ "induct-inline"; "induct-inline-yolo"; "induct-yolo"; "induct-quest-yolo"; "induct-map-yolo" ];
       (* Auto-registered "project with spaces" -> "project-with-spaces" *)
       let r_repos = run [ "repo"; "list"; "--format"; "json" ] in
       assert_equal ~printer:string_of_int 0 r_repos.exit_code;
@@ -801,7 +856,15 @@ let case_bp3_cli_skills_lifecycle_in_process _ =
       assert_has ~label:"stale pitch" r_stale.stdout "E_RENDER_STALE";
       assert_has ~label:"stale pitch path" r_stale.stdout "pitch/SKILL.md";
       assert_equal ~printer:string_of_int 0 (run [ "skills"; "install"; "--harness=all" ]).exit_code;
-      (* Tagged BP3_SHARE_DIR/RELEASE global upgrade accepts untagged local DEV_SKILLS *)
+      (* Deleting a global CORE_SKILL fails E_RENDER_STALE *)
+      rm_rf (Filename.concat home ".claude/skills/warden");
+      let r_del_stale = run [ "skills"; "check" ] in
+      assert_bool "deleted global warden fails check" (r_del_stale.exit_code <> 0);
+      assert_has ~label:"deleted warden stale" r_del_stale.stdout "E_RENDER_STALE";
+      assert_has ~label:"deleted warden path" r_del_stale.stdout "warden/SKILL.md";
+      assert_equal ~printer:string_of_int 0 (run [ "skills"; "install"; "--harness=all" ]).exit_code;
+      (* Tagged BP3_SHARE_DIR/RELEASE global upgrade accepts untagged local DEV_SKILLS,
+         and detects drifted local DEV_SKILLS *)
       let share_rel = Filename.concat work "share-rel" in
       write_file (Filename.concat share_rel "RELEASE") "{\"tag\":\"v0.3.1\",\"version\":\"0.3.1\"}\n";
       let r_rel_stale = run ~extra:[ ("BP3_SHARE_DIR", share_rel) ] [ "skills"; "check" ] in
@@ -811,6 +874,13 @@ let case_bp3_cli_skills_lifecycle_in_process _ =
       let r_rel_ok = run ~extra:[ ("BP3_SHARE_DIR", share_rel) ] [ "skills"; "check" ] in
       assert_equal ~printer:string_of_int 0 r_rel_ok.exit_code;
       assert_equal checked_n Yojson.Safe.Util.(Yojson.Safe.from_string r_rel_ok.stdout |> member "skills_checked" |> to_int);
+      let dev_ub = Filename.concat root ".pi/skills/using-bp3/SKILL.md" in
+      write_file dev_ub (read_file dev_ub ^ "\nchanged body\n");
+      let r_dev_stale = run ~extra:[ ("BP3_SHARE_DIR", share_rel) ] [ "skills"; "check" ] in
+      assert_bool "drifted local DEV_SKILL fails check" (r_dev_stale.exit_code <> 0);
+      assert_has ~label:"dev stale code" r_dev_stale.stdout "E_RENDER_STALE";
+      assert_has ~label:"dev stale path" r_dev_stale.stdout ".pi/skills/using-bp3/SKILL.md";
+      assert_equal ~printer:string_of_int 0 (run [ "skills"; "install"; "--harness=all" ]).exit_code;
       (* Corrupt .pi/settings.json fails fast before touching installed files; codex ignores it *)
       let dev_skill = Filename.concat root ".pi/skills/using-bp3/SKILL.md" in
       write_file dev_skill "sentinel\n";
@@ -851,6 +921,24 @@ let case_bp3_cli_skills_lifecycle_in_process _ =
       assert_bool "generated quest pruned" (not (Sys.file_exists (Filename.concat host ".agents/skills/quest")));
       assert_bool "repo-owned skill kept" (Sys.file_exists (Filename.concat host ".agents/skills/new-strategy/SKILL.md"));
       assert_bool "claude/hooks.json pruned" (not (Sys.file_exists (Filename.concat host ".claude/hooks.json")));
+      assert_bool "muse/hooks.json pruned" (not (Sys.file_exists (Filename.concat host ".muse/hooks.json")));
+      let h_cl = Yojson.Safe.from_string (read_file (Filename.concat host ".claude/settings.json")) in
+      assert_equal 1 Yojson.Safe.Util.(h_cl |> member "keep" |> to_int);
+      assert_equal 1 Yojson.Safe.Util.(h_cl |> member "hooks" |> member "SessionStart" |> to_list |> List.length);
+      let h_agy = Yojson.Safe.from_string (read_file (Filename.concat host ".agents/hooks.json")) in
+      assert_equal `Null Yojson.Safe.Util.(member "bp3" h_agy);
+      assert_bool "custom agy host hook kept" (Yojson.Safe.Util.member "custom" h_agy <> `Null);
+      let h_pi = Yojson.Safe.from_string (read_file (Filename.concat host ".pi/settings.json")) in
+      assert_equal [ "/keep" ] Yojson.Safe.Util.(h_pi |> member "skills" |> to_list |> List.map to_string);
+      (* Host-mode skills install --harness=agy creates ZERO local files and installs global CORE_SKILLS *)
+      let agy_host = Filename.concat work "agy-host-clean" in
+      let agy_home = Filename.concat work "agy-home-clean" in
+      mk_stub_repo ~self:false agy_host;
+      let r_agy_h = run ~extra:[ ("BP3_GLOBAL_HOME", agy_home); ("BP3_TARGET", agy_host); ("BP3_ROOT", agy_host) ]
+          [ "skills"; "install"; "--harness=agy" ] in
+      assert_equal ~printer:string_of_int 0 r_agy_h.exit_code;
+      assert_bool "host agy creates no .agents" (not (Sys.file_exists (Filename.concat agy_host ".agents")));
+      assert_bool "host agy installs global pitch" (Sys.file_exists (Filename.concat agy_home ".gemini/config/skills/pitch/SKILL.md"));
       (* --harness=pi delivers extensions/bp3/; --harness=claude does not *)
       let pi_home = Filename.concat work "pi-only-home" in
       let cl_home = Filename.concat work "cl-only-home" in
