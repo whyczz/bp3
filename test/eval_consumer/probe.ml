@@ -131,26 +131,53 @@ let profile ~env dir =
   Ok ()
 
 let native ~env dir =
+  copy (fixtures / "memo.ml") (dir / "memo.ml");
   copy (fixtures / "native.ml") (dir / "native.ml");
   let file = dir / "dune" in
   write file (read file ^ {|
+(library
+ (name memo)
+ (modules memo)
+ (libraries bp3.taste))
 (executable
  (name native)
  (modules native)
- (libraries bp3.taste unix))
+ (libraries memo bp3.taste unix yojson))
 |});
   let* _ = dune ~env dir "build" ["native.exe"] in
-  let check raw expected code =
+  let exe = "./_build/default/native.exe" in
+  let next () = run ~env dir [exe;"taste";"next";"topics";"--format";"json"] in
+  let* _ = run ~env dir [exe;"fixture"] in
+  let* first = next () in
+  let pipe raw expected =
     let input,output = Unix.pipe ~cloexec:true () in
     Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
       let oc = Unix.out_channel_of_descr output in
       Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc raw);
-      let* result = run ~env ~input ~expected dir
-        ["./_build/default/native.exe";"taste";"suggest";"topics";"--json";"-"] in
+      run ~env ~input ~expected dir [exe;"taste";"suggest";"topics";"--json";"-"]) in
+  let check raw expected code =
+      let* result = pipe raw expected in
       if result = Printf.sprintf {|{"ok":false,"error":"%s"}%s|} code "\n" then Ok ()
-      else Error "unexpected suggestion response") in
+      else Error "unexpected suggestion response" in
   let* () = check {|{"version":2}|} 1 "E_PROTOCOL_VERSION" in
-  check {|{"version":1,"reason":"private"}|} 2 "E_INVALID_SUGGESTION"
+  let* () = check {|{"version":1,"reason":"private"}|} 2 "E_INVALID_SUGGESTION" in
+  let* again = next () in
+  if again <> first then Error "rejected request changed work" else
+  let open Yojson.Safe.Util in
+  let item = Yojson.Safe.from_string first |> member "data" |> member "item" in
+  let request = Yojson.Safe.to_string (`Assoc [
+    "version",`Int 1;"submission_id",`String "ack";
+    "assignment_id",member "assignment_id" item;"stamp",member "stamp" item;
+    "judge",`String "script-1";"policy",`String "policy-1";
+    "reason",`String "check";"disposition",`String "flagged";
+    "edit",`List [`String "lifts"]]) in
+  let* receipt = pipe request 0 in
+  let* retry = pipe request 0 in
+  let* drained = next () in
+  if receipt = {|{"ok":true,"data":{"receipt":"ack","disposition":"flagged"}}|} ^ "\n"
+     && retry = receipt && drained = {|{"ok":true,"data":{"item":null}}|} ^ "\n"
+  then (print_endline "native: next -> piped flag -> restart -> identical receipt -> drained"; Ok ())
+  else Error "failed to recover native receipt"
 
 let negatives ~env dir public =
   let check name expected =

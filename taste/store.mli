@@ -110,3 +110,12 @@ type ('i,'c,'p) work = {
     Owner review supersedes work; only a fresh run reopens a reviewed item. *)
 val next : ('i,'c,'p,'a) bound -> authorized:bool ->
   (('i,'c,'p) work option, error) result
+
+type receipt = { submission_id : string; assignment_id : string; disposition : disposition }
+
+(** At most one assessment per open assignment. Supply current authority,
+    the host's edit rule and local assessment time in seconds. A retry
+    may arrive later; time is not part of the submitted content. *)
+val suggest : ('i,'c,'p,'a) bound -> authorized:bool -> valid_edit:('a -> bool) ->
+  at:int -> assignment_id:string -> submission_id:string -> 'a assessment ->
+  (receipt, error) result

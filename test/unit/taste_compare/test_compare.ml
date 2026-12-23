@@ -132,3 +132,68 @@ let () = with_path (fun path -> at path (fun b ->
   assert (compare [row "bad" yes (p ["unknown";"bp3"])] = Error Invalid_snapshot);
   assert (compare [] = Error No_test_cases);
   assert (snapshot () = live)))
+
+let advice displayed : string assessment = {
+  displayed;judge="fixture-1";policy="triage-1";disposition=Cannot_judge;
+  reason="ambiguous";suggestion=Some "book"
+}
+
+let submit b (w:(_,_,_) work) ?(authorized=true) ?(at=42) ?(change=Fun.id) id =
+  suggest b ~authorized ~at ~valid_edit:((=) "book")
+    ~assignment_id:w.assignment_id ~submission_id:id (change (advice w.displayed))
+
+let capture path = at path (fun b ->
+  ok (activate b ~at:1 ~authorized:true);
+  assert (record b source [item] = Ok Created);
+  get b)
+
+let () = with_path (fun path ->
+  let w = capture path in
+  let original = at path (fun b ->
+    assert (submit b w ~change:(fun a -> {a with suggestion=Some "bad"}) "id" = Error Invalid);
+    assert (get b = w);
+    ok (submit b w "id")) in
+  at path (fun b ->
+    assert (submit b w ~at:99 "id" = Ok original);
+    assert (submit b w ~authorized:false "id" = Error Forbidden);
+    assert (submit b w ~change:(fun a -> {a with reason="changed"}) "id" = Error Conflict);
+    assert (submit b w ~change:(fun a -> {a with displayed={a.displayed with evidence=2}}) "id"
+            = Error Conflict);
+    assert (submit b w "other" = Error Stale && next b ~authorized:true = Ok None);
+    assert (count path "receipts" = 1 && count path "assessments" = 1);
+    let x = List.hd (ok (examples b)) in
+    assert (x.answer=None && x.grant=None && x.assessments=[advice w.displayed]);
+    ok (replay_expected b w.displayed ~predictor:"rule" Abstain);
+    assert ((get b).assignment_id <> w.assignment_id && count path "open_work" = 1);
+    assert (submit b w "id" = Ok original);
+    ok (delete_family b ~family:source.family);
+    assert (submit b w "id" = Error Stale && count path "receipts" = 0)))
+
+(* Open independent handles before releasing both writers. The child
+   exits without passing its receipt back to the host. *)
+let race other change losing = with_path (fun path ->
+  let w = capture path in
+  let ready,signal = Unix.pipe () and wait,start = Unix.pipe () in
+  let send fd = assert (Unix.write_substring fd "!" 0 1 = 1) in
+  let receive fd = assert (Unix.read fd (Bytes.create 1) 0 1 = 1) in
+  let code = function Ok _ -> 0 | Error e when Some e = losing -> 1 | _ -> 2 in
+  match Unix.fork () with
+  | 0 ->
+      Unix.close ready; Unix.close start;
+      let result = at path (fun b ->
+        send signal; receive wait; code (submit b w ~change other)) in
+      Unix._exit result
+  | pid ->
+      Unix.close signal; Unix.close wait;
+      receive ready; Unix.close ready;
+      let parent = at path (fun b -> send start; code (submit b w "id")) in
+      Unix.close start;
+      let child = match snd (Unix.waitpid [] pid) with WEXITED n -> n | _ -> 2 in
+      assert (List.sort Int.compare [parent;child] = [0; if losing=None then 0 else 1]);
+      assert (count path "assessments" = 1 && count path "receipts" = 1);
+      at path (fun b -> assert (next b ~authorized:true = Ok None)))
+
+let () =
+  race "id" Fun.id None;
+  race "id" (fun a -> {a with policy="different"}) (Some Conflict);
+  race "other" Fun.id (Some Stale)

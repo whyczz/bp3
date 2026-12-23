@@ -107,6 +107,12 @@ Use `Store.next ~authorized` repeatedly. A grader outage is not advice:
 leave the assignment open. Project only the permitted item and current
 prediction into the host payload. Reads do not reserve or confirm work.
 
+Call `Store.suggest` with a stable submission ID, the assignment ID,
+the displayed stamp inside the advice and current authorization. The
+schema-8 receipt survives a lost acknowledgement. Changed content conflicts;
+another submission for closed work is stale. Deleting the family removes
+its receipts. Neither a successful flag nor a routine result saves a label.
+
 ## Offline topic comparison
 
 Freeze one [Compare](compare.mli) row per reviewed or pending message.

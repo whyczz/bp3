@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -95,7 +95,7 @@ let migrate db version =
       WHERE m.revision=(SELECT max(revision) FROM members WHERE event_id=m.event_id);
     PRAGMA user_version = 6;
   |} in
-  if version >= 7L then Ok () else
+  let* () = if version >= 7L then Ok () else
   exec db {|
     CREATE TABLE assignments(
       seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
@@ -117,6 +117,15 @@ let migrate db version =
         AND NOT EXISTS (SELECT 1 FROM assessments s WHERE s.item=a.item
                         AND s.revision=a.revision AND s.run_id IS a.run_id);
     PRAGMA user_version = 7;
+  |} in
+  if version >= 8L then Ok () else
+  exec db {|
+    CREATE TABLE receipts(
+      name TEXT NOT NULL, version INTEGER NOT NULL, submission_id TEXT NOT NULL,
+      assignment TEXT NOT NULL UNIQUE REFERENCES assignments(id) ON DELETE CASCADE,
+      assessment INTEGER NOT NULL UNIQUE REFERENCES assessments ON DELETE CASCADE,
+      assessed_at INTEGER NOT NULL, PRIMARY KEY(name,version,submission_id));
+    PRAGMA user_version = 8;
   |}
 
 let dedicated_file path =
@@ -457,7 +466,7 @@ let replay_expected b expected ~predictor prediction =
     write b.store.db "INSERT INTO runs(item,predictor,proposal) VALUES(?,?,?)"
       [text expected.item_id; text predictor; proposal])
 
-let assess b a =
+let assessment_fields b a =
   if not (List.for_all valid [a.judge; a.policy; a.reason]) then Error Invalid else
   let* edit = match a.suggestion with
     | None -> Ok Sqlite3.Data.NULL
@@ -466,13 +475,19 @@ let assess b a =
     | Routine -> "routine" | Flagged -> "flagged" | Uncertain -> "uncertain"
     | Cannot_judge -> "cannot_judge" in
   let s = a.displayed in
+  Ok [text s.item_id; int s.revision; nullable int s.run_id; text a.judge;
+      text a.policy; text status; text a.reason; edit]
+
+let insert_assessment db fields =
+  write db {|
+    INSERT INTO assessments(item,revision,run_id,judge,policy,disposition,reason,suggestion)
+    VALUES(?,?,?,?,?,?,?,?)|} fields
+
+let assess b a =
+  let* fields = assessment_fields b a in
   transaction b.store.db (fun () ->
-    let* () = check_stamp b s in
-    write b.store.db {|
-      INSERT INTO assessments(item,revision,run_id,judge,policy,disposition,reason,suggestion)
-      VALUES(?,?,?,?,?,?,?,?)|}
-      [text s.item_id; int s.revision; nullable int s.run_id; text a.judge;
-       text a.policy; text status; text a.reason; edit])
+    let* () = check_stamp b a.displayed in
+    insert_assessment b.store.db fields)
 
 let permission_fields = function
   | None -> List.init 4 (fun _ -> Sqlite3.Data.NULL)
@@ -593,3 +608,41 @@ let next b ~authorized =
             displayed={item_id;evidence;revision;run_id};
             evidence_item={key;input;context};prediction_run}
   | _ -> Error Storage
+
+type receipt = { submission_id : string; assignment_id : string; disposition : disposition }
+
+(* Reconstruct the canonical request from immutable rows. No second
+   stored copy of the stamp, edit or explanation. *)
+let submit b ~at ~assignment_id ~submission_id (a:_ assessment) fields =
+  let db = b.store.db and s = a.displayed in
+  let key = scope b @ [text submission_id] in
+  let* previous = rows db {|
+    SELECT r.assignment,i.evidence,s.item,s.revision,s.run_id,s.judge,s.policy,
+           s.disposition,s.reason,s.suggestion
+    FROM receipts r JOIN assessments s ON r.assessment=s.id JOIN items i ON i.id=s.item
+    WHERE r.name=? AND r.version=? AND r.submission_id=?|} key in
+  match previous with
+  | [row] ->
+      if Array.to_list row = text assignment_id :: int s.evidence :: fields
+      then Ok () else Error Conflict
+  | [] ->
+      let* current = rows db {|
+        SELECT item,evidence,revision,run_id FROM open_work WHERE name=? AND version=? AND id=?|}
+        (scope b @ [text assignment_id]) in
+      if current <> [[|text s.item_id;int s.evidence;int s.revision;nullable int s.run_id|]]
+      then Error Stale else
+      let* () = insert_assessment db fields in
+      write db "INSERT INTO receipts VALUES(?,?,?,?,last_insert_rowid(),?)"
+        (key @ [text assignment_id;int at])
+  | _ -> Error Storage
+
+let suggest b ~authorized ~valid_edit ~at ~assignment_id ~submission_id a =
+  if not authorized then Error Forbidden else
+  if at < 0 || not (valid assignment_id && valid submission_id) ||
+     not (Option.fold ~none:true ~some:valid_edit a.suggestion) then Error Invalid else
+  let* fields = assessment_fields b a in
+  let db = b.store.db in
+  Sqlite3.busy_timeout db 3000;
+  Fun.protect ~finally:(fun () -> Sqlite3.busy_timeout db 0) (fun () ->
+    let+ () = transaction db (fun () -> submit b ~at ~assignment_id ~submission_id a fields) in
+    {submission_id;assignment_id;disposition=a.disposition})
