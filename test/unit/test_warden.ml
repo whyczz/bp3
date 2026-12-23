@@ -363,6 +363,7 @@ let case_plug_4_vacuous_test_bounce _ =
       "FINDINGS:\n1. [major] validator guard is tautological when input list is empty.";
       "FINDINGS:\n1. [major] A rehashed manifest escapes the typed boundary (production Not_found). FIX: add a mutant test covering rehashed manifests.";
       "FINDINGS:\n1. [major] Rehashed manifest escapes typed boundary. Suggested fix: add a mutant probe.";
+      "FINDINGS:\n1. [major] Rehashed manifest escapes boundary.\n   FIX:\n   - add a mutant test that does not let mutants escape";
       "FINDINGS:\n1. [major] Stale cache keeps a surviving projection after reset.\n2. [minor] Consider checking mutants on the report loader.";
       "FINDINGS: 1. [major] Stale cache keeps a surviving projection; 2. [minor] Advise checking mutants on parser." ];
   (* Ticket #156 & #161 paired positive fixtures: real weak tests & mutant escapes MUST still fire *)
@@ -641,7 +642,24 @@ let case_plug_9_groups_same_turn_parallel_errors _ =
   let csess = Claude_tx.parse_session claude_streamed in
   assert_equal ~printer:string_of_int 4 (List.length csess.s_events);
   assert_bool "claude parse_session shares 1 te_turn"
-    (List.for_all (fun (e : Tx.tool_event) -> e.te_turn = 1) csess.s_events)
+    (List.for_all (fun (e : Tx.tool_event) -> e.te_turn = 1) csess.s_events);
+  (* Claude_tx.parse & parse_session populate distinct vs identical te_err_sig *)
+  let claude_probes = String.concat "\n" [
+    {|{"type":"user","timestamp":"2026-11-30T10:00:00Z","sessionId":"s2","message":{"content":"grade"}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:01Z","sessionId":"s2","message":{"id":"m1","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"bash -c 'run probe'"}}]}}|};
+    {|{"type":"user","timestamp":"2026-11-30T10:00:02Z","sessionId":"s2","message":{"content":[{"type":"tool_result","tool_use_id":"c1","is_error":true,"content":"FAIL: test_alpha expected 1 got 2"}]}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:03Z","sessionId":"s2","message":{"id":"m2","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"c2","name":"Bash","input":{"command":"bash -c 'run probe'"}}]}}|};
+    {|{"type":"user","timestamp":"2026-11-30T10:00:04Z","sessionId":"s2","message":{"content":[{"type":"tool_result","tool_use_id":"c2","is_error":true,"content":"FAIL: test_beta expected true got false"}]}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:05Z","sessionId":"s2","message":{"id":"m3","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"c3","name":"Bash","input":{"command":"bash -c 'run probe'"}}]}}|};
+    {|{"type":"user","timestamp":"2026-11-30T10:00:06Z","sessionId":"s2","message":{"content":[{"type":"tool_result","tool_use_id":"c3","is_error":true,"content":"FAIL: test_alpha expected 1 got 2"}]}}|};
+  ] in
+  let check_claude_sigs label (evs : Tx.tool_event list) =
+    assert_equal ~msg:label ~printer:string_of_int 3 (List.length evs);
+    let e0 = List.nth evs 0 and e1 = List.nth evs 1 and e2 = List.nth evs 2 in
+    assert_bool (label ^ " non-empty & distinct") (e0.te_err_sig <> "" && e0.te_err_sig <> e1.te_err_sig);
+    assert_equal ~msg:(label ^ " identical repeat") ~printer:Fun.id e0.te_err_sig e2.te_err_sig in
+  check_claude_sigs "Claude_tx.parse" (Claude_tx.parse claude_probes).tool_events;
+  check_claude_sigs "Claude_tx.parse_session" (Claude_tx.parse_session claude_probes).s_events
 
 let law_parallel_duplication_within_turn_never_inflates_retry_loop =
   let open QCheck2.Gen in

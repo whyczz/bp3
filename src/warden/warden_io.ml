@@ -132,35 +132,7 @@ let is_status_only_path q path =
         || (slug = q && (String.starts_with ~prefix:"demo/" rel
                          || String.starts_with ~prefix:"trial/" rel))
 
-let parse_numstat_entries out =
-  let strip_cr s =
-    let n = String.length s in
-    if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s in
-  let lines =
-    String.split_on_char '\n' out
-    |> List.map strip_cr
-    |> List.filter (fun l -> l <> "") in
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | line :: rest ->
-        (match String.index_opt line '\t' with
-         | None -> None
-         | Some i1 ->
-             (match String.index_from_opt line (i1 + 1) '\t' with
-              | None -> None
-              | Some i2 ->
-                  let a_s = String.sub line 0 i1 in
-                  let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
-                  let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
-                  if path = "" then None
-                  else if a_s = "-" && d_s = "-" then
-                    loop ((path, None) :: acc) rest
-                  else
-                    (match int_of_string_opt a_s, int_of_string_opt d_s with
-                     | Some a, Some d when a >= 0 && d >= 0 ->
-                         loop ((path, Some (a, d)) :: acc) rest
-                     | _ -> None))) in
-  loop [] lines
+let parse_numstat_entries = Warden.parse_numstat_entries
 
 let is_release_subject subj =
   String.starts_with ~prefix:"chore(release): v" subj

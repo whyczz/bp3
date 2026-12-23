@@ -669,12 +669,6 @@ let split_finding_items scope =
   let lower = String.lowercase_ascii scope in
   let is_digit c = c >= '0' && c <= '9' in
   let is_hws c = c = ' ' || c = '\t' in
-  let is_line_start i =
-    let rec back j =
-      if j <= 0 then true
-      else if is_hws scope.[j - 1] then back (j - 1)
-      else scope.[j - 1] = '\n' || scope.[j - 1] = '\r' in
-    back i in
   let is_sep_boundary i =
     let rec back j =
       if j <= 0 then true
@@ -694,13 +688,34 @@ let split_finding_items scope =
     else if matches_at lower i "[major]" then Some 7
     else if matches_at lower i "[minor]" then Some 7
     else None in
-  let is_item_start i =
+  let line_indent i =
+    let rec back j k =
+      if j <= 0 then Some k
+      else if is_hws scope.[j - 1] then back (j - 1) (k + 1)
+      else if scope.[j - 1] = '\n' || scope.[j - 1] = '\r' then Some k
+      else None in
+    back i 0 in
+  let has_fix_header_in s =
+    let sl = String.length s and l = String.lowercase_ascii s in
+    let rec go j =
+      if j >= sl then false
+      else if j > 0 && (is_ascii_word_char s.[j - 1] || s.[j - 1] = '-') then go (j + 1)
+      else if List.exists (matches_at l j) fix_clause_headers then true
+      else go (j + 1) in
+    go 0 in
+  let is_item_start ~cur_start i =
     if i = 0 || not (is_sep_boundary i) then None
     else
       match numbered_prefix_end i with
       | Some e -> Some e
       | None ->
-          let bullet = if is_line_start i then bullet_prefix_end i else None in
+          let bullet =
+            match line_indent i with
+            | Some ind ->
+                let ind_fix_sub =
+                  ind >= 2 && has_fix_header_in (String.sub scope cur_start (i - cur_start)) in
+                if ind_fix_sub then None else bullet_prefix_end i
+            | None -> None in
           (match bullet with
            | Some e -> Some e
            | None -> Option.map (fun l -> i + l) (severity_tag_len i)) in
@@ -718,7 +733,7 @@ let split_finding_items scope =
       let acc = if piece = "" then acc else piece :: acc in
       scan (i + 3) (i + 3) acc
     else
-      match is_item_start i with
+      match is_item_start ~cur_start i with
       | Some next_i ->
           let piece = String.trim (String.sub scope cur_start (i - cur_start)) in
           let acc = if piece = "" then acc else piece :: acc in
@@ -1597,6 +1612,33 @@ let strip_cr_line s =
   let n = String.length s in
   if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
 
+let parse_num_line line =
+  match String.index_opt line '\t' with
+  | None -> None
+  | Some i1 ->
+      (match String.index_from_opt line (i1 + 1) '\t' with
+       | None -> None
+       | Some i2 ->
+           let a_s = String.sub line 0 i1 in
+           let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
+           let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
+           if path = "" then None
+           else if a_s = "-" && d_s = "-" then Some (path, None)
+           else
+             (match int_of_string_opt a_s, int_of_string_opt d_s with
+              | Some a, Some d when a >= 0 && d >= 0 -> Some (path, Some (a, d))
+              | _ -> None))
+
+let parse_numstat_entries out =
+  let lines =
+    String.split_on_char '\n' out
+    |> List.map strip_cr_line
+    |> List.filter (fun l -> l <> "") in
+  let rec loop acc = function
+    | [] -> Some (List.rev acc)
+    | x :: xs -> (match parse_num_line x with Some v -> loop (v :: acc) xs | None -> None) in
+  loop [] lines
+
 (* Parse combined `git diff-tree --no-commit-id --raw --numstat --no-renames -r`
    output into unified commit_file entries. Fails closed (None) on any malformed
    line, missing section, or path-set mismatch between --raw and --numstat. *)
@@ -1620,29 +1662,12 @@ let parse_raw_and_numstat out =
             when String.length new_mode = 6 && String.length status >= 1 ->
               Some (path, status, new_mode)
           | _ -> None in
-  let parse_num_line line =
-    match String.index_opt line '\t' with
-    | None -> None
-    | Some i1 ->
-        (match String.index_from_opt line (i1 + 1) '\t' with
-         | None -> None
-         | Some i2 ->
-             let a_s = String.sub line 0 i1 in
-             let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
-             let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
-             if path = "" then None
-             else if a_s = "-" && d_s = "-" then Some (path, None)
-             else
-               (match int_of_string_opt a_s, int_of_string_opt d_s with
-                | Some a, Some d when a >= 0 && d >= 0 -> Some (path, Some (a, d))
-                | _ -> None)) in
   let rec parse_all f acc = function
     | [] -> Some (List.rev acc)
     | x :: xs -> (match f x with Some v -> parse_all f (v :: acc) xs | None -> None) in
   match parse_all parse_raw_line [] raw_lines, parse_all parse_num_line [] num_lines with
   | Some (_ :: _ as raws), Some (_ :: _ as nums) when List.length raws = List.length nums ->
-      let num_map = Hashtbl.create (List.length nums) in
-      List.iter (fun (p, ch) -> Hashtbl.replace num_map p ch) nums;
+      let num_map = Hashtbl.of_seq (List.to_seq nums) in
       let raw_paths = List.map (fun (p, _, _) -> p) raws |> List.sort String.compare in
       let num_paths = List.map fst nums |> List.sort String.compare in
       if raw_paths <> num_paths || Hashtbl.length num_map <> List.length nums then None
