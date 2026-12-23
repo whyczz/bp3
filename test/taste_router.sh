@@ -123,11 +123,17 @@ case "$*" in
     [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 79
     [ "$(ps -o pgid= -p $$)" = "$(ps -o tpgid= -p $$)" ] || exit 80
     stty -echo -onlcr
+    echo $$ >"$HOME/pid"
     echo "$name" >"$HOME/foreground"
     case $(cat "$HOME/$name.mode") in
       good) read -r response && [ "$response" = synthetic ] && exit 0; exit 78 ;;
       failed) exit 17 ;;
+      orphan)
+        set -m
+        /bin/bash -c 'stty -echo -onlcr; kill -KILL "$PPID"; sleep 0.2'
+        exit 82 ;;
       interrupt) kill -INT "$PPID"; exec sleep 15 ;;
+      router-int) kill -INT "$(cat "$HOME/router-pid")"; exec sleep 15 ;;
     esac ;;
   "taste status --format json") golden=counts ;;
   "taste compare topics --format json") golden=report ;;
@@ -235,13 +241,16 @@ set -eu
 bin=$1 mode=$2 name=$3
 stty echo onlcr
 before=$(stty -g)
+foreground=$(ps -o tpgid= -p $$)
 rc=0
 case "$mode" in
   pipe-in) "$bin" taste review "$name.topics" </dev/null || rc=$? ;;
   pipe-out) "$bin" taste review "$name.topics" >redirect || rc=$?; cat redirect ;;
-  *) "$bin" taste review "$name.topics" 2>diagnostics || rc=$? ;;
+  *) /bin/bash -c 'echo $$ >"$HOME/router-pid"; exec "$@"' _ "$bin" taste review "$name.topics" 2>diagnostics || rc=$? ;;
 esac
-[[ $(stty -g) == "$before" ]] || exit 81
+[[ $(ps -o tpgid= -p $$) == "$foreground" ]] || exit 82
+after=$(stty -g)
+[[ $after == "$before" ]] || { printf '%s\n%s\n' "$before" "$after" >modes; exit 81; }
 printf 'restored:%s\n' "$rc"
 SH
 terminal() {
@@ -249,17 +258,28 @@ terminal() {
   rm -f "$HOME/foreground" diagnostics
   : >"$HOME/launches"
   echo "$mode" >"$HOME/$name.mode"
-  { printf '%b' "$input"; sleep 0.4; } | script -q /dev/null bash ./terminal "$bin" "$mode" "$name" >terminal.out
+  # The private answer belongs to the native PTY, not the confirmation prompt.
+  {
+    printf '%b' "$input"
+    if [[ $mode == good ]]; then
+      for ((i=0;i<200;i++)); do [[ -s $HOME/foreground ]] && break; sleep 0.02; done
+      printf 'synthetic\n'
+    fi
+    sleep 0.4
+  } | script -q /dev/null bash ./terminal "$bin" "$mode" "$name" >terminal.out ||
+    fail "$mode PTY exit $? $(<terminal.out) $(if [[ -f modes ]]; then cat modes; fi)"
   grep -q "restored:$expected" terminal.out || fail "$mode terminal state/exit: $(<terminal.out)"
   [[ ! -s diagnostics ]] || fail "review leaked to diagnostics"
   case $mode in
     pipe-*) grep -q E_NOT_INTERACTIVE terminal.out || fail "$mode wrong refusal" ;;
-    failed|interrupt) grep -q E_PROVIDER_FAILED terminal.out || fail "$mode wrong failure" ;;
+    failed|interrupt|router-int|orphan) grep -q E_PROVIDER_FAILED terminal.out || fail "$mode wrong failure" ;;
   esac
   case $mode in
     pipe-*|cancel|eof) [[ ! -s $HOME/launches ]] || fail "$mode launched a host" ;;
     *) [[ $(<"$HOME/launches") == "$name taste review topics" ]] || fail "$mode wrong host"
-       [[ $(<"$HOME/foreground") == "$name" ]] || fail "$mode not foreground" ;;
+       [[ $(<"$HOME/foreground") == "$name" ]] || fail "$mode not foreground"
+       for ((i=0;i<30;i++)); do ! kill -0 "$(<"$HOME/pid")" 2>/dev/null && break; sleep 0.02; done
+       ! kill -0 "$(<"$HOME/pid")" 2>/dev/null || fail "$mode host survived" ;;
   esac
   echo good >"$HOME/$name.mode"
 }
@@ -267,8 +287,10 @@ terminal pipe-in '' 2 cap
 terminal pipe-out '' 2 cap
 terminal cancel 'n\n' 0 cap
 terminal eof '\004' 0 cap
-terminal good 'yes\nsynthetic\n' 0 cap
-terminal good 'y\nsynthetic\n' 0 cap-test
+terminal good 'yes\n' 0 cap
+terminal good 'y\n' 0 cap-test
 terminal failed 'y\n' 1 cap
 terminal interrupt 'y\n' 1 cap
-echo "PASS terminal: pipe-in/out refused, cancel/EOF zero launches, both foreground hosts, error and interrupt restored"
+terminal router-int 'y\n' 1 cap
+terminal orphan 'y\n' 1 cap
+echo "PASS terminal: pipe-in/out refused, cancel/EOF zero launches, both foreground hosts, error, interrupt and orphan restored"
