@@ -130,6 +130,7 @@ let () = with_path (fun path -> at path (fun b ->
     r.still_failing=1 && r.still_passing=2 && List.length r.outcomes=r.total);
   assert (compare (List.hd rows :: rows) = Error Invalid_snapshot);
   assert (compare [row "bad" yes (p ["unknown";"bp3"])] = Error Invalid_snapshot);
+  assert (compare [row "bad" None (p ["bp3";"bp3"])] = Error Invalid_snapshot);
   assert (compare [] = Error No_test_cases);
   assert (snapshot () = live)))
 
@@ -197,3 +198,41 @@ let () =
   race "id" Fun.id None;
   race "id" (fun a -> {a with policy="different"}) (Some Conflict);
   race "other" Fun.id (Some Stale)
+
+let () =
+  let open Compare in
+  let case ?(permitted=true) evidence answer =
+    {evidence;proposal=Some {boundary="s";topics=Proposed ["unknown"]};
+     reviewed={stamp={stamp with item_id=evidence};boundary="s";permitted;answer}} in
+  let inputs = [case "early" (Some ["unknown"]);case "late" (Some ["bp3"]);
+                case ~permitted:false "excluded" None] in
+  let trace stage step cost = {stage;step;elapsed_ms=Some 1;cost} in
+  let judge version assess : string judge = {version;assess=(fun evidence proposal ->
+    assert (evidence<>"excluded" && proposal=(List.hd inputs).proposal);
+    assess evidence)} in
+  let simple = judge "single" (fun _ ->
+    {decision=Some Store.Routine;reason="sure";path=[]}) in
+  let cascade = judge "cascade" (function
+    | "early" -> {decision=Some Uncertain;reason="check";
+                  path=[trace "fast" Flagged (Some 0)]}
+    | _ -> {decision=Some Cannot_judge;reason="interpret";
+            path=[trace "fast" Deferred None;trace "slow" Flagged (Some 4)]}) in
+  let run = judges ~vocabulary:["bp3";"unknown"] ~baseline:simple in
+  let r = ok (run ~alternative:cascade inputs) in
+  assert (r.excluded_cases=1 && r.known_correct=1 && r.known_errors=1 && r.unverified=0);
+  assert (r.baseline.missed=1 && r.baseline.stages=[] && r.baseline.verified=2);
+  assert (r.alternative.missed=0 && r.alternative.unnecessary=1 &&
+          r.disagreements=2 && r.regressions=1 && r.alternative.owner_groups=2);
+  let fast = List.assoc "fast" r.alternative.stages
+  and slow = List.assoc "slow" r.alternative.stages in
+  assert (fast.reached=2 && fast.flagged=1 && fast.deferred=1 &&
+          fast.cost=None && fast.elapsed_ms=Some 2 && slow.cost=Some 4 && slow.reached=1);
+  let unavailable = judge "offline" (fun _ ->
+    {decision=None;reason="outage";path=[trace "local" Failed None]}) in
+  let u = ok (run ~alternative:unavailable [case "pending" None]) in
+  assert (u.unverified=1 && u.baseline.missed=0 && u.baseline.verified=0 &&
+          u.alternative.unavailable=1 && u.disagreements=0 &&
+          (List.assoc "local" u.alternative.stages).failed=1);
+  let malformed = judge "bad" (fun _ ->
+    {decision=Some Store.Routine;reason="bad";path=[trace "local" Deferred None]}) in
+  assert (run ~alternative:malformed inputs = Error Invalid_snapshot)

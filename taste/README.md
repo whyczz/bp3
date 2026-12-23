@@ -120,6 +120,12 @@ Supply versions, the permitted vocabulary and exact source span keys.
 Compare topics only on aligned messages. Never call live replay to build
 a candidate: the report needs only immutable values, not a store handle.
 
+Pass two versioned callbacks to `Compare.judges` with the same permitted
+evidence and fixed proposals. Keep owner answers in the separate reference.
+Each callback owns its policy and can report a path of observed steps.
+A missing path means no telemetry, not free inference. Inspect failures
+separately from known misses, extra flags and disagreements.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.
