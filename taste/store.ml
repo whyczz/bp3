@@ -51,13 +51,20 @@ let open_profile ~path ~host ~profile =
   then Error Invalid else
   try
     let* empty = dedicated_file path in
+    (* Closing even an idle read-write connection can checkpoint someone
+       else's WAL. Do not acquire one until identity is established. *)
+    let* () =
+      if empty then Ok () else
+      let db = Sqlite3.db_open ~mode:`READONLY ~uri:false path in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db))
+        (fun () -> Result.map ignore (verify db host profile))
+    in
     let db = Sqlite3.db_open ~mode:`NO_CREATE ~uri:false path in
     let t = { db; host } in
     let bind () =
       let* () = exec db "PRAGMA foreign_keys = ON" in
       (* No write transaction on a foreign file. Recheck under the write
          lock, including the empty-file race with a concurrent opener. *)
-      let* () = if empty then Ok () else Result.map ignore (verify db host profile) in
       transaction db (fun () ->
         let* () =
           if empty && (Unix.stat path).st_size = 0 then initialize db host profile

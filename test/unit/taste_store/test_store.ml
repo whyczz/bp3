@@ -55,6 +55,24 @@ let foreign path =
     assert (scalar db "SELECT name FROM sqlite_schema" = "host");
     assert (scalar db "SELECT x FROM host" = "42"))
 
+(* Last-writer close normally checkpoints. Crash after commit instead. *)
+let foreign_wal path =
+  let pid = Unix.fork () in
+  if pid = 0 then (
+    let db = Sqlite3.db_open path in
+    sql db "PRAGMA journal_mode=WAL; CREATE TABLE host(x); INSERT INTO host VALUES(42)";
+    Unix._exit 0);
+  assert (snd (Unix.waitpid [] pid) = Unix.WEXITED 0);
+  let bytes p = In_channel.with_open_bin p In_channel.input_all in
+  let snapshot () = bytes path, bytes (path ^ "-wal") in
+  let before = snapshot () in
+  assert (snd before <> "");
+  refused path Foreign_store;
+  assert (snapshot () = before);
+  sqlite path (fun db ->
+    assert (scalar db "PRAGMA journal_mode" = "wal");
+    assert (scalar db "SELECT x FROM host" = "42"))
+
 let migration path =
   sqlite path (fun db ->
     sql db "PRAGMA application_id=0x54535445; PRAGMA user_version=1;
@@ -77,4 +95,5 @@ let () =
     (fun () ->
       profiles (file "A") (file "B");
       foreign (file "host");
+      foreign_wal (file "other");
       migration (file "prior"))
