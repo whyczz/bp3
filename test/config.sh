@@ -47,9 +47,9 @@ if out=$(c --format xml 2>&1); then fail "bad --format value accepted"; fi
 # --- outside a git repo: no store, typed refusal; help still works ---
 mkdir -p "$work/nogit/bin"
 cp "$root/bin/bp3" "$work/nogit/bin/"
-if out=$(BP3_Q_BIN="$work/repo/g-bin" "$work/nogit/bin/bp3" config 2>&1); then fail "config outside git accepted"; fi
+if out=$(cd "$work/nogit" && BP3_Q_BIN="$work/repo/g-bin" "$work/nogit/bin/bp3" config 2>&1); then fail "config outside git accepted"; fi
 echo "$out" | jq -e '.error.code == "E_NOT_FOUND"' >/dev/null || fail "outside-git code: $out"
-BP3_Q_BIN="$work/repo/g-bin" "$work/nogit/bin/bp3" config -h >/dev/null || fail "config -h outside git"
+(cd "$work/nogit" && BP3_Q_BIN="$work/repo/g-bin" "$work/nogit/bin/bp3" config -h >/dev/null) || fail "config -h outside git"
 
 # --- strictly read-only view: defaults, never creates .git/bp3/ or backpack.json ---
 out=$(c)
