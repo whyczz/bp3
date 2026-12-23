@@ -100,14 +100,70 @@ fixture_main() (
   fixture_policy fx
   git add .; git commit -qm base
   q() { "$bin" q "$@"; }
+  projection() { q "$@" | jq -cS '{state,cycle,commit,revisions,grades,preparation,evidence}'; }
+  refuse() {
+    local node=$1 expected=$2 why=$3 before rc=0 want=1
+    shift 3
+    before=$(projection demo n "$node" r)
+    q demo "$@" >"$w/error" 2>&1 || rc=$?
+    if [ "$expected" = E_USAGE ]; then want=2; fi
+    if [ "$rc" != "$want" ] || ! jq -e --arg c "$expected" --arg r "$why" \
+      '.error.code==$c and ($r=="" or .error.facts.reason==$r)' "$w/error" >/dev/null; then
+      printf 'expected %s %s (%s) from %s, got %s: %s\n' "$expected" "$why" "$want" "$*" "$rc" "$(<"$w/error")" >&2
+      return 1
+    fi
+    [ "$before" = "$(projection demo n "$node" r)" ]
+  }
   q c demo >/dev/null; q demo c task >/dev/null
   echo change > change; git add .; git commit -qm change
   q demo u task handoff --commit HEAD --reason go >/dev/null
+  for form in 'n task e' 'u task' 'update task'; do
+    read -ra edge <<<"$form"
+    q demo "${edge[@]}" grade --help | grep -qE 'grade +--evidence FILE'
+    for verdict in ship needs_fix; do
+      refuse task E_INVALID_SPEC missing "${edge[@]}" grade --verdict "$verdict" --reason bare
+    done
+  done
+  refuse task E_USAGE '' u task grade --reason missing --evidence
+  refuse task E_USAGE '' update task grade --reason twice --evidence a --evidence b
+  refuse task E_USAGE '' n task e block --evidence a --reason misplaced
   fixture_grade q demo update task grade --verdict needs_fix --reason blocker | jq -e '.state=="todo" and .cycle==2 and .released' >/dev/null
+  refuse task E_ILLEGAL_EDGE '' n task prepare-grades --attempt 1
+  jq -e '.error.facts.handoff_committed==false' "$w/error" >/dev/null
   q demo n task r | jq -e '.grades[0].verdict=="needs_fix" and .evidence[0].status=="verified"' >/dev/null
   echo fixed >> change; git commit -qam fixed
   binding=$(q demo n task e handoff --commit HEAD --prepare-grades --reason retry | jq -ec .grade_prep.binding)
+  old=$(fixture_packet "$binding" ship false "")
+  binding=$(q demo n task prepare-grades --attempt 2 | jq -ec .grade_prep.binding)
   packet=$(fixture_packet "$binding" ship false "")
+  desk=$(jq -er .desk <<<"$binding")
+  run=$(jq -er .run_id <<<"$binding")
+  refuse task E_INVALID_SPEC replay u task grade --reason superseded --evidence "$old"
+  refuse task E_INVALID_SPEC missing n task e grade --reason bare --mechanical --release-desk "$run" --verdict needs_fix
+  refuse task E_INVALID_SPEC invalid_proof u task grade --reason wrong --evidence "$packet" --release-desk wrong
+  refuse task E_INVALID_SPEC invalid_proof update task grade --reason mismatch --evidence "$packet" --verdict needs_fix
+  cp "${packet%/*}/correctness.json" "$w/original"
+  echo '{}' > "${packet%/*}/correctness.json"
+  refuse task E_INVALID_SPEC invalid_proof n task e grade --reason changed --evidence "$packet"
+  mv "$w/original" "${packet%/*}/correctness.json"
+  touch "$desk/dirty"
+  refuse task E_WORKTREE '' u task grade --reason dirty --evidence "$packet"
+  rm "$desk/dirty"
+
+  # Fail only common-directory discovery. Never fall back to a second lock.
+  mkdir "$w/shim"
+  export REAL_GIT
+  REAL_GIT=$(command -v git)
+  printf '%s\n' '#!/bin/sh' 'case "$*" in *--git-common-dir*) exit 1;; esac' \
+    "exec \"\$REAL_GIT\" \"\$@\"" > "$w/shim/git"
+  chmod +x "$w/shim/git"
+  rc=0
+  PATH="$w/shim:$PATH" "$bin" harness desk release --run "$run" >"$w/error" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  jq -e '.error.code=="E_WORKTREE" and (.error.guidance|contains("common Git directory"))' "$w/error" >/dev/null
+  [ "$(find "$w" -name desks.lock | wc -l)" -eq 1 ]
+  [ -d "$desk" ]
+
   race() { q demo n task e grade --evidence "$packet" --reason race; }
   race > "$w/a" 2>&1 & a=$!
   race > "$w/b" 2>&1 & b=$!
@@ -119,7 +175,47 @@ fixture_main() (
   jq -se 'map(select(.error.code=="E_STALE_WORLD" or (.error.code=="E_INVALID_SPEC" and .error.facts.reason=="replay")))|length==1' "$w/a" "$w/b" >/dev/null
   q demo n task r | jq -e '.state=="landed" and [.grades[].verdict]==["needs_fix","ship"] and
     [.evidence[].status]==["verified","verified"] and (.revisions|length)==2' >/dev/null
-  echo 'grade-evidence: verified both verdicts and exactly one winning cast'
+  refuse task E_INVALID_SPEC replay update task grade --reason replay --evidence "$packet"
+  [ -d "$desk" ]
+  expected=$(projection demo n task r)
+  for form in 'n task read' 'n task' 'r task' 'read task' 'r task --fast'; do
+    read -ra args <<<"$form"
+    [ "$expected" = "$(projection demo "${args[@]}")" ]
+  done
+
+  # The candidate cannot opt out. Cleanup failure comes after consumption.
+  q demo c cleanup >/dev/null
+  printf 'goal_type: default\nmax_cycles: 10\ngrade:\n  required: false\nland: auto\n' > plans/default.yaml
+  git commit -qam skip
+  binding=$(q demo u cleanup handoff --commit HEAD --allow-protected --prepare-grades --reason skip | jq -ec .grade_prep.binding)
+  packet=$(fixture_packet "$binding" ship false "")
+  desk=$(jq -er .desk <<<"$binding")
+  git worktree lock "$desk"
+  q demo update cleanup grade --evidence "$packet" --reason verified --release-desk "$(jq -er .run_id <<<"$binding")" |
+    jq -e '.state=="landed" and .verdict=="ship" and .released==false and .release_error.code=="E_WORKTREE"' >/dev/null
+  git worktree unlock "$desk"
+  refuse cleanup E_INVALID_SPEC replay n cleanup e grade --reason replay --evidence "$packet"
+
+  # Missing approved gate: preserve inspection, never borrow the candidate's
+  # manifest or skip plan. Retry cannot authorize a policy change.
+  cp "$root/plans/default.yaml" plans/
+  printf '{"version":1,"repo":"fx","lifecycle":"alpha"}\n' > backpack.json
+  git commit -qam ungated
+  q c absent >/dev/null; q absent c task >/dev/null
+  git restore --source=HEAD~1 -- plans/default.yaml backpack.json
+  git commit -qam substitute
+  q absent u task handoff --commit HEAD --allow-protected --reason inspect | jq -e '.state=="handed_off"' >/dev/null
+  before=$(projection absent n task r)
+  jq -e '.preparation.basis.untrusted_policy and .preparation.binding==null' <<<"$before" >/dev/null
+  for form in 'prepare-grades --attempt 1' 'e grade --verdict ship --reason claim --evidence fake'; do
+    read -ra args <<<"$form"
+    rc=0
+    q absent n task "${args[@]}" >"$w/error" 2>&1 || rc=$?
+    [ "$rc" = 1 ]
+    jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
+    [ "$before" = "$(projection absent n task r)" ]
+  done
+  echo 'grade-evidence: aliases, frozen policy, retry, replay, cleanup, both verdicts and exactly one winning cast'
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then fixture_main; fi

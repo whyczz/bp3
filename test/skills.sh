@@ -366,15 +366,10 @@ for dir in "${core_dirs[@]}"; do
   assert grep -q '^  `pi -p --tools read,bash --session-id <fresh id> "<cold brief>"`\.$' "$ic"
   assert grep -q '^  session per grade: a fresh `--session-id` each time, never$' "$ic"
   assert grep -q 'whose first line names the node id$' "$ic"
-  if grep -qF -- '--evidence' "$ic"; then
-    assert grep -qF -- 'grade --evidence' "$ic"
-    assert grep -qF -- 'n <node> prepare-grades --attempt' "$ic"
-  else
-    assert grep -q 'The verdict is the printed text, cast as returned\.' "$ic"
-    assert grep -qF -- 'grade --verdict' "$ic"
-    assert grep -qF '`bp3 q <quest> n <node> brief --desk <grade desk path>` and pass' "$ic"
-    assert grep -qF '`bp3 harness desk prepare <quest> <node> --run grade-<node>-c<cycle>-a<attempt> --commit <sha>`.' "$ic"
-  fi
+  assert grep -qF -- 'grade --evidence' "$ic"
+  assert grep -qF -- 'n <node> prepare-grades --attempt' "$ic"
+  rejects grep -qF -- 'grade --verdict' "$ic"
+  rejects grep -qF -- 'harness desk prepare <quest> <node> --run grade-' "$ic"
   assert grep -q 'fresh grader in the background' "$ic"
 done
 
