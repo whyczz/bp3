@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-compare-topics",
+  "date": "2026-12-23",
+  "human_feedback": "No post-land feedback. Wave 3 Stage A only.",
+  "warden_summary": {
+    "by_rule": {
+      "grade_inversion": 1,
+      "multi_active_quest": 1,
+      "post_land_bugfix": 1
+    },
+    "by_layer": {
+      "git": 3,
+      "session": 0
+    },
+    "total": 3,
+    "sessions_scanned": 17,
+    "grade_rule_ids": {
+      "craft.railway-result-pipelines": 1
+    },
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "TP",
+        "evidence": "repo:docs/quests — bp3 q r confirms all 12 named proposed quests, grouped by Warden into four independent units. This worker touched only the Wave 3 quest."
+      },
+      {
+        "rule_id": "post_land_bugfix",
+        "classification": "TP",
+        "evidence": "git:026ce72 — one post-node code commit, limited to the two requested Stage A follow-ups below. No changed acceptance or node regrade; execution.gate and installed proof passed after polish."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "evidence": "metrics:node-3-isolate-agent-payload — 431.345s grade active (376.692s tools) vs 172.532s author active. Ledger records 41/41 on retry, as for judge.2. Initial failure causes not established."
+      }
+    ],
+    "verification": [
+      "Probe a0db422e699545e5125cc6973fde77d1: zero findings, no open questions or unadopted copies. All seven ledger ship grades bind their final revisions and are ancestors of 026ce72. No approvals, waits or active scratchpad entries.",
+      "judge.1–6: dune runtest test/unit/taste_compare, make check, ./scripts/run-suites --only eval-consumer and cold correctness receipt make check-full 41/41, red-first red (ocaml). Independent craft on each revision.",
+      "judge.1 ccec7d1 c1: non-Cap payload round-trip; authorization and protocol refusals do not validate evidence.",
+      "judge.2 7b65e3c c1: two readers, repeated capture, restart, supersession and deletion. judge.3 4258a44 c1 adds reassessment after closure, three forked races and a piped flag with identical receipt after restart and no remaining work.",
+      "judge.4 bf8eea9 c1: frozen topic permutations and boundary exclusions, unchanged profile bytes. judge.5 ce878c4 c1 validates unscored proposals too; paired scripted judges reconcile unknown, unanswered, service failure and missing costs.",
+      "judge.6 e9047c6 c2: f7452ae bounced on stale merged neighbor and unhandled triage failure. Regression red before fix. Adjacent rows removed from both lists; redirected review refused, interrupted tty restored, unavailable storage propagated.",
+      "judge.7 735c39a c1: make check, eval-consumer 1/1, receipt 41/41, red-first green (test-only). Missing and unrelated checkouts failed closed; grader refused identical sources without pin. Missing-output and duplicate-count guards inspected, not fault-injected.",
+      "026ce72: focused suite, make check, eval-consumer 1/1 and make check-full: run-suites: ok 41/41  wall 73.5s  (serial sum 663.8s). Separate installed-only dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\" exit 0. Same proof in demo/demo.sh and demo/demo.cast (exit 0).",
+      "Read-only pinned blobs; synthetic memo only. No host edits, live data, inference, experiments, integration, preview or release.",
+      "Metrics: 8/8 handoffs and grades, zero partial, 16 verbatim briefs, zero edited. Author wall/active 2639/2625.474s, grade wall/tool 2121.690/1676.602s."
+    ],
+    "installed_proof": [
+      "mode=parity",
+      "ocaml=5.3.0 dune=3.25.0",
+      "stage=tools ok",
+      "stage=install ok",
+      "without-prefix: rejected",
+      "stage=isolation ok",
+      "old-link: rejected",
+      "arithmetic: pending -> grade + Sft (1 write) -> 1 row -> stale (0 encodes)",
+      "stage=example ok",
+      "invalid preview UTF-8: rejected",
+      "simulated cap.topics: M -> lifts, unknown; Ready",
+      "simulated esc3.coach: Blocked(advice_requested) -> add hook -> Ready",
+      "restart: identical definitions; no preview files",
+      "stage=preview ok",
+      "restart: memo M at boundary 2: A=lifts, B1 and B2 pending",
+      "restart: isolated profiles A and B",
+      "stage=profile ok",
+      "review: stale refused; merge -> split; sibling unchanged",
+      "review: interrupted tty restored",
+      "native: next -> piped flag -> restart -> identical receipt -> drained",
+      "stage=native ok",
+      "private decoder: rejected",
+      "old_path: rejected",
+      "helper: rejected",
+      "answer: rejected",
+      "batch: rejected",
+      "encoder: rejected",
+      "stage=interfaces ok",
+      "cap=220495857581abad01d70d8b537d02ed20e7af3a",
+      "stage=source ok",
+      "pending: pending",
+      "correct: pass",
+      "ignored-tags: pass",
+      "empty-tags: fail tags",
+      "swapped-routes: fail routes",
+      "unmatched: fail unmatched",
+      "permuted: pass",
+      "combined: fail routes unmatched tags",
+      "Eval.score parity=8/8",
+      "stage=parity ok",
+      "memo: captured=1 initial=3 flagged=1 split=2 sibling=unchanged",
+      "restart: events=1 items=5 current=4 runs=5 receipts=5 reviews=4 open=0",
+      "offline: fixed-1 vs candidate-1 total=4 improved=1 still_passing=3 unchanged_store=true",
+      "Classifier.preview: lifts->gym bp3->project bp3->project unknown->unmatched deliveries=0",
+      "memo-workflow=ok",
+      "stage=memo-workflow ok",
+      "stage=proof ok"
+    ]
+  },
+  "human_involvement": "One induct dispatch in human-log. No mid-code steering, owner decisions or planned gates.",
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "test/unit/taste_compare/test_compare.ml",
+      "evidence": "ledger:node-judge-6-review-memo-rows:c2; git:026ce72",
+      "proposal": "Switch to the spot-check list after merging so a consumed Routine neighbor cannot silently survive the test.",
+      "disposition": "applied 026ce72a00c2c57e0e0298d31860c2b2fae69c85 (wave-auto)"
+    },
+    {
+      "rank": 2,
+      "target": "taste/agent.ml",
+      "evidence": "ledger:node-3-isolate-agent-payload:c1; git:026ce72",
+      "proposal": "Share protocol checks on parsed JSON instead of serializing and parsing the assignment twice.",
+      "disposition": "applied 026ce72a00c2c57e0e0298d31860c2b2fae69c85 (wave-auto)"
+    }
+  ]
+}
