@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-release-freshness-and-progress",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Enforce tool release version freshness and stream piped release heartbeats",
   "tldr": "Fail local tool releases when built health/schema versions lag the intended release tag, and stream opt-in stderr phase heartbeats on piped bp3 release runs.",
@@ -28,19 +28,12 @@
         "mode": "full",
         "summary": "Entry passes audited release_io.ml, map_release_io.ml, gitx.ml, tool.ml, tool_io.ml, registry.ml, registry_io.ml, completions, test/unit/test_registry.ml, and test/registry.sh / test/release-door.sh. Gitx.run_argv_timeout already owns a Unix.select + WNOHANG loop (zero OCaml threads needed); Tool.validate_health_data already decodes version via Json_decode before discarding it; up_one_tool currently mutates symlinks and skills before running Tool_io.check_one and ignores opts.uo_ref; both test/registry.sh and test/unit/test_registry.ml currently stub mismatched health (0.1.0) and schema (1) versions.",
         "files_read": [
-          "src/quest/gitx.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/map/map_release_io.ml",
-          "src/tool/tool.ml",
-          "src/tool/tool_io.ml",
-          "src/registry/registry.ml",
-          "src/registry/registry_io.ml",
-          "test/registry.sh",
-          "test/unit/test_registry.ml",
-          "test/release-door.sh",
-          "completions/_bp3",
-          "completions/bp3.bash"
+          "src/quest/gitx.ml", "src/quest/release.ml",
+          "src/quest/release_io.ml", "src/map/map_release_io.ml",
+          "src/tool/tool.ml", "src/tool/tool_io.ml",
+          "src/registry/registry.ml", "src/registry/registry_io.ml",
+          "test/registry.sh", "test/unit/test_registry.ml",
+          "test/release-door.sh", "completions/_bp3", "completions/bp3.bash"
         ],
         "sota_refs": [
           {
@@ -157,22 +150,18 @@
         "    if not opts.no_check:",
         "        report = check_one(lt, expected_version=expected_ver)",
         "        if not report.ok: record_failed(report, ref_tag); return failed  # zero link/skill mutation",
-        "    apply_atomic_symlinks(planned)",
-        "    install_skills(lt)",
-        "    record_ok(ref_tag)",
-        "",
+        "    apply_atomic_symlinks(planned)", "    install_skills(lt)",
+        "    record_ok(ref_tag)", "",
         "def run_argv_select(argv, stderr_mode, cap_mode, timeout_s=None, heartbeat=None):",
         "    start = Clock.now()",
         "    deadline = start + timeout_s if timeout_s is not None else None",
         "    hb = (iv, emit) if heartbeat and iv > 0.0 else None",
-        "    next_hb = start + iv if hb else None",
-        "    def tick_hb():",
+        "    next_hb = start + iv if hb else None", "    def tick_hb():",
         "        nonlocal next_hb",
         "        if hb and Clock.now() >= next_hb:",
         "            now = Clock.now(); emit(now - start)",
         "            while next_hb <= now: next_hb += iv  # avoid catch-up burst",
-        "    while pipes_open:",
-        "        tick_hb()",
+        "    while pipes_open:", "        tick_hb()",
         "        if deadline and Clock.now() >= deadline: return TimedOut",
         "        wait = min_some([deadline - now, next_hb - now])  # clamp max(0.0, ...); -1.0 if both None",
         "        ready = unix_select(fds, wait)",
@@ -330,8 +319,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft"
+        "context.json#chapters.rules", "context.json#chapters.craft"
       ]
     },
     "nodes": [
@@ -354,12 +342,9 @@
           ],
           "done_when": "Stale tool binary releases fail closed on version mismatch before installing skills, rebuilt tool releases pass 4/4 checks with matching versioned skills, and make check-full passes.",
           "trace": [
-            "src/tool/tool.ml",
-            "src/tool/tool_io.ml",
-            "src/registry/registry_io.ml",
-            "test/unit/test_registry.ml",
-            "test/registry.sh",
-            "#151"
+            "src/tool/tool.ml", "src/tool/tool_io.ml",
+            "src/registry/registry_io.ml", "test/unit/test_registry.ml",
+            "test/registry.sh", "#151"
           ]
         }
       },
@@ -383,11 +368,8 @@
           ],
           "done_when": "Piped bp3 release --progress emits live flushed phase updates and elapsed heartbeats before verification exits, stops cleanly on exit/failure, preserves #138 defaults and --dry-run silence, and make check-full passes.",
           "trace": [
-            "src/quest/gitx.ml",
-            "src/quest/release_io.ml",
-            "src/map/map_release_io.ml",
-            "test/release-door.sh",
-            "#153"
+            "src/quest/gitx.ml", "src/quest/release_io.ml",
+            "src/map/map_release_io.ml", "test/release-door.sh", "#153"
           ]
         }
       }
