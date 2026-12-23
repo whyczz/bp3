@@ -181,27 +181,35 @@ let build_child_env_kv ~overrides ~unset_keys =
   Array.of_list (merged_overrides @ inherited)
 
 (* EOF need not mean exit: a child can close stdout before it hangs. *)
-let rec wait_until_exit ~deadline pid =
+let rec wait_until_exit ~deadline ~tick_hb pid =
+  tick_hb ();
   match Unix.waitpid [ Unix.WNOHANG ] pid with
   | 0, _ ->
-      let remaining = deadline -. Unix.gettimeofday () in
-      if remaining <= 0. then (
-        kill_best_effort pid;
-        ignore (waitpid_eintr pid);
-        None)
-      else (
-        Unix.sleepf (min 0.005 remaining);
-        wait_until_exit ~deadline pid)
+      (match deadline with
+       | Some dl ->
+           let remaining = dl -. Clock.now () in
+           if remaining <= 0. then (
+             kill_best_effort pid;
+             ignore (waitpid_eintr pid);
+             None)
+           else (
+             Unix.sleepf (min 0.005 remaining);
+             wait_until_exit ~deadline ~tick_hb pid)
+       | None ->
+           Unix.sleepf 0.005;
+           wait_until_exit ~deadline ~tick_hb pid)
   | _, status -> Some status
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait_until_exit ~deadline pid
+  | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+      wait_until_exit ~deadline ~tick_hb pid
 
-let run_argv_timeout
+let run_argv_select
     ?cwd
     ?(overrides = [])
     ?(unset_keys = [])
     ~stderr_mode
     ~cap_mode
-    ~timeout_s
+    ?timeout_s
+    ?heartbeat
     argv : timeout_outcome =
   match argv with
   | [] -> `Spawn_error "empty command argv"
@@ -276,7 +284,23 @@ let run_argv_timeout
                let out_buf = Buffer.create 4096 in
                let err_buf = Buffer.create 1024 in
                let chunk = Bytes.create 4096 in
-               let deadline = Unix.gettimeofday () +. timeout_s in
+               let start = Clock.now () in
+               let deadline = Option.map (fun t -> start +. t) timeout_s in
+               let hb =
+                 match heartbeat with
+                 | Some (iv, emit) when Float.is_finite iv && iv > 0.0 -> Some (iv, emit)
+                 | _ -> None in
+               let next_hb = ref (Option.map (fun (iv, _) -> start +. iv) hb) in
+               let tick_hb () =
+                 match hb, !next_hb with
+                 | Some (iv, emit), Some nxt ->
+                     let now = Clock.now () in
+                     if now >= nxt then begin
+                       emit (Float.max 0.0 (now -. start));
+                       let rec advance t = if t <= now then advance (t +. iv) else t in
+                       next_hb := Some (advance (nxt +. iv))
+                     end
+                 | _ -> () in
                let out_open = ref true in
                let err_open = ref (err_r_opt <> None) in
                let close_all_readers () =
@@ -313,27 +337,41 @@ let run_argv_timeout
                  | `Read n ->
                      let buf = if is_out then out_buf else err_buf in
                      append_capped buf n in
+               let select_wait_s () =
+                 let now = Clock.now () in
+                 match deadline, !next_hb with
+                 | Some dl, Some nh -> Float.max 0.0 (Float.min (dl -. now) (nh -. now))
+                 | Some dl, None -> Float.max 0.0 (dl -. now)
+                 | None, Some nh -> Float.max 0.0 (nh -. now)
+                 | None, None -> -1.0 in
+               let deadline_expired () =
+                 match deadline with
+                 | Some dl -> Clock.now () >= dl
+                 | None -> false in
                let rec drain () =
-                 let fds =
-                   (if !out_open then [ out_r ] else [])
-                   @ (match err_r_opt with
-                      | Some er when !err_open -> [ er ]
-                      | _ -> []) in
-                 match fds with
-                 | [] -> `Eof
-                 | _ ->
-                     let rem = deadline -. Unix.gettimeofday () in
-                     if rem <= 0.0 then `Timed_out
-                     else
+                 tick_hb ();
+                 if deadline_expired () then `Timed_out
+                 else
+                   let fds =
+                     (if !out_open then [ out_r ] else [])
+                     @ (match err_r_opt with
+                        | Some er when !err_open -> [ er ]
+                        | _ -> []) in
+                   match fds with
+                   | [] -> `Eof
+                   | _ ->
+                       let wait_s = select_wait_s () in
                        match
-                         try `Ready (Unix.select fds [] [] rem)
+                         try `Ready (Unix.select fds [] [] wait_s)
                          with
                          | Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
                          | Unix.Unix_error (e, _, _) -> `Io_err (Unix.error_message e)
                        with
                        | `Retry -> drain ()
                        | `Io_err m -> `Io_err m
-                       | `Ready ([], _, _) -> `Timed_out
+                       | `Ready ([], _, _) ->
+                           tick_hb ();
+                           if deadline_expired () then `Timed_out else drain ()
                        | `Ready (ready, _, _) ->
                            let rec step = function
                              | [] -> drain ()
@@ -358,12 +396,22 @@ let run_argv_timeout
                    ignore (waitpid_eintr pid);
                    `Io_err m
                | `Eof ->
-                   (match wait_until_exit ~deadline pid with
+                   (match wait_until_exit ~deadline ~tick_hb pid with
                     | None -> `Timeout
                     | Some (Unix.WEXITED code) ->
                         `Ok (code, Buffer.contents out_buf, Buffer.contents err_buf)
                     | Some (Unix.WSIGNALED s) -> `Signaled s
                     | Some (Unix.WSTOPPED s) -> `Stopped s))
+
+let run_argv_timeout
+    ?cwd
+    ?overrides
+    ?unset_keys
+    ~stderr_mode
+    ~cap_mode
+    ~timeout_s
+    argv : timeout_outcome =
+  run_argv_select ?cwd ?overrides ?unset_keys ~stderr_mode ~cap_mode ~timeout_s argv
 
 let git args = "git" :: "-C" :: !root_ref :: args
 let git_out ?env ?input args = run_capture ?env ?input (git args)

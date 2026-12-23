@@ -245,7 +245,7 @@ _bp3_candidates() {
       elif [ "${words[0]}" = 'log' ]; then
         printf '%s\n' --last --from --to --repo --kind --milestones --branches --mine --author --limit --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'release' ]; then
-        printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --ack-session --ack-step --preview-digest --format -h --help | _bp3_filter "$cur"
+        printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --progress --ack-session --ack-step --preview-digest --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'red-ink' ]; then
         case "${words[1]:-}" in
           start) printf '%s\n' --quest --map --map-only -h --help | _bp3_filter "$cur" ;;

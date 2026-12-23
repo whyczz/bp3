@@ -148,7 +148,9 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let map_status_after = Quest_map.map_status_to_string Quest_map.Map_landed in
   let repo_name = Release_io.repo_slug_of manifest_opt in
   let source_commit_ts = Release_io.commit_epoch source_tip in
-  let progress = Release_io.mk_progress ~dry_run:opts.dry_run in
+  let progress =
+    Release_io.mk_progress ~dry_run:opts.dry_run ~force:opts.progress
+      ~heartbeat_s:(Release_io.resolve_heartbeat_s ()) () in
 
   let max_attempts = 3 in
   let rec try_release attempt =
@@ -336,7 +338,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       let* () = Store.check_write_ready_r () in
       let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
-      progress
+      progress.Release_io.pr_emit
         (match tag_opt with
          | Some t -> Printf.sprintf "cas: updating %s and tagging %s..." target t
          | None -> Printf.sprintf "cas: updating %s..." target);

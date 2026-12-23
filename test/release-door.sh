@@ -902,6 +902,126 @@ if printf '%s\n' "$pty_dep_err" | grep -qE "bp3 release: (verify|publish):"; the
   fail "PTY deploy emitted phantom verify/publish tick: $pty_dep_err"
 fi; ok
 
+# 15d. Piped non-TTY --progress streams flushed phase + elapsed heartbeat BEFORE child exits (#153),
+#      preserves silent default non-TTY and silent --dry-run --progress, never leaks raw child output.
+r12p="$work/piped-progress"
+make_host_repo "$r12p"
+
+# Help documents --progress with a Pi example
+help_out=$(run_bp3 "$r12p" release --help)
+printf '%s\n' "$help_out" | grep -qF -- "--progress" || fail "release --help missing --progress"
+printf '%s\n' "$help_out" | grep -qF "Pi example:" || fail "release --help missing Pi example"; ok
+
+# Prepare slow verification script gated by a sentinel file so we prove live observability BEFORE exit
+cat > "$work/slow-verify.sh" <<'EOF'
+#!/bin/sh
+echo "RAW_SECRET_CHILD_LOG=hunter2"
+echo "RAW_SECRET_STDERR=topsecret" >&2
+touch "$VERIFY_STARTED"
+i=0
+while [ ! -f "$VERIFY_GO" ] && [ "$i" -lt 200 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+rc=$(cat "$VERIFY_EXIT" 2>/dev/null || echo 0)
+exit "$rc"
+EOF
+chmod +x "$work/slow-verify.sh"
+
+# Helper: build a diverged quest on r12p that triggers code-drift verification
+prep_diverged_quest() {
+  local qname=$1 base_sha
+  base_sha=$(git -C "$r12p" rev-parse master)
+  git -C "$r12p" checkout -q -b "quest/$qname" "$base_sha"
+  land_one_node "$r12p" "$qname" n1 "feat: $qname" "patch"
+  git -C "$r12p" checkout -q master
+  echo "drift-$qname" > "$r12p/drift-$qname.txt"
+  git -C "$r12p" add "drift-$qname.txt" && git -C "$r12p" commit -qm "chore: drift $qname"
+}
+
+prep_diverged_quest q-pipe-prog
+
+# --dry-run --progress emits 0 bytes on piped stderr (and PTY stderr)
+dry_prog_out="$work/dry-prog.out"; dry_prog_err="$work/dry-prog.err"
+(cd "$r12p" && BP3_ROOT="$r12p" "$qbin" release q-pipe-prog --dry-run --progress >"$dry_prog_out" 2>"$dry_prog_err" </dev/null)
+jq -e '.ok == true and .dry_run == true' "$dry_prog_out" >/dev/null || fail "dry-run --progress stdout invalid: $(cat "$dry_prog_out")"
+[ ! -s "$dry_prog_err" ] || fail "piped --dry-run --progress emitted stderr: $(cat "$dry_prog_err")"
+# preview_digest matches with and without --progress
+dry_plain_out="$work/dry-plain.out"
+(cd "$r12p" && BP3_ROOT="$r12p" "$qbin" release q-pipe-prog --dry-run >"$dry_plain_out" 2>/dev/null </dev/null)
+d_plain=$(jq -r '.preview_digest' "$dry_plain_out")
+d_prog=$(jq -r '.preview_digest' "$dry_prog_out")
+[ "$d_plain" = "$d_prog" ] || fail "preview_digest changed with --progress: $d_plain vs $d_prog"; ok
+
+# Piped --progress on slow verify: observe BOTH phase update AND elapsed heartbeat BEFORE child finishes
+v_started="$work/v1.started"; v_go="$work/v1.go"; v_exit="$work/v1.exit"
+p_out="$work/pipe-prog.out"; p_err="$work/pipe-prog.err"
+rm -f "$v_started" "$v_go" "$v_exit" "$p_out" "$p_err"
+(cd "$r12p" && BP3_ROOT="$r12p" BP3_DECIDER=human BP3_RELEASE_HEARTBEAT_S=0.2 \
+  VERIFY_STARTED="$v_started" VERIFY_GO="$v_go" VERIFY_EXIT="$v_exit" \
+  BP3_RELEASE_VERIFY_CMD="sh $work/slow-verify.sh" \
+  "$qbin" release q-pipe-prog --no-gh --no-deploy --progress >"$p_out" 2>"$p_err" </dev/null) &
+rel_pid=$!
+
+seen_hb=0
+for _ in $(seq 1 80); do
+  if [ -f "$p_err" ] \
+     && grep -qF "bp3 release: verify: running custom (drift=code)..." "$p_err" \
+     && grep -qE "bp3 release: verify: custom still running, elapsed [0-9]+s" "$p_err"; then
+    seen_hb=1
+    break
+  fi
+  sleep 0.05
+done
+# Verify child is STILL blocked (sentinel not created yet) when heartbeat was observed
+[ "$seen_hb" -eq 1 ] || { touch "$v_go"; wait "$rel_pid" || true; fail "heartbeat not observed before child exit; stderr=$(cat "$p_err" 2>/dev/null)"; }
+[ ! -f "$v_go" ] || fail "sentinel unexpectedly present"
+echo 0 > "$v_exit"
+touch "$v_go"
+wait "$rel_pid" || fail "piped --progress release failed; stdout=$(cat "$p_out") stderr=$(cat "$p_err")"
+jq -e '.ok == true and .tag == "v0.0.1" and .verified_merged == "custom"' "$p_out" >/dev/null || fail "piped --progress stdout not single JSON: $(cat "$p_out")"
+grep -qF "bp3 release: cas:" "$p_err" || fail "piped --progress missing cas tick: $(cat "$p_err")"
+if grep -qE "RAW_SECRET_CHILD_LOG|RAW_SECRET_STDERR|hunter2|topsecret|slow-verify\.sh" "$p_err"; then
+  fail "piped --progress leaked raw child output or verify command to stderr: $(cat "$p_err")"
+fi; ok
+
+# Failure path with --progress: heartbeat observed before failing exit, stops cleanly, stdout stays single E_VERIFY_FAILED JSON
+prep_diverged_quest q-pipe-fail
+v2_started="$work/v2.started"; v2_go="$work/v2.go"; v2_exit="$work/v2.exit"
+pf_out="$work/pipe-fail.out"; pf_err="$work/pipe-fail.err"
+rm -f "$v2_started" "$v2_go" "$v2_exit" "$pf_out" "$pf_err"
+(cd "$r12p" && BP3_ROOT="$r12p" BP3_DECIDER=human BP3_RELEASE_HEARTBEAT_S=0.2 \
+  VERIFY_STARTED="$v2_started" VERIFY_GO="$v2_go" VERIFY_EXIT="$v2_exit" \
+  BP3_RELEASE_VERIFY_CMD="sh $work/slow-verify.sh" \
+  "$qbin" release q-pipe-fail --no-gh --no-deploy --progress >"$pf_out" 2>"$pf_err" </dev/null) &
+rel_fail_pid=$!
+
+seen_fail_hb=0
+for _ in $(seq 1 80); do
+  if [ -f "$pf_err" ] && grep -qE "bp3 release: verify: custom still running, elapsed [0-9]+s" "$pf_err"; then
+    seen_fail_hb=1
+    break
+  fi
+  sleep 0.05
+done
+[ "$seen_fail_hb" -eq 1 ] || { echo 1 > "$v2_exit"; touch "$v2_go"; wait "$rel_fail_pid" || true; fail "fail-path heartbeat not observed before exit"; }
+echo 1 > "$v2_exit"
+touch "$v2_go"
+fail_rc=0; wait "$rel_fail_pid" || fail_rc=$?
+[ "$fail_rc" -eq 1 ] || fail "expected exit 1 on failed verify, got $fail_rc"
+jq -e '.ok == false and .error.code == "E_VERIFY_FAILED"' "$pf_out" >/dev/null || fail "fail-path stdout not E_VERIFY_FAILED JSON: $(cat "$pf_out")"
+if grep -qE "RAW_SECRET_CHILD_LOG|hunter2" "$pf_err"; then
+  fail "fail-path leaked raw child output to stderr: $(cat "$pf_err")"
+fi; ok
+
+# Default non-TTY without --progress emits 0 bytes on stderr even with slow verify
+ps_out="$work/pipe-silent.out"; ps_err="$work/pipe-silent.err"
+(cd "$r12p" && BP3_ROOT="$r12p" BP3_DECIDER=human BP3_RELEASE_HEARTBEAT_S=0.2 \
+  BP3_RELEASE_VERIFY_CMD="sleep 0.35" \
+  "$qbin" release q-pipe-fail --no-gh --no-deploy >"$ps_out" 2>"$ps_err" </dev/null)
+jq -e '.ok == true and .tag == "v0.0.2"' "$ps_out" >/dev/null || fail "default silent piped release stdout invalid: $(cat "$ps_out")"
+[ ! -s "$ps_err" ] || fail "default non-TTY release emitted stderr without --progress: $(cat "$ps_err")"; ok
+
 # --- 16. Alpha MOVE FAST verb-removal fixture (#136): major->minor clamp + ## Breaking changes vs unchanged beta/prod ---
 r13="$work/alpha-move-fast"
 make_host_repo "$r13"

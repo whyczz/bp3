@@ -756,10 +756,82 @@ let case_render_breaking_changes_section_quest_and_map _ =
   assert_bool "map breaking unclamped block right before What changed"
     (contains_sub m_major.Release.body want_unclamped)
 
+let case_progress_flag_and_select_heartbeats _ =
+  (* 1. --progress parsing, duplicate rejection, and preview_digest invariance *)
+  (match Release_io.parse_args [ "q1"; "--progress" ] with
+   | Ok o ->
+       assert_bool "progress enabled" o.progress;
+       assert_equal (Some "q1") o.quest
+   | Error e -> assert_failure ("unexpected parse error: " ^ e.ce_guidance));
+  (match Release_io.parse_args [ "q1" ] with
+   | Ok o -> assert_bool "progress default false" (not o.progress)
+   | Error e -> assert_failure ("unexpected parse error: " ^ e.ce_guidance));
+  (match Release_io.parse_args [ "q1"; "--progress"; "--progress" ] with
+   | Error e ->
+       assert_equal Names.e_usage e.ce_code;
+       assert_bool "mentions duplicate --progress" (contains_sub e.ce_guidance "--progress")
+   | Ok _ -> assert_failure "expected duplicate --progress error");
+  assert_bool "help mentions --progress" (contains_sub Release_io.help_release "--progress");
+  assert_bool "help includes Pi example" (contains_sub Release_io.help_release "Pi example:");
+  (* mk_progress disables heartbeat on --dry-run even when force=true *)
+  let p_dry = Release_io.mk_progress ~dry_run:true ~force:true ~heartbeat_s:1.0 () in
+  assert_equal None p_dry.pr_heartbeat_s;
+  let p_on = Release_io.mk_progress ~dry_run:false ~force:true ~heartbeat_s:1.5 () in
+  assert_equal (Some 1.5) p_on.pr_heartbeat_s;
+  let p_no_hb = Release_io.mk_progress ~dry_run:false ~force:true () in
+  assert_equal None p_no_hb.pr_heartbeat_s;
+  (* 2. run_argv_select emits heartbeats while timeout_s=None and stops on exit *)
+  let ticks = ref [] in
+  (match
+     Gitx.run_argv_select
+       ~stderr_mode:`Merge
+       ~cap_mode:`Unbounded
+       ~heartbeat:(0.06, fun elapsed -> ticks := elapsed :: !ticks)
+       [ "sh"; "-c"; "sleep 0.22; echo done-ok" ]
+   with
+   | `Ok (0, out, _) ->
+       assert_equal "done-ok" (String.trim out);
+       assert_bool "at least 2 heartbeats fired before exit" (List.length !ticks >= 2);
+       let ordered = List.rev !ticks in
+       assert_bool "elapsed times positive" (List.for_all (fun e -> e > 0.0) ordered)
+   | _ -> assert_failure "expected `Ok 0 from run_argv_select");
+  let count_after_ok = List.length !ticks in
+  Unix.sleepf 0.1;
+  assert_equal ~msg:"zero post-exit heartbeats after success" count_after_ok (List.length !ticks);
+  (* 3. run_argv_select emits heartbeats and stops cleanly on failure *)
+  let fail_ticks = ref [] in
+  (match
+     Gitx.run_argv_select
+       ~stderr_mode:`Merge
+       ~cap_mode:`Unbounded
+       ~heartbeat:(0.06, fun elapsed -> fail_ticks := elapsed :: !fail_ticks)
+       [ "sh"; "-c"; "sleep 0.16; echo boom >&2; exit 7" ]
+   with
+   | `Ok (7, out, _) ->
+       assert_equal "boom" (String.trim out);
+       assert_bool "heartbeat fired before failure exit" (List.length !fail_ticks >= 1)
+   | _ -> assert_failure "expected `Ok 7 from failing child");
+  let count_after_fail = List.length !fail_ticks in
+  Unix.sleepf 0.1;
+  assert_equal ~msg:"zero post-exit heartbeats after failure" count_after_fail (List.length !fail_ticks);
+  (* 4. Child closing stdout early before exiting still ticks inside wait_until_exit *)
+  let eof_ticks = ref [] in
+  (match
+     Gitx.run_argv_select
+       ~stderr_mode:`Merge
+       ~cap_mode:`Unbounded
+       ~heartbeat:(0.05, fun elapsed -> eof_ticks := elapsed :: !eof_ticks)
+       [ "sh"; "-c"; "exec >/dev/null 2>&1; sleep 0.15" ]
+   with
+   | `Ok (0, "", _) ->
+       assert_bool "wait_until_exit fired heartbeat after pipe EOF" (List.length !eof_ticks >= 1)
+   | _ -> assert_failure "expected `Ok 0 after early EOF")
+
 let () =
   run_test_tt_main
     ("release" >::: [
        "case_parse_bump_accepts_four_levels_and_rejects_others" >:: case_parse_bump_accepts_four_levels_and_rejects_others;
+       "case_progress_flag_and_select_heartbeats" >:: case_progress_flag_and_select_heartbeats;
        "case_render_breaking_changes_section_quest_and_map" >:: case_render_breaking_changes_section_quest_and_map;
        "case_parse_semver_tag_is_strict" >:: case_parse_semver_tag_is_strict;
        "case_latest_semver_tag_uses_numeric_order_and_ignores_noise" >:: case_latest_semver_tag_uses_numeric_order_and_ignores_noise;
