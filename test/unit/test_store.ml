@@ -1304,14 +1304,19 @@ let grade_decision _ =
       "unit":"count","pairs":[{"index":1,"baseline":%s,"candidate":%s},
       {"index":2,"baseline":%s,"candidate":%s}]}|} check digest
       (side 50) (side first) (side 50) (side second) in
-  let packet ?(digest=o.definition_digest) ?(baseline=String.make 40 'a') ?(extra=[]) n =
-    let cold = series ~phase:"cold" ~check:"scan" ~digest 101 n in
+  let envelope ?(baseline=String.make 40 'a') samples =
     Printf.sprintf {|{"binding":"attempt","revision":"%s","baseline":"%s","series":[%s]}|}
-      expected.revision baseline (String.concat "," (cold :: extra)) in
+      expected.revision baseline (String.concat "," samples) in
+  let packet ?(digest=o.definition_digest) ?baseline ?(extra=[]) n =
+    let cold = series ~phase:"cold" ~check:"scan" ~digest 101 n in
+    envelope ?baseline (cold :: extra) in
   let warm = Workload.{key=("q1","queue","warm_scan");definition_digest=Blueprint.sha256 "warm";
     definition={o.definition with check_id="warm_scan";
       workload={o.definition.workload with phase=Blueprint.Warm}}} in
   let pass = series ~phase:"warm" ~check:"warm_scan" ~digest:warm.definition_digest 50 50 in
+  let warm_only = Result.get_ok (decide ~required:[warm] ~workload:(envelope [pass]) ship) in
+  assert_equal ~msg:"warm alone clears the budget" ("ship","pass")
+    (warm_only.outcome,warm_only.verification);
   let recovery = {o.definition with workload={o.definition.workload with phase=Blueprint.Recovery}} in
   let sample = Workload_evidence.{fixture="fx";environment="env";phase=Blueprint.Recovery;
     operation="read";concurrency=2;offered=["read",5];value=Count 50} in

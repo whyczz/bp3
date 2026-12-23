@@ -16,7 +16,6 @@ git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
-export BP3_DESKS_DIR="$work/desks"
 export BP3_DB="$work/bp3.sqlite" BP3_DESKS_DIR="$work/desks"
 BP3_VER=$(sed -n 's/.*bp3_version = "\(.*\)".*/\1/p' "$root/src/quest/gitx.ml" | head -1)
 IFS=. read -r _bp3_maj _bp3_min _bp3_pat <<< "$BP3_VER"
@@ -1926,5 +1925,19 @@ echo "$out_pl_tbl" | grep -q "STAGE" || fail "pass list --format=table missing h
 rc=0; out_pl_dup=$(ca_bp3 pass list --format=json --format list 2>&1) || rc=$?
 [ "$rc" -eq 2 ] || fail "pass list dup --format expected exit 2, got $rc: $out_pl_dup"
 echo "$out_pl_dup" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "pass list dup --format code: $out_pl_dup"
+
+# No --file: an ad hoc gate still cannot replace a declared code node.
+mkdir -p "$ca_repo/docs/quests/ca-shadow"
+jq '.quest="ca-shadow" | .chapters.nodes[0] |= (.kind="code" | .id="node-shadow" | .lane="standard")' \
+  "$ca_repo/docs/quests/ca-q1/quest.json" > "$ca_repo/docs/quests/ca-shadow/quest.json"
+git -C "$ca_repo" add docs/quests/ca-shadow/quest.json
+git -C "$ca_repo" commit -qm "declare code obligation"
+ca_bp3 q c ca-shadow >/dev/null
+ca_bp3 q ca-shadow c node-shadow --kind human-gate >/dev/null
+rc=0
+out=$(BP3_DECIDER=human-approved-llm-yolo ca_bp3 q ca-shadow approve node-shadow --reason shadow 2>&1) || rc=$?
+[ "$rc" = 1 ] || fail "ad hoc approval shadowed code: $out"
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' <<<"$out" >/dev/null
+ca_bp3 q ca-shadow n node-shadow r | jq -e '.state=="todo" and .grades==[] and .revisions==[]' >/dev/null
 
 echo "g tests: ok"
