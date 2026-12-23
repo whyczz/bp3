@@ -140,7 +140,55 @@ let contend path b _ =
       assert (snd (Unix.waitpid [] child) = Unix.WEXITED (1-result));
       assert (List.length (ok (reservations t)) = 1)
 
+let benchmark changed =
+  let path = Filename.temp_file "topics" ".sqlite" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+    reopen path (fun b t ->
+      ok (activate b ~at:1 ~authorized:true);
+      ok (authorize t ~enabled:true);
+      let example family at input =
+        List.hd (capture b family at [input]) in
+      let sample family at input label =
+        granted b (example family at input) [label] at in
+      let train = List.init 3 (fun i ->
+        sample ("trade" ^ string_of_int i) (i+1) "trade setup" "trade") in
+      let negative = sample "negative" 5 "trade conference" "events" in
+      let pending = example "pending" 12 "private" in
+      let excluded = example "excluded" 13 "private" in
+      let stamp = review b excluded.stamp (Save (["trade"],None)) in
+      let tests = [
+        sample "setup" 14 "SETUP!" "trade";
+        sample "fix" 15 "trade conference" (if changed then "events" else "trade");
+        sample "loss" 16 "trade conference" "events";
+        sample "miss" 17 "trade conference" "unknown";
+        sample "same" 18 "conference" "events";
+        sample "new" 19 "unrelated" "unknown"] in
+      let cohort = {stamp=pending.stamp;available_at=Some 12}::{stamp;available_at=Some 13}
+        ::negative::train @ tests in
+      let s = ok (reserve t ~cutoff:10 cohort) in
+      let c = ok (fit t s) in
+      assert (fit t s = Ok c);
+      let r = report c in
+      assert (r.snapshot_id=id s && r.cost=None && r.training_items=4 &&
+              r.training_families=4 && r.test_families=6);
+      let check (p:Compare.report) =
+        assert (p.total=List.length cohort && p.excluded=5 && p.pending=1);
+        assert (p.total=p.excluded+p.pending+p.abstained+p.improved+p.regressed+
+                        p.still_passing+p.still_failing);
+        assert (p.regressed=(if changed then 2 else 1));
+        assert (p.still_passing=1 && p.still_failing=1) in
+      check r.fixed; check r.lookup;
+      assert (r.fixed.improved=(if changed then 1 else 2) && r.fixed.abstained=1);
+      assert (r.lookup.improved=(if changed then 0 else 1) && r.lookup.abstained=2);
+      assert (List.length (guesses c)=6);
+      let ordered = List.map (fun x -> List.assoc x.stamp.item_id (guesses c)) tests in
+      assert (ordered=[Proposed ["trade"];Proposed ["trade"];Proposed ["trade"];
+                       Proposed ["trade"];Proposed ["events"];Abstain]);
+      c,ordered))
+
 let () =
+  let initial,before = benchmark false and altered,after = benchmark true in
+  assert (same_model initial altered && before=after);
   fixture freeze;
   recovery false;
   recovery true;

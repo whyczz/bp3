@@ -187,3 +187,79 @@ let cancel t key =
     execute t {|
       DELETE FROM experiments WHERE name=? AND version=? AND snapshot=? AND consumed=0|}
       (scope t @ [text key]))
+
+type report = {
+  snapshot_id : string;
+  training_items : int;
+  training_families : int;
+  test_families : int;
+  fixed : Compare.report;
+  lookup : Compare.report;
+  cost : int option;
+}
+
+type candidate = {
+  snapshot : snapshot;
+  model : Topic_model.t;
+  labels : string list;
+  guesses : (string * string list Store.prediction) list;
+  report : report;
+}
+let report c = c.report
+let guesses c = c.guesses
+let same_model a b = a.labels=b.labels && Topic_model.Words.equal (=) a.model b.model
+
+(* The caller owns a consistent read transaction following stamp checks.
+   No previews, excluded inputs or unrelated history enter memory. *)
+let payload t key =
+  let* data = query t {|
+    SELECT i.input,r.answer FROM items i JOIN reviews r ON i.id=r.item
+    WHERE i.id=? AND r.purpose='local' ORDER BY r.revision DESC LIMIT 1|} [text key] in
+  match data with
+  | [[|TEXT raw; TEXT answer|]] ->
+      let* input = Value.decode Text raw |> Result.map_error database in
+      let* topics = Value.decode (List Text) answer |> Result.map_error database in
+      if Compare.valid_set t.labels topics then Ok (input,topics) else Error Invalid_selection
+  | _ -> Error Stale_evidence
+
+let load t s ids =
+  transaction_with ~error:database ~read_only:true t.db (fun () ->
+    let* consumed = check t s in
+    if not consumed then Error Invalid_selection else
+    traverse (fun key -> let+ pair = payload t key in key,pair) ids)
+
+let benchmark labels s examples model tests =
+  let open Topic_model in
+  let predict_one (key,(input,answer)) =
+    let words = tokens input in
+    key,(answer,fixed labels words,lookup examples words,predict labels model words) in
+  let results = List.map predict_one tests in
+  let paired current baseline =
+    let row m : Compare.frozen =
+      let stamp = m.selected.stamp and boundary = item m in
+      let proposal topics = Some {Compare.boundary;topics} in
+      match List.assoc_opt boundary results with
+      | Some (answer,rule,prior,guess) ->
+          {reference={stamp;boundary;permitted=true;answer=Some answer};
+           before=proposal (baseline rule prior);after=proposal guess}
+      | None ->
+          let permitted = List.mem boundary s.split.pending in
+          {reference={stamp;boundary;permitted;answer=None};before=None;after=None} in
+    Compare.topics ~vocabulary:labels ~current ~candidate:version (List.map row s.members)
+    |> Result.map_error (fun _ -> Invalid_selection) in
+  let* fixed = paired "conference-rule-v1" (fun rule _ -> rule) in
+  let+ lookup = paired "overlap-v1" (fun _ prior -> prior) in
+  let count ids = List.length (families s.members ids) in
+  let report = {snapshot_id=s.key;training_items=List.length examples;
+                training_families=count s.split.train;test_families=count s.split.test;
+                fixed;lookup;cost=None} in
+  let guesses = List.map (fun (key,(_,_,_,guess)) -> key,guess) results in
+  {snapshot=s;model;labels;guesses;report}
+
+let fit t s =
+  let* () = consume t s in
+  let* train = load t s s.split.train in
+  let examples = List.map (fun (_,(input,answer)) -> Topic_model.tokens input,answer) train in
+  let model = Topic_model.fit t.labels examples in
+  let* tests = load t s s.split.test in
+  benchmark t.labels s examples model tests

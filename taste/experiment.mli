@@ -29,3 +29,23 @@ val consume : Store.local -> snapshot -> (unit,error) result
     Cancellation by ID is idempotent and never frees a consumed family. *)
 val reservations : Store.local -> (string list,error) result
 val cancel : Store.local -> string -> (unit,error) result
+
+type report = {
+  snapshot_id : string;
+  training_items : int;
+  training_families : int;
+  test_families : int;
+  fixed : Compare.report;
+  lookup : Compare.report;
+  cost : int option;
+}
+type candidate
+
+(** Fit from earlier granted messages only. Both paired reports cover the
+    entire original selection: training rows are excluded from scoring
+    and counted separately in [training_items]. Cost None means unmeasured.
+    No live predictor is returned. *)
+val fit : Store.local -> snapshot -> (candidate,error) result
+val report : candidate -> report
+val same_model : candidate -> candidate -> bool
+val guesses : candidate -> (string * string list Store.prediction) list
