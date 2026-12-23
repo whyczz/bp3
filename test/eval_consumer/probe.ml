@@ -230,11 +230,13 @@ let proof mode root =
   | Routine -> Ok ()
   | Parity checkout ->
       let* () = stage "source" (fun () -> Cap_source.extract ~env ~checkout dir) in
-      stage "parity" (fun () ->
+      let* () = stage "parity" (fun () ->
         let* output = Cap_source.parity ~env dir in
         print_string output;
-        if output = guide_block "text" then Ok ()
-        else Error "outcomes differ from the guide transcript")
+        if output = guide_block "text" && List.length (String.split_on_char '\n' output)=9
+        then (print_endline "Eval.score parity=8/8";Ok ())
+        else Error "outcomes differ from the guide transcript") in
+      stage "memo-workflow" (fun () -> Cap_source.workflow ~env dir)
 
 let () =
   let mode = match Array.to_list Sys.argv with
