@@ -103,11 +103,21 @@ let tldr_of_spec spec_opt node_id =
 let node_tldr_opt ~quest ~node =
   tldr_of_spec (read_quest_spec_opt quest) node
 
-let node_json ?(include_changes = true) ?tldr _q e s deps (t : timing) =
+let block_kind_of_state (s : node_state) =
+  if s.blocked_by_cycle_cap then "cycle_cap" else "manual"
+
+let cap_json_fields ~quest_type s =
+  match Option.bind quest_type (fun qt -> node_cap_info ~quest_type:qt s) with
+  | Some (_, eff_cap, next_esc) ->
+      [ ("cycle_cap", `Int eff_cap); ("next_escalation_cycle", opt_int next_esc) ]
+  | None -> []
+
+let node_json ?(include_changes = true) ?tldr ?quest_type _q e s deps (t : timing) =
   let changes =
     if include_changes then
       (match commit_changes s.last_commit with Some xs -> `List xs | None -> `Null)
     else `Null in
+  let cap_fields = cap_json_fields ~quest_type s in
   let tldr_field =
     match tldr with
     | Some s when String.trim s <> "" -> [ ("tldr", json_str (String.trim s)) ]
@@ -120,6 +130,7 @@ let node_json ?(include_changes = true) ?tldr _q e s deps (t : timing) =
   let base = [
     ("node", json_str e); ("kind", json_str (node_kind_to_string s.node_kind));
     ("state", json_str s.st); ("fin", node_fin s); ("cycle", `Int s.cycle);
+  ] @ cap_fields @ [
     ("commit", (match s.last_commit with Some c -> json_str c | None -> `Null));
     ("deps", `List (List.map json_str deps));
     ("timing", `Assoc [("wall_s", opt_int t.t_wall); ("wait_s", opt_int t.t_wait);
@@ -131,10 +142,12 @@ let node_json ?(include_changes = true) ?tldr _q e s deps (t : timing) =
        worker reviving after its own death — reconstructs
        why the node stopped from bp3 alone, never from a
        dead worker's memory. Same field words as the inbox. *)
-    ("blocked", (if s.st = "blocked" then `Assoc [
+    ("blocked", (if s.st = "blocked" then `Assoc ([
+       ("kind", json_str (block_kind_of_state s));
        ("reason", json_str s.blocked_reason);
        ("checkpoint", (match s.blocked_checkpoint with Some c -> json_str c | None -> `Null));
-       ("since", json_str s.blocked_since)] else `Null));
+       ("cycle", `Int s.cycle);
+       ("since", json_str s.blocked_since)] @ cap_fields) else `Null));
     ("changes", changes); (* null = unsure or skipped under --fast *)
   ] @ tldr_field @ approval_field in
   let fields =
@@ -171,8 +184,8 @@ let history_fields (h : node_history) =
     ("grades", `List (List.map grade_json h.grades));
   ]
 
-let node_verdict ?(include_changes = true) ?tldr ?history quest e s deps t =
-  match node_json ~include_changes ?tldr quest e s deps t with
+let node_verdict ?(include_changes = true) ?tldr ?quest_type ?history quest e s deps t =
+  match node_json ~include_changes ?tldr ?quest_type quest e s deps t with
   | `Assoc fs ->
       let extra = match history with Some h -> history_fields h | None -> [] in
       `Assoc (("ok", `Bool true) :: ("quest", json_str quest) :: fs @ extra)
@@ -182,7 +195,7 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
   ignore scoped_nodes;
   match fold_quest q with
   | None -> not_found "quest" q
-  | Some (_, qs, _qt, _deps, qtext) ->
+  | Some (_, qs, qt, _deps, qtext) ->
       let created_at = first_ts_of_text qtext in
       let spec_opt = read_quest_spec_opt q in
       let nodes = list_nodes q in
@@ -197,12 +210,13 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
       let ready = match waves with w :: _ -> w | [] -> [] in
       let starved = sched_starved sched in
       let inbox = List.filter_map (fun (e, s) ->
-        if s.st = "blocked" then Some (`Assoc [
+        if s.st = "blocked" then Some (`Assoc ([
           ("quest", json_str q); ("node", json_str e);
+          ("kind", json_str (block_kind_of_state s));
           ("reason", json_str s.blocked_reason);
           ("checkpoint", (match s.blocked_checkpoint with Some c -> json_str c | None -> `Null));
           ("cycle", `Int s.cycle); ("since", json_str s.blocked_since);
-        ]) else None) node_states in
+        ] @ cap_json_fields ~quest_type:(Some qt) s)) else None) node_states in
       let approvals = List.filter_map (fun (e, s) ->
         match s.approved_decider with
         | Some d ->
@@ -235,7 +249,7 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
         ("created_at", (match created_at with Some ts -> json_str ts | None -> `Null));
         ("nodes", `List (List.map (fun (e, s, deps, t) ->
            let tldr = tldr_of_spec spec_opt e in
-           node_json ~include_changes ?tldr q e s deps t) node_infos));
+           node_json ~include_changes ?tldr ~quest_type:qt q e s deps t) node_infos));
         ("ready_set_waves", `List (List.map (fun w -> `List (List.map json_str w)) waves));
         ("ready", `List (List.map json_str ready));
         ("starved", `List (List.map (fun (b, ids) ->
@@ -299,6 +313,25 @@ let file_leaves_open prefix = function
   | Some (`List xs) -> render_ptree ~keep_open:true prefix (build_ptree xs)
   | _ -> Printf.printf "%s├── ? changes unknown\n" prefix
 
+let fmt_cycle_with_cap fs =
+  match List.assoc_opt "cycle" fs, List.assoc_opt "cycle_cap" fs with
+  | Some (`Int c), Some (`Int cap) when cap > 0 -> Printf.sprintf "%d/%d" c cap
+  | Some (`Int c), _ -> string_of_int c
+  | _ -> "0"
+
+let fmt_blocked_cap_note fs =
+  let kind = match List.assoc_opt "kind" fs with Some (`String k) -> k | _ -> "" in
+  let cyc_cap =
+    match List.assoc_opt "cycle" fs, List.assoc_opt "cycle_cap" fs with
+    | Some (`Int c), Some (`Int cap) when cap > 0 -> Printf.sprintf "cycle %d/%d" c cap
+    | _ -> "" in
+  let next =
+    match List.assoc_opt "next_escalation_cycle" fs with
+    | Some (`Int n) -> Printf.sprintf "next escalation: cycle %d" n
+    | _ -> "" in
+  let parts = List.filter (fun s -> s <> "") [ kind; cyc_cap; next ] in
+  if parts = [] then "" else " [" ^ String.concat ", " parts ^ "]"
+
 let render_tree fields =
   let get k = List.assoc_opt k fields in
   let str k = match get k with Some (`String s) -> s | _ -> "?" in
@@ -317,7 +350,7 @@ let render_tree fields =
         let g k = List.assoc_opt k fs in
         let s k = match g k with Some (`String x) -> x | _ -> "?" in
         let state = s "state" in
-        let cycle = match g "cycle" with Some (`Int c) -> c | _ -> 0 in
+        let cyc_s = fmt_cycle_with_cap fs in
         let commit = match g "commit" with Some (`String c) -> Some c | _ -> None in
         let last = i = n - 1 in
         let branch = if last then "└── " else "├── " in
@@ -333,8 +366,8 @@ let render_tree fields =
           | Some (`List []) -> ""
           | _ -> "  [?]" in
         let fin = match g "fin" with Some (`String f) -> " (" ^ f ^ ")" | _ -> "" in
-        Printf.printf "%s%s %s - %s%s, cycle %d, commit %s%s%s\n"
-          branch (tree_marker state) (s "node") state fin cycle (short_commit commit) counts owed;
+        Printf.printf "%s%s %s - %s%s, cycle %s, commit %s%s%s\n"
+          branch (tree_marker state) (s "node") state fin cyc_s (short_commit commit) counts owed;
         (match g "tldr" with
          | Some (`String t) when String.trim t <> "" ->
              Printf.printf "%s├── tldr: %s\n" prefix (String.trim t)
@@ -348,7 +381,8 @@ let render_tree fields =
          match item with
          | `Assoc fs ->
              let s k = match List.assoc_opt k fs with Some (`String x) -> x | _ -> "?" in
-             Printf.printf "  u %s - %S (since %s)\n" (s "node") (s "reason") (s "since")
+             Printf.printf "  u %s - %S (since %s)%s\n" (s "node") (s "reason") (s "since")
+               (fmt_blocked_cap_note fs)
          | _ -> ()) xs
    | _ -> ())
 
@@ -356,16 +390,21 @@ let render_tree_node fields =
   let g k = List.assoc_opt k fields in
   let s k = match g k with Some (`String x) -> x | _ -> "?" in
   let state = s "state" in
-  let cycle = match g "cycle" with Some (`Int c) -> c | _ -> 0 in
+  let cyc_s = fmt_cycle_with_cap fields in
   let commit = match g "commit" with Some (`String c) -> Some c | _ -> None in
   let legal = match g "legal_edges" with
     | Some (`List xs) ->
         String.concat ", " (List.map (function `String x -> x | o -> Yojson.Safe.to_string o) xs)
     | _ -> "" in
-  Printf.printf "%s\n└── %s %s - %s%s, cycle %d, commit %s\n"
+  Printf.printf "%s\n└── %s %s - %s%s, cycle %s, commit %s\n"
     (s "quest") (tree_marker state) (s "node") state
-    (match g "fin" with Some (`String f) -> " (" ^ f ^ ")" | _ -> "") cycle
+    (match g "fin" with Some (`String f) -> " (" ^ f ^ ")" | _ -> "") cyc_s
     (short_commit commit);
+  (match g "blocked" with
+   | Some (`Assoc bfs) ->
+       let bs k = match List.assoc_opt k bfs with Some (`String x) -> x | _ -> "?" in
+       Printf.printf "    ├── blocked: %S%s\n" (bs "reason") (fmt_blocked_cap_note bfs)
+   | _ -> ());
   (match g "tldr" with
    | Some (`String t) when String.trim t <> "" ->
        Printf.printf "    ├── tldr: %s\n" (String.trim t)
@@ -394,7 +433,10 @@ let cell_str fs k =
   match List.assoc_opt k fs with Some (`String x) -> x | _ -> "?"
 
 let cell_cycle fs =
-  match List.assoc_opt "cycle" fs with Some (`Int c) -> string_of_int c | _ -> "?"
+  match List.assoc_opt "cycle" fs, List.assoc_opt "cycle_cap" fs with
+  | Some (`Int c), Some (`Int cap) when cap > 0 -> Printf.sprintf "%d/%d" c cap
+  | Some (`Int c), _ -> string_of_int c
+  | _ -> "?"
 
 let cell_commit fs =
   match List.assoc_opt "commit" fs with
@@ -441,15 +483,20 @@ let render_table_quest fields =
 let render_table_node fields =
   let g k = List.assoc_opt k fields in
   let s k = match g k with Some (`String x) -> x | _ -> "?" in
-  let cycle = match g "cycle" with Some (`Int c) -> c | _ -> 0 in
+  let cyc_s = fmt_cycle_with_cap fields in
   let commit = match g "commit" with Some (`String c) -> Some c | _ -> None in
   let legal = match g "legal_edges" with
     | Some (`List xs) ->
         String.concat ", " (List.map (function `String x -> x | o -> Yojson.Safe.to_string o) xs)
     | _ -> "" in
-  Printf.printf "%s / %s — %s, cycle %d, commit %s, legal: %s\n"
-    (s "quest") (s "node") (s "state") cycle (short_commit commit)
+  Printf.printf "%s / %s — %s, cycle %s, commit %s, legal: %s\n"
+    (s "quest") (s "node") (s "state") cyc_s (short_commit commit)
     (if legal = "" then "none" else legal);
+  (match g "blocked" with
+   | Some (`Assoc bfs) ->
+       let bs k = match List.assoc_opt k bfs with Some (`String x) -> x | _ -> "?" in
+       Printf.printf "blocked: %S%s\n" (bs "reason") (fmt_blocked_cap_note bfs)
+   | _ -> ());
   (match g "tldr" with
    | Some (`String t) when String.trim t <> "" ->
        Printf.printf "tldr: %s\n" (String.trim t)

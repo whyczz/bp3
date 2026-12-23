@@ -122,9 +122,13 @@ to the exact commit reviewed.
   bites, transfer cues) and get the nod before implementation.
 - Up to ten review rounds by default (`max_cycles: 10`, owner
   2026-11-21: "increase the rounds to 10, i do not want to be
-  involved"; was 3 since 2026-11-19): a `needs_fix` below the cap
-  returns the node to todo for another round; one at the cap
-  escalates to the human.
+  involved"; was 3 since 2026-11-19): a `needs_fix` below the node's
+  effective `cycle_cap` returns the node to todo for another round;
+  one at the cap escalates to the human (`kind: "cycle_cap"`). Each
+  human `e resume` (`BP3_DECIDER=human`) from a `cycle_cap` block
+  doubles only that node's effective cap geometrically (`10 -> 20 ->
+  40 -> 80`, Ticket #158), preserving cumulative cycle numbering and
+  never doubling on unrelated blocks.
 - Ledger is truth (`ledger_events` in `bp3.sqlite` is the sole stored
   state truth; `revisions[]` and `grades[]` are projected read-only;
   zero hidden `refs/heads/bp3/*` branches are created). Only clean

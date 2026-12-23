@@ -997,23 +997,38 @@ let do_update quest node edge fl id =
         (match fl.verify_verdict with Some vv -> [("verify_verdict", json_str vv)] | None -> []) @
         (if fl.mechanical then [("fix_class", json_str "mechanical")] else []) @
         (if fl.rule_ids <> [] then [("rule_ids", `List (List.map json_str fl.rule_ids))] else []) in
+      let eff_cap = effective_cycle_cap ~base_cap:knobs.max_cycles ~cap_resumes:s.cycle_cap_resumes in
       let grade_result =
         if not positive then begin
           (* Pure-grade (followup.5): a named mechanical fix never
              blocks; the cycle cap counts disagreement cycles only,
-             so a mechanical needs_fix always returns to todo. *)
+             so a mechanical needs_fix always returns to todo.
+             Ticket #158: compare against per-node effective cap (doubles
+             on each human resume from a cycle_cap block). *)
           let (nst, ncyc) =
             if fl.mechanical then ("todo", s.cycle + 1)
-            else if s.cycle >= knobs.max_cycles then ("blocked", s.cycle)
+            else if s.cycle >= eff_cap then ("blocked", s.cycle)
             else ("todo", s.cycle + 1) in
-          let ns = { s with st = nst; cycle = ncyc; grade_ok = false; verify_ok = false } in
+          let ns = { s with st = nst; cycle = ncyc; grade_ok = false; verify_ok = false;
+                            blocked_by_cycle_cap = (nst = "blocked") } in
           if nst = "blocked" then begin ns.blocked_reason <- reason; ns.blocked_since <- now_ts () end;
+          let cap_event_extra =
+            if nst = "blocked" then
+              [ ("block_kind", json_str "cycle_cap"); ("cycle_cap", `Int eff_cap) ]
+            else [] in
           let event = mk_event ~edge ~from:s.st ~to_:nst ~cycle:ncyc
-            ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
+            ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:(cast_extra @ cap_event_extra) () in
           let base = finish ns event in
+          let (_, _, next_esc) = cap_info_of_base ~base_cap:knobs.max_cycles ns in
+          let cap_out = [ ("cycle_cap", `Int eff_cap); ("next_escalation_cycle", opt_int next_esc) ] in
           if nst = "blocked" then
-            (match base with `Assoc fs -> `Assoc (fs @ [("human_action_required", `Bool true)]) | o -> o)
-          else base
+            (match base with
+             | `Assoc fs ->
+                 `Assoc (fs @ [ ("human_action_required", `Bool true);
+                                ("block_kind", json_str "cycle_cap") ] @ cap_out)
+             | o -> o)
+          else
+            (match base with `Assoc fs -> `Assoc (fs @ cap_out) | o -> o)
         end else begin
           let ns = { s with grade_ok = true; verify_ok = true } in
           if knobs.auto_land then
@@ -1067,11 +1082,20 @@ let do_update quest node edge fl id =
       if not (List.mem s.st ["todo"; "handed_off"; "approved"]) then illegal_for s.node_kind s.st edge;
       let checkpoint = if worktree_dirty () then Some (make_checkpoint ()) else None in
       let ns = { s with st = "blocked"; blocked_reason = reason;
-                 blocked_checkpoint = checkpoint; blocked_since = now_ts () } in
+                 blocked_checkpoint = checkpoint; blocked_since = now_ts ();
+                 blocked_by_cycle_cap = false } in
       let event = mk_event ~edge ~from:s.st ~to_:"blocked" ~cycle:s.cycle
-        ~commit:s.last_commit ~verdict:None ~reason ~id ?checkpoint () in
+        ~commit:s.last_commit ~verdict:None ~reason ~id ?checkpoint
+        ~extra:[("block_kind", json_str "manual")] () in
       let base = finish ns event in
-      (match base with `Assoc fs -> `Assoc (fs @ [("human_action_required", `Bool true)]) | o -> o)
+      let (_, eff_cap, next_esc) = cap_info_of_base ~base_cap:knobs.max_cycles ns in
+      (match base with
+       | `Assoc fs ->
+           `Assoc (fs @ [("human_action_required", `Bool true);
+                         ("block_kind", json_str "manual");
+                         ("cycle_cap", `Int eff_cap);
+                         ("next_escalation_cycle", opt_int next_esc)])
+       | o -> o)
   | "resume" ->
       if s.st <> "blocked" then illegal_for s.node_kind s.st edge;
       if not id.decider_human then
@@ -1085,14 +1109,24 @@ let do_update quest node edge fl id =
              | Some full -> Some full
              | None -> not_found "commit" raw) in
       let ncyc = if s.has_bound then s.cycle + 1 else s.cycle in
+      let was_cap_block = s.blocked_by_cycle_cap in
+      let new_cap_resumes = if was_cap_block then s.cycle_cap_resumes + 1 else s.cycle_cap_resumes in
       let ns = { s with st = "todo"; cycle = ncyc; bound = None; has_bound = false;
-                 grade_ok = false; verify_ok = false } in
+                 grade_ok = false; verify_ok = false;
+                 blocked_by_cycle_cap = false; cycle_cap_resumes = new_cap_resumes } in
+      let (_, new_eff_cap, next_esc) = cap_info_of_base ~base_cap:knobs.max_cycles ns in
+      let resume_extra =
+        if was_cap_block then
+          [ ("cap_resumed", `Bool true); ("cycle_cap", `Int new_eff_cap) ]
+        else [] in
       let event = mk_event ~edge ~from:s.st ~to_:"todo" ~cycle:ncyc
-        ~commit:resume_commit ~verdict:None ~reason ~id () in
+        ~commit:resume_commit ~verdict:None ~reason ~id ~extra:resume_extra () in
       let base = finish ns event in
-      (match resume_commit, base with
-       | Some c, `Assoc fs -> `Assoc (fs @ [ ("resume_commit", json_str c) ])
-       | _ -> base)
+      let cap_out = [ ("cycle_cap", `Int new_eff_cap); ("next_escalation_cycle", opt_int next_esc) ] in
+      let commit_out = match resume_commit with Some c -> [ ("resume_commit", json_str c) ] | None -> [] in
+      (match base with
+       | `Assoc fs -> `Assoc (fs @ cap_out @ commit_out)
+       | o -> o)
   | _ -> usage ("unknown edge: " ^ edge)
 
 (* ---------- diagram (mvp.4) ---------- *)
@@ -2023,13 +2057,13 @@ let run_q argv =
       let fmt =
         resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
           ~allowed:[ "json"; "table"; "tree" ] fl in
-      (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
+      let qt = match fold_quest quest with None -> not_found "quest" quest | Some (_, _, qt, _, _) -> qt in
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
            let tldr = node_tldr_opt ~quest ~node in
            print_verdict ~fmt ~skip_version_check:fl.fast
-             (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
+             (node_verdict ~include_changes:(not fl.fast) ?tldr ~quest_type:qt ~history:(history_of_text text)
                 quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
       print_verdict ~fmt:"json" (do_brief quest node tail); 0
@@ -2041,13 +2075,13 @@ let run_q argv =
       print_verdict ~fmt v; 0
   | quest :: "n" :: node :: [] ->
       let fmt = if Db.stdout_is_tty () then "table" else "json" in
-      (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
+      let qt = match fold_quest quest with None -> not_found "quest" quest | Some (_, _, qt, _, _) -> qt in
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
            let tldr = node_tldr_opt ~quest ~node in
            print_verdict ~fmt
-             (node_verdict ?tldr ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
+             (node_verdict ?tldr ~quest_type:qt ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: verb_raw :: rest when is_verb verb_raw ->
       let verb = normalize_verb verb_raw in
       (match verb, rest with
@@ -2070,13 +2104,13 @@ let run_q argv =
                   (`Assoc (("ok", `Bool true) ::
                     (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | [e] ->
-                (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
+                let qt = match fold_quest quest with None -> not_found "quest" quest | Some (_, _, qt, _, _) -> qt in
                 (match fold_node quest e with
                  | None -> not_found "node" e
                  | Some (_, s, text) ->
                      let tldr = node_tldr_opt ~quest ~node:e in
                      print_verdict ~fmt ~skip_version_check:fl.fast
-                       (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
+                       (node_verdict ~include_changes:(not fl.fast) ?tldr ~quest_type:qt ~history:(history_of_text text)
                           quest e s (deps_of_text text) (timing_of_text text)); 0)
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->

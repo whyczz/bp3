@@ -776,6 +776,147 @@ let case_pass_doors_matrix _ =
     assert_bool "omits Domain & Uses tools"
       (not (Util.contains_sub nd "Domain:") && not (Util.contains_sub nd "Uses tools:")))
 
+(* ---------- 7. Ticket #158 geometric per-node review cycle cap doubling ---------- *)
+let case_geometric_cycle_cap_cli_matrix _ =
+  with_tmp "bp3-cli-cap-" (fun base ->
+    let repo = Filename.concat base "repo" in
+    let db = Filename.concat base "bp3.sqlite" in
+    let home = Filename.concat base "home" in
+    init_fake_repo ~max_cycles:10 repo;
+    write_file (Filename.concat repo "plans/small.yaml")
+      "goal_type: small\nmax_cycles: 3\ngrade:\n  required: true\nland: auto\n";
+    mkdir_p home;
+    let env = [
+      ("BP3_DB", db); ("BP3_ROOT", repo); ("HOME", home);
+      ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model"); ("BP3_DECIDER", "");
+    ] in
+    let human_env = ("BP3_DECIDER", "human") :: List.remove_assoc "BP3_DECIDER" env in
+    let qj ?(e = env) args = cli_json ~cwd:repo ~env:e ("q" :: args) in
+    let qerr ?(e = env) ~want_rc args = cli_err ~cwd:repo ~env:e ~want_rc ("q" :: args) in
+    let sha i = Printf.sprintf "%040x" i in
+    let handoff_and_fail ~quest ~node ~cycle ?(mechanical = false) reason =
+      seed_event ~db ~repo_root:repo ~quest ~node ~edge:"handoff" ~from_st:"todo"
+        ~to_st:"handed_off" ~cycle ~commit:(Some (sha cycle)) ();
+      let mflags = if mechanical then [ "--mechanical" ] else [] in
+      qj ([ quest; "u"; node; "grade"; "--verdict"; "needs_fix"; "--reason"; reason ] @ mflags) in
+    (* 1. Base 10 -> 20 -> 40 with independent sibling, restart replay, rejected/duplicate resumes, ship landing *)
+    ignore (qj [ "c"; "q10" ]);
+    ignore (qj [ "q10"; "c"; "na" ]);
+    ignore (qj [ "q10"; "c"; "nb" ]);
+    for c = 1 to 9 do
+      let g = handoff_and_fail ~quest:"q10" ~node:"na" ~cycle:c (Printf.sprintf "fix %d" c) in
+      assert_equal "todo" (g |> member "state" |> to_string);
+      assert_equal (c + 1) (g |> member "cycle" |> to_int);
+      assert_equal 10 (g |> member "cycle_cap" |> to_int);
+      assert_equal 10 (g |> member "next_escalation_cycle" |> to_int)
+    done;
+    let g10 = handoff_and_fail ~quest:"q10" ~node:"na" ~cycle:10 "cap 10 hit" in
+    assert_equal "blocked" (g10 |> member "state" |> to_string);
+    assert_equal true (g10 |> member "human_action_required" |> to_bool);
+    assert_equal "cycle_cap" (g10 |> member "block_kind" |> to_string);
+    assert_equal 10 (g10 |> member "cycle_cap" |> to_int);
+    assert_equal 20 (g10 |> member "next_escalation_cycle" |> to_int);
+    (* Status + blocked diagnostics (JSON, table, tree) *)
+    let r10 = qj [ "q10"; "n"; "na"; "r" ] in
+    assert_equal 10 (r10 |> member "cycle" |> to_int);
+    assert_equal 10 (r10 |> member "cycle_cap" |> to_int);
+    assert_equal 20 (r10 |> member "next_escalation_cycle" |> to_int);
+    assert_equal "cycle_cap" (r10 |> member "blocked" |> member "kind" |> to_string);
+    assert_equal 10 (r10 |> member "blocked" |> member "cycle_cap" |> to_int);
+    assert_equal 20 (r10 |> member "blocked" |> member "next_escalation_cycle" |> to_int);
+    assert_equal 10 (List.length (r10 |> member "grades" |> to_list));
+    let tbl10 = (cli_ok ~cwd:repo ~env [ "q"; "q10"; "n"; "na"; "r"; "--format"; "table" ]).stdout in
+    assert_bool "table shows cycle 10/10 and next escalation 20"
+      (Util.contains_sub tbl10 "cycle 10/10" && Util.contains_sub tbl10 "next escalation: cycle 20");
+    let roll10 = qj [ "r"; "q10" ] in
+    let inbox0 = List.hd (roll10 |> member "inbox" |> to_list) in
+    assert_equal "cycle_cap" (inbox0 |> member "kind" |> to_string);
+    assert_equal 10 (inbox0 |> member "cycle" |> to_int);
+    assert_equal 10 (inbox0 |> member "cycle_cap" |> to_int);
+    assert_equal 20 (inbox0 |> member "next_escalation_cycle" |> to_int);
+    (* Rejected non-human resume must not double cap *)
+    let no_h = qerr ~want_rc:1 [ "q10"; "u"; "na"; "resume"; "--reason"; "agent try" ] in
+    assert_equal "E_HUMAN_REQUIRED" (no_h |> member "error" |> member "code" |> to_string);
+    assert_equal 10 (qj [ "q10"; "r"; "na" ] |> member "cycle_cap" |> to_int);
+    (* 1st human resume doubles cap 10 -> 20, moves to cycle 11 *)
+    let res1 = qj ~e:human_env [ "q10"; "u"; "na"; "resume"; "--reason"; "keep fixing" ] in
+    assert_equal "todo" (res1 |> member "state" |> to_string);
+    assert_equal 11 (res1 |> member "cycle" |> to_int);
+    assert_equal 20 (res1 |> member "cycle_cap" |> to_int);
+    assert_equal 20 (res1 |> member "next_escalation_cycle" |> to_int);
+    (* Duplicate resume while todo refuses and never doubles cap *)
+    let dup = qerr ~e:human_env ~want_rc:1 [ "q10"; "u"; "na"; "resume"; "--reason"; "dup" ] in
+    assert_equal "E_ILLEGAL_EDGE" (dup |> member "error" |> member "code" |> to_string);
+    (* Restart / fresh DB handle replay preserves effective cap 20 *)
+    Store.close_cached_db ();
+    let r11 = qj [ "q10"; "r"; "na" ] in
+    assert_equal 11 (r11 |> member "cycle" |> to_int);
+    assert_equal 20 (r11 |> member "cycle_cap" |> to_int);
+    assert_equal 20 (r11 |> member "next_escalation_cycle" |> to_int);
+    (* Independent sibling nb still has base cap 10 *)
+    let rnb = qj [ "q10"; "r"; "nb" ] in
+    assert_equal 10 (rnb |> member "cycle_cap" |> to_int);
+    assert_equal 10 (rnb |> member "next_escalation_cycle" |> to_int);
+    (* Cycles 11..19 needs_fix do NOT block; cycle 20 escalates to cap 20 -> next 40 *)
+    for c = 11 to 19 do
+      let g = handoff_and_fail ~quest:"q10" ~node:"na" ~cycle:c (Printf.sprintf "fix %d" c) in
+      assert_equal "todo" (g |> member "state" |> to_string);
+      assert_equal (c + 1) (g |> member "cycle" |> to_int);
+      assert_equal 20 (g |> member "cycle_cap" |> to_int)
+    done;
+    let g20 = handoff_and_fail ~quest:"q10" ~node:"na" ~cycle:20 "cap 20 hit" in
+    assert_equal "blocked" (g20 |> member "state" |> to_string);
+    assert_equal 20 (g20 |> member "cycle" |> to_int);
+    assert_equal 20 (g20 |> member "cycle_cap" |> to_int);
+    assert_equal 40 (g20 |> member "next_escalation_cycle" |> to_int);
+    (* 2nd human resume doubles cap 20 -> 40, moves to cycle 21; ship lands normally *)
+    let res2 = qj ~e:human_env [ "q10"; "u"; "na"; "resume"; "--reason"; "second stretch" ] in
+    assert_equal 21 (res2 |> member "cycle" |> to_int);
+    assert_equal 40 (res2 |> member "cycle_cap" |> to_int);
+    assert_equal 40 (res2 |> member "next_escalation_cycle" |> to_int);
+    seed_event ~db ~repo_root:repo ~quest:"q10" ~node:"na" ~edge:"handoff" ~from_st:"todo"
+      ~to_st:"handed_off" ~cycle:21 ~commit:(Some (sha 21)) ();
+    let ship = qj [ "q10"; "u"; "na"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ] in
+    assert_equal "landed" (ship |> member "state" |> to_string);
+    let rland = qj [ "q10"; "n"; "na"; "r" ] in
+    assert_equal 21 (rland |> member "cycle" |> to_int);
+    assert_equal 40 (rland |> member "cycle_cap" |> to_int);
+    assert_equal `Null (rland |> member "next_escalation_cycle");
+    assert_equal 21 (List.length (rland |> member "grades" |> to_list));
+    (* 2. Nondefault base 3 -> 6 -> 12, unrelated manual blocks never double, mechanical needs_fix never blocks/doubles *)
+    ignore (qj [ "c"; "q3"; "--type"; "small" ]);
+    ignore (qj [ "q3"; "c"; "n3" ]);
+    let mb = qj [ "q3"; "u"; "n3"; "block"; "--reason"; "owner question" ] in
+    assert_equal "manual" (mb |> member "block_kind" |> to_string);
+    assert_equal 3 (mb |> member "cycle_cap" |> to_int);
+    assert_equal 3 (mb |> member "next_escalation_cycle" |> to_int);
+    let mr = qj ~e:human_env [ "q3"; "u"; "n3"; "resume"; "--reason"; "answered" ] in
+    assert_equal 1 (mr |> member "cycle" |> to_int);
+    assert_equal 3 (mr |> member "cycle_cap" |> to_int);
+    assert_equal 3 (mr |> member "next_escalation_cycle" |> to_int);
+    (* Cycles 1, 2 fail -> todo; cycle 3 mechanical -> todo cycle 4 (no cap block/no double); cycle 4 fail -> cap block (3 -> next 6) *)
+    assert_equal "todo" (handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:1 "f1" |> member "state" |> to_string);
+    assert_equal "todo" (handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:2 "f2" |> member "state" |> to_string);
+    let gm = handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:3 ~mechanical:true "typo" in
+    assert_equal "todo" (gm |> member "state" |> to_string);
+    assert_equal 4 (gm |> member "cycle" |> to_int);
+    assert_equal 3 (gm |> member "cycle_cap" |> to_int);
+    let g4 = handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:4 "real issue" in
+    assert_equal "blocked" (g4 |> member "state" |> to_string);
+    assert_equal 3 (g4 |> member "cycle_cap" |> to_int);
+    assert_equal 6 (g4 |> member "next_escalation_cycle" |> to_int);
+    let r3_1 = qj ~e:human_env [ "q3"; "u"; "n3"; "resume"; "--reason"; "go to 6" ] in
+    assert_equal 5 (r3_1 |> member "cycle" |> to_int);
+    assert_equal 6 (r3_1 |> member "cycle_cap" |> to_int);
+    assert_equal "todo" (handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:5 "f5" |> member "state" |> to_string);
+    let g6 = handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:6 "f6" in
+    assert_equal "blocked" (g6 |> member "state" |> to_string);
+    assert_equal 6 (g6 |> member "cycle_cap" |> to_int);
+    assert_equal 12 (g6 |> member "next_escalation_cycle" |> to_int);
+    let r3_2 = qj ~e:human_env [ "q3"; "u"; "n3"; "resume"; "--reason"; "go to 12" ] in
+    assert_equal 7 (r3_2 |> member "cycle" |> to_int);
+    assert_equal 12 (r3_2 |> member "cycle_cap" |> to_int))
+
 let () =
   run_test_tt_main
     ("cli_doors" >::: [
@@ -785,4 +926,5 @@ let () =
        "case_scratchpad_doors_matrix" >:: case_scratchpad_doors_matrix;
        "case_red_ink_doors_matrix" >:: case_red_ink_doors_matrix;
        "case_pass_doors_matrix" >:: case_pass_doors_matrix;
+       "case_geometric_cycle_cap_cli_matrix" >:: case_geometric_cycle_cap_cli_matrix;
      ])

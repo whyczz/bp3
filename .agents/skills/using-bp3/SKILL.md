@@ -152,12 +152,16 @@ General coding in this repo does not need this skill.
    node). Every move, `d` included, needs `--reason` (or `--note` for
    `iterate`); it is
    recorded on the move's ledger line. Verdicts bind to the exact
-   current commit. A
-   `needs_fix` below the cycle cap returns the node to todo; at
-   the cap it escalates to blocked — do not work around it. A
-   `--mechanical` `needs_fix` (an exact file, line and text fix,
-   no judgment call) returns to todo at any cycle and never
-   blocks.
+   current commit. A `needs_fix` below the node's effective `cycle_cap`
+   returns the node to todo; at the cap it escalates to blocked
+   (`kind: "cycle_cap"`) — do not work around it. A human `e resume`
+   (`BP3_DECIDER=human`) from a `cycle_cap` block doubles only that
+   node's effective cap geometrically (`10 -> 20 -> 40 -> 80`), keeps
+   cumulative cycle numbering, and surfaces `cycle_cap` +
+   `next_escalation_cycle` in status and blocked diagnostics (unrelated
+   manual `block` resumes do not double the cap). A `--mechanical`
+   `needs_fix` (an exact file, line and text fix, no judgment call)
+   returns to todo at any cycle and never blocks.
 5. Commit work before handing it off. Only clean commits move:
    `handoff` refuses any dirty working tree (`E_DIRTY_TREE`),
    quest folders included, and binds only a commit that exists

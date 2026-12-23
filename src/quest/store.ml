@@ -191,6 +191,8 @@ type node_state = {
   mutable blocked_reason : string;
   mutable blocked_checkpoint : string option;
   mutable blocked_since : string;
+  mutable blocked_by_cycle_cap : bool;
+  mutable cycle_cap_resumes : int;
   mutable last_commit : string option;
   mutable node_type : string;
   mutable node_kind : node_kind;
@@ -206,11 +208,46 @@ let fresh_state () = {
   st = "todo"; cycle = 1; bound = None; has_bound = false;
   grade_ok = false; verify_ok = false;
   blocked_reason = ""; blocked_checkpoint = None; blocked_since = "";
+  blocked_by_cycle_cap = false; cycle_cap_resumes = 0;
   last_commit = None; node_type = "default"; node_kind = Code;
   approved_decider = None; approved_reason = "";
   explore_target = None; explore_max_iterations = None;
   explore_iterations = 0; explore_outcome = None;
 }
+
+let effective_cycle_cap ~base_cap ~cap_resumes =
+  if base_cap <= 0 then base_cap
+  else
+    let rec loop cap n =
+      if n <= 0 then cap
+      else if cap > max_int / 2 then max_int
+      else loop (cap * 2) (n - 1) in
+    loop base_cap cap_resumes
+
+let next_cycle_cap ~base_cap ~cap_resumes =
+  effective_cycle_cap ~base_cap ~cap_resumes:(cap_resumes + 1)
+
+let cap_info_of_base ~base_cap (s : node_state) =
+  let eff_cap = effective_cycle_cap ~base_cap ~cap_resumes:s.cycle_cap_resumes in
+  let next_esc =
+    if eff_cap <= 0 || s.st = "landed" || s.st = "deleted" then None
+    else if s.st = "blocked" && s.blocked_by_cycle_cap then
+      Some (next_cycle_cap ~base_cap ~cap_resumes:s.cycle_cap_resumes)
+    else Some eff_cap in
+  (base_cap, eff_cap, next_esc)
+
+let effective_knobs_opt ~quest_type ~node_type =
+  let path =
+    if node_type = "default" || node_type = "" then "plans/" ^ quest_type ^ ".yaml"
+    else "plans/node-" ^ node_type ^ ".yaml" in
+  let full = Filename.concat (current_root ()) path in
+  if Sys.file_exists full then Some (plan_knobs_from_text (read_file_or full ""))
+  else None
+
+let node_cap_info ~quest_type (s : node_state) =
+  match effective_knobs_opt ~quest_type ~node_type:s.node_type with
+  | Some knobs -> Some (cap_info_of_base ~base_cap:knobs.max_cycles s)
+  | None -> None
 
 let get_opt = Util.get_str_opt
 
@@ -270,6 +307,7 @@ let fold_ledger text =
              | _ -> ()
            with Yojson.Safe.Util.Type_error _ -> ())
         end;
+        let prev_st = s.st in
         if to_ <> "" then s.st <- to_;
         s.cycle <- cyc;
         if edge <> "resume" then
@@ -289,16 +327,28 @@ let fold_ledger text =
            (edge = "verify" && get_str j "verdict" "" = "fail") then begin
           s.grade_ok <- false; s.verify_ok <- false
         end;
-        if edge = "resume" then begin s.bound <- None; s.has_bound <- false; s.grade_ok <- false; s.verify_ok <- false end;
+        if edge = "resume" then begin
+          if prev_st = "blocked" && s.blocked_by_cycle_cap
+             && get_str j "decider" "" = decider_to_string Human then
+            s.cycle_cap_resumes <- s.cycle_cap_resumes + 1;
+          s.blocked_by_cycle_cap <- false;
+          s.bound <- None; s.has_bound <- false; s.grade_ok <- false; s.verify_ok <- false
+        end;
         if edge = "approve" && to_ = "landed" then begin
           s.approved_decider <- get_opt j "decider";
           s.approved_reason <- get_str j "reason" ""
         end;
-        if to_ = "blocked" then begin
+        if to_ = "blocked" && edge <> "dep" then begin
           s.blocked_reason <- get_str j "reason" "";
           s.blocked_checkpoint <- get_opt j "checkpoint";
-          s.blocked_since <- get_str j "ts" ""
-        end
+          s.blocked_since <- get_str j "ts" "";
+          s.blocked_by_cycle_cap <-
+            (match get_opt j "block_kind" with
+             | Some "cycle_cap" -> true
+             | Some _ -> false
+             | None -> edge = "grade")
+        end else if to_ <> "" && to_ <> "blocked" then
+          s.blocked_by_cycle_cap <- false
       with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ ->
         err Names.e_invalid_plan (`Assoc []) "Malformed ledger line." 1
   );

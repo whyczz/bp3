@@ -153,9 +153,15 @@ bp3 q approve --show
      default `land: auto` plans (only cast `e land --reason "..."` if a
      `land: manual` plan stopped in `approved`);
    - `blocked`: park by default (so other ready nodes keep moving, reporting
-     the owed decision in the Check-in report); under `/induct-human-in-loop`,
-     stop and report the owed decision immediately. When the owner unblocks a
-     node after merging a signed scope or rule change, present a paste-safe
+     the owed decision in the Check-in report — include `blocked.kind`,
+     `cycle`, `cycle_cap`, and `next_escalation_cycle` from status/inbox);
+     under `/induct-human-in-loop`, stop and report the owed decision
+     immediately. When a node is blocked by review cycle cap exhaustion
+     (`kind: "cycle_cap"`), a human `BP3_DECIDER=human ... e resume` doubles
+     only that node's effective `cycle_cap` geometrically (`10 -> 20 -> 40 -> 80`,
+     preserving cumulative cycle numbers and independent sibling caps; unrelated
+     manual blocks never double and never auto-unblock). When the owner unblocks
+     a node after merging a signed scope or rule change, present a paste-safe
      `e resume --commit <sha>` block so the next grading brief splits
      `Signed scope delta` from `Author delta` and `handoff` enforces descendant
      ancestry:
