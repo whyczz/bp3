@@ -301,7 +301,7 @@ let () = List.iter (fun adjacent ->
       assert (action=Merge_next && target=a);
       replace_expected ~also:(List.nth card.rows 1).stamp b ~event:source.event
         ~boundary:card.boundary target [child "ab";child "c"] |> Result.map ignore in
-    let keys = ref [Review.Char 'm';Char 'y';Char 'q'] in
+    let keys = ref [Review.Char 'm';Char 'y';Char 't';Char 'q'] in
     let read () = let k = List.hd !keys in keys:=List.tl !keys;Some k in
     let result = run digest ~load ~save ~display:ignore ~read ~columns:80 in
     assert (List.map (fun x -> x.item.input) (ok (examples b)) = ["ab";"c"]);

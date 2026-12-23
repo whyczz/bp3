@@ -42,19 +42,17 @@ let typed shape valid json =
   | Ok x when valid x -> Ok x
   | _ -> Error ["invalid typed value"]
 
+let versioned decoder json =
+  match run (both (check_no_dup_keys ~scope:"") (field "version" (int ~field:"version"))) json with
+  | Error _ -> Error Invalid_suggestion
+  | Ok ((),1) -> run decoder json |> Result.map_error (fun _ -> Invalid_suggestion)
+  | Ok _ -> Error Protocol_version
+
 let parse ~authorized decoder raw =
   if not authorized then Error Forbidden else
-  let invalid = Error Invalid_suggestion in
-  match Wire.preflight raw with
-  | Error _ -> invalid
-  | Ok () ->
-      match Yojson.Safe.from_string raw with
-      | exception Yojson.Json_error _ -> invalid
-      | json ->
-          match run (both (check_no_dup_keys ~scope:"") (field "version" (int ~field:"version"))) json with
-          | Error _ -> invalid
-          | Ok ((),1) -> run decoder json |> Result.map_error (fun _ -> Invalid_suggestion)
-          | Ok _ -> Error Protocol_version
+  match Result.bind (Wire.preflight raw) (fun () -> run_string value raw) with
+  | Error _ -> Error Invalid_suggestion
+  | Ok json -> versioned decoder json
 
 let decode ~authorized shape ~valid raw =
   if not authorized then Error Forbidden
@@ -73,7 +71,7 @@ let decode ~authorized shape ~valid raw =
   match Result.bind (Wire.preflight raw) (fun () -> run_string envelope raw) with
   | Error _ -> Error Invalid_suggestion
   | Ok `Null -> Ok None
-  | Ok json -> Result.map Option.some (parse ~authorized item (Yojson.Safe.to_string json))
+  | Ok json -> Result.map Option.some (versioned item json)
 
 let render ~authorized shape ~valid work =
   if not authorized then Error Forbidden else
