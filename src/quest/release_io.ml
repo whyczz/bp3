@@ -691,13 +691,40 @@ let remote_url remote =
         if rcode = 0 && raw <> "" then Some raw else Some out
   else None
 
-let commit_subject sha =
-  let out, code = git_out [ "show"; "-s"; "--format=%s"; sha ] in
-  if code = 0 then out else ""
+let parse_subject_and_body raw =
+  match String.index_opt raw '\000' with
+  | None -> (String.trim raw, "")
+  | Some idx ->
+      let subj = String.trim (String.sub raw 0 idx) in
+      let body = String.trim (String.sub raw (idx + 1) (String.length raw - idx - 1)) in
+      (subj, body)
 
-let commit_body sha =
-  let out, code = git_out [ "show"; "-s"; "--format=%b"; sha ] in
-  if code = 0 then out else ""
+let parse_git_ident_regexp raw =
+  let name, email =
+    String.split_on_char '\n' raw
+    |> List.fold_left
+         (fun (nm, em) line ->
+           let s = String.trim line in
+           if s = "" then (nm, em)
+           else
+             match String.index_opt s ' ' with
+             | None -> (nm, em)
+             | Some sp ->
+                 let key = String.lowercase_ascii (String.sub s 0 sp) in
+                 let v = String.trim (String.sub s (sp + 1) (String.length s - sp - 1)) in
+                 if v = "" then (nm, em)
+                 else if key = "user.name" then (Some v, em)
+                 else if key = "user.email" then (nm, Some v)
+                 else (nm, em))
+         (None, None)
+  in
+  (Option.value name ~default:"bp3", Option.value email ~default:"bp3@local")
+
+let commit_subject_and_body sha =
+  let out, code = git_out [ "show"; "-s"; "--format=%s%x00%b"; sha ] in
+  if code = 0 then parse_subject_and_body out else ("", "")
+
+let commit_subject sha = fst (commit_subject_and_body sha)
 
 let commits_since prev_tag source_tip =
   let range = match prev_tag with
@@ -898,12 +925,9 @@ let prepare_merge_and_verify ~quest ~target ~source_label ~source_tip ~target_ti
         Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified)
 
 let plumbing_mktag ~commit ~tag ~message =
-  let name =
-    let s, c = git_out [ "config"; "user.name" ] in
-    if c = 0 && s <> "" then s else "bp3" in
-  let email =
-    let s, c = git_out [ "config"; "user.email" ] in
-    if c = 0 && s <> "" then s else "bp3@local" in
+  let name, email =
+    let out, c = git_out [ "config"; "--get-regexp"; "^user\\.(name|email)$" ] in
+    if c = 0 then parse_git_ident_regexp out else ("bp3", "bp3@local") in
   let epoch = int_of_float (Clock.time ()) in
   let payload =
     Printf.sprintf "object %s\ntype commit\ntag %s\ntagger %s <%s> %d +0000\n\n%s"
@@ -1449,8 +1473,9 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                 ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
                 ~nodes:node_summaries ~commit_subjects:commits ()
           | _ ->
+              let subject, body = commit_subject_and_body source_tip in
               Release.render_commit_what_changed ~sha:source_tip
-                ~subject:(commit_subject source_tip) ~body:(commit_body source_tip)
+                ~subject ~body
                 ~tag:(Option.value tag_opt ~default:(Release.short_sha source_tip))
                 ~prev_tag ~commit_subjects:commits in
         if opts.skip_verify && verified_merged = "skipped" then

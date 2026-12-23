@@ -533,10 +533,17 @@ let verify_grade_desk ~run_id ~bound_commit =
                  ("changed_count", `Int info.ichanged)])
         "Grade desk is dirty; verdict is void (not cast, desk kept for inspection)." 1
     else Ok () in
-  let head, hcode = Worktree.git_in (Worktree.abs_path r.r_path) ["rev-parse"; "HEAD"] in
-  let head = String.trim head in
+  let head_opt =
+    match Git_discover.discover (Worktree.abs_path r.r_path) with
+    | Some dinfo -> (
+        match Git_discover.read_head dinfo with
+        | Some (Git_discover.Branch (_, Some sha))
+        | Some (Git_discover.Detached sha) -> Some sha
+        | _ -> None)
+    | None -> None in
+  let head = Option.value head_opt ~default:"" in
   let* () =
-    if hcode <> 0 || head <> bound_commit then
+    if head_opt = None || head <> bound_commit then
       cli_error Names.e_worktree
         (`Assoc [("run_id", json_str run_id); ("path", json_str r.r_path);
                  ("head", json_str head); ("bound", json_str bound_commit)])

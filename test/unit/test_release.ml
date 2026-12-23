@@ -857,10 +857,23 @@ let case_skip_verify_flag_and_notes _ =
   assert_bool "appends override heading" (contains_sub ov.Release.body "## Verification override");
   assert_bool "appends override reason" (contains_sub ov.Release.body "host load 171")
 
+let case_parse_batched_git_show_and_ident _ =
+  assert_equal ("feat: ship", "Line 1\nLine 2")
+    (Release_io.parse_subject_and_body "feat: ship\000Line 1\nLine 2\n");
+  assert_equal ("only subject", "")
+    (Release_io.parse_subject_and_body "only subject\000");
+  assert_equal ("no nul", "")
+    (Release_io.parse_subject_and_body "no nul\n");
+  assert_equal ("Alice Smith", "alice@example.com")
+    (Release_io.parse_git_ident_regexp "user.name Old\nuser.email alice@example.com\nuser.name Alice Smith\n");
+  assert_equal ("bp3", "bp3@local")
+    (Release_io.parse_git_ident_regexp "")
+
 let () =
   run_test_tt_main
     ("release" >::: [
        "case_parse_bump_accepts_four_levels_and_rejects_others" >:: case_parse_bump_accepts_four_levels_and_rejects_others;
+       "case_parse_batched_git_show_and_ident" >:: case_parse_batched_git_show_and_ident;
        "case_progress_flag_and_select_heartbeats" >:: case_progress_flag_and_select_heartbeats;
        "case_skip_verify_flag_and_notes" >:: case_skip_verify_flag_and_notes;
        "case_render_breaking_changes_section_quest_and_map" >:: case_render_breaking_changes_section_quest_and_map;

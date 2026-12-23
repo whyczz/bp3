@@ -456,41 +456,56 @@ let warn_of_git_outcome ~repo ~root ~label = function
              if e = "" then "" else ": " ^ e);
       }
 
-let is_git_dir ~git_env ~timeout_s ~root =
-  if not (Sys.file_exists root && Sys.is_directory root) then false
-  else
-    match run_git ~git_env ~timeout_s ~root [ "rev-parse"; "--git-dir" ] with
-    | `Ok (0, out, _) -> String.trim out <> ""
-    | _ -> false
+let is_git_dir ~root = Git_discover.is_git_dir root
 
-let has_any_local_commit ~git_env ~timeout_s ~root =
-  match run_git ~git_env ~timeout_s ~root [ "for-each-ref"; "--count=1"; "--format=%(refname)"; "refs/heads" ] with
-  | `Ok (0, out, _) -> String.trim out <> ""
-  | _ -> false
-
-let ref_exists ~git_env ~timeout_s ~root full_ref =
-  match run_git ~git_env ~timeout_s ~root [ "show-ref"; "--verify"; "--quiet"; full_ref ] with
-  | `Ok (0, _, _) -> true
-  | _ -> false
+let has_any_local_commit ~root =
+  match Git_discover.discover root with
+  | Some info -> Git_discover.has_local_branch info
+  | None -> false
 
 (* Deterministic --branches default precedence:
-   origin/HEAD local target -> master -> main -> HEAD. *)
-let resolve_default_branch_ref ~git_env ~timeout_s ~root =
-  let origin_candidate =
-    match run_git ~git_env ~timeout_s ~root [ "symbolic-ref"; "--short"; "refs/remotes/origin/HEAD" ] with
-    | `Ok (0, out, _) -> (
-        let s = String.trim out in
-        match Util.strip_prefix ~prefix:"origin/" s with
-        | Some b when b <> "" && ref_exists ~git_env ~timeout_s ~root ("refs/heads/" ^ b) ->
-            Some ("refs/heads/" ^ b)
-        | _ -> None)
-    | _ -> None in
-  match origin_candidate with
-  | Some r -> r
-  | None ->
-      if ref_exists ~git_env ~timeout_s ~root "refs/heads/master" then "refs/heads/master"
-      else if ref_exists ~git_env ~timeout_s ~root "refs/heads/main" then "refs/heads/main"
-      else "HEAD"
+   origin/HEAD local target -> master -> main -> HEAD. Zero git forks. *)
+let resolve_default_branch_ref ~root =
+  match Git_discover.discover root with
+  | None -> "HEAD"
+  | Some info ->
+      let origin_candidate =
+        match Git_discover.read_symref info "refs/remotes/origin/HEAD" with
+        | Some target -> (
+            match Util.strip_prefix ~prefix:"refs/remotes/origin/" target with
+            | Some b when b <> "" && Git_discover.resolve_branch info b <> None ->
+                Some ("refs/heads/" ^ b)
+            | _ -> None)
+        | None -> None
+      in
+      match origin_candidate with
+      | Some r -> r
+      | None ->
+          if Git_discover.resolve_branch info "master" <> None then "refs/heads/master"
+          else if Git_discover.resolve_branch info "main" <> None then "refs/heads/main"
+          else "HEAD"
+
+let parse_git_config_regexp raw =
+  let email, name =
+    String.split_on_char '\n' raw
+    |> List.fold_left
+         (fun (em, nm) line ->
+           let s = String.trim line in
+           if s = "" then (em, nm)
+           else
+             match String.index_opt s ' ' with
+             | None -> (em, nm)
+             | Some sp ->
+                 let key = String.lowercase_ascii (String.sub s 0 sp) in
+                 let v = String.trim (String.sub s (sp + 1) (String.length s - sp - 1)) in
+                 if v = "" then (em, nm)
+                 else if key = "user.email" then (Some v, nm)
+                 else if key = "user.name" then (em, Some v)
+                 else (em, nm))
+         (None, None)
+  in
+  (match email with Some e -> [ e ] | None -> [])
+  @ (match name with Some n -> [ n ] | None -> [])
 
 let resolve_repo_author_filter ~git_env ~timeout_s ~(repo : Repo_store.repo) ~(query : Log.query)
   : Log.author_filter * string list * Log.warning list =
@@ -499,13 +514,12 @@ let resolve_repo_author_filter ~git_env ~timeout_s ~(repo : Repo_store.repo) ~(q
     let mine_ids =
       if not query.mine then []
       else
-        let read_cfg key =
-          match run_git ~git_env ~timeout_s ~root:repo.root_path [ "config"; key ] with
-          | `Ok (0, out, _) ->
-              let s = String.trim out in
-              if s = "" then [] else [ s ]
-          | _ -> [] in
-        read_cfg "user.email" @ read_cfg "user.name" in
+        match
+          run_git ~git_env ~timeout_s ~root:repo.root_path
+            [ "config"; "--get-regexp"; "^user\\.(email|name)$" ]
+        with
+        | `Ok (0, out, _) -> parse_git_config_regexp out
+        | _ -> [] in
     let combined = dedup_preserve ~case_sensitive:false (mine_ids @ query.authors) in
     if query.mine && combined = [] then
       let w =
@@ -522,7 +536,7 @@ let resolve_repo_author_filter ~git_env ~timeout_s ~(repo : Repo_store.repo) ~(q
 let scan_repo ~load_meta ~git_env ~timeout_s ~(query : Log.query) (repo : Repo_store.repo)
   : Log.repo_scan * Log.repo_git_data option * Log.warning list =
   let root = repo.root_path in
-  if not (is_git_dir ~git_env ~timeout_s ~root) then
+  if not (is_git_dir ~root) then
     let scan =
       {
         Log.rs_name = repo.name;
@@ -560,7 +574,7 @@ let scan_repo ~load_meta ~git_env ~timeout_s ~(query : Log.query) (repo : Repo_s
         | other -> ([], [ warn_of_git_outcome ~repo:repo.name ~root ~label:"for-each-ref" other ]) in
     let any_commits =
       if Log.wants_kind query Log.Quest || Log.wants_kind query Log.Commit then
-        has_any_local_commit ~git_env ~timeout_s ~root
+        has_any_local_commit ~root
       else false in
     let scoped, scoped_warns =
       if (not (Log.wants_kind query Log.Quest)) || not any_commits then ([], [])
@@ -603,7 +617,7 @@ let scan_repo ~load_meta ~git_env ~timeout_s ~(query : Log.query) (repo : Repo_s
         let ref_args =
           match query.branches with
           | Log.All_local -> [ "--branches" ]
-          | Log.Default_only -> [ resolve_default_branch_ref ~git_env ~timeout_s ~root ] in
+          | Log.Default_only -> [ resolve_default_branch_ref ~root ] in
         match
           run_git ~git_env ~timeout_s ~root
             ("log"

@@ -145,12 +145,20 @@ let git_latest_tag ~root =
   | _ -> None
 
 let git_head_sha ~root =
-  match
-    run_argv_timeout ~timeout_s:probe_timeout_s ~cwd:root
-      ~argv:[ "git"; "rev-parse"; "HEAD" ] ()
-  with
-  | Ok (0, out) when out <> "" -> Some out
-  | _ -> None
+  match Git_discover.discover root with
+  | Some info -> (
+      match Git_discover.read_head info with
+      | Some (Git_discover.Branch (_, Some sha))
+      | Some (Git_discover.Detached sha) -> Some sha
+      | Some (Git_discover.Branch (_, None)) -> None
+      | None -> (
+          match
+            run_argv_timeout ~timeout_s:probe_timeout_s ~cwd:root
+              ~argv:[ "git"; "rev-parse"; "HEAD" ] ()
+          with
+          | Ok (0, out) when out <> "" -> Some out
+          | _ -> None))
+  | None -> None
 
 let git_exact_tag_at ~root ~commit =
   match
@@ -187,15 +195,21 @@ let resolve_expected_version ~root ~ref_tag =
   | _ -> Option.map Tool.normalize_version (read_root_version_opt ~root)
 
 let git_resolve_ref ~root ~ref_str =
-  match
-    run_argv_timeout ~timeout_s:probe_timeout_s ~cwd:root
-      ~argv:[ "git"; "rev-parse"; "--verify"; ref_str ^ "^{commit}" ] ()
-  with
-  | Ok (0, out) when out <> "" -> Ok out
-  | _ ->
-      cli_error Names.e_not_found
-        (`Assoc [ ("ref", json_str ref_str); ("root", json_str root) ])
-        (Printf.sprintf "Git ref %S not found in %s." ref_str root) 2
+  let not_found_err () =
+    cli_error Names.e_not_found
+      (`Assoc [ ("ref", json_str ref_str); ("root", json_str root) ])
+      (Printf.sprintf "Git ref %S not found in %s." ref_str root) 2
+  in
+  match Gitx.resolve_commit_fast ~root ref_str with
+  | `Resolved (Some sha) -> Ok sha
+  | `Resolved None -> not_found_err ()
+  | `Fallback -> (
+      match
+        run_argv_timeout ~timeout_s:probe_timeout_s ~cwd:root
+          ~argv:[ "git"; "rev-parse"; "--verify"; ref_str ^ "^{commit}" ] ()
+      with
+      | Ok (0, out) when out <> "" -> Ok out
+      | _ -> not_found_err ())
 
 (* ---------- Canonical Repo_store loading (read-only when DB absent) ---------- *)
 

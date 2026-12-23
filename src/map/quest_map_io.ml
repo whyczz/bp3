@@ -800,8 +800,20 @@ let checkpoint_plan ~root ~slug =
 
 (* Do not reuse the tip cache across the transaction boundary. *)
 let check_tip ~branch ~tip =
-  match git_out [ "rev-parse"; "--verify"; "refs/heads/" ^ branch ] with
-  | sha, 0 when sha = tip -> Ok ()
+  let current =
+    match Git_discover.discover (current_root ()) with
+    | Some info -> (
+        match Git_discover.resolve_branch info branch with
+        | Some sha -> Some sha
+        | None when Sys.file_exists (Filename.concat info.common_dir "reftable") -> (
+            match git_out [ "rev-parse"; "--verify"; "refs/heads/" ^ branch ] with
+            | sha, 0 when sha <> "" -> Some sha
+            | _ -> None)
+        | None -> None)
+    | None -> None
+  in
+  match current with
+  | Some sha when sha = tip -> Ok ()
   | _ -> cli_error Names.e_stale_world (`Assoc [ "branch", json_str branch ])
            "Integration branch moved. Re-read the wave and rerun verification." 1
 
