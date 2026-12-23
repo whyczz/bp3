@@ -1304,7 +1304,20 @@ let case_bp3_cli_map_fsm_and_check_matrix _ =
       (* list / ls / r / read / table / diagram *)
       assert_equal 0 (run [ "map"; "list" ]).exit_code;
       assert_equal 0 (run [ "map"; "ls" ]).exit_code;
+      assert_equal ~printer:Fun.id "demo" (String.trim (run [ "map"; "list"; "--format=list" ]).stdout);
       assert_bool "list table" (contains_sub ~sub:"demo" (run [ "map"; "list"; "--format"; "table" ]).stdout);
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (err_code r.stdout))
+        [ [ "map"; "list"; "--format=json"; "--format"; "table" ];
+          [ "map"; "r"; "demo"; "--format=list" ];
+          [ "map"; "r"; "demo"; "--format"; "json"; "--format=table" ];
+          [ "map"; "check"; "demo"; "--format"; "list" ];
+          [ "map"; "wave"; "demo"; "--format=list" ];
+          [ "map"; "diagram"; "demo"; "--format"; "list" ];
+          [ "release"; "--map"; "demo"; "--dry-run"; "--format=list" ];
+          [ "release"; "--map"; "demo"; "--dry-run"; "--format"; "json"; "--format=table" ] ];
       let rr = run [ "map"; "r" ] in
       assert_equal 0 rr.exit_code;
       let jrr = Yojson.Safe.from_string rr.stdout in

@@ -31,16 +31,19 @@ refuse() {
   echo "$out" | jq -e --arg c "$code" '.error.code == $c' >/dev/null || fail "$* expected $code: $out"
 }
 
-# 1. Real-commit handoff -> grade ship auto-land, land: manual, mechanical needs_fix, blocked + checkpoint, E_DIRTY_TREE, E_COMMIT_MISMATCH, changes[]
+# 1. Real-commit handoff -> grade ship auto-land, W_STACKED_HANDOFF, --verify-verdict fail, land: manual, mechanical needs_fix, blocked + checkpoint, E_DIRTY_TREE, E_COMMIT_MISMATCH, changes[]
 echo work > b.txt && git add b.txt && git commit -qm "feat: b.txt"; B=$(git rev-parse HEAD)
-q c demo >/dev/null && q demo c n1 >/dev/null && q demo c n2 >/dev/null && q demo c n3 >/dev/null
+q c demo >/dev/null && q demo c n1 >/dev/null && q demo c n2 >/dev/null && q demo c n3 >/dev/null && q demo c nvf >/dev/null
 echo dirty >> a.txt
 refuse E_DIRTY_TREE demo n n1 e handoff --commit "$B" --reason dirty
 git checkout -- a.txt
-q demo n n1 e handoff --commit "$B" --reason c1 | jq -e '.state == "handed_off"' >/dev/null || fail "handoff"
+q demo n n1 e handoff --commit "$B" --reason c1 | jq -e '.state == "handed_off" and (((.warnings // []) | index("W_STACKED_HANDOFF")) == null)' >/dev/null || fail "handoff"
+q demo n nvf e handoff --commit "$B" --reason stacked | jq -e '.state == "handed_off" and ((.warnings // []) | index("W_STACKED_HANDOFF") != null)' >/dev/null || fail "W_STACKED_HANDOFF"
+q demo n nvf e grade --verdict ship --verify-verdict fail --mechanical --reason "receipt failed" | jq -e '.state == "todo" and .cycle == 2' >/dev/null || fail "verify-verdict fail"
+refuse E_USAGE demo u nvf verify --verdict pass --verify-verdict pass --reason "retired combo"
 q demo n n1 e grade --verdict needs_fix --mechanical --rule-ids r1 --reason "tiny" | jq -e '.state == "todo" and .cycle == 2' >/dev/null || fail "mech needs_fix"
 echo work2 > b2.txt && git add b2.txt && git commit -qm "fix: b2.txt"; B2=$(git rev-parse HEAD)
-q demo n n1 e handoff --commit "$B2" --reason c2 >/dev/null
+q demo n n1 e handoff --commit "$B2" --reason c2 | jq -e '.state == "handed_off" and (((.warnings // []) | index("W_STACKED_HANDOFF")) == null)' >/dev/null || fail "unstacked handoff"
 refuse E_COMMIT_MISMATCH demo n n1 e grade --verdict ship --commit "$B" --reason stale
 q demo n n1 e grade --verdict ship --commit "$B2" --reason ok | jq -e '.state == "landed" and .fin == "node_fin"' >/dev/null || fail "auto-land"
 q demo n n1 r | jq -e '(.revisions | length) == 2 and (.grades | length) == 2 and .grades[0].rule_ids == ["r1"] and (.changes | map(.path) | index("b2.txt") != null)' >/dev/null || fail "revisions/grades/changes"

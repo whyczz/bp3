@@ -401,6 +401,9 @@ let case_bp3_cli_g_crud_identity_compat_kinds_and_explore _ =
       let r_ill = run [ "q"; "demo"; "u"; "parser-fix"; "land"; "--reason"; "early" ] in
       assert_equal 1 r_ill.exit_code;
       assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (g_err_code r_ill.stdout);
+      let r_br_todo = run [ "q"; "demo"; "n"; "parser-fix"; "brief" ] in
+      assert_equal 1 r_br_todo.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_HANDED_OFF" (g_err_code r_br_todo.stdout);
       (* Identity + BP3_RUN_ID *)
       let r_id = run ~extra:[ ("BP3_HARNESS", ""); ("BP3_MODEL", "") ] [ "q"; "demo"; "c"; "id-node" ] in
       assert_equal 0 r_id.exit_code;
