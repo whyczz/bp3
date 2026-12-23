@@ -3,7 +3,7 @@
 type t
 type error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale | Deleted
+  | Conflict | Invalid | Storage | Stale | Deleted | Forbidden
 
 (** An absolute path and stable, nonempty identities are required. Only
     new or zero-byte files are initialized. Migration is transactional. *)
@@ -96,3 +96,17 @@ val projection : ('i, 'c, 'p, 'a) bound -> event:string ->
   (int * ('i, 'c, 'p, 'a) example list, error) result
 val replace_expected : ('i, 'c, 'p, 'a) bound -> event:string -> boundary:int ->
   stamp -> ('i, 'c) item list -> (int, error) result
+
+type ('i,'c,'p) work = {
+  assignment_id : string;
+  taste_version : int;
+  displayed : stamp;
+  evidence_item : ('i,'c) item;
+  prediction_run : 'p run option;
+}
+
+(** Oldest unassessed capture or new run, in creation order. Nonexclusive
+    snapshot: no lease and no owner answer. Recheck permission on every read.
+    Owner review supersedes work; only a fresh run reopens a reviewed item. *)
+val next : ('i,'c,'p,'a) bound -> authorized:bool ->
+  (('i,'c,'p) work option, error) result

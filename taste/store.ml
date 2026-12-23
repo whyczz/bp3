@@ -3,7 +3,7 @@ open Sql
 type t = { db : Sqlite3.db; host : string }
 type error = Sql.error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale | Deleted
+  | Conflict | Invalid | Storage | Stale | Deleted | Forbidden
 
 let close t = ignore (Sqlite3.db_close t.db)
 
@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -80,7 +80,7 @@ let migrate db version =
       PRIMARY KEY(item,revision));
     PRAGMA user_version = 5;
   |} in
-  if version >= 6L then Ok () else
+  let* () = if version >= 6L then Ok () else
   exec db {|
     ALTER TABLE events ADD COLUMN initial INTEGER NOT NULL DEFAULT 1;
     CREATE TABLE members(
@@ -94,6 +94,29 @@ let migrate db version =
       FROM members m JOIN items i ON i.id=m.item AND i.event_id=m.event_id
       WHERE m.revision=(SELECT max(revision) FROM members WHERE event_id=m.event_id);
     PRAGMA user_version = 6;
+  |} in
+  if version >= 7L then Ok () else
+  exec db {|
+    CREATE TABLE assignments(
+      seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+      item TEXT NOT NULL REFERENCES items ON DELETE CASCADE,
+      revision INTEGER NOT NULL, run_id INTEGER REFERENCES runs ON DELETE CASCADE);
+    CREATE UNIQUE INDEX assignment_stamp ON assignments(item,revision,coalesce(run_id,0));
+    CREATE TRIGGER assign_capture AFTER INSERT ON items BEGIN
+      INSERT INTO assignments(item,revision) VALUES(new.id,0);
+    END;
+    CREATE TRIGGER assign_prediction AFTER INSERT ON runs BEGIN
+      INSERT INTO assignments(item,revision,run_id)
+      VALUES(new.item,coalesce((SELECT max(revision) FROM reviews WHERE item=new.item),0),new.id);
+    END;
+    CREATE VIEW open_work AS
+      SELECT a.*,i.evidence,i.item_key,i.input,i.context,e.name,e.version
+      FROM assignments a JOIN current_items i ON a.item=i.id JOIN events e ON e.id=i.event_id
+      WHERE a.run_id IS (SELECT max(id) FROM runs WHERE item=a.item)
+        AND a.revision=coalesce((SELECT max(revision) FROM reviews WHERE item=a.item),0)
+        AND NOT EXISTS (SELECT 1 FROM assessments s WHERE s.item=a.item
+                        AND s.revision=a.revision AND s.run_id IS a.run_id);
+    PRAGMA user_version = 7;
   |}
 
 let dedicated_file path =
@@ -539,3 +562,34 @@ let replace_expected b ~event ~boundary expected items =
     in
     let+ _ = fields |> List.mapi (fun i x -> i,x) |> traverse attach in
     next)
+
+type ('i,'c,'p) work = {
+  assignment_id : string;
+  taste_version : int;
+  displayed : stamp;
+  evidence_item : ('i,'c) item;
+  prediction_run : 'p run option;
+}
+
+let next b ~authorized =
+  if not authorized then Error Forbidden else
+  let* work = rows b.store.db {|
+    SELECT w.id,w.item,w.evidence,w.revision,w.item_key,w.input,w.context,
+           r.id,r.predictor,r.proposal
+    FROM open_work w LEFT JOIN runs r ON r.id=w.run_id
+    WHERE w.name=? AND w.version=? ORDER BY w.seq LIMIT 1|} (scope b) in
+  match work with
+  | [] -> Ok None
+  | [[|Sqlite3.Data.TEXT assignment_id; TEXT item_id; INT generation; INT rev;
+        TEXT key; TEXT raw_input; TEXT raw_context; run; predictor; proposal|]] ->
+      let* evidence = number generation in
+      let* revision = number rev in
+      let* input = Value.decode b.bindings.input raw_input in
+      let* context = Value.decode b.bindings.context raw_context in
+      let+ prediction_run = optional (fun id ->
+        read_run b.bindings.proposal [|id;predictor;proposal|]) run in
+      let run_id = Option.map (fun r -> r.id) prediction_run in
+      Some {assignment_id; taste_version=b.draft.version;
+            displayed={item_id;evidence;revision;run_id};
+            evidence_item={key;input;context};prediction_run}
+  | _ -> Error Storage

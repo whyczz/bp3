@@ -4,7 +4,7 @@ open Result
 
 type error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage | Stale | Deleted
+  | Conflict | Invalid | Storage | Stale | Deleted | Forbidden
 
 let ( let* ) = Result.bind
 let ( let+ ) x f = Result.map f x

@@ -100,6 +100,13 @@ never project owner answers. Supply the compiled answer shape and validation
 rule to decode a version-1 suggestion. Reject unauthorized access before
 loading work. Only the error code and exit status belong on a failed wire.
 
+After eligibility checks the profile opens one assignment with each new
+item or prediction. Older stamps fall out of the current projection.
+Schema 7 starts with new writes; migration never enrolls historical data.
+Use `Store.next ~authorized` repeatedly. A grader outage is not advice:
+leave the assignment open. Project only the permitted item and current
+prediction into the host payload. Reads do not reserve or confirm work.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.
