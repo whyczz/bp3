@@ -122,7 +122,7 @@ case "$*" in
   "taste review topics")
     [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 79
     [ "$(ps -o pgid= -p $$)" = "$(ps -o tpgid= -p $$)" ] || exit 80
-    stty -echo
+    stty -echo -onlcr
     echo "$name" >"$HOME/foreground"
     case $(cat "$HOME/$name.mode") in
       good) read -r response && [ "$response" = synthetic ] && exit 0; exit 78 ;;
@@ -233,6 +233,7 @@ cat >terminal <<'SH'
 #!/bin/bash
 set -eu
 bin=$1 mode=$2 name=$3
+stty echo onlcr
 before=$(stty -g)
 rc=0
 case "$mode" in

@@ -40,13 +40,28 @@ let delegate ~canceled executable local =
   Fun.protect ~finally:(fun () ->
     if not !reaped then (kill_best_effort pid; ignore (waitpid_eintr pid))) wait
 
+(* Unix.terminal_io omits flags such as ONLCR. POSIX stty -g supplies
+   the native round-trip representation, never shell input. *)
+let stty arg =
+  let path = "/bin/stty" in
+  let ic = Unix.open_process_args_in path [|path;arg|] in
+  Fun.protect ~finally:(fun () ->
+    if Unix.close_process_in ic <> Unix.WEXITED 0 then raise (Sys_error "stty"))
+    (fun () -> String.trim (In_channel.input_all ic))
+
+let restore saved =
+  let mask = Unix.sigprocmask Unix.SIG_BLOCK
+    [Sys.sigint; Sys.sigterm; Sys.sighup; Sys.sigquit; Sys.sigtstp] in
+  Fun.protect ~finally:(fun () -> ignore (Unix.sigprocmask Unix.SIG_SETMASK mask))
+    (fun () -> ignore (stty saved))
+
 let review ~verify name local =
   if not (Unix.isatty Unix.stdin && Db.stdout_is_tty ()) then
     cli_error Names.e_not_interactive (`Assoc []) "Review requires terminal input and output." 2
   else
-    try Taste_router_process.with_cancellation (fun canceled ->
-      let saved = Unix.tcgetattr Unix.stdin in
-      Fun.protect ~finally:(fun () -> Unix.tcsetattr Unix.stdin Unix.TCSANOW saved)
+    try Taste_router_process.with_cancellation ~extra_signals:[Sys.sigtstp] (fun canceled ->
+      let saved = stty "-g" in
+      Fun.protect ~finally:(fun () -> restore saved)
         (fun () ->
           let* approved = verify () in
           let* yes = confirm ~canceled (name ^ "." ^ local) in
@@ -55,4 +70,6 @@ let review ~verify name local =
           if approved <> executable then Taste_router_target.unbound ()
           else if canceled () then failed ()
           else delegate ~canceled executable local))
-    with Unix.Unix_error _ | Sys_error _ -> failed ()
+    with
+    | Unix.Unix_error _ | Sys_error _
+    | Fun.Finally_raised (Unix.Unix_error _ | Sys_error _) -> failed ()

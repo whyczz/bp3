@@ -4,14 +4,14 @@ open Gitx
 open Syntax.Result_syntax
 open Taste_router_wire
 
-let with_cancellation f =
+let with_cancellation ?(extra_signals=[]) f =
   let canceled = ref false in
   let rec install = function
     | [] -> f (fun () -> !canceled)
     | signal :: rest ->
         let old = Sys.signal signal (Sys.Signal_handle (fun _ -> canceled := true)) in
         Fun.protect ~finally:(fun () -> Sys.set_signal signal old) (fun () -> install rest)
-  in install [Sys.sigint; Sys.sigterm; Sys.sighup; Sys.sigquit; Sys.sigtstp]
+  in install (Sys.sigint :: Sys.sigterm :: Sys.sighup :: Sys.sigquit :: extra_signals)
 
 let pipe f =
   let r,w = Unix.pipe ~cloexec:true () in
