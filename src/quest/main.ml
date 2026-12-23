@@ -481,15 +481,29 @@ module Review = struct
         then Some (cycle-1) else None
     | _ -> None
 
+  (* An ad hoc skip cannot replace an existing Book obligation. Bind the
+     approved Book when present; empty node lists carry no declarations. *)
+  let ad_hoc_declaration revision quest =
+    let* book = read revision (quest_json_path quest) in
+    match bytes book with
+    | None -> Ok None
+    | Some raw ->
+        let* j = Json_decode.run_string Json_decode.value raw in
+        if get_opt j "quest" = Some quest && Util.member "nodes" (Util.member "chapters" j) = `List []
+        then Ok None else Ok (Some (Blueprint.sha256 raw))
+
   let resolve_review (row:Store_db.node_row) (s:Store.node_state) ~commit history =
     let quest = row.n_quest and node = row.n_node in
     let* revision = require "missing creation commit" (approved_revision ~quest history) in
-    let* () = if is_ancestor revision commit then Ok () else park "unrelated basis" in
     let creation = with_repo_read ~default:None (fun db repo_id ->
       latest "create" (Store_db.read_quest_events_in db ~repo_id ~quest)) in
     let* creation = require "creation" creation in
+    (* Ad hoc direct tasks may attest to earlier work. They still take
+       landing policy from creation, never from that historical commit. *)
+    let ad_hoc_skip = s.node_kind <> Code && get_opt creation "spec_file" = None in
     let* declaration_digest =
-      if List.exists (fun ev -> get_opt (Store_db.event_to_json ev) "review_revision" <> None) history then
+      if ad_hoc_skip then ad_hoc_declaration revision quest
+      else if List.exists (fun ev -> get_opt (Store_db.event_to_json ev) "review_revision" <> None) history then
         let* book = read revision (quest_json_path quest) in
         (match get_opt creation "spec_file", bytes book with
          | Some _, None -> park "resume dropped declaration"
@@ -497,6 +511,9 @@ module Review = struct
       else match get_opt creation "spec_file", get_opt creation "spec_sha256" with
         | Some _, None -> park "missing declaration"
         | _, digest -> Ok digest in
+    let historical_direct = ad_hoc_skip && s.node_kind = Direct && declaration_digest = None in
+    let* () = if is_ancestor revision commit || (historical_direct && is_ancestor commit revision)
+      then Ok () else park "unrelated basis" in
     (* Avoid hashing the executable on inspection-only hosts. Reuse the
        exact approved blobs in the resolver, never re-read the working copy. *)
     let quest_type = Util.get_str creation "goal_type" "default" in
@@ -504,7 +521,8 @@ module Review = struct
     let* plan = read revision path in
     let* raw = require path (bytes plan) in
     let* knobs = approved_knobs raw in
-    let* manifest = if not knobs.grade_required then Ok None else
+    if ad_hoc_skip && declaration_digest = None then Ok (Skip knobs) else
+    let* manifest = if not knobs.grade_required || s.node_kind <> Code then Ok None else
       let* manifest = read revision Layout.manifest_file in
       let* raw = require Layout.manifest_file (bytes manifest) in
       let* cfg = Backpack.parse raw |> Result.map_error (fun e -> [e]) in
@@ -1193,7 +1211,7 @@ let do_update quest node edge fl id =
     else require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   let (nrow, s, node_text) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
-  let (_, qt, deps) = (match fold_quest quest with Some (_, _, a, b, _) -> ((), a, b) | None -> not_found "quest" quest) in
+  let deps = match fold_quest quest with Some (_, _, _, deps, _) -> deps | None -> not_found "quest" quest in
   let expect_seq = nrow.Store_db.n_seq in
   let append ns event =
     ignore (append_node_event ~quest ~node ~expect_seq ~next_state:ns.st ~next_cycle:ns.cycle
@@ -1361,8 +1379,7 @@ let do_update quest node edge fl id =
              | None -> [])
         | None -> [] in
       let history = Review.events quest node in
-      let policy = if s.node_kind = Code then Review.resolve_review nrow s ~commit:full history
-        else Ok (Grade_evidence.Basis.Skip (effective_knobs ~quest_type:qt ~node_type:s.node_type)) in
+      let policy = Review.resolve_review nrow s ~commit:full history in
       (* Only an approved skip can bypass review. An unavailable policy
          still permits inspection, never a fallback to the candidate plan. *)
       let untrusted errors = None,`Assoc ["untrusted_policy",Review.strings errors] in
@@ -1372,7 +1389,8 @@ let do_update quest node edge fl id =
              | Ok command -> None,Review.basis r command
              | Error errors -> untrusted errors)
         | Ok (Skip k) -> Some k,`Null
-        | Error errors -> untrusted errors in
+        | Error errors when s.node_kind = Code -> untrusted errors
+        | Error errors -> unwrap_cli_result (Review.untrusted errors) in
       let handoff_extra =
         ["review_basis",basis] @
         (match outcome_opt with Some o -> [("outcome", json_str o)] | None -> [])

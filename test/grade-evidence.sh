@@ -215,7 +215,27 @@ fixture_main() (
     jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
     [ "$before" = "$(projection absent n task r)" ]
   done
-  echo 'grade-evidence: aliases, frozen policy, retry, replay, cleanup, both verdicts and exactly one winning cast'
+  # Only a genuine non-graded node may skip. The supplied file is not the
+  # approved Book, and the checkout no longer controls landing policy.
+  cp "$root/plans/default.yaml" plans/
+  mkdir -p docs/quests/declared docs/quests/genuine
+  book=docs/quests/declared/quest.json
+  printf '%s\n' '{"version":1,"quest":"declared","status":"proposed","title":"Kind","tldr":"Kind","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"task","title":"Task","kind":"code","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}' > "$book"
+  jq '.chapters.nodes[0].kind="direct"' "$book" > "$w/substitute.json"
+  jq '.quest="genuine"' "$w/substitute.json" > docs/quests/genuine/quest.json
+  git restore --source=HEAD~1 -- backpack.json
+  git add docs plans backpack.json; git commit -qm declarations
+  q c --file "$w/substitute.json" >/dev/null
+  q c --file docs/quests/genuine/quest.json >/dev/null
+  printf 'goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\nland: manual\n' > plans/default.yaml
+  git commit -qam manual
+  rc=0
+  q declared u task handoff --commit HEAD --reason substituted >"$w/error" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
+  q declared n task r | jq -e '.state=="todo" and .grades==[]' >/dev/null
+  q genuine u task handoff --commit HEAD --reason genuine | jq -e '.state=="landed"' >/dev/null
+  echo 'grade-evidence: aliases, frozen policy and kind, retry, replay, cleanup, both verdicts and exactly one winning cast'
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then fixture_main; fi
