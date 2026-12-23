@@ -204,6 +204,8 @@ let committed_target root head =
 let independent name = name <> "" && not (List.exists (fun prefix ->
   String.starts_with ~prefix name) ["map/";"quest/";"draft/"])
 
+type approval_root = Default of string | Ambiguous of string option list
+
 let custom_default root =
   let* names = git_read root "branches"
       ["for-each-ref"; "--format=%(refname:strip=2)"; "refs/heads/"] in
@@ -212,19 +214,20 @@ let custom_default root =
     let* heads, targets = acc in
     let* tip = fresh_tip ~root branch in
     let* target = committed_target root tip in
-    Ok (tip::heads, Option.to_list target @ targets) in
+    Ok (tip::heads, target::targets) in
   let* heads, targets = List.fold_left inspect (Ok ([],[])) branches in
-  match List.sort_uniq compare targets, List.sort_uniq compare heads, branches with
-  | [target], _, _ when List.mem target branches -> Ok target
-  | [], [Some _], name::_ -> Ok name
-  | _ -> bad_config "No unambiguous committed default branch for map policy"
+  match List.sort_uniq compare targets, branches with
+  | [Some target], _ when List.mem target branches -> Ok (Default target)
+  | [None], [name] -> Ok (Default name)
+  | _ -> Ok (Ambiguous heads)
 
-let target_branch root =
+let approval_root root =
   let* master = fresh_tip ~root "master" in
   let* main = fresh_tip ~root "main" in
-  let* default =
-    if master <> None then Ok "master" else if main <> None then Ok "main"
-    else custom_default root in
+  if master <> None then Ok (Default "master") else if main <> None then Ok (Default "main")
+  else custom_default root
+
+let target_branch root default =
   let* head = fresh_tip ~root default in
   let* configured = committed_target root head in
   let trusted = Option.value configured ~default in
@@ -283,9 +286,6 @@ let select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_
 
 let resolve_policy ?base ~root ~slug ~branch ~allow_pin events =
   let* pin = policy_of_events slug events in
-  let* target = target_branch root in
-  let* tip = fresh_tip ~root target in
-  let* approved = map_at ~root slug tip in
   let canonical = Layout.map_branch slug in
   let* source = fresh_tip ~root canonical in
   let revision = match source with Some _ -> source | None -> base in
@@ -297,7 +297,23 @@ let resolve_policy ?base ~root ~slug ~branch ~allow_pin events =
       policy_book slug bytes
     else Ok None in
   let candidate = if revision = None && allow_pin && pin = None then checkout else candidate in
-  let* policy = select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin in
+  let* authority = approval_root root in
+  let* policy = match authority with
+    | Default default ->
+        let* target = target_branch root default in
+        let* tip = fresh_tip ~root target in
+        let* approved = map_at ~root slug tip in
+        select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin
+    | Ambiguous heads ->
+        (* No branch wins by enumeration order. Only unanimous absence of
+           reviewed policy permits an ordinary operation. *)
+        let ordinary = function Some (_,Some _) -> false | _ -> true in
+        let inspect acc head =
+          let* prior = acc in
+          let+ book = map_at ~root slug head in prior && ordinary book in
+        let* legacy = List.fold_left inspect (Ok true) heads in
+        if legacy && ordinary checkout && ordinary candidate && pin = None then Ok None
+        else bad_config "No unambiguous committed default branch for integration policy" in
   if policy <> None && branch <> canonical then invalid slug "Use the canonical integration branch"
   else Ok policy
 

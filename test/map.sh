@@ -1103,6 +1103,30 @@ done
   git add . && git commit -qm legacy
   (
     git branch -m trunk
+    {
+      export BP3_DB="$work/no-target.sqlite"
+      git branch topic
+      "$bin" map start pin >/dev/null
+      git switch -q topic
+      git commit -q --allow-empty -m diverge
+      git switch -q trunk
+      "$bin" map start pin | jq -e '.idempotent' >/dev/null
+      "$bin" map cancel pin --reason ordinary >/dev/null
+      export BP3_DB="$work/ambiguous.sqlite"
+      git branch -D topic >/dev/null
+      jq '.tracks[0].id="integration" | .quests[0].track="integration"' "$mapfile" > new
+      mv new "$mapfile" && git commit -qam review
+      git switch -qc topic
+      if "$bin" map start pin; then fail "identical unconfigured branches selected a root"; fi
+      git restore --source=HEAD~1 "$mapfile"
+      jq '.release.target="topic"' backpack.json > new && mv new backpack.json
+      git commit -qam nominate
+      if "$bin" map start pin; then fail "self-nominating topic became authority"; fi
+      "$bin" map r pin | jq -e '.map_events==[]' >/dev/null
+      git switch -q trunk
+      git branch -D topic >/dev/null
+      git revert --no-edit HEAD >/dev/null
+    }
     jq '.release.target="trunk"' backpack.json > new && mv new backpack.json
     git commit -qam trunk
     export BP3_DB="$work/trunk.sqlite"
