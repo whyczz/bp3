@@ -1,0 +1,7 @@
+(copy_files ../src/quest/json_decode.ml)
+
+(library
+ (name bp3)
+ (public_name bp3.taste)
+ (private_modules json_decode sql value wire layout topic_model)
+ (libraries yojson sqlite3 unix))

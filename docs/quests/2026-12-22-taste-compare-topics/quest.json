@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-taste-compare-topics",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Check Cap topics without changing live evidence",
   "tldr": "An agent can flag a bad split, a reviewer can correct it once, and two judges can be compared on frozen proposals.",
@@ -23,14 +23,10 @@
         "summary": "test/suites.tsv runs the ordinary consumer without --cap. The existing probe can extract the pin, but the new fixture must provide capture and judgment. Review.Replay_expected mutates evidence, so comparison must avoid it.",
         "files_read": [
           "docs/maps/bp3-taste/map.json",
-          "docs/maps/bp3-taste/auto-red-ink-record.md",
-          "context.json",
-          "test/eval_consumer/probe.ml",
-          "test/eval_consumer/cap_source.ml",
-          "test/eval_consumer/parity.ml",
-          "test/eval_consumer/sandbox.ml",
-          "test/suites.tsv",
-          "src/quest/quest_spec.ml"
+          "docs/maps/bp3-taste/auto-red-ink-record.md", "context.json",
+          "test/eval_consumer/probe.ml", "test/eval_consumer/cap_source.ml",
+          "test/eval_consumer/parity.ml", "test/eval_consumer/sandbox.ml",
+          "test/suites.tsv", "src/quest/quest_spec.ml"
         ],
         "sota_refs": [
           {
@@ -111,9 +107,7 @@
           "title": "Narrow terminal",
           "format": "ascii",
           "lines": [
-            "M42   Cannot judge 1/2",
-            "> B   split?",
-            "      Two decisions",
+            "M42   Cannot judge 1/2", "> B   split?", "      Two decisions",
             "[s] split  [Esc] back"
           ]
         },
@@ -284,10 +278,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims",
-        "context.json#chapters.terms"
+        "context.json#chapters.rules", "context.json#chapters.craft",
+        "context.json#chapters.claims", "context.json#chapters.terms"
       ]
     },
     "nodes": [
@@ -305,8 +297,7 @@
           "objective": "Return a generic assignment envelope with host-specific typed evidence.",
           "prove_by": [
             "dune runtest test/unit/taste_compare",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Non-Cap payloads compile and round-trip without dummy topic fields. Invalid version or unauthorized request returns no example. Neither rejected request exposes evidence or changes assignments.",
           "trace": [
@@ -322,17 +313,14 @@
         "tldr": "Keep next repeatable across worker crashes without a lease or destructive dequeue.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-3-isolate-agent-payload"
-        ],
+        "depends_on": [ "node-3-isolate-agent-payload" ],
         "intent": "Project the oldest open work using stable keys. Reopen the temporary store and interleave two readers before any write. Supersede changed evidence. Create work through actual eligible capture, not preseeded rows. A revision requiring assessment atomically supersedes its predecessor.",
         "output": "taste/, test/unit/taste_compare/",
         "acceptance": {
           "objective": "Keep next repeatable across worker crashes without a lease or destructive dequeue.",
           "prove_by": [
             "dune runtest test/unit/taste_compare",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Readers agree on identity and stamp before submission; no claims are leaked. Missing graders stay pending. Exactly one initial ID and one replacement on revision. Duplicate captures, restart and repeated next allocate no work.",
           "trace": [
@@ -348,17 +336,14 @@
         "tldr": "Store one machine assessment and its retry receipt in a single transaction.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-3-recover-open-work"
-        ],
+        "depends_on": [ "node-3-recover-open-work" ],
         "intent": "Test two writers with the same key, conflicting payloads and competing distinct keys. Simulate a lost acknowledgement across process restart. Recheck permission on retries. Pipe a valid JSON request through the native fixture and assert exit 0.",
         "output": "taste/, test/unit/taste_compare/, test/eval_consumer/",
         "acceptance": {
           "objective": "Store one machine assessment and its retry receipt in a single transaction.",
           "prove_by": [
             "dune runtest test/unit/taste_compare",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Identical retry returns the original receipt, changed request conflicts, competing loser is stale. No review, grant or new work is fabricated. Malformed and unsupported requests leave work open.",
           "trace": [
@@ -374,17 +359,14 @@
         "tldr": "Compare frozen proposals without calling a live prediction or changing stored evidence.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-3-isolate-agent-payload"
-        ],
+        "depends_on": [ "node-3-isolate-agent-payload" ],
         "intent": "Use exact known topic sets and separate boundary results. Include a fix, regression, abstention, exclusion and unreviewed case. Snapshot live tables before and after two comparisons.",
         "output": "taste/, test/unit/taste_compare/",
         "acceptance": {
           "objective": "Compare frozen proposals without calling a live prediction or changing stored evidence.",
           "prove_by": [
             "dune runtest test/unit/taste_compare",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "All denominators reconcile. Input order and topic permutation preserve scores. Runs, revisions, grants and assignments are identical.",
           "trace": [
@@ -400,17 +382,14 @@
         "tldr": "Report the costs and mistakes of two judges without a stage execution framework.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-3-separate-compare"
-        ],
+        "depends_on": [ "node-3-separate-compare" ],
         "intent": "Use a scripted composite and a single judge over identical permitted inputs. Emit optional traces. Check a confidently missed error and an unnecessary flag.",
         "output": "taste/, test/unit/taste_compare/",
         "acceptance": {
           "objective": "Report the costs and mistakes of two judges without a stage execution framework.",
           "prove_by": [
             "dune runtest test/unit/taste_compare",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Observed stage totals reconcile. Missing costs remain unavailable. Exact reviewed {unknown} matches score successfully; missing answers are neither successes nor known misses.",
           "trace": [
@@ -426,17 +405,14 @@
         "tldr": "Edit one flagged child in context and spot-check routine work without clearing a queue.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-3-deduplicate-suggestions"
-        ],
+        "depends_on": [ "node-3-deduplicate-suggestions" ],
         "intent": "Implement native review over the same callbacks. Prioritize cannot-judge. Show grouped reasons, skip and independent spot checks. Test narrow and wide views, split, merge, relabel, stale save, Esc and interrupted terminal. Suspend shortcuts in edit mode. Project samples under deterministic as-of age and count bounds without storing an expiry transition.",
         "output": "taste/, test/unit/taste_compare/, test/eval_consumer/",
         "acceptance": {
           "objective": "Edit one flagged child in context and spot-check routine work without clearing a queue.",
           "prove_by": [
             "dune runtest test/unit/taste_compare",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "A week away yields bounded attention, not seven days of tasks. Spot checks never count as flags. Escape unwinds the current editor without confirming sibling rows. Only review rejects redirected stdin or stdout before any evidence access.",
           "trace": [
@@ -453,16 +429,14 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-3-derive-judge-trace",
-          "node-judge-6-review-memo-rows"
+          "node-3-derive-judge-trace", "node-judge-6-review-memo-rows"
         ],
         "intent": "Extend the explicit --cap lane. Extract only pinned source 220495857581abad01d70d8b537d02ed20e7af3a. Run the independent installed caller against disposable stores. Split one synthetic memo, flag a mistake, correct it, restart and compare. Invoke real Classifier.preview; never call live delivery.",
         "output": "test/eval_consumer/",
         "acceptance": {
           "objective": "Make the installed Cap memo rehearsal mandatory before any local fitting.",
           "prove_by": [
-            "make check",
-            "./scripts/run-suites --only eval-consumer",
+            "make check", "./scripts/run-suites --only eval-consumer",
             "dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
             "make check-full"
           ],

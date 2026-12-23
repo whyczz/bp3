@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-taste-types",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Install a typed Taste and preview its source",
   "tldr": "A separate OCaml caller can define and inspect a judgment without starting capture or linking the quest engine.",
@@ -23,18 +23,12 @@
         "summary": "evals/dune sets the link name; the wrapper controls OCaml paths. probe.ml copies the producer, checks exact installed interfaces and compiles the guide. Its routine lane alone cannot establish Cap parity.",
         "files_read": [
           "docs/maps/bp3-taste/map.json",
-          "docs/maps/bp3-taste/auto-red-ink-record.md",
-          "context.json",
-          "evals/dune",
-          "evals/evals.mli",
-          "evals/review.mli",
-          "evals/export.mli",
-          "src/quest/json_decode.ml",
+          "docs/maps/bp3-taste/auto-red-ink-record.md", "context.json",
+          "evals/dune", "evals/evals.mli", "evals/review.mli",
+          "evals/export.mli", "src/quest/json_decode.ml",
           "test/unit/eval_cases/check-install.sh",
-          "test/eval_consumer/probe.ml",
-          "test/eval_consumer/cap_source.ml",
-          "test/suites.tsv",
-          "dune-project"
+          "test/eval_consumer/probe.ml", "test/eval_consumer/cap_source.ml",
+          "test/suites.tsv", "dune-project"
         ],
         "sota_refs": [
           {
@@ -226,10 +220,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims",
-        "context.json#chapters.terms"
+        "context.json#chapters.rules", "context.json#chapters.craft",
+        "context.json#chapters.claims", "context.json#chapters.terms"
       ]
     },
     "nodes": [
@@ -262,19 +254,15 @@
         "tldr": "Migrate the package and every installed caller without exposing a second library.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-types-1-sign-library"
-        ],
+        "depends_on": [ "node-types-1-sign-library" ],
         "intent": "Record the dated words. Move sources, adjust README examples, Dune stanzas, negative fixtures, producer copy list and suite paths. Preserve exact installed interface allowlist; keep implementation helpers private. Set the slow suite selector to taste/* instead of evals/*. Update the standalone install script as well as the consumer.",
         "output": "taste/, context.json, dune-project, test/unit/eval_*/, test/eval_consumer/, test/suites.tsv",
         "acceptance": {
           "objective": "Migrate the package and every installed caller without exposing a second library.",
           "prove_by": [
-            "make check",
-            "./scripts/run-suites --only eval-consumer",
+            "make check", "./scripts/run-suites --only eval-consumer",
             "dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
-            "make check-full",
-            "bash test/unit/eval_cases/check-install.sh",
+            "make check-full", "bash test/unit/eval_cases/check-install.sh",
             "scripts/check-changed.sh --list taste/bp3.ml"
           ],
           "done_when": "Only bp3.taste resolves from a clean prefix. Old link and private helpers fail for the intended reason. Existing eight pinned parity cases pass. The selector includes eval-consumer. Both wrong_answer and swapped_ids fail with the expected type diagnostics.",
@@ -291,17 +279,14 @@
         "tldr": "Round-trip bounded JSON into typed witnesses without loading executable behavior.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-types-2-install-facade"
-        ],
+        "depends_on": [ "node-types-2-install-facade" ],
         "intent": "Implement strict encoding, structural matching and finite bounds. Test each bound at and just beyond the limit; reject duplicate names, unsupported tags and mismatched nesting. Keep implementation units private. Update the installed probe atomically with any interface growth.",
         "output": "taste/, test/unit/eval_cases/ and test/eval_consumer/probe.ml",
         "acceptance": {
           "objective": "Round-trip bounded JSON into typed witnesses without loading executable behavior.",
           "prove_by": [
             "dune runtest test/unit/eval_cases",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Generated valid shapes round-trip. Structurally different schemas never produce an equality proof. Bad input yields typed errors, not exceptions. Deeply nested malformed input fails before JSON materialization. Brackets in quoted strings do not count as nesting.",
           "trace": [
@@ -317,17 +302,14 @@
         "tldr": "Show an example or a missing event without persisting demonstration data.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-types-3-decode-witnesses"
-        ],
+        "depends_on": [ "node-types-3-decode-witnesses" ],
         "intent": "Separate descriptor and preview inputs. Use Cap and the missing coaching hook. In a fresh process decode the descriptor again and verify the same outcome. Update public interface checks with changes.",
         "output": "taste/, test/unit/eval_cases/, test/eval_consumer/",
         "acceptance": {
           "objective": "Show an example or a missing event without persisting demonstration data.",
           "prove_by": [
             "dune runtest test/unit/eval_cases",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Two samples yield identical serialized definitions; no file writes, agent calls, activation or hidden answers. Valid binding works after restart.",
           "trace": [

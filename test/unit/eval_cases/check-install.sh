@@ -9,12 +9,12 @@ dune build @install
   dune install --prefix "$PRIVATE_PREFIX" bp3
   package="$PRIVATE_PREFIX/lib/bp3"
   names=$(awk '/^\(library$/ {getline; sub(/\)$/, "", $2); print $2}' "$package/dune-package")
-  [[ "$names" == bp3.evals ]] || { echo "unexpected libraries: $names" >&2; exit 1; }
-  echo 'installed: bp3.evals'
+  [[ "$names" == bp3.taste ]] || { echo "unexpected libraries: $names" >&2; exit 1; }
+  echo 'installed: bp3.taste'
 
   reject() {
     local fixture=$1 expected=$2 diagnostic
-    if diagnostic=$(ocamlc -color never -I "$package/evals" -i "test/unit/eval_cases/negative/$fixture.ml" 2>&1); then
+    if diagnostic=$(ocamlc -color never -I "$package/taste" -i "test/unit/eval_cases/negative/$fixture.ml" 2>&1); then
       echo "unexpected success: $fixture" >&2
       exit 1
     fi

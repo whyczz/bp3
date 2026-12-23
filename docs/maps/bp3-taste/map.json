@@ -7,8 +7,7 @@
   "refs": [
     "docs/maps/bp3-taste/README.md",
     "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
-    "evals/README.md",
-    "context.json"
+    "evals/README.md", "context.json"
   ],
   "shared_context": {
     "prose": "Reduce repeated corrections and interruptions without hiding errors. Give the authorized agent a structured native CLI. Human attention is scarce: group repetitive flags, prioritize decisions, cap requests and never accumulate review debt. Routine is not human-confirmed.",
@@ -41,39 +40,25 @@
         {
           "repo": "cap",
           "quest": "2026-12-22-taste-messages",
-          "requires": [
-            "bp3:bp3-taste"
-          ],
-          "tastes": [
-            "cap.segmentation",
-            "cap.topics"
-          ],
+          "requires": [ "bp3:bp3-taste" ],
+          "tastes": [ "cap.segmentation", "cap.topics" ],
           "proof": "Commit a real memo. Inspect the parent and its ordered children, correct a split and one topic, restart and compare offline. Verify unchanged siblings and zero extra deliveries. Keep cap classify stateless."
         },
         {
           "repo": "dewey",
           "quest": "2026-12-22-taste-work-labels",
-          "requires": [
-            "bp3:bp3-taste",
-            "cap:2026-12-22-taste-messages"
-          ],
-          "tastes": [
-            "dewey.category",
-            "dewey.tags"
-          ],
+          "requires": [ "bp3:bp3-taste", "cap:2026-12-22-taste-messages" ],
+          "tastes": [ "dewey.category", "dewey.tags" ],
           "proof": "Register or fetch a work through dw. Preserve proposals before merging existing and explicit labels. Correct a category or tag, restart and compare offline without rewriting the catalog. Check profile isolation under a database override."
         },
         {
           "repo": "esc3",
           "quest": "2026-12-22-taste-activity-meaning",
           "requires": [
-            "bp3:bp3-taste",
-            "cap:2026-12-22-taste-messages",
+            "bp3:bp3-taste", "cap:2026-12-22-taste-messages",
             "esc3:2026-12-19-game-taxonomy-refactor"
           ],
-          "tastes": [
-            "esc3.meaning"
-          ],
+          "tastes": [ "esc3.meaning" ],
           "proof": "Log a completed activity through esc3. Inspect proposed game links, explicitly correct the interpretation and compare offline without duplicating a log, changing game links or fabricating missing metrics. esc3.coach is not an adoption prerequisite."
         }
       ]
@@ -103,17 +88,12 @@
         "mode": "full",
         "summary": "Cap persists cases and runs referenced by deliveries (cap/src/{cli,eval,store}.ml). Dewey merges suggestions with existing labels (dewey/src/dewey/main.ml). esc3 records agent input as operations, not a native classifier (esc3/src/core/log.ml); depend on the revised taxonomy. The prior consumer proved installation, not adoption. Preserve operational ownership.",
         "files_read": [
-          "evals/dune",
-          "evals/evals.mli",
-          "evals/review.mli",
-          "evals/export.mli",
-          "test/eval_consumer/probe.ml",
+          "evals/dune", "evals/evals.mli", "evals/review.mli",
+          "evals/export.mli", "test/eval_consumer/probe.ml",
           "test/eval_consumer/parity.ml",
           "test/unit/eval_cases/check-install.sh",
-          "src/registry/registry.ml",
-          "src/quest/backpack.ml",
-          "context.json",
-          "test/suites.tsv"
+          "src/registry/registry.ml", "src/quest/backpack.ml",
+          "context.json", "test/suites.tsv"
         ],
         "sota_refs": [
           {
@@ -711,13 +691,12 @@
       "open_questions": [],
       "context_citations": [
         "context.json#chapters.rules.signoffs",
-        "context.json#chapters.craft",
-        "context.json#chapters.grading",
+        "context.json#chapters.craft", "context.json#chapters.grading",
         "backpack.json"
       ]
     }
   },
-  "status": "proposed",
+  "status": "landed",
   "overlap_files": [],
   "tracks": [
     {
@@ -737,18 +716,11 @@
       "label": "1.0",
       "track": "taste",
       "summary": "Gate the public library change on a separate upstream human-gate node. Migrate bp3.evals to bp3.taste and update install checks, suite paths and pinned parity together. Prove typed descriptor round-trip in a fresh process, safe rejection of unknown bindings, and preview of a missing esc3.coach event without effects. Keep negative compiler tests and the installed-only consumer. Required concern nodes: node-1-isolate-preview.",
-      "depends_on": [
-        "2026-12-19-eval-consumer"
-      ],
+      "depends_on": [ "2026-12-19-eval-consumer" ],
       "owns": [
-        "evals/**",
-        "taste/**",
-        "test/eval_consumer/**",
-        "context.json",
-        "dune-project",
-        "test/unit/eval_cases/**",
-        "test/unit/eval_review/**",
-        "test/unit/eval_export/**",
+        "evals/**", "taste/**", "test/eval_consumer/**", "context.json",
+        "dune-project", "test/unit/eval_cases/**",
+        "test/unit/eval_review/**", "test/unit/eval_export/**",
         "test/suites.tsv"
       ],
       "manual": true
@@ -758,13 +730,9 @@
       "label": "2.0",
       "track": "taste",
       "summary": "Profile-specific SQLite file and review queue. Test two host databases in one directory, switching profiles, rejecting wrong-store access and recovery after a host commit but before evidence recording. Prove recording before prediction, stable parent/child links, idempotent retries, restart, corrected boundaries, independent labels, stale-write rejection, pause, deletion, grants and isolation. Preserve operational identity. Split B into B1 and B2: A retains its review only with unchanged evidence. Test changed context, identical text at distinct spans, label-only review without a fabricated run and no copied grants. Activate a valid definition and capture its first committed event without seed labels. Inactive drafts record nothing. Required concern nodes: node-2-isolate-evidence, node-2-respect-capture-window.",
-      "depends_on": [
-        "2026-12-22-taste-types"
-      ],
+      "depends_on": [ "2026-12-22-taste-types" ],
       "owns": [
-        "taste/**",
-        "test/eval_consumer/**",
-        "test/unit/taste_store/**"
+        "taste/**", "test/eval_consumer/**", "test/unit/taste_store/**"
       ],
       "manual": false
     },
@@ -773,13 +741,9 @@
       "label": "3.0",
       "track": "taste",
       "summary": "Prove native taste next and suggest with a scripted grader. Test same-topic splits, uncertainty, unavailable and stale results, bounded grouped exceptions and skippable spot checks. A week without owner review must not produce a week of homework. Compare topic sets by message. No machine-as-human grading or delivery. Compare one judge versus a scripted two-stage judge on identical proposals. Prove comparable counts, known misses, unknown outcomes, visible failure and zero live effects. Gate this wave on the installed Cap rehearsal before experiments or routing. Fail if pinned Cap source is missing; do not count the routine consumer alone. Required concern nodes: node-3-separate-compare, node-3-deduplicate-suggestions, node-3-run-installed-cap, node-3-derive-judge-trace, node-3-recover-open-work, node-3-isolate-agent-payload.",
-      "depends_on": [
-        "2026-12-22-taste-local-reviews"
-      ],
+      "depends_on": [ "2026-12-22-taste-local-reviews" ],
       "owns": [
-        "taste/**",
-        "test/eval_consumer/**",
-        "test/unit/taste_compare/**"
+        "taste/**", "test/eval_consumer/**", "test/unit/taste_compare/**"
       ],
       "manual": false
     },
@@ -788,13 +752,9 @@
       "label": "4.0",
       "track": "taste",
       "summary": "Build eligible datasets, fit a local topic classifier and benchmark on later independent memos automatically after authorization for that Taste. Never split siblings or re-segmented versions across partitions. Prove retries, insufficient data, withdrawal and human-only promotion. Fit only after the installed rehearsal passes. Compare against fixed and lookup baselines. Report exclusions, costs where known and regressions even when the candidate loses. Required concern nodes: node-4-race-withdrawal, node-4-withdraw-live-candidate, node-4-derive-experiment-facts.",
-      "depends_on": [
-        "2026-12-22-taste-compare-topics"
-      ],
+      "depends_on": [ "2026-12-22-taste-compare-topics" ],
       "owns": [
-        "taste/**",
-        "test/eval_consumer/**",
-        "test/unit/taste_experiment/**"
+        "taste/**", "test/eval_consumer/**", "test/unit/taste_experiment/**"
       ],
       "manual": false
     },
@@ -803,22 +763,12 @@
       "label": "5.0",
       "track": "federation",
       "summary": "Gate the public CLI change on a separate upstream human-gate node. Route taste list, status, targeted review and compare. Prove two installed fixture hosts, aggregate-only status, partial availability, terminal restoration and protocol mismatch. Private agent reads and suggestions stay native. Before release verify three host handoffs against shared_context.metadata.host_followups: registered repo, proposed quest, required releases, Tastes and installed acceptance case. Require no downstream writes or live results for the bp3 release. Carry the exact released version into each separately authorized host quest; verify its prerequisites in the target repo. Reject redirected review before evidence access. Required concern nodes: node-5-reject-invalid-targets.",
-      "depends_on": [
-        "2026-12-22-taste-local-experiments"
-      ],
+      "depends_on": [ "2026-12-22-taste-local-experiments" ],
       "owns": [
-        "context.json",
-        "src/quest/main.ml",
-        "src/quest/cli.ml",
-        "src/quest/names.ml",
-        "src/quest/taste_router*.ml",
-        "src/quest/dune",
-        "completions/_bp3",
-        "completions/bp3.bash",
-        "test/completion.sh",
-        "test/cli-format.sh",
-        "test/taste_router.sh",
-        "test/suites.tsv",
+        "context.json", "src/quest/main.ml", "src/quest/cli.ml",
+        "src/quest/names.ml", "src/quest/taste_router*.ml", "src/quest/dune",
+        "completions/_bp3", "completions/bp3.bash", "test/completion.sh",
+        "test/cli-format.sh", "test/taste_router.sh", "test/suites.tsv",
         "README.md"
       ],
       "manual": true

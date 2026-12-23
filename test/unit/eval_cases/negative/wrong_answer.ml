@@ -1,4 +1,4 @@
-module Eval = Bp3.Evals.Make (struct
+module Eval = Bp3.Taste.Evals.Make (struct
   type prediction = string
   type answer = int
   type difference = int
