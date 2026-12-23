@@ -1,0 +1,827 @@
+{
+  "version": 1,
+  "id": "bp3-taste",
+  "title": "bp3.taste: a reusable OCaml library for personal judgment",
+  "tldr": "Ship bp3.taste in five waves. Use real Cap, Dewey and esc3 workflows to expose library gaps, turn them into regression tests and improve the next release.",
+  "context": "OCaml only, alpha. The deliverable is the shared library and thin router. Only five local quests gate this map. Three host-owned follow-ups in shared_context.metadata.host_followups drive continuing library feedback, never a condition of releasing bp3. These are proposed host quest addresses and release prerequisites, not local execution nodes or live status. Each host owns its Quest Book, branch, release and installed proof. Reuse the library, not personal data. No cross-repo writes by bp3 quests. Book Eater waits. After authorization for a Taste automate local training and benchmarking. No automatic promotion, external data transfer, remote training or central scheduler.",
+  "refs": [
+    "docs/maps/bp3-taste/README.md",
+    "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
+    "evals/README.md",
+    "context.json"
+  ],
+  "shared_context": {
+    "prose": "Reduce repeated corrections and interruptions without hiding errors. Give the authorized agent a structured native CLI. Human attention is scarce: group repetitive flags, prioritize decisions, cap requests and never accumulate review debt. Routine is not human-confirmed.",
+    "diagrams": [
+      {
+        "title": "One memo, two judgments",
+        "format": "ascii",
+        "lines": [
+          "Cap: committed memo M -> host splits by thought",
+          "  message A (parent M) -> {lifts}",
+          "  message B (parent M) -> {unknown}",
+          "review boundaries and topics -> local experiment",
+          "bp3 routes to the host; it does not scrape CLI inputs."
+        ]
+      },
+      {
+        "title": "One release, three feedback loops",
+        "format": "ascii",
+        "lines": [
+          "bp3: five runtime waves -> release bp3-taste",
+          "  -> cap: segmentation + topics -> installed proof",
+          "       |-> dewey: category + tags -> installed proof",
+          "       +-> esc3: meaning -> installed proof (also needs taxonomy)",
+          "Feedback -> bp3 regression test -> fix -> rebuild and retry."
+        ]
+      }
+    ],
+    "metadata": {
+      "host_followups": [
+        {
+          "repo": "cap",
+          "quest": "2026-12-22-taste-messages",
+          "requires": [
+            "bp3:bp3-taste"
+          ],
+          "tastes": [
+            "cap.segmentation",
+            "cap.topics"
+          ],
+          "proof": "Commit a real memo. Inspect the parent and its ordered children, correct a split and one topic, restart and compare offline. Verify unchanged siblings and zero extra deliveries. Keep cap classify stateless."
+        },
+        {
+          "repo": "dewey",
+          "quest": "2026-12-22-taste-work-labels",
+          "requires": [
+            "bp3:bp3-taste",
+            "cap:2026-12-22-taste-messages"
+          ],
+          "tastes": [
+            "dewey.category",
+            "dewey.tags"
+          ],
+          "proof": "Register or fetch a work through dw. Preserve proposals before merging existing and explicit labels. Correct a category or tag, restart and compare offline without rewriting the catalog. Check profile isolation under a database override."
+        },
+        {
+          "repo": "esc3",
+          "quest": "2026-12-22-taste-activity-meaning",
+          "requires": [
+            "bp3:bp3-taste",
+            "cap:2026-12-22-taste-messages",
+            "esc3:2026-12-19-game-taxonomy-refactor"
+          ],
+          "tastes": [
+            "esc3.meaning"
+          ],
+          "proof": "Log a completed activity through esc3. Inspect proposed game links, explicitly correct the interpretation and compare offline without duplicating a log, changing game links or fabricating missing metrics. esc3.coach is not an adoption prerequisite."
+        }
+      ]
+    }
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Predicting first hides the unit of judgment. A memo can contain unrelated thoughts, and a classifier can guess the right topics but attach them to the wrong words. Which pieces does each app expose for labeling?",
+      "goal": "Declare each Taste before selecting a predictor. Record items before they have guesses or answers. Let the owner label them now or later, then automate experiments for authorized tasks. Keep promotion with the owner.",
+      "demo": [
+        "Cap first: commit one memo with two thoughts. Yield two messages with distinct IDs, ordered source spans and the same parent message reference. Label the first {lifts} and the second {unknown}. Later relabel the second without changing the first, source or past guesses. Retry without duplicates or delivery.",
+        "Compare the fixed topic rule with local lookup on later independent memos. Include a fix, regression, abstention and unchanged case. Keep all children and revisions of a memo on one side of the split. Withdraw and verify exclusion.",
+        "Repeat with a Dewey label and an esc3 activity. Open the same local review through bp3, then compare on later cases without repeating a label write, activity log or delivery. Only aggregate evidence leaves the host.",
+        "Enable local experiments once for a Taste. After fresh reviews, the host fits and benchmarks a candidate without a manual run command. Inspect mistakes or dismiss the result. The live predictor stays unchanged even if the candidate wins.",
+        "One memo contains two decisions about the same project: remove an adapter and defer a feature. Require two messages even if their topics match. The agent flags a mistaken split. Repeated instances of that uncertainty lead to one optional decision, not a stack of labeling work."
+      ],
+      "success_picture": [
+        "Published type descriptions survive a fresh process. Unknown behavior cannot be executed, and edited evidence cannot reuse an old grant.",
+        "The comparison runs with the bp3 executable absent and the provider's own explicit temporary store. Neither prediction function receives later answers.",
+        "Release gates: clean install, native consumer without bp3, Cap rehearsal, local benchmark and parity with two isolated providers. Host adoption feeds later improvements. Never infer live accuracy from fixture performance.",
+        "Cap committed memo -> ordered messages -> topic sets. Derive mailboxes downstream. Dewey register, fetch or relabel -> work version -> category and optional tags before merge. esc3 agent log -> captured done activity -> game links; edits suggest, not confirm, a correction. Prove each from the host entry point.",
+        "Prove disabled, insufficient data, fresh data, unchanged input, retry after interruption, withdrawal mid-run and a winning candidate. Require a single valid report per eligible snapshot. No automatic promotion or export.",
+        "Wave 3 exit: extend the explicit --cap lane in test/eval_consumer/probe.ml. Pin Cap 220495857581abad01d70d8b537d02ed20e7af3a. Use only the installed bp3.taste and disposable stores. Feed a synthetic committed memo to the fixture host. Exercise split, topic guesses, scripted judge flag, one independent correction, restart and offline comparison. Exercise real Classifier.preview on the resulting topic sets; preserve the eight Eval.score parity cases. Assert no duplicate evidence, mailbox delivery or live Cap mutation. Do not claim the pin implements the new capture or judge hooks.",
+        "Downstream feedback loop, not a release gate: report shared defects with a synthetic reproduction, add a failing bp3 test, fix and repeat the originating host workflow. Each host rebuilds against the released library, verifies its installed binary and records a real committed event by default. Show the authorized agent path, independent owner correction, restart and offline comparison, native versus routed access, and a later comparison without repeated effects. Record only versions, counts, outcome and proof references in the host handoff. Missing evidence stays outstanding. No shared data, synthetic substitute or automatic host release."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Cap persists cases and runs referenced by deliveries (cap/src/{cli,eval,store}.ml). Dewey merges suggestions with existing labels (dewey/src/dewey/main.ml). esc3 records agent input as operations, not a native classifier (esc3/src/core/log.ml); depend on the revised taxonomy. The prior consumer proved installation, not adoption. Preserve operational ownership.",
+        "files_read": [
+          "evals/dune",
+          "evals/evals.mli",
+          "evals/review.mli",
+          "evals/export.mli",
+          "test/eval_consumer/probe.ml",
+          "test/eval_consumer/parity.ml",
+          "test/unit/eval_cases/check-install.sh",
+          "src/registry/registry.ml",
+          "src/quest/backpack.ml",
+          "context.json",
+          "test/suites.tsv"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://developers.google.com/machine-learning/guides/rules-of-ml",
+            "takeaway": "Start with measurement and a cheap heuristic before adding model training."
+          },
+          {
+            "source": "https://scikit-learn.org/stable/common_pitfalls.html",
+            "takeaway": "Split before fitting; do not derive features or policy from held-out labels."
+          },
+          {
+            "source": "https://scikit-learn.org/stable/modules/cross_validation.html#cross-validation-iterators-for-grouped-data",
+            "takeaway": "Keep revisions and related inputs together so they cannot cross the split."
+          }
+        ],
+        "constraints_challenged": [
+          "One public Dune library, not one per module. No third-party ML stack. Do not replace OCaml with a serialized programming language.",
+          "An app can use the library without the bp3 executable. No global evals DB, second registry or copies of raw notes in router logs."
+        ]
+      }
+    },
+    "contract": {
+      "inputs": [
+        "Host supplies a local store, stable source event, Taste version, input/context as known then, any prediction and its provenance. Capture eligible live events by default. No per-case recording prompt. Support pause, status and deletion. Exclude secrets and unrelated payloads.",
+        "Proposed: <host> taste and bp3 taste. bp3 taste list reads registration metadata only; bp3 taste status [repo] requests aggregate counts. Target review and compare at one <repo>.<taste>. No bulk writes.",
+        "A separate revocable per-Taste local-learning policy governs automatic experiments. It cannot override case exclusions or permit export. Neither recording nor this design choice enables a live Taste.",
+        "Each app declares an OCaml Taste: source operation, stable event and parent identity, itemizer, evidence projection, label vocabulary and review rule. Project typed domain data, not arbitrary CLI arguments. Keep cap classify a stateless preview. The proposed hook is on committed capture text or completed transcript, not a separate command.",
+        "Default operator: authorized agent via native CLI. Example: cap taste next topics --format json reads one bounded memo; cap taste suggest topics --json - submits a typed advisory result on stdin. The host drives the loop. Private evidence stays with the authorized native provider and grader. No new remote transfer permission.",
+        "The host supplies a single replaceable judge implementation per Taste in compiled OCaml. Cap v1 selects Astra via Pi in one place. No public model flags, config file, stage planner, plugins or automatic search. Bind the exact judge and policy versions to each assessment. Do not forward private cases without authorization for that grader.",
+        "Supply the judge with the current item, allowed context, vocabulary, revision and any proposal, never later owner answers. Return a structured assessment with disposition, reason and optional proposed edit. Inability to judge, explicit uncertainty and suspected errors go to review triage, not a synchronous human call. Service failure stays pending agent work. The owner can also initiate manual review independently."
+      ],
+      "outputs": [
+        "Status leads with decisions worth the owner’s attention, not a pending-label total. Distinguish optional spot checks, routine machine judgments, owner-confirmed labels, unresolved flags, agent lag and recording gaps. Show unavailable providers explicitly. No inbox-zero target. Compare reports versions, outcomes, denominators and exclusions.",
+        "Native and routed reads agree. TTY tables versus piped JSON, explicit --format json|table, list only on multi-item results. Interactive review on the host terminal requires confirmation; refuse pipes before loading evidence. No private output in bp3 logs.",
+        "Show authorization (enabled or disabled), execution (idle, waiting for evidence, running or failed) and latest result (absent, stale or ready) independently. Derive any headline; a running job can have a stale prior result. Report counts, versions, fixes, regressions and abstentions. Notify once per material result. Reading status never starts training or promotion.",
+        "Cap emits one child per distinct thought, not one per topic. Each child has a parent reference. A coherent message may have multiple known topics. Proposed: use {unknown} alone for unplaceable content. It never triggers delivery. Missing predictions, abstentions, pending review and explicit unknown are distinct.",
+        "Default review presents a bounded digest of consequential or recurring exceptions. Show why it matters, a proposal and skip. Optional random spot checks of routine decisions expire without reminders or backlog. Detailed history remains inspectable. In Cap show the parent memo with editable message rows. Highlight the disputed boundary or label. Confirming one row never confirms its siblings. Native and routed review show the same card.",
+        "On eligible work creation or a new evidence revision, the host opens one assignment per assessment request and supersedes stale assignments. Native next is a non-exclusive, repeatable read of the first eligible open assignment. No lease or dequeue. Return {ok:true,data:{item:null}} when drained, else a bounded item with assignment ID, Taste version, item ID, displayed stamp and typed payload. Only the host payload carries spans, vocabulary and proposals. A worker crash leaves work readable. Suggest requires a stable submission ID scoped to the active profile and Taste. Bind it to the exact canonical request and displayed evidence stamp. After checking caller authority, return the stored receipt on an identical retry and reject different content under the same ID. For a new submission atomically enforce the current stamp and open assignment, write one assessment, close the assignment and store the receipt. Other submissions against a closed assignment are stale. A deleted item cannot be resurrected by retry. Separate original, proposal, reason and human decision. Flagging is a successful result. No prompts on the agent path.",
+        "For each Taste, show a versioned decision funnel. For each judge show reached, handled as routine, passed onward, flagged and failed, plus latency and cost where known. Distinguish unavailable data from zero. Report owner requests separately after grouping flags. Show the path and short reason for one item on demand in the host. A routine machine assessment is not owner confirmation.",
+        "Compare the current and candidate funnels side by side before switching. Use identical permitted held-out cases, input snapshots and proposals. Show avoided expensive calls, extra escalations and owner requests, cost, coverage and exclusions. On independently reviewed cases report missed mistakes, unnecessary flags and regressions with denominators. Disagreement alone is not an error. Report unverified items separately. Offline compare never enqueues real work, delivers, grants, promotes or changes live routing."
+      ],
+      "error_codes": [
+        "Proposed JSON error.code and exit 2: E_USAGE (malformed target), E_NOT_FOUND (unknown host), E_UNBOUND_PROVIDER, E_UNKNOWN_TASTE. Exit 1: E_PROVIDER_FAILED, E_TIMEOUT, E_INVALID_RESPONSE, E_PROTOCOL_VERSION, E_INVALID_EVIDENCE or E_NO_TEST_CASES. Never expose a subprocess stream or try a different store.",
+        "Library errors are typed results. Reject unknown schema versions, mismatched witnesses, stale reviews and invalid grants. Missing answers are Pending; missing permission is an exclusion, not a grade.",
+        "Proposed: E_STALE_REVIEW (exit 1, reload), E_GRADER_UNAVAILABLE (exit 1, visible agent backlog), E_INVALID_SUGGESTION and E_FORBIDDEN (exit 2, no change). E_SUBMISSION_CONFLICT and E_NOT_INTERACTIVE exit 2. Reject redirected input or output before launching interactive review or loading evidence."
+      ]
+    },
+    "design": {
+      "summary": "Evolve evals/ into one proposed public library bp3.taste. Native recording, review and comparison work without the bp3 executable. Start with Cap, then simplify the other integrations based on actual use.",
+      "data_models": [
+        "A Taste version names a host-local judgment and fixes input, context, proposal and answer shapes, vocabulary and review semantics. Use bounded descriptors for text, named records, lists and optional values. A Cap topic set uses a duplicate-free list of stable topic IDs validated against its vocabulary; scoring ignores order. Reject malformed data, duplicate fields, unknown constructors and excessive depth or size.",
+        "Inflate data to existential OCaml type witnesses; bind to a compiled host codec and judge only on exact schema match. No Marshal, Obj.magic, serialized functions or dynamic code. Preserve the distinction between unreviewed, ignored tags and explicitly empty tags.",
+        "Store an item before any prediction exists. A review revision binds an answer to that item, not to a mandatory run. For label-only review check item identity, review revision and absence of a displayed run; do not mint a fake prediction. With a run, preserve the existing case/run/revision stamp and export checks. Local reuse separately binds purpose, Taste version and resulting evidence revision, including the run when present. Neither a review alone nor an export grant authorizes training.",
+        "Separate frozen fixture membership from per-run eligibility. Compare on later, disjoint reviewed families. Preserve unreviewed, excluded and abstained counts separately; do not assign them Pass or silently drop them.",
+        "A source family groups one original and all its revisions. Each immutable item records its family, source version, Taste version, typed input and relevant context snapshot. Cap adds parent reference and exact source span. A segmentation revision is an ordered list of item references, not part of every child’s identity. Source order and current row number are not IDs. An unchanged sibling can appear in multiple splits without duplicating evidence or being counted twice.",
+        "Zero or more predictor runs attach to an item. A run records a proposal or an explicit abstention; no run means not attempted. Agent assessments identify the item, displayed evidence revision, optional run, grader and policy versions, disposition, reasons, optional confidence evidence and suggested edits. Keep human review revisions separate. Missing answers stay pending. A confirmed answer without a guess is reference evidence, never a scored prediction. No assessment grants training, delivery or promotion rights.",
+        "Treat cap.segmentation as a Taste over a transcript with ordered source spans as its answer. Cap validates the boundaries and projects messages for cap.topics, a separate Taste with a topic set per message. Preserve the common source family. A boundary assessment never confirms topics or vice versa; no shared segmentation-specific engine is needed.",
+        "Host-local SQLite holds one versioned JSON definition: goal, optional source reference, event binding, typed input and answer shapes, review criteria and exclusions. Agents inspect the descriptor. Examples and expected answers are separate preview inputs."
+      ],
+      "state_machine": [
+        "Record -> pending -> explicit review. Save checks the displayed stamp, advances the revision once and binds any requested permission to that NEW revision in the same transaction. No carry-forward. A stale request writes nothing. Only explicit live Replay_expected appends a fresh run, keeps the answer and clears permission. Offline compare never calls this callback or changes runs, review revisions, grants or assignments. Withdrawal advances the revision, retaining the grade but no permission.",
+        "Load one consistent snapshot. Freeze reference/test families before predictor construction; use only currently permitted reference examples. Fixed synthetic test labels are scoring-only. Compare ephemeral outputs identified by frozen case revision and predictor version, not new stored runs. Withdrawal excludes an example from the next snapshot. An empty reference set makes lookup abstain; no eligible test cases is an error.",
+        "On a committed host operation, record once per source event. A failed recording never replays the business operation. Keep activation and pause boundaries against durable host event positions. Recover only events demonstrably eligible at original commit and still permitted. Exclude inactive and paused intervals, deletions and duplicates. Without an authoritative ordering or original context, expose a gap; never backfill by assumption. An operational edit suggests a correction; only a confirmed review supplies a label.",
+        "After a committed review, schedule a bounded host check outside the transaction. With permission for that Taste and enough fresh eligible evidence, freeze the split and versions, fit on earlier families and score on independent later families. No fresh cases means wait, not repeated tuning on the same answers. Deduplicate across retries and restart. In one host-store transaction validate the pinned Taste version, current authorization, input revisions and all required grants and publish the candidate only if still valid. Repeat the same atomic check and pointer change for explicit owner promotion of that exact candidate. Withdrawal atomically cancels work, invalidates affected candidates and disables any affected live pointer. Recheck eligibility for subsequent inference, including after restart. Use only an already authorized fixed baseline, otherwise abstain; never promote a replacement automatically. A failed check must not publish or switch anything.",
+        "Cap verifies ordered coverage of the original transcript. A split or merge creates a new segmentation revision. Reuse a sibling and its review only for the same source version, span, typed input, relevant context and Taste version. If context changes or equivalence is uncertain, create fresh evidence. New children inherit no reviews, grants or predictions. Keep old evidence under retention rules. Reject stale boundary edits against an old segmentation. Partition by original memo across all revisions.",
+        "Committed examples enter agent work, not human work. Route valid suggestions to routine or flagged. Keep unknowns, uncertainty, disagreements and suspected bad splits inspectable. Invalid or missing replies never resolve a case. Group flags and show cases the judge could not interpret first, then other uncertainties. Offer independent spot checks of routine calls in a separate view. Skip or silence never means consent. Unanswered high-impact decisions stay blocked, not silently approved.",
+        "Draft -> validated -> active. Drafts and previews neither collect nor grant permissions. Activation rechecks the exact descriptor version and host authority. Pause and resume establish new event boundaries, not permission to import the intervening events.",
+        "The host validates the descriptor against its supported types, compiled source bindings and review rules. Once the host activates a valid version under its capture policy, eligible committed events record by default, even with zero predictions or reviews. A new schema using existing bindings does not require authoring new OCaml code. An unsupported event or behavior needs a host change, not generated code in the descriptor. No seed labels, learner or minimum dataset required to start. Incompatible meaning or shape starts a new version, not a reinterpretation of old evidence. Pause and deletion remain host-controlled. Processing, experiment authorization and promotion are distinct from capture.",
+        "Show definition, capture health and experiment state independently. Derive progress from evidence. Collection can continue while learning. Show pauses, missing evidence and stale results. No status change itself promotes a candidate."
+      ],
+      "functions": [
+        "Decode, validate, inflate and render a bounded stored descriptor without loading executable behavior. Reuse Evals.Make for deterministic grading and comparison and preserve Review and Export semantics.",
+        "Only input and as-of context reach predictors. One fixed rule always predicts. A token-overlap lookup uses authorized earlier examples and abstains on ties or zero overlap. Keep abstention outside the scorer. Reconcile total test cases = excluded + pending + abstained + improved + regressed + still passing + still failing, in that precedence order. Score both predictions against the same held-out answer. No hidden capture.",
+        "Expose callbacks for recording, review, comparison and status. Resolve registered taste:provider through an explicitly trusted installed binding, never arbitrary manifest code or PATH. Fixed argv without shell, bounded time/bytes for strict data responses. Reject unknown versions. Delegate interactive review directly to one host terminal.",
+        "The host schedules execution. The library supplies repeatable local fitting and benchmarking. Start with one small deterministic native classifier against the rule and lookup baselines. Keep test answers out of feature selection and training. Failures leave ordinary use and the live predictor untouched.",
+        "Evaluate boundaries separately from topic classification. Compare topic sets on corresponding reviewed messages. Report unmatched boundaries, not fabricated label failures. Apply mailbox rules after classification. Batching is only a scheduling choice.",
+        "Segment by independently actionable thought, not topic change. The grader proposes changes; only the host validates and triages them. Do not rely on model-reported confidence alone. Independently sample routine cases, including high-confidence ones. Keep spot-check outcomes, skipped samples and exception corrections separate. Measure interruptions and time saved, not labels produced.",
+        "A judge is one stable host-supplied interface. A single model today and a bounded cascade later can satisfy it. A future stage may pass to the next authorized machine judge. Unresolved uncertainty is flagged, never a default pass. The host enforces permissions and budgets. Humans are reviewers outside the funnel. No blocking on human input, implicit network fallback or comparison-created assignments.",
+        "First live Cap binding: Astra via Pi. Test the same interface offline with a scripted judge and a simple local check; a two-stage test double proves replaceability without building a production funnel engine. Compare implementations with the predictor fixed. Derive the funnel display from optional stage traces emitted by the implementation. No shared stage executor or routing policy schema. Never select thresholds on held-out answers.",
+        "A yap (memo, sketch or quest) supplies intent, not training data. The agent extracts the recurring decision, tests a counterexample and shows one concrete example instead of a schema editor. Ask only about gaps that change the contract. The host exposes its supported event, projection and review bindings as typed metadata. One read-only preview takes a draft, that metadata and a supplied example with an optional expected answer. These demonstration values never enter the descriptor. Return ready or blocked with the proposed example shape, missing or incompatible bindings and the smallest host change. Reject malformed drafts separately. Never execute missing code, infer a trigger from reads, write evidence, call a judge, scaffold a quest or activate during preview.",
+        "For esc3.coach, a sample day can illustrate a recommendation even if the host cannot observe advice requests. Label that illustration as simulated. Report the missing request event, not a successful capture. Explicit activation rechecks the exact version, host bindings and current authority. The preview never grants permission.",
+        "For active versions the host projects one committed event into zero or more typed examples. Record each once. Cap projects a validated segmentation into message examples for topics; no generic workflow engine. Keep assessor suggestions, confirmed reviews, live replay and offline compare distinct. Host checks displayed revisions on save. Reuse deterministic scoring and comparison rather than making the agent its own reference."
+      ],
+      "layout": [
+        "taste/ — move evals/ here as a single installable bp3.taste library after sign-off. Expose Bp3.Taste deliberately via an explicit OCaml facade; Dune public_name alone does not create that path. Keep type checks, scoring, review, export, local storage and experiment logic independent of quest, registry and CLI modules.",
+        "src/quest/taste_router*.ml — CLI routing over the existing registry. Resolve a trusted binding, never open a host database. Native hosts link only the library and work without the bp3 executable.",
+        "Downstream host — select the active profile and its dedicated Taste SQLite file, declare supported event projections, bind the judge and run the post-commit loop. The library owns the Taste schema and migrations. Definitions, examples, reviews, grants and experiment records share that profile’s file, not the operational database or bp3.sqlite.",
+        "Bind the file to the resolved host and profile, including database overrides. Two databases in the same directory must not share learning data. Reject a mismatched profile rather than falling back to a global path. Show capture gaps after interrupted writes; recover eligible events idempotently without redoing host operations or reviving deleted evidence.",
+        "test/unit/eval_*/ and test/unit/taste_*/ — compiler, review, restart, recovery and profile isolation. test/eval_consumer/ — rebuild and test an external caller from the installed library only. Update producer paths, installed interface checks, guide, negative callers and pinned Cap parity together. Every wave changing installed interfaces updates the explicit allowlist in the same commit and reruns the installed-only consumer. Keep implementation modules private."
+      ],
+      "names": [
+        "bp3.taste is the proposed library. Use bp3 taste and <host> taste publicly. Keep Bp3.Taste.Evals for scoring internals. No second public namespace for new work. The Cap quest handles existing cap eval commands explicitly.",
+        "A Taste names a recurring judgment. Its definition is versioned. Tastemaker is informal shorthand for the running pipeline behind a Taste, not a second identifier, schema, CLI command or public type. A provider is the host exposing the Taste operations.",
+        "Use <repo>.<taste> in reports, structured output and routed commands: cap.topics, cap.segmentation, dewey.category, esc3.coach. The prefix is the registered host name. The local name contains no dots; split at the final dot and check the exact registered host. Never guess a profile, accept a colon alias or infer authority from a name. Version and profile are separate from the name. Native commands already identify the host: cap taste review topics.",
+        "A source supplies one or more examples. Each example is independently labelable. A prediction is the proposed answer, an assessment is the judge’s advice, and a review is an explicit human decision. A dataset is a frozen selection for an experiment.",
+        "A predictor proposes a label or split. A judge assesses a proposal and can defer to another judge. A funnel is the ordered policy for those decisions. The scorer compares frozen outputs against an independent reference; it never treats agent agreement as truth."
+      ],
+      "concepts": [
+        "One Taste, many implementations. cap.topics identifies the judgment; changing a judge does not redefine the answer. Changing what the answer means requires a new definition version.",
+        "A yap explains the intent. A definition describes what to capture. Only a bound host event creates evidence. Store types as data: an OCaml type witness checks a decoded value, not an instruction to execute.",
+        "A capability such as taste:provider advertises host support in the existing registry. A Taste name such as cap.topics selects a judgment. Neither authorizes reading a profile, running a model or promoting a candidate. No second registry.",
+        "Only independent answers can establish correctness. A held-out source family is never used to build or tune the predictor or judge.",
+        "A candidate is an alternative, not a deployment. Offline compare measures it without live effects. Owner promotion selects a specific version for live use; it is not a bp3 registry deployment."
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Provider ownership",
+        "before": "Centralize evidence and execution in bp3.",
+        "after": "Keep stores and execution loops in each application. Route through bp3 when useful.",
+        "owner_words": "each repository owns their own evals database.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Persist descriptions",
+        "before": "The originating executable is the only place a type is known.",
+        "after": "Store versioned type descriptions and reconstruct typed values using compiled OCaml constructors.",
+        "owner_words": "love storing the types as data, and inflating them in ocaml",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Daily use is the acceptance test",
+        "before": "Stop at disposable providers and offer capture as an optional command.",
+        "after": "Live local capture and review are normal behavior in Cap, Dewey and esc3. Do not infer permission to train, export or substitute a model.",
+        "owner_words": "they are all in alpha, e.g. i want to dogfood evals as a first class user experience",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "B — automatic experiments, human promotion",
+        "before": "After reviewing a case the owner must manually assemble a dataset, train candidates and compare results.",
+        "after": "Once authorized per Taste, the host automates local dataset building, training and benchmarking. The owner confirms corrections and decides whether to promote a specific candidate. This is not permission to run any experiment.",
+        "owner_words": "B",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Cap judgment unit",
+        "before": "Treat the entire note as a single route prediction.",
+        "after": "Cap segments a memo into messages with parent references. Label each with a topic set, not a mailbox. Routing applies downstream.",
+        "owner_words": "this is batching right? e.g. a long voice memo needs to get cut up.  that needs to be part of the pipeline, we should yield two msgs one for lifts, another for unknown, with a parent message ref",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Taste is the foundational domain concept",
+        "before": "Begin with a model prediction, then decide what to keep and grade.",
+        "after": "A host declares a Taste: its source, unit of judgment, label space and review rule. A message can be labeled before any predictor exists. Predictors compete to approximate that judgment; they do not define it.",
+        "owner_words": "Hey, much better. So, yeah, let's do this. Let's use taste as the foundational domain idea.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Cap review inbox",
+        "before": "Isolated messages make a mistaken split hard to see.",
+        "after": "Group editable message rows by parent memo. Correct boundaries in context. Confirming one message never approves its siblings.",
+        "owner_words": "One memo, editable message rows (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Split by independent decisions",
+        "before": "Use only topic changes.",
+        "after": "Allow separate messages with identical topics.",
+        "owner_words": "Two independently editable messages (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "One public noun",
+        "before": "Expose eval as a new public command.",
+        "after": "Use taste for the router and hosts.",
+        "owner_words": "yes, i want taste over evals",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Grader authority",
+        "before": "Machine answers as owner labels.",
+        "after": "Keep advice distinct from owner approval and training truth.",
+        "owner_words": "Suggest and triage (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Agent-first review",
+        "before": "Present every message as a human chore.",
+        "after": "Automate first pass, group consequential uncertainties and offer optional spot checks. No labeling quota or accumulating assignments.",
+        "owner_words": "i dont wanna be a scale ai labeler",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Configurable judge funnel",
+        "before": "Hard-wire an LLM as the only reviewer.",
+        "after": "Allow manual review, one agent, or several judges in sequence. Show where cases stop and why. No stage inherits owner authority.",
+        "owner_words": "We can and we should be able to build a funnel of these decisions that it makes.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Compare judge policies before promotion",
+        "before": "Switch a live judge to see whether it helps.",
+        "after": "Compare both policies on the same permitted evidence, then inspect savings and missed mistakes. Require explicit owner promotion.",
+        "owner_words": "Side-by-side replay first (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "One replaceable judge; independent human review",
+        "before": "Build a configurable cascade and treat the owner as its final stage.",
+        "after": "Hard-code Astra via Pi in one host binding for now. Keep a replaceable judge interface. Unresolved cases feed the review TUI; spot checks sample routine decisions. Human review is asynchronous and independent.",
+        "owner_words": "And then have the human as, like, a reviewer and not necessarily the bottom of the funnel.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Keep an unchanged sibling across a corrected split",
+        "before": "A memo-wide revision can invalidate unrelated reviews.",
+        "after": "Reuse the exact same item when its evidence is unchanged. Changed evidence starts fresh. No copying reviews or permissions to new children.",
+        "owner_words": "Keep A if its evidence is unchanged (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Bootstrap a new Taste",
+        "before": "Start by choosing a judge or collecting demonstration labels.",
+        "after": "Extract the judgment from the originating idea. Turn it into a typed contract before collecting eligible examples.",
+        "owner_words": "yap -> type system -> data collection",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "esc3.coach design example",
+        "before": "Decide whether to interrupt or which question to ask.",
+        "after": "Explore the next action as the judgment, separate from executing that action. This does not replace esc3 activity attribution or authorize a new host integration.",
+        "owner_words": "What to do next",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Yap is the originating idea",
+        "before": "Require a live interview.",
+        "after": "A memo, icebox idea, quest or other idea can seed a draft. Keep a source reference when available. The artifact describes what to learn; it is not automatically a labeled example, a data feed or permission to collect.",
+        "owner_words": "yap means a voice memo, or some idea (icebox, quest, etc)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "The type system is for agents",
+        "before": "Ask the owner to author or inspect a type definition.",
+        "after": "Agent-maintained machine-readable description. No owner-facing schema work. Proposed representation: one versioned JSON descriptor in the host store.",
+        "owner_words": "and type system means something in sqlite, a json or config file, im not gonna read it, so it'll more for llms",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Missing binding during Taste setup",
+        "before": "Guess an event, fail without context or automatically start a host quest.",
+        "after": "Preview a supplied example, name the missing capability and propose the smallest change. Keep the draft inactive. Do not create a quest or collect data.",
+        "owner_words": "Show a dry run and name the gap (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Taste storage follows the active host profile",
+        "before": "Leave ambiguous whether Taste shares the operational database.",
+        "after": "One separate SQLite file per host profile, shared by its Tastes. Independent migrations and retention. Account for the gap between host commit and evidence recording.",
+        "owner_words": "Separate SQLite file per host profile (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "One copyable Taste name",
+        "before": "Reports use cap.topics but routed commands use cap:topics.",
+        "after": "Use cap.topics for the same Taste in reports, agent output and routed commands. Native commands already identify Cap and take the local name topics.",
+        "owner_words": "cap.topics (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "One name across library, module and CLI",
+        "before": "Separate library and CLI nouns for one platform.",
+        "after": "Use bp3.taste, Bp3.Taste, taste/, bp3 taste and taste-prefixed quest slugs. Publish the Map Book as bp3-taste. Keep the original red-ink target until finish, then move the adopted folder, update its id and README reference, and revalidate before landing.",
+        "owner_words": "lgtm -> taste",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Cap rehearsal before experiments",
+        "before": "Wait until live host rollout to exercise the end-to-end Cap workflow.",
+        "after": "Require a disposable external consumer using the installed library and pinned Cap code at the end of wave 3. Fix awkward interfaces before training and routing. Live Cap remains a separate host quest.",
+        "owner_words": "Installed Cap rehearsal after wave 3 (recommended)",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Required host follow-ups belong to this plan",
+        "before": "Three downstream integrations were described in prose without named quest handoffs.",
+        "after": "Name three host-owned follow-ups with release prerequisites and installed proofs. Wave 5 checks the handoff. The runtime release unblocks adoption but does not prove it. No joint database or cross-app judgment.",
+        "owner_words": "We should add it as part of this map, and you know, those will be follow up map quests in those repos.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "The library is the product",
+        "before": "Treat three host installations as the finish line.",
+        "after": "Release bp3.taste on its five local proofs. Keep the three host follow-ups as feedback loops for improving the library, not release gates.",
+        "owner_words": "we need the first, the products are used to build loops to improve bp3.taste",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Shadow: independent exit review",
+        "before": "The design conflated live replay with comparison, left races open and put host-specific data in the shared interface.",
+        "after": "Address taste-9 through taste-19 in the contract. Carry the named concern nodes into the corresponding Quest Books when framing. The separate review record gives evidence, alternatives and unresolved choices.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Shadow: recovery and least authority",
+        "before": "Unclear recovery could recapture paused data, strand agent work or continue using withdrawn evidence.",
+        "after": "Require positive proof of original eligibility, non-exclusive next and atomic closure, fail closed on withdrawn predictors, and separate status facts. See taste-20 through taste-29.",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "taste-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "constraints-signoff",
+          "claim": "The previous sign-off covers bp3.evals only. A new library surface and CLI cannot inherit it.",
+          "evidence": "context.json#chapters.rules.signoffs, 2026-12-20",
+          "disposition": "settled",
+          "resolution": "Manual entry gates for 1.0 and 5.0. Teach and obtain dated owner words before each new surface; do not unlock on map review alone. No new third-party stack."
+        },
+        {
+          "id": "taste-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Speculative trainers and a new registry could ship before evidence helps anyone.",
+          "evidence": "Entry simplifier; src/registry/registry.ml; evals/evals.mli",
+          "disposition": "settled",
+          "resolution": "Reuse the registry, scorer and example lookup. Require a baseline before fitting one local candidate. Defer a trainer catalog, generic hook framework and fleet upgrades; real integrations belong to each host."
+        },
+        {
+          "id": "taste-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "A correction might silently become training data or leak into a test.",
+          "evidence": "Entry codebase-spirit and external-sota; evals/export.mli",
+          "disposition": "settled",
+          "resolution": "Use isolated synthetic fixtures, separate local grants and independent families. Retain a losing example and disclose abstentions. No SFT or DPO grants implied."
+        },
+        {
+          "id": "taste-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.grant-revision",
+          "claim": "A grant stamped before its own save would immediately expire.",
+          "evidence": "Cold map exit review; chapters.contract and chapters.design",
+          "disposition": "settled",
+          "resolution": "Stamp the committed revision atomically. Test restart, reuse, concurrent edit, replay and withdrawal."
+        },
+        {
+          "id": "taste-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.abstention-accounting",
+          "claim": "Abstention could mask a regression or inflate accuracy.",
+          "evidence": "Cold map exit review; chapters.contract and chapters.design",
+          "disposition": "settled",
+          "resolution": "Count it before grading. Require exact denominators even when every lookup abstains."
+        },
+        {
+          "id": "taste-6",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.provider-binding",
+          "claim": "Registration is not authority to execute a binary.",
+          "evidence": "Cold map exit review; chapters.contract and chapters.design",
+          "disposition": "settled",
+          "resolution": "Bind installed providers explicitly by repo ID, canonical root and executable identity. Reject mismatches before launch. Verify each binding independently on rollout."
+        },
+        {
+          "id": "taste-7",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Renaming and generic tools could displace the first behavioral proof.",
+          "evidence": "Cold map exit review; chapters.contract and chapters.design",
+          "disposition": "settled",
+          "resolution": "Keep the namespace under review. Cut unused constructors and describe. List reads metadata only; status is a separate operation. Use the same native loop locally and through bp3."
+        },
+        {
+          "id": "taste-8",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.host-ownership",
+          "claim": "A local bp3 map cannot itself implement or promote three foreign repos.",
+          "evidence": "Owner live-pipeline revision; map-local desks and release; README.md host acceptance matrix.",
+          "disposition": "settled",
+          "resolution": "Wave 5 checks the three named handoffs in shared_context.metadata.host_followups. Frame each in its owning repo. Cap proves the installed workflow first; Dewey and esc3 then proceed independently subject to the esc3 taxonomy release. Do not block bp3 release on its own downstream consumers. Rebuild affected hosts after shared fixes. Keep domain fixes local."
+        },
+        {
+          "id": "taste-9",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.replay-semantics",
+          "claim": "Live replay and offline comparison share a verb.",
+          "evidence": "evals/review.mli:16-17,38-40",
+          "disposition": "followup_node",
+          "resolution": "Wave 3 / node-3-separate-compare: Run compare twice; assert identical evidence runs, revisions, grants and assignments. Only explicit live Replay_expected appends a run and clears grants."
+        },
+        {
+          "id": "taste-10",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.publish-revocation-race",
+          "claim": "Permission can change between validation and publication.",
+          "evidence": "design.state_machine; two SQLite connections",
+          "disposition": "followup_node",
+          "resolution": "Wave 4 / node-4-race-withdrawal: Revoke between fit and publish, then between publish and promote. Require atomic validation and write at each boundary. No stale candidate becomes ready or live."
+        },
+        {
+          "id": "taste-11",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.suggestion-idempotency",
+          "claim": "A retry receipt lacks request identity.",
+          "evidence": "contract.outputs: next and suggest",
+          "disposition": "followup_node",
+          "resolution": "Wave 3 / node-3-deduplicate-suggestions: Submit identical requests concurrently and retry after restart before acknowledgement. Expect one assessment and receipt. Reject changed input under the same key."
+        },
+        {
+          "id": "taste-12",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.cap-gate-enforcement",
+          "claim": "The routine suite omits pinned Cap.",
+          "evidence": "test/suites.tsv:19; test/eval_consumer/probe.ml:100-115",
+          "disposition": "followup_node",
+          "resolution": "Wave 3 / node-3-run-installed-cap: Mandatory separate gate: dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\". Require mode=parity, eight parity cases and the new memo workflow; absent pin or workflow fails before wave 4."
+        },
+        {
+          "id": "taste-13",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Generic assessments rely on Cap segmentation.",
+          "evidence": "design.data_models; Dewey label example",
+          "disposition": "followup_node",
+          "resolution": "Wave 2 / node-2-isolate-evidence: Round-trip a non-Cap assessment with no segment fields. Cap alone checks split revisions in its typed evidence."
+        },
+        {
+          "id": "taste-14",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "A demonstration is duplicated in the definition.",
+          "evidence": "design.functions: preview",
+          "disposition": "followup_node",
+          "resolution": "Wave 1 / node-1-isolate-preview: Preview two examples against an identical descriptor. No example values, owner answers or other writes appear in the descriptor or store."
+        },
+        {
+          "id": "taste-15",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Comparing judges risks building a production cascade engine.",
+          "evidence": "design.functions: single judge binding",
+          "disposition": "followup_node",
+          "resolution": "Wave 3 / node-3-derive-judge-trace: Compare two implementations over identical frozen proposals. Derive stage counts from optional traces; absence of a trace is not zero cost."
+        },
+        {
+          "id": "taste-16",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.interactive-error-contract",
+          "claim": "Terminal refusal lacks a public error.",
+          "evidence": "evals/review.mli:19-20",
+          "disposition": "settled",
+          "resolution": "Wave 5: Require E_NOT_INTERACTIVE, exit 2 before loading evidence on redirected input or output."
+        },
+        {
+          "id": "taste-17",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.cut",
+          "claim": "Milestones could become a second mutable state machine.",
+          "evidence": "design.state_machine: progress",
+          "disposition": "settled",
+          "resolution": "Wave 4: Show independent definition, capture and experiment facts. Keep milestones as explanatory prose only."
+        },
+        {
+          "id": "taste-18",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Tastemaker was defined twice.",
+          "evidence": "design.names and concepts",
+          "disposition": "settled",
+          "resolution": "Wave 1: Retain the owner’s shorthand once in names, not as another concept or object."
+        },
+        {
+          "id": "taste-19",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "The coaching illustration is not a transition.",
+          "evidence": "design.state_machine and functions",
+          "disposition": "settled",
+          "resolution": "Wave 1: Keep it as the blocked wave 1 preview; remove from the state machine."
+        },
+        {
+          "id": "taste-20",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.recovery-after-pause",
+          "claim": "Retry could import events from a pause.",
+          "evidence": "state_machine; post-commit recording",
+          "disposition": "followup_node",
+          "resolution": "Wave 2 / node-2-respect-capture-window: Commit before activation, during pause and after resume; restart and recover only proven eligible events. Report uncertain gaps."
+        },
+        {
+          "id": "taste-21",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.assignment-recovery",
+          "claim": "Agent death after next may strand an assignment.",
+          "evidence": "contract.outputs: next and suggest",
+          "disposition": "followup_node",
+          "resolution": "Wave 3 / node-3-recover-open-work: Read twice across a crash. Expect the same open ID and stamp; race distinct submissions and admit only one winner."
+        },
+        {
+          "id": "taste-22",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.live-revocation",
+          "claim": "Withdrawal after promotion lacks a defined effect.",
+          "evidence": "state_machine; activation and withdrawal",
+          "disposition": "followup_node",
+          "resolution": "Wave 4 / node-4-withdraw-live-candidate: Promote then withdraw a contributing grant. Assert no subsequent use after restart; no automatic learned substitute."
+        },
+        {
+          "id": "taste-23",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.installed-interface-growth",
+          "claim": "Adding interfaces can invalidate the installed consumer.",
+          "evidence": "test/eval_consumer/probe.ml:26-33",
+          "disposition": "settled",
+          "resolution": "Wave 1: In every affected wave update the exact interface allowlist with the change and rerun the installed-only consumer."
+        },
+        {
+          "id": "taste-24",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "The generic envelope requires Cap fields.",
+          "evidence": "contract.outputs: next",
+          "disposition": "followup_node",
+          "resolution": "Wave 3 / node-3-isolate-agent-payload: Round-trip a Dewey example without Cap fields. Place domain data only inside the typed payload."
+        },
+        {
+          "id": "taste-25",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "One status hides overlapping facts.",
+          "evidence": "contract.outputs: status",
+          "disposition": "followup_node",
+          "resolution": "Wave 4 / node-4-derive-experiment-facts: Show a running job alongside a stale result. No combined mutable status."
+        },
+        {
+          "id": "taste-26",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Ambiguous lookup is unreachable for an exact registered target.",
+          "evidence": "design.names; exact provider lookup",
+          "disposition": "followup_node",
+          "resolution": "Wave 5 / node-5-reject-invalid-targets: Reject malformed names, missing hosts and unbound providers distinctly. No fallback or ambiguous-name alias."
+        },
+        {
+          "id": "taste-27",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "Concepts repeats definitions.",
+          "evidence": "design.names and concepts",
+          "disposition": "settled",
+          "resolution": "Wave 1: Keep definitions under names and independent-reference laws under concepts."
+        },
+        {
+          "id": "taste-28",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "State mixes lifecycle and descriptor fields.",
+          "evidence": "design.state_machine",
+          "disposition": "settled",
+          "resolution": "Wave 1: Move fields to data, authoring to preview and leave activation in state."
+        },
+        {
+          "id": "taste-29",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Speculative backends obscure the first judge contract.",
+          "evidence": "design.functions",
+          "disposition": "settled",
+          "resolution": "Wave 3: Keep the scripted replaceability proof. No named future backend in the runtime requirements."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules.signoffs",
+        "context.json#chapters.craft",
+        "context.json#chapters.grading",
+        "backpack.json"
+      ]
+    }
+  },
+  "status": "proposed",
+  "overlap_files": [],
+  "tracks": [
+    {
+      "id": "taste",
+      "title": "Reusable judgment",
+      "context": "An installed native library and an isolated consumer."
+    },
+    {
+      "id": "federation",
+      "title": "Provider routing",
+      "context": "Only after native comparison works without the controller."
+    }
+  ],
+  "quests": [
+    {
+      "slug": "2026-12-22-taste-types",
+      "label": "1.0",
+      "track": "taste",
+      "summary": "Gate the public library change on a separate upstream human-gate node. Migrate bp3.evals to bp3.taste and update install checks, suite paths and pinned parity together. Prove typed descriptor round-trip in a fresh process, safe rejection of unknown bindings, and preview of a missing esc3.coach event without effects. Keep negative compiler tests and the installed-only consumer. Required concern nodes: node-1-isolate-preview.",
+      "depends_on": [
+        "2026-12-19-eval-consumer"
+      ],
+      "owns": [
+        "evals/**",
+        "taste/**",
+        "test/eval_consumer/**",
+        "context.json",
+        "dune-project",
+        "test/unit/eval_cases/**",
+        "test/unit/eval_review/**",
+        "test/unit/eval_export/**",
+        "test/suites.tsv"
+      ],
+      "manual": true
+    },
+    {
+      "slug": "2026-12-22-taste-local-reviews",
+      "label": "2.0",
+      "track": "taste",
+      "summary": "Profile-specific SQLite file and review queue. Test two host databases in one directory, switching profiles, rejecting wrong-store access and recovery after a host commit but before evidence recording. Prove recording before prediction, stable parent/child links, idempotent retries, restart, corrected boundaries, independent labels, stale-write rejection, pause, deletion, grants and isolation. Preserve operational identity. Split B into B1 and B2: A retains its review only with unchanged evidence. Test changed context, identical text at distinct spans, label-only review without a fabricated run and no copied grants. Activate a valid definition and capture its first committed event without seed labels. Inactive drafts record nothing. Required concern nodes: node-2-isolate-evidence, node-2-respect-capture-window.",
+      "depends_on": [
+        "2026-12-22-taste-types"
+      ],
+      "owns": [
+        "taste/**",
+        "test/eval_consumer/**",
+        "test/unit/taste_store/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-22-taste-compare-topics",
+      "label": "3.0",
+      "track": "taste",
+      "summary": "Prove native taste next and suggest with a scripted grader. Test same-topic splits, uncertainty, unavailable and stale results, bounded grouped exceptions and skippable spot checks. A week without owner review must not produce a week of homework. Compare topic sets by message. No machine-as-human grading or delivery. Compare one judge versus a scripted two-stage judge on identical proposals. Prove comparable counts, known misses, unknown outcomes, visible failure and zero live effects. Gate this wave on the installed Cap rehearsal before experiments or routing. Fail if pinned Cap source is missing; do not count the routine consumer alone. Required concern nodes: node-3-separate-compare, node-3-deduplicate-suggestions, node-3-run-installed-cap, node-3-derive-judge-trace, node-3-recover-open-work, node-3-isolate-agent-payload.",
+      "depends_on": [
+        "2026-12-22-taste-local-reviews"
+      ],
+      "owns": [
+        "taste/**",
+        "test/eval_consumer/**",
+        "test/unit/taste_compare/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-22-taste-local-experiments",
+      "label": "4.0",
+      "track": "taste",
+      "summary": "Build eligible datasets, fit a local topic classifier and benchmark on later independent memos automatically after authorization for that Taste. Never split siblings or re-segmented versions across partitions. Prove retries, insufficient data, withdrawal and human-only promotion. Fit only after the installed rehearsal passes. Compare against fixed and lookup baselines. Report exclusions, costs where known and regressions even when the candidate loses. Required concern nodes: node-4-race-withdrawal, node-4-withdraw-live-candidate, node-4-derive-experiment-facts.",
+      "depends_on": [
+        "2026-12-22-taste-compare-topics"
+      ],
+      "owns": [
+        "taste/**",
+        "test/eval_consumer/**",
+        "test/unit/taste_experiment/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-22-taste-route-providers",
+      "label": "5.0",
+      "track": "federation",
+      "summary": "Gate the public CLI change on a separate upstream human-gate node. Route taste list, status, targeted review and compare. Prove two installed fixture hosts, aggregate-only status, partial availability, terminal restoration and protocol mismatch. Private agent reads and suggestions stay native. Before release verify three host handoffs against shared_context.metadata.host_followups: registered repo, proposed quest, required releases, Tastes and installed acceptance case. Require no downstream writes or live results for the bp3 release. Carry the exact released version into each separately authorized host quest; verify its prerequisites in the target repo. Reject redirected review before evidence access. Required concern nodes: node-5-reject-invalid-targets.",
+      "depends_on": [
+        "2026-12-22-taste-local-experiments"
+      ],
+      "owns": [
+        "context.json",
+        "src/quest/main.ml",
+        "src/quest/cli.ml",
+        "src/quest/names.ml",
+        "src/quest/taste_router*.ml",
+        "src/quest/dune",
+        "completions/_bp3",
+        "completions/bp3.bash",
+        "test/completion.sh",
+        "test/cli-format.sh",
+        "test/taste_router.sh",
+        "test/suites.tsv",
+        "README.md"
+      ],
+      "manual": true
+    }
+  ]
+}

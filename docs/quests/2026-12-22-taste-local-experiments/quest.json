@@ -1,0 +1,406 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-local-experiments",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Benchmark one local candidate on independent messages",
+  "tldr": "Authorized reviews can trigger a bounded local fit; only explicit owner promotion can switch to a valid candidate.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "problem": "A correction is reusable only when the comparison is fair. Related memo revisions, revoked permissions and later answers can otherwise leak into the fit.",
+      "goal": "Authorized reviews can trigger a bounded local fit; only explicit owner promotion can switch to a valid candidate.",
+      "demo": [
+        "Train on earlier approved trading messages. Report one improved trade-setup guess and one trade-conference regression rather than a single vanity score.",
+        "Withdraw a grant between fitting and publication, then after promotion. Neither path permits future inference from stale evidence."
+      ],
+      "success_picture": [
+        "One durable report per eligible snapshot, including losing candidates. No new data means no new run.",
+        "Revocation tests cover publication, promotion and subsequent use after restart."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Wave 3 establishes a pure comparator and installed consumer. Host code schedules work; the store supplies serializable checks, not an external scheduler.",
+        "files_read": [
+          "docs/maps/bp3-taste/map.json",
+          "docs/maps/bp3-taste/auto-red-ink-record.md",
+          "context.json",
+          "test/eval_consumer/probe.ml",
+          "src/db/db.ml",
+          "test/unit/dune"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://scikit-learn.org/stable/modules/cross_validation.html",
+            "takeaway": "Combine chronology with source-family isolation."
+          },
+          {
+            "source": "https://scikit-learn.org/stable/common_pitfalls.html",
+            "takeaway": "Derive vocabulary, normalization and thresholds only from training data."
+          }
+        ],
+        "constraints_challenged": [
+          "Search across trainers and repeatedly tune on the same recent answers. Rejected; use the boundary in decisions[0]."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Wave 4 of bp3-taste, after 2026-12-22-taste-compare-topics. The Map Book orders quests.",
+        "Local use authorization, immutable snapshots, fixed baselines, deterministic fitting, publication and owner-only promotion."
+      ],
+      "out": [
+        "External training or inference, model search, automatic promotion and cross-profile pooling.",
+        "Do not modify downstream repositories, activate a live Taste, use private examples or release anything."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Explicit profile and Taste version; revocable per-Taste authority plus current per-item local grants. Include algorithm version, selection policy, fixed limits and source positions.",
+        "The host supplies permission-safe cohort dispositions and only payloads authorized for the intended purpose. Edits, export permissions and silence confer no grant."
+      ],
+      "outputs": [
+        "A versioned candidate and report or a typed waiting reason. Show eligibility totals, snapshot ID, family counts, fixes, regressions, abstentions, measured cost or unavailable, and last result freshness.",
+        "Compare fixed-rule and prior-example lookup separately against the candidate. A loss is a valid report. No ready state grants promotion."
+      ],
+      "error_codes": [
+        "Disabled, insufficient families and no fresh holdout are non-writing waits. E_NO_TEST_CASES for explicit empty comparison. Stale_evidence, Revoked_authority and Invalid_selection are distinct refusals: no publication or pointer switch."
+      ]
+    },
+    "design": {
+      "summary": "Fit outside write transactions. Reopen an immediate transaction for each publish, owner switch or withdrawal and verify the same evidence stamps.",
+      "data_models": [
+        "Freeze original cohort membership and disjoint exclusion and pending tallies independently of authorized input. Never copy excluded payloads. Immutable ID binds profile, Taste, purpose, family and revision stamps, grants, cutoff and frozen algorithm configuration.",
+        "Snapshot ID is the job and report key. Track held-out family reservation separately by profile, Taste and immutable original family across revisions. Persist bounded model lineage, publication receipt and live pointer. No combined status cache."
+      ],
+      "state_machine": [
+        "After review commit, request a bounded check. In one immediate transaction reserve all eligible holdout families under a unique family constraint independent of snapshot identity. On overlap roll back all claims. Resume interrupted work only under its original snapshot. Mark consumed before first access to evaluation answers. Same-snapshot retries reuse the frozen computation; never release a consumed family to a different job. Cancellation can release only unconsumed reservations.",
+        "Use a fixed chronological family cutoff. Only earlier available revisions and reviews may train. Hold later families together, including siblings and resegmentations. Keep a completed evaluation cohort out of subsequent tuning. Require fresh later families for a new evaluation.",
+        "Publish under atomic revalidation. Promotion checks the same snapshot and an independent human decision. Withdrawal atomically invalidates impacted work and disables a matching live pointer. Read only currently permitted parameters. Commit a stable notification ID with the report in the same transaction. The host retries delivery to an idempotent sink keyed by material result and acknowledges on success. Revalidate on retry; suppress invalidated results."
+      ],
+      "functions": [
+        "Pure fixed rule, token-overlap nearest lookup (abstain on no overlap or tie), and one deterministic per-topic token-count classifier with frozen smoothing and threshold. Build vocabulary from train only. No-match is abstention, not unknown.",
+        "For each comparison count each item once in precedence order: excluded, pending, abstained, improved, regressed, still passing, still failing. No cross-family feature extraction or test-driven tuning.",
+        "Derive authorization, execution and freshness independently. Status reads have no side effects. Only the host post-publication callback dispatches notifications."
+      ],
+      "layout": [
+        "taste/ snapshot selection, native learner, pure report and thin transaction functions. test/unit/taste_experiment/ for deterministic split and race tests.",
+        "test/eval_consumer/ for installed lifecycle and restart coverage; update the exact interfaces in the same change."
+      ],
+      "names": [
+        "Family = one original memo and all derived items. Candidate = a versioned local alternative, not deployment."
+      ],
+      "concepts": [
+        "Permission and correctness are separate. Score on later independent evidence, never on the answers used to fit."
+      ],
+      "diagrams": [
+        {
+          "title": "Benchmark one local candidate on independent messages",
+          "format": "ascii",
+          "lines": [
+            "committed review -> eligibility -> snapshot -> fit outside transaction",
+            "revalidate -> report -> owner decision -> revalidate -> live pointer"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Search across trainers and repeatedly tune on the same recent answers.",
+          "why_rejected": "See decisions[0] for the accepted boundary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Permission revoked after fitting",
+          "mitigation": "Publish nothing; invalidate the snapshot."
+        },
+        {
+          "scenario": "No eligible fallback",
+          "mitigation": "Abstain instead of silently changing models."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Automatic review: keep the smallest working boundary",
+        "before": "Search across trainers and repeatedly tune on the same recent answers.",
+        "after": "Freeze one token model and both baselines before accessing evaluation data. No fitted preprocessing or threshold choice can use evaluation answers.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Evidence rather than assumptions",
+        "before": "High apparent accuracy can reflect sibling leakage and omitted abstentions.",
+        "after": "Freeze complete families before fitting and print disjoint outcome counts for both baselines.",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "fit-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "constraints-signoff",
+          "claim": "Native OCaml only. No model dependency, export door or background service.",
+          "evidence": "context.json#chapters.rules.signoffs",
+          "disposition": "settled",
+          "resolution": "No additional CLI, language or third-party library. Stay within the signed package and map ownership."
+        },
+        {
+          "id": "fit-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.simple-made-easy-density",
+          "claim": "Search across trainers and repeatedly tune on the same recent answers.",
+          "evidence": "context.json#chapters.craft",
+          "disposition": "settled",
+          "resolution": "Apply decisions[0] and the acceptance cases below."
+        },
+        {
+          "id": "fit-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense",
+          "claim": "High apparent accuracy can reflect sibling leakage and omitted abstentions.",
+          "evidence": "context.json#chapters.claims; test/eval_consumer/probe.ml",
+          "disposition": "settled",
+          "resolution": "Use decisions[1] as the independent proof."
+        },
+        {
+          "id": "exit-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.holdout-reuse",
+          "claim": "Snapshot uniqueness alone does not protect a cohort.",
+          "evidence": "fit.1",
+          "disposition": "settled",
+          "resolution": "Reserve families atomically across snapshots, track consumption and recover the same job only."
+        },
+        {
+          "id": "exit-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.denominator-loss",
+          "claim": "Filtering before tallying loses exclusions.",
+          "evidence": "fit.2",
+          "disposition": "settled",
+          "resolution": "Count original selection independently of authorized payloads."
+        },
+        {
+          "id": "exit-6",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.notification-crash-window",
+          "claim": "Crashing across delivery can duplicate or lose a notice.",
+          "evidence": "fit.6",
+          "disposition": "settled",
+          "resolution": "Publish notification identity atomically and require idempotent host delivery."
+        },
+        {
+          "id": "exit-7",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.typed-refusals",
+          "claim": "Promotion refusals were indistinguishable.",
+          "evidence": "contract.error_codes",
+          "disposition": "settled",
+          "resolution": "Test three typed refusals without mutation."
+        },
+        {
+          "id": "exit-8",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Separate job and snapshot IDs add no distinction.",
+          "evidence": "design.data_models",
+          "disposition": "settled",
+          "resolution": "Use snapshot ID for job and report uniqueness."
+        },
+        {
+          "id": "exit-9",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Status should not notify.",
+          "evidence": "fit.5 and fit.6",
+          "disposition": "settled",
+          "resolution": "Pure status, separate post-publication callback."
+        },
+        {
+          "id": "exit-10",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Trainer choices were repeated.",
+          "evidence": "decisions[0]",
+          "disposition": "settled",
+          "resolution": "Name the concrete configuration freeze instead."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-fit-1-freeze-families",
+        "node": "fit.1",
+        "title": "freeze-families",
+        "tldr": "Freeze granted families before building features and reserve fresh evaluation cohorts.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Require the wave 3 rehearsal proof. Define chronology by original committed position with deterministic ties. Filter grants and as-of revisions; exclude incomplete history. Use a fixed synthetic cutoff. Race two connections with different snapshot IDs but overlapping holdout families. Recover an interrupted reservation before and after first scoring.",
+        "output": "taste/, test/unit/taste_experiment/",
+        "acceptance": {
+          "objective": "Freeze granted families before building features and reserve fresh evaluation cohorts.",
+          "prove_by": [
+            "Verify prior wave evidence or rerun dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
+            "dune runtest test/unit/taste_experiment",
+            "make check-full"
+          ],
+          "done_when": "Generated reorderings, duplicate events and new splits never put one family on both sides. Disabled, stale or insufficient input launches no fit. Only one job reserves a family. No partial claims or later reuse of consumed holdouts.",
+          "trace": [
+            "Design trace: M1a and M1b train together; later M2 is test; resegment M1 -> still no leakage",
+            "taste/, test/unit/taste_experiment/"
+          ]
+        }
+      },
+      {
+        "id": "node-fit-2-fit-local-topics",
+        "node": "fit.2",
+        "title": "fit-local-topics",
+        "tldr": "Fit one native topic model and report wins, losses and exclusions against both baselines.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-fit-1-freeze-families"
+        ],
+        "intent": "Fix tokenization, bounded vocabulary, smoothing, threshold and tie policy before seeing holdout labels. Evaluate from frozen inputs through the pure comparator. Use a mixed cohort with excluded and pending examples whose private payloads are withheld from predictors.",
+        "output": "taste/, test/unit/taste_experiment/",
+        "acceptance": {
+          "objective": "Fit one native topic model and report wins, losses and exclusions against both baselines.",
+          "prove_by": [
+            "dune runtest test/unit/taste_experiment",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Repeated fits on identical input agree. Altering held-out answers cannot change fitted parameters or guesses. Every item is counted exactly once per baseline. For each baseline all outcome buckets sum to the original selection size.",
+          "trace": [
+            "Design trace: setup improves, conference regresses, unrelated input abstains",
+            "taste/, test/unit/taste_experiment/"
+          ]
+        }
+      },
+      {
+        "id": "node-4-race-withdrawal",
+        "node": "fit.3",
+        "title": "race-withdrawal",
+        "tldr": "Publish and promote only while all contributing grants and evidence stamps remain valid.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-fit-2-fit-local-topics"
+        ],
+        "intent": "Use two connections with explicit barriers before publication and promotion. Recheck authority and every dependency in each write transaction, including the exact owner-selected candidate. Check typed stale, revoked and invalid selection results independently.",
+        "output": "taste/, test/unit/taste_experiment/",
+        "acceptance": {
+          "objective": "Publish and promote only while all contributing grants and evidence stamps remain valid.",
+          "prove_by": [
+            "dune runtest test/unit/taste_experiment",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Withdrawal winning either race prevents the write. A ready result alone cannot switch live behavior. A refusal has no publication or pointer effect.",
+          "trace": [
+            "Design trace: fit -> connection B revokes -> A attempts publish -> stale",
+            "taste/, test/unit/taste_experiment/"
+          ]
+        }
+      },
+      {
+        "id": "node-4-withdraw-live-candidate",
+        "node": "fit.4",
+        "title": "withdraw-live-candidate",
+        "tldr": "Disable a promoted candidate on withdrawal without silently promoting a different learner.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-4-race-withdrawal"
+        ],
+        "intent": "Invalidate affected lineage atomically with revocation. Check at subsequent use and restart, including cached handles. Allow only a previously authorized fixed baseline.",
+        "output": "taste/, test/unit/taste_experiment/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Disable a promoted candidate on withdrawal without silently promoting a different learner.",
+          "prove_by": [
+            "dune runtest test/unit/taste_experiment",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "After withdrawal no new decision uses the candidate. Unrelated valid lineages stay eligible. No authorized fallback means abstain.",
+          "trace": [
+            "Design trace: promote C -> withdraw -> reopen -> C unavailable",
+            "taste/, test/unit/taste_experiment/, test/eval_consumer/"
+          ]
+        }
+      },
+      {
+        "id": "node-4-derive-experiment-facts",
+        "node": "fit.5",
+        "title": "derive-experiment-facts",
+        "tldr": "Derive authorization, execution and result freshness without conflating their lifetimes.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-4-race-withdrawal"
+        ],
+        "intent": "Exercise each status axis independently. Pin a stale prior report while a fresh job is running. A status read does not run work.",
+        "output": "taste/, test/unit/taste_experiment/",
+        "acceptance": {
+          "objective": "Derive authorization, execution and result freshness without conflating their lifetimes.",
+          "prove_by": [
+            "dune runtest test/unit/taste_experiment",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Reading twice emits no duplicate notification, altered data or new fits. Disabled and failed are distinguishable from absent results.",
+          "trace": [
+            "Design trace: job running + previous result stale -> both visible",
+            "taste/, test/unit/taste_experiment/"
+          ]
+        }
+      },
+      {
+        "id": "node-fit-6-resume-bounded-fit",
+        "node": "fit.6",
+        "title": "resume-bounded-fit",
+        "tldr": "Resume one interrupted host-scheduled fit without duplicating reports or blocking review.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-4-withdraw-live-candidate",
+          "node-4-derive-experiment-facts"
+        ],
+        "intent": "Test the complete host callback after review, duplicate schedules, interruption before and after publication and stale results. Use unique snapshot keys and bounded host retries. Use snapshot ID as the only job key. Crash immediately before dispatch and after delivery before acknowledgement. Test an idempotent host sink.",
+        "output": "taste/, test/eval_consumer/, test/unit/taste_experiment/",
+        "acceptance": {
+          "objective": "Resume one interrupted host-scheduled fit without duplicating reports or blocking review.",
+          "prove_by": [
+            "dune runtest test/unit/taste_experiment",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "One report per valid snapshot. No repeated fit for unchanged data, hidden export, network request or promotion. Installed consumer survives restart. One visible notification per valid material result. No duplicate report after interrupted scoring.",
+          "trace": [
+            "Design trace: two callbacks -> one job -> crash -> one published result",
+            "taste/, test/eval_consumer/, test/unit/taste_experiment/"
+          ]
+        }
+      }
+    ]
+  }
+}

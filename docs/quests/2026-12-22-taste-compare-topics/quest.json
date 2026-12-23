@@ -1,0 +1,478 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-compare-topics",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Check Cap topics without changing live evidence",
+  "tldr": "An agent can flag a bad split, a reviewer can correct it once, and two judges can be compared on frozen proposals.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "problem": "The existing consumer checks routing verdicts. It cannot establish whether message boundaries and topics survive real review, concurrent agents or restart.",
+      "goal": "An agent can flag a bad split, a reviewer can correct it once, and two judges can be compared on frozen proposals.",
+      "demo": [
+        "Split two decisions even when both concern bp3. A scripted judge flags the combined proposal. Correct one boundary in its parent memo, restart and inspect the unchanged sibling.",
+        "Run the installed caller with --cap. The synthetic event tests the new workflow; the pinned source supplies real mailbox preview and eight legacy verdicts."
+      ],
+      "success_picture": [
+        "Draining work is read-only. A receipt survives lost acknowledgements. No machine result is a human answer.",
+        "The mandatory installed rehearsal succeeds independently of the ordinary suite and exercises the actual reviewed topic set."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "test/suites.tsv runs the ordinary consumer without --cap. The existing probe can extract the pin, but the new fixture must provide capture and judgment. Review.Replay_expected mutates evidence, so comparison must avoid it.",
+        "files_read": [
+          "docs/maps/bp3-taste/map.json",
+          "docs/maps/bp3-taste/auto-red-ink-record.md",
+          "context.json",
+          "test/eval_consumer/probe.ml",
+          "test/eval_consumer/cap_source.ml",
+          "test/eval_consumer/parity.ml",
+          "test/eval_consumer/sandbox.ml",
+          "test/suites.tsv",
+          "src/quest/quest_spec.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.accuracy_score.html",
+            "takeaway": "Check exact set equality on each reviewed message."
+          },
+          {
+            "source": "https://www.sqlite.org/lang_transaction.html",
+            "takeaway": "Serialize the winning submission with its receipt."
+          }
+        ],
+        "constraints_challenged": [
+          "Add a shared production funnel engine and a second mutable review queue. Rejected; use the boundary in decisions[0]."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Wave 3 of bp3-taste, after 2026-12-22-taste-local-reviews. The Map Book orders quests.",
+        "Library operations and an isolated native caller for next, suggest, review and compare.",
+        "Memo review, topic metrics, two judges, and the mandatory installed Cap proof."
+      ],
+      "out": [
+        "No network model, actual Cap edits, external delivery, optimizer, trainer, model registry or central inbox.",
+        "Do not modify downstream repositories, activate a live Taste, use private examples or release anything."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "An authorized host supplies profile, Taste version, assignment ID, item and displayed stamp plus bounded typed evidence. Only the host payload carries span and vocabulary.",
+        "Native fixture: taste next topics --format json; taste suggest topics --json - reads one versioned request on stdin. Include a stable submission ID, assignment ID, stamp, judge version, reason, disposition and optional edit."
+      ],
+      "outputs": [
+        "next returns {ok:true,data:{item:null}} when drained. Success returns one receipt and queue disposition, including flags. Neither operation prompts.",
+        "Review begins with cannot-judge, then uncertainty, then optional spot checks. Show the proposal, reason and independent owner answer. Compare returns counts, versions, missing costs and exclusions."
+      ],
+      "error_codes": [
+        "Exit 1: E_PROTOCOL_VERSION, E_STALE_REVIEW, E_GRADER_UNAVAILABLE, E_NO_TEST_CASES. Exit 2: E_FORBIDDEN, E_INVALID_SUGGESTION, E_SUBMISSION_CONFLICT, E_NOT_INTERACTIVE. Exit 0 for a valid flag or empty next.",
+        "Only interactive review rejects redirected stdin or stdout, before evidence access. next and suggest are noninteractive; accept piped JSON for suggest. Reject unsupported envelope versions with E_PROTOCOL_VERSION and malformed suggestion content with E_INVALID_SUGGESTION. Neither exposes private data or closes work."
+      ]
+    },
+    "design": {
+      "summary": "Separate reading work, writing machine advice, accepting owner input and comparing predictions. Use one typed facade over the wave 2 profile store.",
+      "data_models": [
+        "Assignment references immutable evidence and optional predictor run. Its open state is unique per active assessment request. Payload and display codecs are host supplied.",
+        "A receipt binds one canonical request including its stamp to a profile, Taste version and submission ID. A trace carries stage and outcome, with optional measured time and cost."
+      ],
+      "state_machine": [
+        "At eligible capture or a revision requiring assessment, atomically open one assignment per assessment request and evidence stamp, superseding older work. Concurrent readers can see the same oldest eligible open ID without mutation or leases. Worker failure leaves work open.",
+        "Authorize first. In an immediate transaction, resolve an existing key before checking open state, reject conflicting content, otherwise compare stamp and close once with advice and receipt. Identical authorized retries return the stored receipt. Deletion and revoked access win over retries.",
+        "Only owner review can confirm or change evidence. Skip, silence and advice grant nothing. Derive a bounded digest from repeated flags. Project independent routine samples with age and count limits at read time. No durable expiry state or unbounded backlog."
+      ],
+      "functions": [
+        "Validate inputs with the Taste codec. A script can return routine, cannot judge or uncertain without claiming the answer. One typed TUI uses pure transitions; restore terminal state on all exits.",
+        "Compare aligned reviewed message topic sets ignoring order. A boundary mismatch is a separate outcome. Distinguish unknown, pending, excluded, no prediction and abstention. Score at most once per eligible message.",
+        "Compare judges on the same approved snapshot without expected answers in their inputs. Count reached, routine, deferred, flagged and failed per observed stage. Report misses and extra flags only where independently known."
+      ],
+      "layout": [
+        "taste/ agent operations, pure terminal transitions and comparison; test/unit/taste_compare/ deterministic laws.",
+        "test/eval_consumer/ owns executable fixture, isolated installation and pin extraction. Update its exact interface allowlist; preserve the ordinary slow invocation."
+      ],
+      "names": [
+        "Assignment = one assessment opportunity. Receipt = durable acknowledgement, not approval. Offline compare never calls live Replay_expected."
+      ],
+      "concepts": [
+        "An exact match against reviewed {unknown} is a success. An absent independent reference is pending, neither success nor known miss. A grader failure stays machine work."
+      ],
+      "diagrams": [
+        {
+          "title": "Check Cap topics without changing live evidence",
+          "format": "ascii",
+          "lines": [
+            "next -> judge -> suggest -> receipt",
+            "owner review -> revised evidence; compare -> report only"
+          ]
+        },
+        {
+          "title": "Narrow terminal",
+          "format": "ascii",
+          "lines": [
+            "M42   Cannot judge 1/2",
+            "> B   split?",
+            "      Two decisions",
+            "[s] split  [Esc] back"
+          ]
+        },
+        {
+          "title": "Wide terminal",
+          "format": "ascii",
+          "lines": [
+            "Attention | Spot checks | History     M42",
+            " A  {lifts}      reviewed",
+            ">B  {unknown}    split?  two decisions",
+            "[j/k] select [s] split [m] merge [e] edit [?] help"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a shared production funnel engine and a second mutable review queue.",
+          "why_rejected": "See decisions[0] for the accepted boundary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Worker exits after reading",
+          "mitigation": "Return the same open work to the next authorized reader."
+        },
+        {
+          "scenario": "Pin missing",
+          "mitigation": "Fail the rehearsal. Do not downgrade to routine mode."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Automatic review: keep the smallest working boundary",
+        "before": "Add a shared production funnel engine and a second mutable review queue.",
+        "after": "Accept one judge callback; compare a simple implementation with a scripted composite emitting traces. Derive attention from open evidence and review facts.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Evidence rather than assumptions",
+        "before": "Agent agreement can mask two matching mistakes.",
+        "after": "Use an independent reviewed reference on identical frozen items; report disagreement and missing answers separately.",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "judge-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "constraints-signoff",
+          "claim": "Agent verbs are exercised through a disposable consumer, not a new bp3 command or a live Cap change.",
+          "evidence": "context.json#chapters.rules.signoffs",
+          "disposition": "settled",
+          "resolution": "No additional CLI, language or third-party library. Stay within the signed package and map ownership."
+        },
+        {
+          "id": "judge-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.simple-made-easy-density",
+          "claim": "Add a shared production funnel engine and a second mutable review queue.",
+          "evidence": "context.json#chapters.craft",
+          "disposition": "settled",
+          "resolution": "Apply decisions[0] and the acceptance cases below."
+        },
+        {
+          "id": "judge-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense",
+          "claim": "Agent agreement can mask two matching mistakes.",
+          "evidence": "context.json#chapters.claims; test/eval_consumer/probe.ml",
+          "disposition": "settled",
+          "resolution": "Use decisions[1] as the independent proof."
+        },
+        {
+          "id": "exit-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.pipe-contract",
+          "claim": "A blanket terminal requirement blocks machine input.",
+          "evidence": "contract.inputs and outputs",
+          "disposition": "settled",
+          "resolution": "Accept pipes on suggest. Only owner review needs a terminal."
+        },
+        {
+          "id": "exit-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.unknown-scoring",
+          "claim": "An explicit unknown answer is not an absent reference.",
+          "evidence": "judge.5",
+          "disposition": "settled",
+          "resolution": "Contrast reviewed {unknown} with missing evidence in the same report."
+        },
+        {
+          "id": "exit-6",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.assignment-creation",
+          "claim": "Reading preseeded work does not prove new work is issued.",
+          "evidence": "judge.2",
+          "disposition": "settled",
+          "resolution": "Cover capture, replacement and deduplication at the source."
+        },
+        {
+          "id": "exit-7",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.native-error-contract",
+          "claim": "Native version failures lacked an exit.",
+          "evidence": "judge.1",
+          "disposition": "settled",
+          "resolution": "Return E_PROTOCOL_VERSION with exit 1."
+        },
+        {
+          "id": "exit-8",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Expiry could introduce another queue.",
+          "evidence": "judge.6",
+          "disposition": "settled",
+          "resolution": "Project a bounded sample by age and count; no persistent sample lifecycle."
+        },
+        {
+          "id": "exit-9",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Piped submission needs a separate contract.",
+          "evidence": "judge.3",
+          "disposition": "settled",
+          "resolution": "Prove noninteractive submission through stdin."
+        },
+        {
+          "id": "exit-10",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "The payload and next might duplicate one implementation.",
+          "evidence": "judge.1 and judge.2",
+          "disposition": "settled",
+          "resolution": "Retain the two named concerns. Isolate the pure codec from work creation and storage."
+        },
+        {
+          "id": "exit-11",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.simplify",
+          "claim": "A duplicated stamp could disagree.",
+          "evidence": "design.data_models",
+          "disposition": "settled",
+          "resolution": "Bind the receipt to the single canonical request."
+        },
+        {
+          "id": "exit-12",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Repeated reasoning obscures boundaries.",
+          "evidence": "decisions",
+          "disposition": "settled",
+          "resolution": "Keep the full rationale once."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-3-isolate-agent-payload",
+        "node": "judge.1",
+        "title": "isolate-agent-payload",
+        "tldr": "Return a generic assignment envelope with host-specific typed evidence.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add native fixture decoding and bounded rendering. Cover Cap, a Dewey work without spans, absent proposals and typed authorization refusal. Exercise the pure wire codec independently of work acquisition, including distinct bad version and malformed request exits.",
+        "output": "taste/, test/unit/taste_compare/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Return a generic assignment envelope with host-specific typed evidence.",
+          "prove_by": [
+            "dune runtest test/unit/taste_compare",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Non-Cap payloads compile and round-trip without dummy topic fields. Invalid version or unauthorized request returns no example. Neither rejected request exposes evidence or changes assignments.",
+          "trace": [
+            "Design trace: Dewey work -> common stamp + work payload",
+            "taste/, test/unit/taste_compare/, test/eval_consumer/"
+          ]
+        }
+      },
+      {
+        "id": "node-3-recover-open-work",
+        "node": "judge.2",
+        "title": "recover-open-work",
+        "tldr": "Keep next repeatable across worker crashes without a lease or destructive dequeue.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-3-isolate-agent-payload"
+        ],
+        "intent": "Project the oldest open work using stable keys. Reopen the temporary store and interleave two readers before any write. Supersede changed evidence. Create work through actual eligible capture, not preseeded rows. A revision requiring assessment atomically supersedes its predecessor.",
+        "output": "taste/, test/unit/taste_compare/",
+        "acceptance": {
+          "objective": "Keep next repeatable across worker crashes without a lease or destructive dequeue.",
+          "prove_by": [
+            "dune runtest test/unit/taste_compare",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Readers agree on identity and stamp before submission; no claims are leaked. Missing graders stay pending. Exactly one initial ID and one replacement on revision. Duplicate captures, restart and repeated next allocate no work.",
+          "trace": [
+            "Design trace: reader crashes -> restart -> same next; new revision -> old assignment stale",
+            "taste/, test/unit/taste_compare/"
+          ]
+        }
+      },
+      {
+        "id": "node-3-deduplicate-suggestions",
+        "node": "judge.3",
+        "title": "deduplicate-suggestions",
+        "tldr": "Store one machine assessment and its retry receipt in a single transaction.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-3-recover-open-work"
+        ],
+        "intent": "Test two writers with the same key, conflicting payloads and competing distinct keys. Simulate a lost acknowledgement across process restart. Recheck permission on retries. Pipe a valid JSON request through the native fixture and assert exit 0.",
+        "output": "taste/, test/unit/taste_compare/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Store one machine assessment and its retry receipt in a single transaction.",
+          "prove_by": [
+            "dune runtest test/unit/taste_compare",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Identical retry returns the original receipt, changed request conflicts, competing loser is stale. No review, grant or new work is fabricated. Malformed and unsupported requests leave work open.",
+          "trace": [
+            "Design trace: commit -> crash before acknowledgement -> retry -> one receipt",
+            "taste/, test/unit/taste_compare/, test/eval_consumer/"
+          ]
+        }
+      },
+      {
+        "id": "node-3-separate-compare",
+        "node": "judge.4",
+        "title": "separate-compare",
+        "tldr": "Compare frozen proposals without calling a live prediction or changing stored evidence.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-3-isolate-agent-payload"
+        ],
+        "intent": "Use exact known topic sets and separate boundary results. Include a fix, regression, abstention, exclusion and unreviewed case. Snapshot live tables before and after two comparisons.",
+        "output": "taste/, test/unit/taste_compare/",
+        "acceptance": {
+          "objective": "Compare frozen proposals without calling a live prediction or changing stored evidence.",
+          "prove_by": [
+            "dune runtest test/unit/taste_compare",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "All denominators reconcile. Input order and topic permutation preserve scores. Runs, revisions, grants and assignments are identical.",
+          "trace": [
+            "Design trace: same topics on wrong spans -> boundary miss, not two topic failures",
+            "taste/, test/unit/taste_compare/"
+          ]
+        }
+      },
+      {
+        "id": "node-3-derive-judge-trace",
+        "node": "judge.5",
+        "title": "derive-judge-trace",
+        "tldr": "Report the costs and mistakes of two judges without a stage execution framework.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-3-separate-compare"
+        ],
+        "intent": "Use a scripted composite and a single judge over identical permitted inputs. Emit optional traces. Check a confidently missed error and an unnecessary flag.",
+        "output": "taste/, test/unit/taste_compare/",
+        "acceptance": {
+          "objective": "Report the costs and mistakes of two judges without a stage execution framework.",
+          "prove_by": [
+            "dune runtest test/unit/taste_compare",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Observed stage totals reconcile. Missing costs remain unavailable. Exact reviewed {unknown} matches score successfully; missing answers are neither successes nor known misses.",
+          "trace": [
+            "Design trace: one early stop + one deferral -> second stage reached once",
+            "taste/, test/unit/taste_compare/"
+          ]
+        }
+      },
+      {
+        "id": "node-judge-6-review-memo-rows",
+        "node": "judge.6",
+        "title": "review-memo-rows",
+        "tldr": "Edit one flagged child in context and spot-check routine work without clearing a queue.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-3-deduplicate-suggestions"
+        ],
+        "intent": "Implement native review over the same callbacks. Prioritize cannot-judge. Show grouped reasons, skip and independent spot checks. Test narrow and wide views, split, merge, relabel, stale save, Esc and interrupted terminal. Suspend shortcuts in edit mode. Project samples under deterministic as-of age and count bounds without storing an expiry transition.",
+        "output": "taste/, test/unit/taste_compare/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Edit one flagged child in context and spot-check routine work without clearing a queue.",
+          "prove_by": [
+            "dune runtest test/unit/taste_compare",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "A week away yields bounded attention, not seven days of tasks. Spot checks never count as flags. Escape unwinds the current editor without confirming sibling rows. Only review rejects redirected stdin or stdout before any evidence access.",
+          "trace": [
+            "Design trace: split B -> B1/B2 unconfirmed; A unchanged; pipe -> E_NOT_INTERACTIVE",
+            "taste/, test/unit/taste_compare/, test/eval_consumer/"
+          ]
+        }
+      },
+      {
+        "id": "node-3-run-installed-cap",
+        "node": "judge.7",
+        "title": "run-installed-cap",
+        "tldr": "Make the installed Cap memo rehearsal mandatory before any local fitting.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-3-derive-judge-trace",
+          "node-judge-6-review-memo-rows"
+        ],
+        "intent": "Extend the explicit --cap lane. Extract only pinned source 220495857581abad01d70d8b537d02ed20e7af3a. Run the independent installed caller against disposable stores. Split one synthetic memo, flag a mistake, correct it, restart and compare. Invoke real Classifier.preview; never call live delivery.",
+        "output": "test/eval_consumer/",
+        "acceptance": {
+          "objective": "Make the installed Cap memo rehearsal mandatory before any local fitting.",
+          "prove_by": [
+            "make check",
+            "./scripts/run-suites --only eval-consumer",
+            "dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
+            "make check-full"
+          ],
+          "done_when": "Require mode=parity, all eight original route/reason cases and a separate memo-workflow success marker. Fail closed on missing checkout, wrong pin, duplicate evidence or missing proof.",
+          "trace": [
+            "Design trace: synthetic memo -> correction -> restart -> comparison + mailbox preview -> no delivery",
+            "test/eval_consumer/"
+          ]
+        }
+      }
+    ]
+  }
+}

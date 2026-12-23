@@ -1,0 +1,388 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-route-providers",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Route bp3 taste to explicitly trusted hosts",
+  "tldr": "List providers without launching them and route one review or comparison to a trusted application without centralizing its evidence.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "problem": "Repository registration says where a repo lives, not what bp3 may execute. The controller needs exact target resolution without loading operational databases.",
+      "goal": "List providers without launching them and route one review or comparison to a trusted application without centralizing its evidence.",
+      "demo": [
+        "bp3 taste list -> metadata only, including cap.topics. bp3 taste status -> aggregate counts plus an unavailable provider, not invented zeros.",
+        "bp3 taste review cap.topics -> the host terminal. bp3 taste compare dewey.category -> a bounded report from one trusted host."
+      ],
+      "success_picture": [
+        "Two isolated installed fixtures agree with their native commands. No raw evidence reaches the router logs.",
+        "Verify the Cap, Dewey and esc3 follow-up descriptions. A downstream install never gates the library release."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "The existing registered-repo catalog supplies stable IDs and canonical roots. Registry process envelopes are not a terminal protocol. Strict JSON requires separate stderr and refusal on overflow.",
+        "files_read": [
+          "docs/maps/bp3-taste/map.json",
+          "docs/maps/bp3-taste/auto-red-ink-record.md",
+          "context.json",
+          "src/registry/registry.ml",
+          "src/registry/registry_io.ml",
+          "src/repo/repo_store.ml",
+          "src/quest/gitx.ml",
+          "src/quest/json_decode.ml",
+          "src/quest/main.ml",
+          "test/suites.tsv"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/",
+            "takeaway": "Search order can shadow a named command. Require an explicit installed binding."
+          },
+          {
+            "source": "https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle",
+            "takeaway": "Reject unsupported protocol versions before using payloads. This is a design reference, not a new protocol dependency."
+          }
+        ],
+        "constraints_challenged": [
+          "Use the repo manifest or PATH to choose an executable and read each host DB directly. Rejected; use the boundary in decisions[0]."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Wave 5 of bp3-taste, after 2026-12-22-taste-local-experiments. The Map Book orders quests.",
+        "Manual CLI gate, discovery, status, targeted review and comparison, two disposable installed fixtures, completions and host handoffs."
+      ],
+      "out": [
+        "Private next/suggest routes, central SQLite, provider deployment, remote services and arbitrary manifest commands.",
+        "Do not modify downstream repositories, activate a live Taste, use private examples or release anything."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 taste list; bp3 taste status [repo]; bp3 taste review <repo>.<taste>; bp3 taste compare <repo>.<taste>. Split at the final dot; local Taste names contain no dot. Exact names only.",
+        "Existing backpack.json provides[]: taste:provider plus one taste:offers:<local> per advertised name. Local matches ^[a-z][a-z0-9-]*$. Reject duplicate declarations, missing base marker and malformed names using the existing capability decoder. Discovery requires no trust or new Backpack fields.",
+        "Before execution only, read owner-installed $HOME/.config/bp3/taste-bindings.json outside registered roots. Version 1 has a bindings array with unique repo_id, canonical_root, absolute executable and approved identity (device, inode, size, modification and change timestamps). Require owner-controlled file and directory not writable by others. No checkout, manifest, PATH or environment override chooses the binary.",
+        "After independently verifying the installation, the owner records the exact resolved identity and path. Reject symlinks, non-regular or non-executable targets, changed metadata, duplicates and root mismatch. Revalidate immediately before launch. Replacement requires fresh approval. Fixtures use a private temporary HOME. This assumes a trusted owner-controlled installation, not an adversarial writer racing execution."
+      ],
+      "outputs": [
+        "List launches nothing. Status returns counts and explicitly unavailable providers, not content. Review delegates to one native terminal. Compare returns only aggregate versions, counts and exclusions.",
+        "Read output selects TTY tables or one JSON verdict when piped. --format json|table for reads; list format only for collections. List with no declarations and aggregate status with no providers are empty success. Partial aggregate availability returns exit 0 and unavailable rows. Zero successes from a nonempty set returns E_PROVIDER_FAILED exit 1 with sanitized reasons. Targeted status propagates the specific failure.",
+        "Wire v1: list is metadata only. Invoke absolute executable with argv taste status --format json or taste compare <local> --format json. Interactive taste review <local> uses the terminal, no machine envelope. Status has no local-name field.",
+        "Machine response: one JSON object {version:1,ok:true,data} or {version:1,ok:false,error:{code}}. Status data = {unit,counts:{flags,samples,routine,confirmed,pending,gaps},authorization,execution,freshness}; unit is items. Authorization enabled|disabled|mixed, execution idle|waiting|running|failed|mixed, freshness absent|stale|ready|mixed. Compare data = {taste,version,dataset,baseline,candidate,total,excluded,pending,abstained,improved,regressed,still_passing,still_failing}. Require requested local name and seven disjoint counts summing to total. Counts and versions are nonnegative integers <= 2147483647. Identifiers are ASCII tokens up to 128 bytes. No raw cases or unrecognized fields."
+      ],
+      "error_codes": [
+        "Exit 2: E_USAGE malformed address, E_NOT_FOUND unknown repo, E_UNBOUND_PROVIDER missing or mismatched trust, E_UNKNOWN_TASTE undeclared name, E_NOT_INTERACTIVE redirected review.",
+        "Exit 1: E_PROVIDER_FAILED, E_TIMEOUT, E_INVALID_RESPONSE, E_PROTOCOL_VERSION or E_NO_TEST_CASES. Refusals emit a typed error without raw subprocess data. A targeted failure never changes hosts.",
+        "Timeout after 5 seconds takes precedence, then stdout over 1 MiB or stderr over 64 KiB (E_INVALID_RESPONSE), then signal or abnormal exit (E_PROVIDER_FAILED). Reject malformed JSON, duplicate keys, extra values and unknown fields. Reject unsupported version distinctly. Only a whitelisted error matching its exit class can propagate. Success requires exit 0. Never return raw streams. Interactive review is exempt from machine timeouts."
+      ]
+    },
+    "design": {
+      "summary": "Pure resolution and strict response decoding sit behind thin argv and terminal adapters. The router neither loads the library database nor starts training.",
+      "data_models": [
+        "Discovery rows include registered name, ID, canonical root and declared local names. A binding is a host installation approval, not a second discovery catalog.",
+        "Execution requests are Status | Compare of local_name | Review of local_name. Version the machine envelope. No dummy name or arbitrary arguments."
+      ],
+      "state_machine": [
+        "List stops at static metadata, even for unbound hosts. Resolve the host first and check declared local names only for compare/review. Verify the binding separately before execution. Never accept a command supplied by a checkout.",
+        "Only interactive review transfers the foreground terminal after confirmation. Restore terminal and signal handling on success, refusal, cancellation or child failure."
+      ],
+      "functions": [
+        "Compose Result-returning parse, resolve, invoke and decode functions. Use shared applicative Json_decode for strict field validation. Render once.",
+        "Fixed argv without shell; enforce finite time, bytes and child cleanup for machine responses. Reject truncated, multiple or wrong-version documents. Do not log child streams."
+      ],
+      "layout": [
+        "src/quest/taste_router*.ml plus src/quest/{main,cli,names}.ml and dune. Reuse read-only registry APIs; no changes to provider repos.",
+        "context.json, README.md, completions/_bp3, completions/bp3.bash, test/completion.sh, test/cli-format.sh, test/taste_router.sh and test/suites.tsv."
+      ],
+      "names": [
+        "taste:provider is a registry capability. cap.topics is a routed judgment. The two syntaxes are not aliases."
+      ],
+      "concepts": [
+        "Discovery is not execution authority. A host owns its decisions. The library release is independent of live adoption."
+      ],
+      "diagrams": [
+        {
+          "title": "Route bp3 taste to explicitly trusted hosts",
+          "format": "ascii",
+          "lines": [
+            "list -> metadata only",
+            "status or compare -> trusted binding -> bounded JSON",
+            "review -> confirmation -> native terminal -> restore"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Use the repo manifest or PATH to choose an executable and read each host DB directly.",
+          "why_rejected": "See decisions[0] for the accepted boundary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A registered checkout advertises an arbitrary executable",
+          "mitigation": "Refuse before launch; require the trusted identity."
+        },
+        {
+          "scenario": "One host times out",
+          "mitigation": "Report unavailable and preserve healthy counts. No implicit zero."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Automatic review: keep the smallest working boundary",
+        "before": "Use the repo manifest or PATH to choose an executable and read each host DB directly.",
+        "after": "Use the existing registry for discovery and a separate owner-approved installation binding for execution. Delegate all evidence access to the host.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Evidence rather than assumptions",
+        "before": "A shell wrapper is easy but cannot separate interactive terminal ownership from bounded data responses.",
+        "after": "Use fixed argv, separate descriptors, typed decoding and a distinct foreground terminal path. No fleet daemon.",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "router-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "constraints-signoff",
+          "claim": "A new bp3 taste surface requires independent signed approval before code. Only existing OCaml, Bash and grandfathered completions.",
+          "evidence": "context.json#chapters.rules.signoffs",
+          "disposition": "settled",
+          "resolution": "No implementation until the explicit new surface sign-off is available and the map wave is unlocked. No inferred or unattended authorization."
+        },
+        {
+          "id": "router-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.simple-made-easy-density",
+          "claim": "Use the repo manifest or PATH to choose an executable and read each host DB directly.",
+          "evidence": "context.json#chapters.craft",
+          "disposition": "settled",
+          "resolution": "Apply decisions[0] and the acceptance cases below."
+        },
+        {
+          "id": "router-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense",
+          "claim": "A shell wrapper is easy but cannot separate interactive terminal ownership from bounded data responses.",
+          "evidence": "context.json#chapters.claims; src/registry/registry.ml",
+          "disposition": "settled",
+          "resolution": "Use decisions[1] as the independent proof."
+        },
+        {
+          "id": "exit-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.discovery-source",
+          "claim": "Capabilities did not enumerate local names.",
+          "evidence": "src/quest/backpack.ml:289-301,737-747",
+          "disposition": "settled",
+          "resolution": "Encode names in existing provides[]."
+        },
+        {
+          "id": "exit-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.binding-authority",
+          "claim": "Trust lacked a storage location or replacement policy.",
+          "evidence": "contract.inputs",
+          "disposition": "settled",
+          "resolution": "Require explicit external approval metadata, ownership checks and reauthorization."
+        },
+        {
+          "id": "exit-6",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.provider-wire-contract",
+          "claim": "Fixtures could disagree on fields and exits.",
+          "evidence": "router.3",
+          "disposition": "settled",
+          "resolution": "Pin argv, envelope, limits and failure cases."
+        },
+        {
+          "id": "exit-7",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.status-failure-semantics",
+          "claim": "Total or targeted failure could look successful.",
+          "evidence": "contract.outputs",
+          "disposition": "settled",
+          "resolution": "Specify empty, partial, unavailable and targeted outcomes separately."
+        },
+        {
+          "id": "exit-8",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Status does not accept a local name.",
+          "evidence": "design.data_models",
+          "disposition": "settled",
+          "resolution": "Model three request variants; list stays local."
+        },
+        {
+          "id": "exit-9",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.simplify",
+          "claim": "Discovery was entangled with approval.",
+          "evidence": "router.2",
+          "disposition": "settled",
+          "resolution": "Require authority only at execution."
+        },
+        {
+          "id": "exit-10",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Repeated rationale did not add proof.",
+          "evidence": "decisions",
+          "disposition": "settled",
+          "resolution": "Refer to the decisions from distinct findings."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-router-1-sign-command",
+        "node": "router.1",
+        "title": "sign-command",
+        "tldr": "Require separate owner authorization for the public bp3 taste command and its scope.",
+        "kind": "human-gate",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Teach the four verbs, exact public names, private-host boundary, binding and failure semantics. No automation may create the dated approval. Include binding location, identity checks, reauthorization and wire protocol in the pitch. No real binding writes in this quest.",
+        "output": "Explicit CLI owner decision before code.",
+        "acceptance": {
+          "objective": "Require separate owner authorization for the public bp3 taste command and its scope.",
+          "prove_by": [
+            "Inspect context.json#chapters.rules.surfaces and the dated decision. Reject automatic approval."
+          ],
+          "done_when": "Owner words cover this CLI specifically; library approval alone leaves the gate blocked.",
+          "trace": [
+            "Design trace: library only -> blocked; explicit CLI approval -> eligible",
+            "Explicit CLI owner decision before code."
+          ]
+        }
+      },
+      {
+        "id": "node-5-reject-invalid-targets",
+        "node": "router.2",
+        "title": "reject-invalid-targets",
+        "tldr": "Resolve exact registered Taste names without starting a provider during discovery.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-router-1-sign-command"
+        ],
+        "intent": "Record approved CLI scope. Implement discovery and a single resolver shared by all calls. Add the fixture suite. Count launches using a sentinel. Reject malformed, absent, unbound and unknown targets separately. Use existing provides[] grammar. Test duplicate declarations, missing, duplicate and malformed bindings, changed roots and executable replacement.",
+        "output": "context.json, src/quest/taste_router*.ml, src/quest/{main,cli,names}.ml, src/quest/dune, test/taste_router.sh, test/suites.tsv",
+        "acceptance": {
+          "objective": "Resolve exact registered Taste names without starting a provider during discovery.",
+          "prove_by": [
+            "make check",
+            "./test/taste_router.sh",
+            "make check-full"
+          ],
+          "done_when": "Listing invokes no child. Invalid names, stale root and changed executable never launch. Distinct registered names never alias. Rejected bindings have zero launches. Status needs no local name.",
+          "trace": [
+            "Design trace: cap:topics -> E_USAGE; unknown.topics -> E_NOT_FOUND; untrusted cap -> E_UNBOUND_PROVIDER",
+            "context.json, src/quest/taste_router*.ml, src/quest/{main,cli,names}.ml, src/quest/dune, test/taste_router.sh, test/suites.tsv"
+          ]
+        }
+      },
+      {
+        "id": "node-router-3-check-provider-responses",
+        "node": "router.3",
+        "title": "check-provider-responses",
+        "tldr": "Read bounded status and comparison responses from two isolated installed fixtures.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-5-reject-invalid-targets"
+        ],
+        "intent": "Verify approved binding just before launch. Exercise status, compare, timeout, cancellation, malformed or trailing JSON, unsupported version, oversized responses and nonzero child exit. Test private canaries in discarded streams. Use golden wire documents shared by the two fixtures. Exercise duplicate keys, unknown fields, private payloads, wrong count sums, total failure and exit/payload conflicts.",
+        "output": "src/quest/taste_router*.ml and test/taste_router.sh",
+        "acceptance": {
+          "objective": "Read bounded status and comparison responses from two isolated installed fixtures.",
+          "prove_by": [
+            "./test/taste_router.sh",
+            "make check-full"
+          ],
+          "done_when": "Both native comparisons agree with routed counts. A failed peer is unavailable. No private bytes appear in logs or error output. Golden reports agree. All-unavailable status is a typed failure.",
+          "trace": [
+            "Design trace: healthy plus timeout -> one valid count and one unavailable host",
+            "src/quest/taste_router*.ml and test/taste_router.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-router-4-delegate-review-terminal",
+        "node": "router.4",
+        "title": "delegate-review-terminal",
+        "tldr": "Transfer review to exactly one confirmed host and restore terminal ownership on every exit.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-5-reject-invalid-targets"
+        ],
+        "intent": "Test foreground behavior using an isolated terminal fixture. Refuse redirected stdin or stdout before provider execution. Never collect private prompts or responses.",
+        "output": "src/quest/taste_router*.ml and test/taste_router.sh",
+        "acceptance": {
+          "objective": "Transfer review to exactly one confirmed host and restore terminal ownership on every exit.",
+          "prove_by": [
+            "./test/taste_router.sh",
+            "make check-full"
+          ],
+          "done_when": "Cancel, EOF, interrupt and error restore the terminal. Both pipe cases return E_NOT_INTERACTIVE and leave a zero-launch sentinel.",
+          "trace": [
+            "Design trace: pipe -> refusal; confirmed review -> host -> interrupt -> terminal restored",
+            "src/quest/taste_router*.ml and test/taste_router.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-router-5-verify-provider-handoffs",
+        "node": "router.5",
+        "title": "verify-provider-handoffs",
+        "tldr": "Verify public help, format parity, completions and the three downstream feedback plans.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-router-3-check-provider-responses",
+          "node-router-4-delegate-review-terminal"
+        ],
+        "intent": "Exercise every verb with two disposable providers. Cross-check host_followups in the map: registered owner, proposed slug, required releases, local Tastes and a proof. Keep local registration checks out of hermetic suites. No host writes.",
+        "output": "README.md, completions/, test/{completion,cli-format,taste_router}.sh and test/suites.tsv",
+        "acceptance": {
+          "objective": "Verify public help, format parity, completions and the three downstream feedback plans.",
+          "prove_by": [
+            "./test/taste_router.sh",
+            "./test/completion.sh",
+            "./test/cli-format.sh",
+            "bp3 repo list --format json",
+            "bp3 map check bp3-taste --format json",
+            "make check-full"
+          ],
+          "done_when": "Completion and format suites agree with help. Cap goes first; Dewey and esc3 feed back independently after Cap and the taxonomy prerequisite for esc3. No installed host is required for release.",
+          "trace": [
+            "Design trace: list -> select exact name -> compare -> verify three planned feedback routes",
+            "README.md, completions/, test/{completion,cli-format,taste_router}.sh and test/suites.tsv"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,341 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-types",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Install a typed Taste and preview its source",
+  "tldr": "A separate OCaml caller can define and inspect a judgment without starting capture or linking the quest engine.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "problem": "The installed bp3.evals caller needs a prediction. A host cannot declare what it wants to learn first, or show why a requested source is missing.",
+      "goal": "A separate OCaml caller can define and inspect a judgment without starting capture or linking the quest engine.",
+      "demo": [
+        "A supplied Cap memo yields two illustrative messages. Validate their proposed types without storing either message.",
+        "Preview esc3.coach with a day reader but no advice-request event: show the missing event and leave recording off."
+      ],
+      "success_picture": [
+        "One public bp3.taste library in package bp3. Bp3.Taste.Evals, Review and Export work outside the source tree.",
+        "Two different preview values leave one identical description. Malformed descriptors cannot load code."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "evals/dune sets the link name; the wrapper controls OCaml paths. probe.ml copies the producer, checks exact installed interfaces and compiles the guide. Its routine lane alone cannot establish Cap parity.",
+        "files_read": [
+          "docs/maps/bp3-taste/map.json",
+          "docs/maps/bp3-taste/auto-red-ink-record.md",
+          "context.json",
+          "evals/dune",
+          "evals/evals.mli",
+          "evals/review.mli",
+          "evals/export.mli",
+          "src/quest/json_decode.ml",
+          "test/unit/eval_cases/check-install.sh",
+          "test/eval_consumer/probe.ml",
+          "test/eval_consumer/cap_source.ml",
+          "test/suites.tsv",
+          "dune-project"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://dune.readthedocs.io/en/stable/reference/dune/library.html",
+            "takeaway": "Check wrapping and public_name separately."
+          },
+          {
+            "source": "https://dune.readthedocs.io/en/stable/reference/aliases/install.html",
+            "takeaway": "Prove use from an install prefix, not just a workspace build."
+          }
+        ],
+        "constraints_challenged": [
+          "Publish both libraries or link a consumer against bp3_quest to reuse its decoder. Rejected; use the boundary in decisions[0]."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Wave 1 of bp3-taste, after 2026-12-19-eval-consumer. The Map Book orders quests.",
+        "Explicit approval, Dune move, safe definition decoding and pure preview.",
+        "Preserve scoring, review, export and installed parity."
+      ],
+      "out": [
+        "SQLite activation, training, CLI routing and host hooks. No legacy link alias or global installation.",
+        "Do not modify downstream repositories, activate a live Taste, use private examples or release anything."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Host-local name, positive version, purpose, named event, named projection and review bindings, input/context/proposal/answer schemas, vocabulary and exclusions.",
+        "Supply compiled host bindings and typed demonstration input plus optional expected value separately."
+      ],
+      "outputs": [
+        "Encode and decode the definition as versioned JSON. Return Ready or Blocked with a missing binding, proposed example shape and smallest host change.",
+        "Installed caller sees Bp3.Taste, not top-level Bp3.Evals. Announce link and wrapper breaks under ## Breaking changes at release."
+      ],
+      "error_codes": [
+        "Typed Invalid_descriptor for duplicate or unexpected fields, bad encodings, unsupported versions or exceeded bounds. A valid but unsupported event is Blocked, never executable.",
+        "Reject binding type mismatches before calling host code. Preserve all independent field errors."
+      ]
+    },
+    "design": {
+      "summary": "The agent authors data. Only compiled OCaml supplies behavior. Validation is a derived result, not a persisted permission.",
+      "data_models": [
+        "Closed GADT witnesses for text, named records, lists and optional values. Pack existential witnesses for discovery. Reconcile with a compiled codec by structural equality proof, including fields and vocabulary version.",
+        "Structural equality stays generic. Only the compiled Cap fixture validates membership, duplicate-free topics and set equality. Omission, empty and unknown differ. No Obj.magic, Marshal or executable JSON."
+      ],
+      "state_machine": [
+        "Reject inputs over 64 KiB before parsing. Scan nesting outside quoted strings with escape handling, rejecting depth over 32 before Yojson materialization. Enforce at most 64 fields per object and 256 list elements, rejecting duplicates and unknown shapes. Map malformed or excessive inputs to Invalid_descriptor. Reconstruct witnesses and check supplied metadata without writes."
+      ],
+      "functions": [
+        "Applicative decode accumulates field errors. Result-returning validation precedes any binding lookup. Keep one deterministic encoder.",
+        "Preserve Evals.Make, review stamps, export visibility and exact route-reason order."
+      ],
+      "layout": [
+        "evals/ -> taste/ with explicit bp3.ml facade, .mli interfaces, private decoder and updated guide. No new public Dune package.",
+        "Migrate test/unit/eval_{cases,review,export}, test/eval_consumer, test/suites.tsv selection and context.json sign-off together.",
+        "In every wave that changes installed interfaces, update test/eval_consumer/probe.ml in the same revision. Copy only the pure decoder source the producer needs, without bp3_quest."
+      ],
+      "names": [
+        "Taste = a versioned judgment contract. Preview = a simulated example, not consent or a stored prediction."
+      ],
+      "concepts": [
+        "Equal names do not prove equal types. Demonstration values never become evidence."
+      ],
+      "diagrams": [
+        {
+          "title": "Install a typed Taste and preview its source",
+          "format": "ascii",
+          "lines": [
+            "descriptor + host metadata -> validate -> Ready | Blocked",
+            "sample + validated shape -> render only; zero effects"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Publish both libraries or link a consumer against bp3_quest to reuse its decoder.",
+          "why_rejected": "See decisions[0] for the accepted boundary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Fresh install leaks an internal module",
+          "mitigation": "Compile a negative caller and assert the precise diagnostic."
+        },
+        {
+          "scenario": "Missing event",
+          "mitigation": "Name the absent hook; no substitute telemetry read."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Automatic review: keep the smallest working boundary",
+        "before": "Publish both libraries or link a consumer against bp3_quest to reuse its decoder.",
+        "after": "Move the public library once. Reuse the pure Json_decode source privately at build time and copy its source into the isolated producer. Do not publish quest internals.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Evidence rather than assumptions",
+        "before": "Green workspace tests alone can mask a broken installed API.",
+        "after": "Use one isolated consumer for the positive and negative interfaces. Preserve the small existing unit checks without adding another install harness.",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "types-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "constraints-signoff",
+          "claim": "A sign-off for bp3.evals does not cover replacing it with bp3.taste.",
+          "evidence": "context.json#chapters.rules.signoffs",
+          "disposition": "settled",
+          "resolution": "No implementation until the explicit new surface sign-off is available and the map wave is unlocked. No inferred or unattended authorization."
+        },
+        {
+          "id": "types-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.simple-made-easy-density",
+          "claim": "Publish both libraries or link a consumer against bp3_quest to reuse its decoder.",
+          "evidence": "context.json#chapters.craft",
+          "disposition": "settled",
+          "resolution": "Apply decisions[0] and the acceptance cases below."
+        },
+        {
+          "id": "types-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense",
+          "claim": "Green workspace tests alone can mask a broken installed API.",
+          "evidence": "context.json#chapters.claims; evals/dune",
+          "disposition": "settled",
+          "resolution": "Use decisions[1] as the independent proof."
+        },
+        {
+          "id": "exit-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.install-allowlist-order",
+          "claim": "An intermediate interface change can break the next installed caller.",
+          "evidence": "test/eval_consumer/probe.ml:26-33",
+          "disposition": "settled",
+          "resolution": "Require exact allowlist changes at each node, including types.3."
+        },
+        {
+          "id": "exit-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.decode-resource-bounds",
+          "claim": "Post-parse depth checks are too late.",
+          "evidence": "src/quest/json_decode.ml:215-217",
+          "disposition": "settled",
+          "resolution": "Bound bytes and lexical nesting before parsing; check structural limits and malformed data at types.3."
+        },
+        {
+          "id": "exit-6",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.install-script-coverage",
+          "claim": "Dune unit tests omit the standalone negatives.",
+          "evidence": "test/unit/eval_cases/check-install.sh",
+          "disposition": "settled",
+          "resolution": "Run both negative fixtures and verify the suite selector at types.2."
+        },
+        {
+          "id": "exit-7",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Review chapters repeat one rationale.",
+          "evidence": "chapters.decisions",
+          "disposition": "settled",
+          "resolution": "Keep decision detail in one place."
+        },
+        {
+          "id": "exit-8",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.simplify",
+          "claim": "Topic vocabulary is not a structural type.",
+          "evidence": "chapters.design.data_models",
+          "disposition": "settled",
+          "resolution": "Validate vocabulary and equality in the host binding."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-types-1-sign-library",
+        "node": "types.1",
+        "title": "sign-library",
+        "tldr": "Obtain explicit owner words for the new OCaml link name and breaking module paths.",
+        "kind": "human-gate",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Teach bp3.evals -> bp3.taste, Bp3.Taste, installed dependencies and no compatibility shim. Require an explicit dated decision; planning LGTM is not this approval.",
+        "output": "Owner decision recorded before any code revision.",
+        "acceptance": {
+          "objective": "Obtain explicit owner words for the new OCaml link name and breaking module paths.",
+          "prove_by": [
+            "Inspect context.json#chapters.rules.signoffs and the new owner response. Reject automatic approval."
+          ],
+          "done_when": "Exact owner authorization is available for the following context.json change. Otherwise stop.",
+          "trace": [
+            "Design trace: existing evals approval alone -> blocked",
+            "Owner decision recorded before any code revision."
+          ]
+        }
+      },
+      {
+        "id": "node-types-2-install-facade",
+        "node": "types.2",
+        "title": "install-facade",
+        "tldr": "Migrate the package and every installed caller without exposing a second library.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-types-1-sign-library"
+        ],
+        "intent": "Record the dated words. Move sources, adjust README examples, Dune stanzas, negative fixtures, producer copy list and suite paths. Preserve exact installed interface allowlist; keep implementation helpers private. Set the slow suite selector to taste/* instead of evals/*. Update the standalone install script as well as the consumer.",
+        "output": "taste/, context.json, dune-project, test/unit/eval_*/, test/eval_consumer/, test/suites.tsv",
+        "acceptance": {
+          "objective": "Migrate the package and every installed caller without exposing a second library.",
+          "prove_by": [
+            "make check",
+            "./scripts/run-suites --only eval-consumer",
+            "dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
+            "make check-full",
+            "bash test/unit/eval_cases/check-install.sh",
+            "scripts/check-changed.sh --list taste/bp3.ml"
+          ],
+          "done_when": "Only bp3.taste resolves from a clean prefix. Old link and private helpers fail for the intended reason. Existing eight pinned parity cases pass. The selector includes eval-consumer. Both wrong_answer and swapped_ids fail with the expected type diagnostics.",
+          "trace": [
+            "Design trace: install -> fresh external build -> negative probes -> pinned parity",
+            "taste/, context.json, dune-project, test/unit/eval_*/, test/eval_consumer/, test/suites.tsv"
+          ]
+        }
+      },
+      {
+        "id": "node-types-3-decode-witnesses",
+        "node": "types.3",
+        "title": "decode-witnesses",
+        "tldr": "Round-trip bounded JSON into typed witnesses without loading executable behavior.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-types-2-install-facade"
+        ],
+        "intent": "Implement strict encoding, structural matching and finite bounds. Test each bound at and just beyond the limit; reject duplicate names, unsupported tags and mismatched nesting. Keep implementation units private. Update the installed probe atomically with any interface growth.",
+        "output": "taste/, test/unit/eval_cases/ and test/eval_consumer/probe.ml",
+        "acceptance": {
+          "objective": "Round-trip bounded JSON into typed witnesses without loading executable behavior.",
+          "prove_by": [
+            "dune runtest test/unit/eval_cases",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Generated valid shapes round-trip. Structurally different schemas never produce an equality proof. Bad input yields typed errors, not exceptions. Deeply nested malformed input fails before JSON materialization. Brackets in quoted strings do not count as nesting.",
+          "trace": [
+            "Design trace: decode list(text) as list(record) -> type mismatch",
+            "taste/, test/unit/eval_cases/ and test/eval_consumer/probe.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-1-isolate-preview",
+        "node": "types.4",
+        "title": "isolate-preview",
+        "tldr": "Show an example or a missing event without persisting demonstration data.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-types-3-decode-witnesses"
+        ],
+        "intent": "Separate descriptor and preview inputs. Use Cap and the missing coaching hook. In a fresh process decode the descriptor again and verify the same outcome. Update public interface checks with changes.",
+        "output": "taste/, test/unit/eval_cases/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Show an example or a missing event without persisting demonstration data.",
+          "prove_by": [
+            "dune runtest test/unit/eval_cases",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Two samples yield identical serialized definitions; no file writes, agent calls, activation or hidden answers. Valid binding works after restart.",
+          "trace": [
+            "Design trace: day metadata only -> Blocked(advice_requested); same schema with hook -> Ready",
+            "taste/, test/unit/eval_cases/, test/eval_consumer/"
+          ]
+        }
+      }
+    ]
+  }
+}

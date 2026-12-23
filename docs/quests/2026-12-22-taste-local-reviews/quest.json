@@ -1,0 +1,391 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-local-reviews",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Keep local examples and reviews across restarts",
+  "tldr": "Each host profile records eligible examples before prediction and keeps unrelated reviews intact through corrections.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "problem": "Current review assumes a run. A new message may have neither run nor answer, and retrying a missed host event can recapture data the owner paused.",
+      "goal": "Each host profile records eligible examples before prediction and keeps unrelated reviews intact through corrections.",
+      "demo": [
+        "Two profiles in one folder record the same source key without sharing evidence.",
+        "Confirm A. Split sibling B. Restart: unchanged A retains its answer, B1 and B2 have none."
+      ],
+      "success_picture": [
+        "An inactive definition records nothing. Activation records the first eligible commit once. No label-only review fabricates a run.",
+        "Pause, restart, deletion, conflicting revisions and out-of-order recovery never leak another profile or revive evidence."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Review.save_expected guards a case/run/revision. Adapt the pure transition, not the assumption that every example has a run. Use the immediate transaction pattern, never the bp3 state opener.",
+        "files_read": [
+          "docs/maps/bp3-taste/map.json",
+          "docs/maps/bp3-taste/auto-red-ink-record.md",
+          "context.json",
+          "evals/review.mli",
+          "evals/evals.mli",
+          "evals/export.mli",
+          "src/db/db.ml",
+          "test/eval_consumer/probe.ml",
+          "test/unit/dune"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.sqlite.org/lang_attach.html",
+            "takeaway": "Separate database files do not guarantee crash-atomic commits under WAL."
+          },
+          {
+            "source": "https://www.sqlite.org/lang_upsert.html",
+            "takeaway": "Use uniqueness and conditional writes for retries; distinguish conflicts."
+          }
+        ],
+        "constraints_challenged": [
+          "Attach the operational DB or identify the profile by its directory. Rejected; use the boundary in decisions[0]."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Wave 2 of bp3-taste, after 2026-12-22-taste-types. The Map Book orders quests.",
+        "Dedicated SQLite file, migrations, profile isolation, source recovery, typed evidence, review and grant lifecycle."
+      ],
+      "out": [
+        "Production provider, network access, agent scheduling, training and cross-profile discovery.",
+        "Do not modify downstream repositories, activate a live Taste, use private examples or release anything."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Host identity, resolved profile, explicit path, compiled versioned bindings, committed event key and ordered position, immutable input and context.",
+        "One expected Stamp plus explicit review, purpose, optional grant and exact preview. Boundary edits also carry an expected host segmentation revision."
+      ],
+      "outputs": [
+        "Created, identical retry, excluded or Gap Indeterminate_position (no write); durable reviewed answer independent of a prediction.",
+        "Return typed errors without leaking payloads. Save commits one new revision and only explicitly requested permissions."
+      ],
+      "error_codes": [
+        "Wrong_profile, Foreign_store, Unsupported_schema, Busy, Conflict, Stale and Deleted leave no partial write. Identical retries never create a second example."
+      ]
+    },
+    "design": {
+      "summary": "Keep typed policy pure and make the profile store the only writer of its evidence. Never hold a transaction over inference, terminal input or a host operation.",
+      "data_models": [
+        "Profile identity header and schema version; immutable definitions; activation intervals; event and item keys; source family and evidence revision; optional run; assessments; append-only review revisions subject to deletion; purpose-stamped grants.",
+        "A split is an ordered list of item references in Cap evidence. Stable span + input + context + source and Taste version determine reuse, not text equality or row number. A Dewey item needs no spans."
+      ],
+      "state_machine": [
+        "Only initialize a newly created or positively verified empty dedicated file. Read identity before journal or schema changes. Refuse unrecognized nonempty files, mismatches and newer schemas. Activation repeats validation. Intervals are half-open at durable host event positions. Pause and deletion exclude recovery.",
+        "In one write transaction compare the whole Stamp once. Save advances review revision once and binds newly granted uses. Live re-prediction clears permission without changing the answer. Withdrawal compares the current stamp, advances revision exactly once, preserves the answer and clears grants. Any stale comparison rolls back."
+      ],
+      "functions": [
+        "Record after host commit with a stable event key per profile and Taste. Atomically project all children or none. Compare retry content and reject differing payloads.",
+        "Record minimal suppression identifiers for deleted sources without retained text. Inform the host of gaps; never retry a business operation."
+      ],
+      "layout": [
+        "taste/ private SQLite shell and pure policy; test/unit/taste_store/ deterministic database cases; test/eval_consumer/ installed restart proof.",
+        "Update installed interfaces and caller dependencies in the change that adds them."
+      ],
+      "names": [
+        "Family = revisions of one source. Stamp = item ID, evidence revision, review revision and optional run. Grant = permission for one use of exact evidence."
+      ],
+      "concepts": [
+        "No run, abstention and unknown differ. Review, training permission and export permission are independent."
+      ],
+      "diagrams": [
+        {
+          "title": "Keep local examples and reviews across restarts",
+          "format": "ascii",
+          "lines": [
+            "host commit -> eligibility -> record once or report gap",
+            "review(expected stamp) -> one transaction -> new stamp"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Attach the operational DB or identify the profile by its directory.",
+          "why_rejected": "See decisions[0] for the accepted boundary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Cannot prove eligibility at original commit",
+          "mitigation": "Report a gap and skip the event."
+        },
+        {
+          "scenario": "Storage fails after host success",
+          "mitigation": "Do not repeat delivery. Recover from committed evidence only."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Automatic review: keep the smallest working boundary",
+        "before": "Attach the operational DB or identify the profile by its directory.",
+        "after": "One explicitly bound file per profile. Derive review work from evidence; no second inbox table or distributed transaction.",
+        "date": "2026-12-22"
+      },
+      {
+        "topic": "Evidence rather than assumptions",
+        "before": "A recovery scan could interpret current consent as retroactive consent.",
+        "after": "Persist eligibility boundaries at source positions, retry only provably eligible events and expose missing evidence.",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "store-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "constraints-signoff",
+          "claim": "Use the existing OCaml SQLite binding only under the signed library scope.",
+          "evidence": "context.json#chapters.rules.signoffs",
+          "disposition": "settled",
+          "resolution": "No additional CLI, language or third-party library. Stay within the signed package and map ownership."
+        },
+        {
+          "id": "store-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.simple-made-easy-density",
+          "claim": "Attach the operational DB or identify the profile by its directory.",
+          "evidence": "context.json#chapters.craft",
+          "disposition": "settled",
+          "resolution": "Apply decisions[0] and the acceptance cases below."
+        },
+        {
+          "id": "store-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense",
+          "claim": "A recovery scan could interpret current consent as retroactive consent.",
+          "evidence": "context.json#chapters.claims; evals/review.mli",
+          "disposition": "settled",
+          "resolution": "Use decisions[1] as the independent proof."
+        },
+        {
+          "id": "exit-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.withdraw-revision",
+          "claim": "A stale writer could revive withdrawn permission.",
+          "evidence": "evals/review.mli:36-41",
+          "disposition": "settled",
+          "resolution": "Advance review revision on withdrawal; prove stale refusal across restart in store.4."
+        },
+        {
+          "id": "exit-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.segmentation-stamp",
+          "claim": "Item checks miss competing splits.",
+          "evidence": "map.json#chapters.design.state_machine",
+          "disposition": "settled",
+          "resolution": "Atomically check the host boundary revision in store.5."
+        },
+        {
+          "id": "exit-6",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.foreign-store",
+          "claim": "An existing operational database could be initialized as evidence.",
+          "evidence": "chapters.design.state_machine",
+          "disposition": "settled",
+          "resolution": "Refuse foreign databases before mutation; compare file contents in store.1."
+        },
+        {
+          "id": "exit-7",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.installed-suite-selection",
+          "claim": "Changing Taste alone must select the installed consumer.",
+          "evidence": "test/suites.tsv:19",
+          "disposition": "settled",
+          "resolution": "The upstream types.2 gate covers taste/* selection."
+        },
+        {
+          "id": "exit-8",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Answer saving preceded the guarded writer.",
+          "evidence": "store.2 and store.4",
+          "disposition": "settled",
+          "resolution": "Only store.4 writes answers. Prove storage without a run in store.2."
+        },
+        {
+          "id": "exit-9",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "A missing event position had two meanings.",
+          "evidence": "chapters.contract",
+          "disposition": "settled",
+          "resolution": "Use one non-writing Gap outcome."
+        },
+        {
+          "id": "exit-10",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "Expected evidence was split across arguments.",
+          "evidence": "chapters.contract.inputs",
+          "disposition": "settled",
+          "resolution": "One Stamp, plus the host revision specifically for boundary edits."
+        },
+        {
+          "id": "exit-11",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Duplicated policy rationale can drift.",
+          "evidence": "chapters.decisions",
+          "disposition": "settled",
+          "resolution": "Keep dated decisions authoritative."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-store-1-bind-profile",
+        "node": "store.1",
+        "title": "bind-profile",
+        "tldr": "Bind one dedicated SQLite file to an explicit host profile and schema version.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Check binding before writes and migrations. Use disposable profiles with adjacent databases, schema rollback on failure and explicit rejection of a mismatched store. Exercise a foreign populated SQLite file without a Taste header.",
+        "output": "taste/, test/unit/taste_store/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Bind one dedicated SQLite file to an explicit host profile and schema version.",
+          "prove_by": [
+            "dune runtest test/unit/taste_store",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Reopening the same profile preserves definitions. The neighboring profile cannot read it. Failed migration leaves the prior schema intact. The foreign schema, file contents and journal mode remain unchanged.",
+          "trace": [
+            "Design trace: A.sqlite and B.sqlite in one directory -> two separate stores",
+            "taste/, test/unit/taste_store/, test/eval_consumer/"
+          ]
+        }
+      },
+      {
+        "id": "node-2-isolate-evidence",
+        "node": "store.2",
+        "title": "isolate-evidence",
+        "tldr": "Store typed examples independently of optional predictions and host-specific segmentation.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-store-1-bind-profile"
+        ],
+        "intent": "Store an unreviewed work and optional typed run independently of an assessment. Test same text at different spans. No answer writer yet.",
+        "output": "taste/, test/unit/taste_store/",
+        "acceptance": {
+          "objective": "Store typed examples independently of optional predictions and host-specific segmentation.",
+          "prove_by": [
+            "dune runtest test/unit/taste_store",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "After reopen the Dewey item is unreviewed with zero runs and no segmentation fields. Distinct spans stay distinct.",
+          "trace": [
+            "Design trace: register work -> restart -> example without a prediction or answer",
+            "taste/, test/unit/taste_store/"
+          ]
+        }
+      },
+      {
+        "id": "node-2-respect-capture-window",
+        "node": "store.3",
+        "title": "respect-capture-window",
+        "tldr": "Recover eligible source commits without backfilling paused or deleted evidence.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-2-isolate-evidence"
+        ],
+        "intent": "Bind activation and pause to host positions. Simulate crash between commit and projection, changed retry payload, missing position, deletion and rescan.",
+        "output": "taste/, test/unit/taste_store/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Recover eligible source commits without backfilling paused or deleted evidence.",
+          "prove_by": [
+            "dune runtest test/unit/taste_store",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Permuting duplicates never changes accepted membership. Inactive, paused, deleted and uncertain events stay excluded even after restart.",
+          "trace": [
+            "Design trace: inactive 1; active 2; pause 3; resume 4; delete 2; recover -> only 4",
+            "taste/, test/unit/taste_store/, test/eval_consumer/"
+          ]
+        }
+      },
+      {
+        "id": "node-store-4-save-reviewed-answer",
+        "node": "store.4",
+        "title": "save-reviewed-answer",
+        "tldr": "Commit an answer and its optional reuse grant against the exact displayed evidence.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-2-isolate-evidence"
+        ],
+        "intent": "Extend typed review with absence-of-run checks. Race two writers; preserve existing run-scoped export previews. Never infer permission from a label. Review the no-run example through the guarded writer. Withdraw at r1 and retry a stale save at r1 after restart.",
+        "output": "taste/, test/unit/taste_store/",
+        "acceptance": {
+          "objective": "Commit an answer and its optional reuse grant against the exact displayed evidence.",
+          "prove_by": [
+            "dune runtest test/unit/taste_store",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Only one save wins at an expected revision. Grants reference the resulting revision. Re-prediction, withdrawal and changed evidence invalidate old use. The label-only answer survives with zero runs. Withdrawal produces r2 with no grants and the stale r1 write fails.",
+          "trace": [
+            "Design trace: two saves at r0 -> one r1 and one Stale; withdraw -> answer intact",
+            "taste/, test/unit/taste_store/"
+          ]
+        }
+      },
+      {
+        "id": "node-store-5-preserve-sibling-review",
+        "node": "store.5",
+        "title": "preserve-sibling-review",
+        "tldr": "Reuse unchanged siblings after a split and reject edits made against a stale boundary.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-2-respect-capture-window",
+          "node-store-4-save-reviewed-answer"
+        ],
+        "intent": "Test a full installed-profile restart and a split through host-supplied typed evidence. Change the relevant context in a second case. Verify no copied grants or delivery. Compare and advance the expected host segmentation revision atomically, independent of the unchanged sibling Stamp. Race two edits on the same split.",
+        "output": "taste/, test/unit/taste_store/, test/eval_consumer/",
+        "acceptance": {
+          "objective": "Reuse unchanged siblings after a split and reject edits made against a stale boundary.",
+          "prove_by": [
+            "dune runtest test/unit/taste_store",
+            "./scripts/run-suites --only eval-consumer",
+            "make check-full"
+          ],
+          "done_when": "Only the identical sibling retains its own review. Changed context requires new evidence. Old boundary edits fail. All revisions retain the same family. Exactly one wins even if the item in the losing edit was unchanged by the winner.",
+          "trace": [
+            "Design trace: A approved, B replaced -> A approved, B1/B2 pending; changed A context -> fresh A",
+            "taste/, test/unit/taste_store/, test/eval_consumer/"
+          ]
+        }
+      }
+    ]
+  }
+}
