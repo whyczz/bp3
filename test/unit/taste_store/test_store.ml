@@ -87,6 +87,62 @@ let migration path =
   with_profile path "A" (fun t -> ok (define t draft));
   with_profile path "A" (fun t -> assert (load t = Some draft))
 
+let bindings : (string,string option,string,string) Preview.bindings = {
+  events = [draft.event]; projection = draft.projection; review = draft.review;
+  input = Text; context = Optional Text; proposal = Text; answer = Text;
+  vocabulary = draft.vocabulary
+}
+
+let source = { event = "commit-1"; family = "work"; source_version = 1; position = 1 }
+let item = { key = "whole"; input = "same"; context = None }
+let only = function [x] -> x | _ -> failwith "expected one example"
+let work t = ok (bind t draft bindings)
+
+let evidence path =
+  let at = with_profile path "A" in
+  let advice displayed = { displayed; judge = "fixture-v1"; policy = "triage-v1";
+    disposition = Flagged; reason = "uncertain"; suggestion = Some "book" } in
+  at (fun t ->
+    ok (define t draft);
+    assert (bind t draft { bindings with context = Text } = Error Invalid);
+    let b = work t in
+    assert (record b source [item] = Ok Created);
+    let x = only (ok (examples b)) in
+    assert (x.stamp.run_id = None && x.runs = [] && x.answer = None);
+    ok (assess b (advice x.stamp)));
+  at (fun t ->
+    let b = work t in
+    let x = only (ok (examples b)) in
+    assert (x.item = item && x.source = source && x.assessments = [advice x.stamp]);
+    assert (x.runs = [] && x.answer = None);
+    ok (replay_expected b x.stamp ~predictor:"rule" Abstain);
+    assert (assess b (advice x.stamp) = Error Stale);
+    let y = only (ok (examples b)) in
+    assert ((only y.runs).prediction = Abstain);
+    ok (replay_expected b y.stamp ~predictor:"lookup" (Proposed "film")));
+  at (fun t ->
+    let x = only (ok (examples (work t))) in
+    assert (List.map (fun r -> r.prediction) x.runs = [Abstain; Proposed "film"]);
+    assert (x.answer = None && List.length x.assessments = 1))
+
+let spans path =
+  let input = Descriptor.Record ("message", Field ("text", Text, End)) in
+  let d = {draft with name = "cap.topics"; input = Shape input;
+                      context = Shape (Optional (Optional Text))} in
+  let compiled = {bindings with input; context = Optional (Optional Text)} in
+  let t = ok (open_profile ~path ~host:"cap" ~profile:"fixture") in
+  Fun.protect ~finally:(fun () -> close t) (fun () ->
+    ok (define t d);
+    let b = ok (bind t d compiled) in
+    let span key = { key; input = "same", (); context = Some None } in
+    let a = span "0:4" and c = span "4:8" in
+    assert (record b source [a;a] = Error Conflict);
+    assert (examples b = Ok []);
+    assert (record b source [a;c] = Ok Created);
+    match ok (examples b) with
+    | [x;y] -> assert (x.item = a && y.item = c && x.stamp.item_id <> y.stamp.item_id)
+    | _ -> failwith "lost a span")
+
 let () =
   let dir = Filename.temp_dir "taste" "" |> Unix.realpath in
   let file = Filename.concat dir in
@@ -96,4 +152,6 @@ let () =
       profiles (file "A") (file "B");
       foreign (file "host");
       foreign_wal (file "other");
-      migration (file "prior"))
+      migration (file "prior");
+      evidence (file "works");
+      spans (file "memo"))

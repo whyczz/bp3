@@ -4,7 +4,7 @@ open Result
 
 type error =
   | Wrong_profile | Foreign_store | Unsupported_schema | Busy
-  | Conflict | Invalid | Storage
+  | Conflict | Invalid | Storage | Stale
 
 let ( let* ) = Result.bind
 let ( let+ ) x f = Result.map f x
@@ -38,8 +38,8 @@ let write db sql params =
   let* result = rows db sql params in
   if result = [] then Ok () else Error Storage
 
-let transaction db f =
-  let* () = exec db "BEGIN IMMEDIATE" in
+let transaction ?(read_only=false) db f =
+  let* () = exec db (if read_only then "BEGIN" else "BEGIN IMMEDIATE") in
   let finish = function
     | Error e -> ignore (exec db "ROLLBACK"); Error e
     | Ok _ as result -> result
@@ -48,3 +48,9 @@ let transaction db f =
   | Ok value -> finish (let+ () = exec db "COMMIT" in value)
   | Error _ as e -> finish e
   | exception exn -> ignore (exec db "ROLLBACK"); raise exn
+
+let traverse f xs =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: tail -> let* y = f x in loop (y :: acc) tail
+  in loop [] xs

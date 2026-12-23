@@ -28,7 +28,8 @@ let install ~env root =
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
   let public = package / "taste" in
-  let expected = [".private/bp3__Json_decode"; ".private/bp3__Sql"; "bp3"; "bp3__"; "bp3__Descriptor";
+  let expected = [".private/bp3__Json_decode"; ".private/bp3__Sql";
+                  ".private/bp3__Value"; "bp3"; "bp3__"; "bp3__Descriptor";
                   "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'

@@ -66,6 +66,12 @@ directory alone. Close the handle with `Store.close` in a finalizer.
 `Store.define` stores a version once; changing its meaning needs a new
 version. This does not activate capture. See the [restart test](../test/eval_consumer/profile_example.ml).
 
+Bind the stored descriptor to compiled `Preview.bindings` before recording.
+Supply a stable event, original position, source family/version and ordered
+items with occurrence keys. The host decides which values and spans are
+valid. `Store.examples` reads one snapshot. No run, an abstention and an
+explicit proposal are distinct. `Store.assess` adds advice, never an answer.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.

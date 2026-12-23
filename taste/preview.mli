@@ -41,3 +41,7 @@ val check :
   bindings:('i, 'c, 'p, 'a) bindings ->
   sample:('i, 'c, 'p, 'a) sample ->
   (outcome, error) result
+
+(** Check compiled shapes, projection, review and vocabulary without a
+    sample. Event support is checked separately by the caller. *)
+val mismatch : t -> ('i, 'c, 'p, 'a) bindings -> change option
