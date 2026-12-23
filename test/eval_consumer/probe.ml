@@ -28,8 +28,9 @@ let install ~env root =
   let lib = prefix / "lib" in
   let package = lib / "bp3" in
   let public = package / "taste" in
-  let expected = [".private/bp3__Json_decode"; "bp3"; "bp3__"; "bp3__Descriptor";
-                  "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"]
+  let expected = [".private/bp3__Json_decode"; ".private/bp3__Sql";
+                  ".private/bp3__Value"; "bp3"; "bp3__"; "bp3__Descriptor";
+                  "bp3__Evals"; "bp3__Export"; "bp3__Preview"; "bp3__Review"; "bp3__Store"]
     |> List.map (fun name -> public / (name ^ ".cmi")) in
   let libraries = read (package / "dune-package") |> String.split_on_char '\n'
     |> List.filter (String.starts_with ~prefix:" (name ") in
@@ -112,6 +113,22 @@ let preview ~env dir =
         Ok ())
   | _ -> Error "expected exactly two definitions"
 
+let profile ~env dir =
+  copy (fixtures / "profile_example.ml") (dir / "profile_example.ml");
+  let file = dir / "dune" in
+  write file (read file ^ {|
+(executable
+ (name profile_example)
+ (modules profile_example)
+ (libraries bp3.taste))
+|});
+  let* _ = dune ~env dir "build" ["profile_example.exe"] in
+  let invoke phase = run ~env dir ["./_build/default/profile_example.exe"; phase] in
+  let* _ = invoke "create" in
+  let* output = invoke "restart" in
+  print_string output;
+  Ok ()
+
 let negatives ~env dir public =
   let check name expected =
     let file = name ^ ".ml" in
@@ -143,6 +160,7 @@ let proof mode root =
     |> reject "old-link" ["Library \"bp3.evals\" not found"] in
   let* () = stage "example" (fun () -> positive ~env dir public) in
   let* () = stage "preview" (fun () -> preview ~env dir) in
+  let* () = stage "profile" (fun () -> profile ~env dir) in
   let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
   match mode with
   | Routine -> Ok ()

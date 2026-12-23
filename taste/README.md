@@ -55,7 +55,42 @@ required change. Even `Ready` grants no permission to record.
 
 The [installed fixture](../test/eval_consumer/preview_example.ml) runs in
 the routine probe above. It retries with the serialized definitions in a
-second process. Linking the library requires Yojson, not the quest engine.
+second process. Linking the library requires Yojson, SQLite3 and Unix, not the quest engine.
+
+## Bind a profile
+
+Use [Store.open_profile](store.mli) with the host name, the resolved
+profile identity (including any database override), and an absolute path
+to a separate file in a private directory. Never derive identity from the
+directory alone. Close the handle with `Store.close` in a finalizer.
+`Store.define` stores a version once; changing its meaning needs a new
+version. This does not activate capture. See the [restart test](../test/eval_consumer/profile_example.ml).
+
+Bind the stored descriptor to compiled `Preview.bindings` before recording.
+Call `activate` only with current host authority and the first eligible
+commit position. Pause at the first excluded position. Restart recovery
+requires both current and original eligibility; missing positions return a
+gap. Never repeat the business operation. Delete by opaque family ID across
+versions of one Taste; only suppression IDs remain for deleted sources.
+Supply a stable event, original position, source family/version and ordered
+items with occurrence keys. The host decides which values and spans are
+valid. `Store.examples` reads one snapshot. No run, an abstention and an
+explicit proposal are distinct. `Store.assess` adds advice, never an answer.
+
+Use `Store.save_expected` with the displayed stamp and current host
+validation rules. A label needs no run and grants nothing by itself.
+Local reuse and run-scoped export are separate choices. Confirm the exact
+preview bytes. Read only the current snapshot's grant; replay keeps the
+answer but invalidates permission. Withdrawal advances the review even
+when the answer is unchanged. No operation here actually exports data.
+
+For a split, read `Store.projection` and supply the returned boundary
+revision and displayed child stamp to `Store.replace_expected`. The host
+validates ordered coverage of the same immutable source. Stable span keys
+and identical inputs and context preserve a current sibling's own review.
+Changed children start fresh. Stale edits require a reload, never a retry
+against a guessed revision. New source versions use new events in the same
+family. Nothing here calls a delivery hook.
 
 ## Optional: compare with Cap
 
