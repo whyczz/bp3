@@ -652,6 +652,12 @@ let case_fold_reads_explore_target_max_iterations_iterate_count_and_outcome _ =
 
 (* ---------- samples: real ledgers, one per era ---------- *)
 
+(* dune exec runs at repo root; dune test runs beside samples/. *)
+let read_sample name =
+  if Sys.file_exists "test/unit/samples" then
+    In_channel.with_open_bin (Filename.concat "test/unit/samples" name) In_channel.input_all
+  else Gen.read_sample name
+
 let case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1 _ =
   let s = fold (read_sample "exp-era.ledger.jsonl") in
   assert_equal ~printer:Fun.id "landed" s.Store.st;
@@ -863,6 +869,94 @@ let case_store_db_quest_node_crud_and_atomic_rollback _ =
       assert_equal ~printer:string_of_int 1
         (List.length (Store_db.read_metrics_in db ~repo_id ~quest:"demo-q" ~node:"node-1-a")))
 
+let case_consume_grade _ =
+  with_mem_repo_db (fun db repo_id ->
+    let quest = "grade" and node = "n" and ts = "2026-12-05T00:00:00Z" in
+    let ok = function Ok x -> x | Error e -> assert_failure e.Gitx.ce_code in
+    ignore (ok (Store_db.create_quest_in db ~repo_id ~slug:quest ~goal_type:"default"
+      ~depends_on:[] ~ts ~event:(mk_ev "create") ()));
+    ignore (ok (Store_db.create_node_in db ~repo_id ~quest ~node ~kind:"code" ~lane:"standard"
+      ~depends_on:[] ~ts ~event:(mk_ev "create")));
+    let events () = Store_db.read_node_events_in db ~repo_id ~quest ~node in
+    let handoff = ok (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq:1
+      ~next_state:"handed_off" ~next_cycle:1 ~next_last_commit:"abc"
+      ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" ~commit_sha:"abc" "handoff") ()) in
+    let run = Store.grade_run_id ~node ~cycle:1 ~attempt:1 in
+    let binding = `Assoc ["id",`String "b";"quest",`String quest;"node",`String node;
+      "cycle",`Int 1;"attempt",`Int 1;"run_id",`String run;"commit",`String "abc";
+      "desk",`String "/grade";"identity",`Assoc ["created",`Int 12]] in
+    let step row step = ok (Store.append_attempt_in db ~row ~id:(fixed_id None) ~attempt:1 step) in
+    let row = step (step handoff Reserve) (Prepare binding) in
+    let cast row =
+      let event = mk_ev ~from_st:"handed_off" ~to_st:"landed" ~commit_sha:"abc"
+        ~verdict:"ship" ~extra:["consumed",`String "b";"evidence",`Assoc ["binding",binding]] "grade" in
+      Store_db.consume_grade_in db ~row ~next_state:"landed" ~next_cycle:1 ~event in
+    let before = events () in
+    assert_bool "no registered desk" (Result.is_error (cast row));
+    Db.exec_params db
+      "INSERT INTO desks(repo_id,run_id,kind,quest,node,path,ref_name,detached,created_ts) VALUES (?,?,'grade','grade','n','/grade','abc',1,12)"
+      [Sqlite3.Data.INT (Int64.of_int repo_id);Sqlite3.Data.TEXT run];
+    Db.exec_sql db "UPDATE desks SET created_ts=13";
+    assert_bool "replacement registration" (Result.is_error (cast row));
+    assert_equal before (events ());
+    Db.exec_sql db "UPDATE desks SET created_ts=12";
+    Db.exec_sql db "CREATE TEMP TRIGGER abort_grade BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT,'rollback before update'); END";
+    (try ignore (cast row); assert_failure "write did not abort" with Db.Error _ -> ());
+    Db.exec_sql db "DROP TRIGGER abort_grade";
+    assert_equal before (events ());
+    assert_equal (Some row) (Store_db.get_node_in db ~repo_id ~quest ~node);
+    assert_equal "landed" (ok (cast row)).n_state;
+    (match cast row with
+     | Error e -> assert_equal Names.e_stale_world e.Gitx.ce_code
+     | Ok _ -> assert_failure "stale sequence consumed twice");
+    assert_equal Store.Idle (Store.review_state (events ())).preparation;
+    assert_equal 5 (List.length (events ()));
+    let last = Store_db.event_to_json (List.hd (List.rev (events ()))) in
+    assert_equal binding (Util.member "binding" (Util.member "evidence" last));
+    assert_equal (`String "b") (Util.member "consumed" last))
+
+let case_review_reservations _ =
+  with_mem_repo_db (fun db repo_id ->
+    let quest = "q" and node = "n" and ts = "2026-12-05T00:00:00Z" in
+    let ok = function Ok x -> x | Error e -> assert_failure e.Gitx.ce_code in
+    let stale = function Error e -> assert_equal Names.e_stale_world e.Gitx.ce_code
+      | Ok _ -> assert_failure "expected stale reservation" in
+    ignore (ok (Store_db.create_quest_in db ~repo_id ~slug:quest ~goal_type:"default"
+      ~depends_on:[] ~ts ~event:(mk_ev "create") ()));
+    ignore (ok (Store_db.create_node_in db ~repo_id ~quest ~node ~kind:"code" ~lane:"standard"
+      ~depends_on:[] ~ts ~event:(mk_ev "create")));
+    let events () = Store_db.read_node_events_in db ~repo_id ~quest ~node in
+    let history () = Store.history_of_text (Store_db.events_to_ledger_text (events ())) in
+    let handoff = ok (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq:1
+      ~next_state:"handed_off" ~next_cycle:1 ~next_last_commit:"abc"
+      ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" ~commit_sha:"abc" "handoff") ()) in
+    let before = history () in
+    let append row attempt = Store.append_attempt_in db ~id:(fixed_id None) ~row ~attempt in
+    let binding attempt = `Assoc ["quest",`String quest; "node",`String node; "cycle",`Int 1;
+      "attempt",`Int attempt; "commit",`String "abc";
+      "run_id",`String (Store.grade_run_id ~node ~cycle:1 ~attempt)] in
+    stale (append handoff 2 Reserve);
+    let r1 = ok (append handoff 1 Reserve) in
+    stale (append handoff 1 Reserve);
+    stale (append handoff 2 Reserve);
+    let p1 = ok (append r1 1 (Prepare (binding 1))) in
+    let r2 = ok (append p1 2 Reserve) in
+    assert_equal (Store.Reserved 2) (Store.review_state (events ())).preparation;
+    stale (append r2 1 (Prepare (binding 1)));
+    stale (append r2 2 (Prepare (binding 1)));
+    let p2 = ok (append r2 2 (Prepare (binding 2))) in
+    assert_equal 6 p2.n_seq;
+    let state = Store.review_state (events ()) in
+    assert_equal (Store.Prepared (2,binding 2)) state.preparation;
+    assert_equal [binding 2;binding 1] state.bindings;
+    assert_equal 3 state.next_attempt;
+    assert_equal before (history ());
+    let blocked = ok (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq:6
+      ~next_state:"blocked" ~next_cycle:1
+      ~event:(mk_ev ~from_st:"handed_off" ~to_st:"blocked" "block") ()) in
+    assert_equal Store.Idle (Store.review_state (events ())).preparation;
+    stale (append blocked 3 Reserve))
+
 let case_store_db_seq_cas_and_statusline_cache _ =
   with_mem_repo_db (fun db repo_id ->
       ignore
@@ -1057,9 +1151,283 @@ let law_store_db_commit_changes_cache_immutable =
               !calls = 1 && r1 = Some paths && r2 = Some paths)
             uniq))
 
+let shared_binding () =
+  let open Blueprint in
+  let bytes = {|{"version":1,"components":[{"id":"queue","facets":["query"],"checks":[
+    {"id":"scan","direction":"at_most","limit":100,"max_spread":0,"repeats":2,
+     "workload":{"operation":"read","phase":"cold",
+       "fixture":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "environment":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "load":{"volume":5,"concurrency":2,"mix":[{"operation":"read","weight":100}]}},
+     "metric":{"name":"logical_scans","comparison":"absolute"},
+     "contributors":[{"quest":"q1","node":"first"}]}]}]}|} in
+  let revision = String.make 40 'a' in
+  let pin = {path="blueprints/blueprint.v1.json";sha256=sha256 bytes} in
+  let blob = Some {revision;repo_path="docs/quests/q1/" ^ pin.path;mode="100644";bytes} in
+  let get = function Ok v -> v | Error es -> assert_failure (String.concat ";" es) in
+  let verified = get (verify ~quest:"q1" ~revision ~pin ~blob) in
+  let scope node_id = {node_id;components_used=["queue"];
+    checks_used=(if node_id="third" then [] else ["queue","scan"]);
+    correctness_radius=Some Low;perf_radius=Some Medium} in
+  Pinned (get (resolve verified (List.map scope ["first";"second";"third"])))
+
+let review_context () =
+  Context_spec.default_for_domains ~repo:"repo" ~today:"2026-12-19" [Backpack.Llm_tool]
+  |> Option.get
+
+let grade_basis _ =
+  let shared = shared_binding () in
+  let obligations node = Grade_evidence.Basis.required_for_node ~quest:"q1" ~node shared in
+  assert_equal 1 (List.length (Result.get_ok (obligations "second")));
+  assert_equal (Ok []) (obligations "third");
+  List.iter (fun s -> assert_bool s (Result.is_error (Store.approved_knobs s)))
+    ["grade:\n  required:false";"grade.required:false";"grade:\n\trequired: false"];
+  assert_bool "hidden conflict" (Result.is_error (Store.approved_knobs
+    "# review\rgrade.required: true\ngrade:\n  required: false\n"));
+  assert_equal (Store.approved_knobs "grade:\n  required: false\n")
+    (Store.approved_knobs "grade:\r\n  required: false\r\n");
+  assert_bool "mapping" (not (Result.get_ok
+    (Store.approved_knobs "grade:\n  required: false")).grade_required);
+  let nested = "verify:\n  required: true\n  grade.required: false" in
+  assert_bool "nested override ignored" (Store.plan_knobs_from_text nested).grade_required;
+  assert_bool "reject nested override" (Result.is_error (Store.approved_knobs nested));
+  assert_bool "not a boolean" (Result.is_error (Store.approved_knobs "grade:\n  required: false#typo"));
+  assert_bool "comment separated" (not (Result.get_ok
+    (Store.approved_knobs "grade:\n  required: false # comment")).grade_required);
+  let verify text = (Result.get_ok (Store.approved_knobs text)).verify_required in
+  assert_bool "dotted false" (not (verify "verify.required: false"));
+  assert_bool "dotted true" (verify "verify.required: true");
+  List.iter (fun text -> assert_bool text (Result.is_error (Store.approved_knobs text)))
+    ["verify: optional\nverify.required: true";"verify.required: true\nverify:\n  required: false"];
+
+  let open Grade_evidence.Basis in
+  let r = {repo="repo";quest="q1";node="nd";commit=String.make 40 'b';
+    revision=String.make 40 'a';cycle=1;quest_type="default";node_type="default";
+    kind=Store.Code;lane="standard";declaration_digest=None;mechanical_from=None;
+    executable_digest=Blueprint.sha256 "installed"} in
+  let book = {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary",
+    "bump":"minor","chapters":{"nodes":[{"id":"nd","node":"x.1","title":"Nd",
+    "intent":"build","output":"src/x.ml","acceptance":{"objective":"check",
+    "prove_by":["test -f x"],"done_when":"checked"}}]}}|} in
+  let manifest = {|{"version":1,"repo":"repo","lifecycle":"alpha","execution":{"gate":"./gate"}}|} in
+  let r = {r with declaration_digest=Some (Blueprint.sha256 book)} in
+  let resolve_case ?(plan=default_plan) ?(spec=Some book) ?(config=Some manifest) request =
+    let read revision repo_path =
+      let candidate = revision = r.commit in
+      let raw = match repo_path with
+        | "plans/default.yaml" -> Some (if candidate then "grade.required: false" else plan)
+        | "backpack.json" -> config
+        | "context.json" when not candidate ->
+            Some (Yojson.Safe.to_string (Context_spec.to_json (review_context ())))
+        | "docs/quests/q1/quest.json" when candidate ->
+            Some (Str.global_replace (Str.regexp_string {|"test -f x"|}) "" book)
+        | "docs/quests/q1/quest.json" -> spec
+        | _ -> None in
+      Ok (Option.map (fun bytes -> Blueprint.{revision;repo_path;bytes;mode="100644"}) raw) in
+    resolve ~read request in
+  let review = function Ok (Review (_,p)) -> p | Error e -> assert_failure (String.concat ";" e)
+    | Ok (Skip _) -> assert_failure "candidate bypassed grading" in
+  let p = review (resolve_case r) in
+  assert_equal ["test -f x"] p.acceptance;
+  assert_equal ["plans/default.yaml";"context.json";"docs/quests/q1/quest.json"] p.differences;
+  assert_bool "candidate cannot remove the approved owner rule"
+    (List.mem "constraints-signoff" p.policy.owners);
+  assert_equal [Backpack.Correctness;Backpack.Craft] (List.map fst p.roles);
+  let denied x = assert_bool "untrusted" (Result.is_error x) in
+  denied (resolve_case ~config:None r);
+  denied (resolve_case ~plan:"grade.required: false\ngrade.required: true" r);
+  denied (resolve_case {r with revision=""});
+  denied (resolve_case {r with lane="micro"});
+  denied (resolve_case {r with node="fix";declaration_digest=None});
+  denied (resolve_case ~spec:None r);
+  let adhoc = {r with declaration_digest=None;cycle=3} in
+  let lane previous = (review (resolve_case ~spec:None {adhoc with mechanical_from=previous})).review_lane in
+  assert_equal "standard" (lane None);
+  assert_equal "standard" (lane (Some 1));
+  assert_equal "mechanical_delta" (lane (Some 2));
+  assert_bool "approved skip needs no manifest"
+    (match resolve_case ~config:None ~plan:"grade.required: false" r with Ok (Skip _) -> true | _ -> false)
+
+let grade_decision _ =
+  let open Grade_evidence in
+  let expected = Workload_evidence.{binding="attempt";revision=String.make 40 'b';
+    baseline=Some (String.make 40 'a')} in
+  let major = {severity="major";rule="bug";owner_class=false;mechanical=true;detail="bug"} in
+  let minor = {major with severity="minor";mechanical=false;rule="nit"} in
+  let answer verdict findings = {role=Backpack.Correctness;binding="desk";verdict;findings;
+    assumption="a";probe="p";observation="o";uncertainty="u";
+    proof=Source {path="a";first=1;last=1;excerpt="x"}} in
+  let ship = answer "ship" [minor] and fix = answer "needs_fix" [major;minor] in
+  let doc = review_context () in
+  let policy = Basis.rule_policy (Some doc) in
+  let decide ?(checks=["a",true]) ?(gate_passed=true) ?(required=[]) ?workload a =
+    aggregate ~support_errors:[] ~policy ~roles:[Backpack.Correctness] ~acceptance:["a"] ~checks ~gate_passed
+      ~required ~expected ~workload [a] in
+  let d = Result.get_ok (decide ship) in
+  assert_equal ("ship",false) (d.outcome,d.all_mechanical);
+  let d = Result.get_ok (decide fix) in
+  assert_equal ("needs_fix",true,["bug";"nit"]) (d.outcome,d.all_mechanical,d.rules);
+  assert_bool "flags cannot override" (Result.is_error (assert_flags d ~verdict:(Some "ship")
+    ~verify:None ~mechanical:false ~rules:None));
+  assert_equal (Error (Owner_class [])) (decide (answer "needs_fix" [{major with owner_class=true}]));
+  let signoff = {major with rule="constraints-signoff";severity="critical"} in
+  let owner_fix = answer "needs_fix" [signoff] in
+  assert_equal ~msg:"approved owner rule cannot become a mechanical fix"
+    (Error (Owner_class [])) (decide owner_fix);
+  assert_equal ~msg:"approved owner rule cannot become an advisory"
+    (Error (Owner_class ["severity mismatch: constraints-signoff"]))
+    (decide (answer "ship" [{signoff with severity="minor"}]));
+  let rule = List.hd (Option.get doc.grading).gc_rules in
+  let downgraded = {minor with rule=rule.r_id} in
+  assert_equal (Error (Invalid_proof ["severity mismatch: " ^ rule.r_id]))
+    (decide (answer "ship" [downgraded]));
+  let empty = Result.get_ok (decide (answer "ship" [])) in
+  assert_bool "no mechanical waiver without blockers" (Result.is_error
+    (assert_flags empty ~verdict:None ~verify:None ~mechanical:true ~rules:None));
+  let craft = {(answer "needs_fix" [{major with rule="craft.issue";mechanical=false}])
+               with role=Backpack.Craft} in
+  let mixed = Result.get_ok (aggregate ~support_errors:[] ~policy ~roles:[Backpack.Correctness;Backpack.Craft]
+    ~acceptance:["a"] ~checks:["a",true] ~gate_passed:true ~required:[] ~expected
+    ~workload:None [fix;craft]) in
+  assert_equal ("needs_fix",false) (mixed.outcome,mixed.all_mechanical);
+  assert_bool "inconsistent" (Result.is_error (decide (answer "ship" [major])));
+  assert_bool "missing" (Result.is_error (decide ~checks:[] fix));
+  let failed = Result.get_ok (decide ~gate_passed:false fix) in
+  assert_equal ("fail",false) (failed.verification,failed.all_mechanical);
+  let required = Result.get_ok (Basis.required_for_node ~quest:"q1" ~node:"second" (shared_binding ())) in
+  let o = List.hd required in
+  let series ~phase ~check ~digest first second =
+    let side value = Printf.sprintf {|{"fixture":"%s","environment":"%s","phase":"%s",
+      "operation":"read","concurrency":2,"offered":[{"operation":"read","count":5}],"value":%d}|}
+      (String.make 64 'a') (String.make 64 'b') phase value in
+    Printf.sprintf {|{"quest":"q1","component":"queue","check":"%s","definition_digest":"%s",
+      "unit":"count","pairs":[{"index":1,"baseline":%s,"candidate":%s},
+      {"index":2,"baseline":%s,"candidate":%s}]}|} check digest
+      (side 50) (side first) (side 50) (side second) in
+  let envelope ?(baseline=String.make 40 'a') samples =
+    Printf.sprintf {|{"binding":"attempt","revision":"%s","baseline":"%s","series":[%s]}|}
+      expected.revision baseline (String.concat "," samples) in
+  let packet ?(digest=o.definition_digest) ?baseline ?(extra=[]) n =
+    let cold = series ~phase:"cold" ~check:"scan" ~digest 101 n in
+    envelope ?baseline (cold :: extra) in
+  let warm = Workload.{key=("q1","queue","warm_scan");definition_digest=Blueprint.sha256 "warm";
+    definition={o.definition with check_id="warm_scan";
+      workload={o.definition.workload with phase=Blueprint.Warm}}} in
+  let pass = series ~phase:"warm" ~check:"warm_scan" ~digest:warm.definition_digest 50 50 in
+  let warm_only = Result.get_ok (decide ~required:[warm] ~workload:(envelope [pass]) ship) in
+  assert_equal ~msg:"warm alone clears the budget" ("ship","pass")
+    (warm_only.outcome,warm_only.verification);
+  let recovery = {o.definition with workload={o.definition.workload with phase=Blueprint.Recovery}} in
+  let sample = Workload_evidence.{fixture="fx";environment="env";phase=Blueprint.Recovery;
+    operation="read";concurrency=2;offered=["read",5];value=Count 50} in
+  assert_bool "missing recovery timing" (not (Observations.recovery recovery sample None));
+  assert_bool "reversed timing" (not (Observations.recovery recovery sample (Some (5,3))));
+  assert_bool "ordered recovery" (Observations.recovery recovery sample (Some (3,5)));
+  let combined = packet ~extra:[pass] 101 in
+  assert_equal (Error (Invalid_proof ["missing recovery timing";"q1/queue/scan: breach"]))
+    (aggregate ~policy ~support_errors:["missing recovery timing"] ~roles:[Backpack.Correctness]
+      ~acceptance:["a"] ~checks:["a",true] ~gate_passed:true ~required:(warm::required)
+      ~expected ~workload:(Some combined) [ship]);
+  let both = Result.get_ok (decide ~required:(warm::required) ~workload:combined ship) in
+  let persisted = workload_json both.workload_report |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
+  let result name = Yojson.Safe.Util.to_list persisted |> List.find (fun row ->
+    Util.get_str row "check" "" = name) in
+  assert_equal (`List []) (Util.member "breaches" (result "warm_scan"));
+  assert_equal (`List [`Int 1;`Int 2]) (Util.member "breaches" (result "scan"));
+  let first = List.hd (Yojson.Safe.Util.to_list (Util.member "samples" (result "scan"))) in
+  assert_equal (`Int 101) (Util.member "candidate" first);
+  assert_equal ~msg:"warm pass cannot mask cold breach" ("needs_fix","fail")
+    (both.outcome,both.verification);
+  assert_equal (Error (Owner_class ["q1/queue/scan: noisy";"q1/queue/scan: breach"]))
+    (decide ~required ~workload:(packet 99) owner_fix);
+  let run workload = decide ~required ~workload ship in
+  let breach = Result.get_ok (run (packet 101)) in
+  assert_equal ("needs_fix","fail",false) (breach.outcome,breach.verification,breach.all_mechanical);
+  assert_bool "definition" (Result.is_error (run (packet ~digest:"other" 101)));
+  assert_bool "baseline" (Result.is_error (run (packet ~baseline:expected.revision 101)));
+  match run (packet 99) with
+  | Error (Invalid_proof errors) -> assert_bool "noise retains breach"
+      (List.mem "q1/queue/scan: breach" errors && List.mem "q1/queue/scan: noisy" errors)
+  | _ -> assert_failure "noisy proof accepted"
+
+let grade_observations _ =
+  let open Grade_evidence.Observations in
+  let header = "receipt 1234567 fix: gate" in
+  let delta = "tests: 1 file(s) changed (+2/-0 lines under test/)" in
+  let expected = {header;delta;green=None;na=None} in
+  let command = "./scripts/receipt" in
+  let table = "ext\tfixture\trun\t5\t0\t-\textensions/bp3/test/*,test/suites.tsv\n" in
+  List.iter (fun path -> assert_equal (Ok true) (suite_selected ~table [path]))
+    ["test/suites.tsv";"extensions/bp3/test/fsm.test.ts"];
+  assert_equal (Ok false) (suite_selected ~table ["test/unclaimed.txt"]);
+  let gate = {command;exit=0;output="";checks=[];probe=false} in
+  let ok = {gate with command="./check";checks=["./check"]} in
+  let failed = {ok with checks=[];exit=1} in
+  let verify_runs = mandatory ~gate:command ~command ~acceptance:["./check"] in
+  assert_equal (Ok ["./check",true]) (verify_runs [gate;ok]);
+  assert_bool "hidden mandatory failure" (Result.is_error (verify_runs [gate;failed;ok]));
+  let run exit rc red = {gate with exit; output=String.concat "\n"
+    [header;"check-full: rc="^rc^" result";"red-first: "^red;delta;""]} in
+  let verify = receipt_result expected in
+  let reject x = assert_bool "not a measurement" (Result.is_error (verify x)) in
+  assert_equal (Ok true) (verify (run 0 "0" "red (ocaml)"));
+  assert_equal (Ok false) (verify (run 1 "2" "red (ocaml)"));
+  assert_equal (Ok false) (verify (run 1 "0" "FAIL (changed tests passed on parent abc1234)"));
+  reject (run 0 "2" "red (ocaml)");
+  reject (run 1 "0" "red (ocaml)");
+  reject (run 0 "0" "n/a (no test files changed)");
+  reject {gate with exit=2;output="receipt: another ./scripts/receipt is already running"};
+  reject {gate with output="GATE: exit 0"};
+  let files = ["gate",Blueprint.sha256 "pass"] in
+  assert_bool "changed after retention" (Result.is_error (collect ~hashes:files ~read:(fun _ -> Ok "fail")));
+  assert_equal (Ok true) (gate_result ~command:"./host" ~receipt:None {gate with command="./host"});
+  assert_bool "gate label alone" (Result.is_error (gate_result ~command:"./host" ~receipt:None gate))
+
+let grade_roles _ =
+  let open Grade_evidence in
+  let raw = {|{"role":"craft","binding":"/desk","verdict":"ship","findings":[],
+    "assumption":"caller can skip validation","probe":"trace both branches",
+    "observation":"both branches call check","uncertainty":"other callers",
+    "proof":{"kind":"source","path":"lib.ml","first":2,"last":3,"excerpt":"  check x\n  check y"}}|} in
+  let decode_one = Json_decode.run_string challenge in
+  let craft = Result.get_ok (decode_one raw) in
+  assert_bool "duplicate field" (Result.is_error (decode_one
+    (String.sub raw 0 (String.length raw - 1) ^ {|,"role":"craft"}|})));
+  let make specialist child digest = {specialist;child;digest;model="flash"} in
+  let dispatch = [make Correctness "a" "one"; make Craft "b" "two"] in
+  let c = {answer={craft with role=Correctness};child_id="a";brief_digest="one"} in
+  let b = {answer=craft;child_id="b";brief_digest="two"} in
+  let check ?(previous=[]) results =
+    verify ~binding:"attempt" ~desk:"/desk" ~dispatch ~previous
+      ~blob:(function "lib.ml" -> Some "let f =\n  check x\n  check y\n" | _ -> None)
+      ~captured:(fun _ -> true) {binding_id="attempt";results} in
+  assert_bool "real trace" (Result.is_ok (check [b;c]));
+  let packet first second =
+    let correctness = Str.global_replace (Str.regexp_string "\"craft\"") "\"correctness\"" raw in
+    Printf.sprintf {|{"binding":"attempt","results":[
+      {"child_id":"%s","brief_digest":"one","answer":%s},
+      {"child_id":"%s","brief_digest":"two","answer":%s}]}|} first correctness second raw
+    |> Json_decode.run_string decode |> Result.get_ok in
+  assert_equal {binding_id="attempt";results=[c;b]} (packet "a" "b");
+  assert_equal (Error "invalid_proof") (check (packet "b" "a").results);
+  assert_equal (Error "missing") (check [c]);
+  assert_equal (Error "duplicate") (check [c;b;b]);
+  assert_equal (Error "replay") (check ~previous:["b"] [c;b]);
+  assert_equal (Error "unexpected_role") (check [c;{b with answer={craft with role=Red_chair}}]);
+  assert_equal (Error "duplicate") (check [c;{b with child_id="a"}]);
+  assert_equal (Error "invalid_proof") (check [c;{b with brief_digest="one"}]);
+  let reject proof = assert_equal (Error "invalid_proof")
+    (check [c;{b with answer={craft with proof}}]) in
+  reject (Run {command="test";exit=0;output="ok";receipt="ok"});
+  reject (Source {path="lib.ml";first=2;last=3;excerpt="check x\n  check y"})
+
 let () =
   run_test_tt_main
     ("store" >::: [
+       "grade_basis" >:: grade_basis;
+       "grade_decision" >:: grade_decision;
+       "grade_observations" >:: grade_observations;
+       "grade_roles" >:: grade_roles;
        "case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time" >:: case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time;
        "case_fold_reads_a_legacy_submitted_line_as_handed_off" >:: case_fold_reads_a_legacy_submitted_line_as_handed_off;
        "case_fold_maps_legacy_review_and_check_edges_to_grade_and_verify" >:: case_fold_maps_legacy_review_and_check_edges_to_grade_and_verify;
@@ -1126,6 +1494,8 @@ let () =
        "case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges" >:: case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges;
        QCheck_ounit.to_ounit2_test law_history_of_text_preserves_order_and_graded_cycles;
        "case_store_db_quest_node_crud_and_atomic_rollback" >:: case_store_db_quest_node_crud_and_atomic_rollback;
+       "case_consume_grade" >:: case_consume_grade;
+       "case_review_reservations" >:: case_review_reservations;
        "case_store_db_seq_cas_and_statusline_cache" >:: case_store_db_seq_cas_and_statusline_cache;
        "case_store_db_commit_changes_none_not_cached" >:: case_store_db_commit_changes_none_not_cached;
        QCheck_ounit.to_ounit2_test law_store_db_seq_cas_enforces_exact_sequence;

@@ -24,9 +24,19 @@ write_quest_json() {
   printf '{"version":1,"quest":"%s","status":"%s","title":"%s","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' "$slug" "$status" "$slug" > "$path"
 }
 
+# shellcheck source=/dev/null
+source "$repo/test/grade-evidence.sh"
+fixture_q() { ./bin/bp3 q "$@"; }
+# Empty statusline books are display samples, not declarative contracts.
+host_policy() (
+  cd "$1"
+  fixture_policy "${1##*/}"
+  git add plans/default.yaml
+  git commit -qm "seed host policy"
+)
 work="$(mktemp -d "${TMPDIR:-/tmp}/bp3-agy-statusline.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
+export BP3_DB="$work/bp3.sqlite" BP3_DESKS_DIR="$work/desks"
 
 # 1. --help exits 0
 out="$("$script" --help)"
@@ -43,18 +53,20 @@ cp "$repo/_build/default/src/quest/main.exe" "$proj/_build/default/src/quest/mai
 git -C "$proj" init -q
 git -C "$proj" config user.email test@bp3
 git -C "$proj" config user.name test
+host_policy "$proj"
+(cd "$proj" && ./bin/bp3 q c demo-q >/dev/null)
 write_quest_json "$proj/docs/quests/demo-q/quest.json" "demo-q" "active"
 touch "$proj/src/quest/main.ml"
 git -C "$proj" add -A && git -C "$proj" commit -qm init
 echo work > "$proj/work.txt"
 git -C "$proj" add work.txt && git -C "$proj" commit -qm "demo-q work"
 
-(cd "$proj" && ./bin/bp3 q c demo-q >/dev/null)
+
 (cd "$proj" && ./bin/bp3 q demo-q c node-1-first >/dev/null)
 (cd "$proj" && ./bin/bp3 q demo-q c node-2-second >/dev/null)
 sha="$(git -C "$proj" rev-parse HEAD)"
 (cd "$proj" && ./bin/bp3 q demo-q n node-1-first e handoff --commit "$sha" --reason "ok" >/dev/null)
-(cd "$proj" && ./bin/bp3 q demo-q n node-1-first e grade --verdict ship --reason "ok" >/dev/null)
+(cd "$proj" && fixture_grade fixture_q demo-q n node-1-first e grade --verdict ship --reason "ok" | jq -e '.fin=="node_fin" and .released and .consumed' >/dev/null)
 (cd "$proj" && ./bin/bp3 q demo-q n node-2-second e handoff --commit "$sha" --reason "wip" >/dev/null)
 
 payload="$(printf '{"cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0,"total_input_tokens":200000,"total_output_tokens":60000}}' "$proj")"
@@ -97,6 +109,7 @@ checks=$((checks + 1))
 
 # --- session-scoped-statusline session.2: parallel session isolation & anti-hijack ---
 mkdir -p "$proj/docs/quests/q-alpha" "$proj/docs/quests/q-beta" "$proj/docs/quests/stale-q"
+(cd "$proj" && ./bin/bp3 q c q-alpha >/dev/null)
 write_quest_json "$proj/docs/quests/q-alpha/quest.json" "q-alpha" "proposed"
 write_quest_json "$proj/docs/quests/q-beta/quest.json" "q-beta" "proposed"
 write_quest_json "$proj/docs/quests/stale-q/quest.json" "stale-q" "proposed"
@@ -105,11 +118,11 @@ echo alpha >> "$proj/work.txt"
 git -C "$proj" add work.txt && git -C "$proj" commit -qm "q-alpha work"
 sha2="$(git -C "$proj" rev-parse HEAD)"
 
-(cd "$proj" && ./bin/bp3 q c q-alpha >/dev/null)
+
 (cd "$proj" && ./bin/bp3 q q-alpha c node-1-first >/dev/null)
 (cd "$proj" && ./bin/bp3 q q-alpha c node-2-second >/dev/null)
 (cd "$proj" && ./bin/bp3 q q-alpha n node-1-first e handoff --commit "$sha2" --reason "ok" >/dev/null)
-(cd "$proj" && ./bin/bp3 q q-alpha n node-1-first e grade --verdict ship --reason "ok" >/dev/null)
+(cd "$proj" && fixture_grade fixture_q q-alpha n node-1-first e grade --verdict ship --reason "ok" | jq -e '.fin=="node_fin" and .released and .consumed' >/dev/null)
 (cd "$proj" && ./bin/bp3 q q-alpha n node-2-second e handoff --commit "$sha2" --reason "wip" >/dev/null)
 
 touch "$proj/docs/quests/q-beta/quest.red-ink.json"
@@ -225,16 +238,18 @@ chmod +x "$fast_repo/bin/bp3"
 git -C "$fast_repo" init -q -b master
 git -C "$fast_repo" config user.email test@bp3
 git -C "$fast_repo" config user.name test
+host_policy "$fast_repo"
+(cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c fast-q >/dev/null)
 git -C "$fast_repo" add -A && git -C "$fast_repo" commit -qm "init 50-quest fixture"
 echo fast > "$fast_repo/work.txt"
 git -C "$fast_repo" add work.txt && git -C "$fast_repo" commit -qm "fast-q work"
 fast_sha="$(git -C "$fast_repo" rev-parse HEAD)"
 
-(cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c fast-q >/dev/null)
+
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q c node-1-first >/dev/null)
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q c node-2-second >/dev/null)
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q n node-1-first e handoff --commit "$fast_sha" --reason "ok" >/dev/null)
-(cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q n node-1-first e grade --verdict ship --reason "ok" >/dev/null)
+(cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" fixture_grade fixture_q fast-q n node-1-first e grade --verdict ship --reason "ok" | jq -e '.fin=="node_fin" and .released and .consumed' >/dev/null)
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q n node-2-second e handoff --commit "$fast_sha" --reason "wip" >/dev/null)
 
 # Plant an unrelated quest with a 99.0.0 bp3_version stamp (proves --fast skips repo-wide scan)
@@ -354,7 +369,7 @@ checks=$((checks + 8))
 # 9. Zero-ms invalidation on bp3 q cache stamp move even under a long TTL (60s)
 # Remove the planted 99.0.0 fixture row first so E_VERSION_AHEAD allows advancing fast-q
 sqlite3 "$BP3_DB" "DELETE FROM ledger_events WHERE quest='old-99' AND bp3_version='99.0.0';"
-(cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q n node-2-second e grade --verdict ship --reason "shipped" >/dev/null)
+(cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" fixture_grade fixture_q fast-q n node-2-second e grade --verdict ship --reason "shipped" | jq -e '.fin=="node_fin" and .released and .consumed' >/dev/null)
 pay_p1="$(printf '{"session_id":"sess-p1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":30.0}}' "$fast_repo")"
 out_after="$(printf '%s' "$pay_p1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" "$script")"
 assert_contains "$out_after" "bp3(fast-repo): fast-q [████████] 2/2 (100%)" "instant loose-ref invalidation progress"
@@ -414,16 +429,18 @@ chmod +x "$legacy_repo/bin/bp3"
 git -C "$legacy_repo" init -q -b master
 git -C "$legacy_repo" config user.email test@bp3
 git -C "$legacy_repo" config user.name test
+host_policy "$legacy_repo"
+(cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q c legacy-q >/dev/null)
 write_quest_json "$legacy_repo/docs/quests/legacy-q/quest.json" "legacy-q" "active"
 git -C "$legacy_repo" add -A && git -C "$legacy_repo" commit -qm "init legacy"
 echo leg > "$legacy_repo/work.txt"
 git -C "$legacy_repo" add work.txt && git -C "$legacy_repo" commit -qm "legacy work"
 leg_sha="$(git -C "$legacy_repo" rev-parse HEAD)"
-(cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q c legacy-q >/dev/null)
+
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q c node-1-first >/dev/null)
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q c node-2-second >/dev/null)
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q n node-1-first e handoff --commit "$leg_sha" --reason "ok" >/dev/null)
-(cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q n node-1-first e grade --verdict ship --reason "ok" >/dev/null)
+(cd "$legacy_repo" && BP3_ROOT="$legacy_repo" fixture_grade fixture_q legacy-q n node-1-first e grade --verdict ship --reason "ok" | jq -e '.fin=="node_fin" and .released and .consumed' >/dev/null)
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q n node-2-second e handoff --commit "$leg_sha" --reason "wip" >/dev/null)
 pay_leg="$(printf '{"cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":40.0}}' "$legacy_repo")"
 out_leg="$(printf '%s' "$pay_leg" | NO_COLOR=1 "$script")"
@@ -710,16 +727,17 @@ assert_max_cols() {
 
 long_q="2026-12-02-jsonify-md-files-and-dry-with-pipelines"
 mkdir -p "$proj/docs/quests/$long_q"
+(cd "$proj" && ./bin/bp3 q c "$long_q" >/dev/null)
 write_quest_json "$proj/docs/quests/$long_q/quest.json" "$long_q" "proposed"
 git -C "$proj" add -A && git -C "$proj" commit -qm "add long-slug quest fixture"
 echo long >> "$proj/work.txt"
 git -C "$proj" add work.txt && git -C "$proj" commit -qm "long-slug work"
 sha_l="$(git -C "$proj" rev-parse HEAD)"
-(cd "$proj" && ./bin/bp3 q c "$long_q" >/dev/null)
+
 (cd "$proj" && ./bin/bp3 q "$long_q" c node-schema-1-quest-json-and-icebox-core >/dev/null)
 (cd "$proj" && ./bin/bp3 q "$long_q" c node-chapters-1-chapter-pipeline-brief-check >/dev/null)
 (cd "$proj" && ./bin/bp3 q "$long_q" n node-schema-1-quest-json-and-icebox-core e handoff --commit "$sha_l" --reason "ok" >/dev/null)
-(cd "$proj" && ./bin/bp3 q "$long_q" n node-schema-1-quest-json-and-icebox-core e grade --verdict ship --reason "ok" >/dev/null)
+(cd "$proj" && fixture_grade fixture_q "$long_q" n node-schema-1-quest-json-and-icebox-core e grade --verdict ship --reason "ok" | jq -e '.fin=="node_fin" and .released and .consumed' >/dev/null)
 (cd "$proj" && ./bin/bp3 q "$long_q" n node-chapters-1-chapter-pipeline-brief-check e handoff --commit "$sha_l" --reason "wip" >/dev/null)
 
 printf '{"session_id":"sess-W","target_kind":"quest","quest":"%s","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796200000}\n' "$long_q" > "$sess_dir/sess-W.json"

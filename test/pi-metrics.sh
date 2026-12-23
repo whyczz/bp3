@@ -2,8 +2,14 @@
 # Pi author-session metrics scrape + warden human-log ask_question extraction.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
+# Independent timelines can overlap, but not their Git history, ledger or sessions.
+# Keep cleanup in the parent: Bash 3.2 may skip a background function's EXIT trap.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bp3-pi-metrics.XXXXXX")
+trap 'if [ -n "${scratch:-}" ] && [ -d "$scratch" ]; then find "$scratch" -delete; fi' EXIT
+setup() {
+work=$(mktemp -d "$scratch/group.XXXXXX")
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home" "$work/pi-sessions"
 cp "$root/bin/bp3" "$work/repo/bin/"
 cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"
@@ -11,17 +17,23 @@ cp "$root"/plans/*.yaml "$work/repo/plans/"
 cd "$work/repo"
 git init -q -b master
 git config user.email t@t.t; git config user.name t
-printf '{"version":1,"repo":"pi-fx","lifecycle":"alpha"}\n' > backpack.json
+fixture_policy pi-fx
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=pi BP3_MODEL=claude-sonnet-4-6 HOME="$work/home" BP3_DESKS_DIR="$work/desks"
+unset PI_SESSION_ID
 export BP3_DB="$work/bp3.sqlite"
+}
+
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
+fixture_q() { bp q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0
 expect() { n=$((n + 1)); [ "$2" = "$3" ] || fail "$1: want '$2', got '$3'"; }
 now_iso() { date -u +"%Y-%m-%dT%H:%M:%S.000Z"; }
 
+audit_cycles() {
+setup
 bp q c q-pi --type default >/dev/null
 bp q q-pi c n1 --kind code >/dev/null
 t_start=$(now_iso)
@@ -32,7 +44,7 @@ sha1=$(git rev-parse HEAD)
 t_c1=$(now_iso)
 bp q q-pi n n1 e handoff --commit "$sha1" --reason "cycle 1" >/dev/null
 sleep 1
-bp q q-pi n n1 e grade --verdict needs_fix --reason "fix" >/dev/null
+fixture_grade fixture_q q-pi n n1 e grade --verdict needs_fix --reason "fix" >/dev/null
 sleep 1
 
 t_ask=$(now_iso)
@@ -42,7 +54,7 @@ sha2=$(git rev-parse HEAD)
 t_c2=$(now_iso)
 bp q q-pi n n1 e handoff --commit "$sha2" --reason "cycle 2" >/dev/null
 sleep 1
-bp q q-pi n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-pi n n1 e grade --verdict ship --reason "ok" >/dev/null
 
 # Write synthetic Pi author session spanning both cycles + ask_question Q&A.
 cat > "$work/pi-sessions/2026-12-11T10-00-00-000Z_pi-auth-1.jsonl" <<EOF
@@ -87,7 +99,7 @@ sha_cm1=$(git rev-parse HEAD)
 t_cm1=$(now_iso)
 cm1_receipt=$(bp q q-cm n n1 e handoff --commit "$sha_cm1" --reason "cm1")
 sleep 1
-bp q q-cm n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-cm n n1 e grade --verdict ship --reason "ok" >/dev/null
 sleep 1
 
 echo cm2 >> a.txt; git add a.txt; git commit -qm cm2
@@ -96,7 +108,7 @@ t_cm2=$(now_iso)
 bp q q-cm n n2 e handoff --commit "$sha_cm2" --reason "cm2" >/dev/null
 n2_read=$(bp q q-cm n n2 r)
 sleep 1
-n2_grade=$(bp q q-cm n n2 e grade --verdict ship --reason "ok")
+n2_grade=$(fixture_grade fixture_q q-cm n n2 e grade --verdict ship --reason "ok")
 
 cm1_json_escaped=$(jq -Rs . <<< "$cm1_receipt")
 n2_read_escaped=$(jq -Rs . <<< "$n2_read")
@@ -120,6 +132,11 @@ expect "cm helper handoff n1 author_missing=0" "0" "$(jq -r '.nodes.n1.author_mi
 expect "cm read+grade-only n2 authored=0" "0" "$(jq -r '.nodes.n2.authored' <<< "$scrape_cm")"
 expect "cm read+grade-only n2 author_missing=1" "1" "$(jq -r '.nodes.n2.author_missing' <<< "$scrape_cm")"
 
+echo "$n" > "$scratch/cycles"
+}
+
+audit_bindings() {
+setup
 # Ticket #99: Pi codemode tools.bash with wrapped/prefixed JSON receipt + spanning toolCall/toolResult timestamps.
 mkdir -p "$work/pi-codemode-wrapped"
 t_cmw_call_before=$(now_iso)
@@ -134,7 +151,7 @@ sha_cmw1=$(git rev-parse HEAD)
 t_cmw1_res=$(now_iso)
 cmw1_receipt=$(bp q q-cmw n n1 e handoff --commit "$sha_cmw1" --reason "cmw1")
 sleep 1
-bp q q-cmw n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-cmw n n1 e grade --verdict ship --reason "ok" >/dev/null
 sleep 1
 
 echo cmw2 >> a.txt; git add a.txt; git commit -qm cmw2
@@ -143,7 +160,7 @@ t_cmw2=$(now_iso)
 bp q q-cmw n n2 e handoff --commit "$sha_cmw2" --reason "cmw2" >/dev/null
 cmw2_read=$(bp q q-cmw n n2 r)
 sleep 1
-bp q q-cmw n n2 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-cmw n n2 e grade --verdict ship --reason "ok" >/dev/null
 
 cmw1_wrapped=$(jq -cn --arg out "stdout: $cmw1_receipt" '{stdout:$out,exitCode:0}' | jq -Rs .)
 cmw2_wrapped=$(jq -cn --arg out "$cmw2_read" '{stdout:$out,exitCode:0}' | jq -Rs .)
@@ -187,9 +204,9 @@ PI_SESSION_ID=pi-bound-b bp q q-bound-b n n1 e handoff --commit "$sha_ba1" --rea
 # Invalid PI_SESSION_ID must not block handoff and must be omitted from ledger
 PI_SESSION_ID="../bad id" bp q q-unbound n n1 e handoff --commit "$sha_ba1" --reason "invalid sid" >/dev/null
 sleep 1
-bp q q-bound-a n n1 e grade --verdict ship --reason "ok" >/dev/null
-bp q q-bound-b n n1 e grade --verdict ship --reason "ok" >/dev/null
-bp q q-unbound n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-bound-a n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-bound-b n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-unbound n n1 e grade --verdict ship --reason "ok" >/dev/null
 
 # Opaque codemode helper calls: no expanded bp3 handoff command, no handoff JSON receipt.
 cat > "$work/pi-bound/2026-12-18T12-00-00-000Z_pi-bound-a.jsonl" <<EOF
@@ -236,7 +253,7 @@ sleep 1
 t_miss=$(now_iso)
 PI_SESSION_ID=pi-bound-a bp q q-bound-miss n n1 e handoff --commit "$sha_ba1" --reason "bound miss" >/dev/null
 sleep 1
-bp q q-bound-miss n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q q-bound-miss n n1 e grade --verdict ship --reason "ok" >/dev/null
 cat > "$work/pi-bound-missing/2026-12-18T12-00-00-000Z_pi-bound-b.jsonl" <<EOF
 {"type":"session","id":"pi-bound-b","cwd":"$work/repo"}
 {"type":"message","id":"u1","timestamp":"$t_miss_start","message":{"role":"user","content":"peer"}}
@@ -247,4 +264,15 @@ scrape_miss=$(bp q q-bound-miss metrics scrape --pi-dir "$work/pi-bound-missing"
 expect "bound-miss authored=0 (zero fallback)" "0" "$(jq -r '.nodes.n1.authored' <<< "$scrape_miss")"
 expect "bound-miss author_missing=1" "1" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_miss")"
 
-echo "pi-metrics tests: ok ($n assertions)"
+echo "$n" > "$scratch/bindings"
+}
+
+audit_cycles & cycles_pid=$!
+audit_bindings & bindings_pid=$!
+status=0
+wait "$cycles_pid" || status=1
+wait "$bindings_pid" || status=1
+if [ "$status" -ne 0 ]; then exit "$status"; fi
+cycles=$(<"$scratch/cycles")
+bindings=$(<"$scratch/bindings")
+echo "pi-metrics tests: ok ($((cycles + bindings)) assertions)"

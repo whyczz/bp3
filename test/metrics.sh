@@ -7,20 +7,30 @@
 # untouched, and which ~/.claude/projects dirs are scanned.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
+# Bash 3.2 can skip EXIT traps on successful background functions.
+# The parent owns the common temporary root until all workers finish.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bp3-metrics.XXXXXX")
+trap 'if [ -n "${scratch:-}" ] && [ -d "$scratch" ]; then find "$scratch" -delete; fi' EXIT
+metrics_setup() {
+work=$(mktemp -d "$scratch/group.XXXXXX")
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home"
 cp "$root/bin/bp3" "$work/repo/bin/"
-cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"
+# Don't put the executable in every detached grade checkout.
+cp "$root/_build/default/src/quest/main.exe" "$work/g-bin"
 cp "$root"/plans/*.yaml "$work/repo/plans/"
 cd "$work/repo"
 git init -q -b master
 git config user.email t@t.t; git config user.name t
+fixture_policy metrics-fx
+printf 'check:\n\t./fixture-gate\n' > Makefile
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model HOME="$work/home" BP3_DESKS_DIR="$work/desks"
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
-q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
+unset PI_SESSION_ID
+export BP3_DB="$work/bp3.sqlite"
+q() { BP3_Q_BIN="$work/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0
 expect() { # $1 label, $2 want, $3 got
@@ -60,6 +70,20 @@ new_commit() { # $1 quest $2 node -> a commit sha on HEAD
   t=$(printf 'work %s\n' "$2" | git commit-tree "$tree" -p "$t")
   rm -f "$idx"; printf '%s' "$t"
 }
+}
+
+pi_brief() { # $1 dir $2 id $3 second $4 prompt (raw text; jq escapes it)
+  mkdir -p "$1"
+  { jq -cn --arg id "$2" --arg ts "$3.050Z" '{type:"session",version:3,id:$id,timestamp:$ts,cwd:"/r"}'
+    jq -cn --arg ts "$3.100Z" --arg p "$4" '{type:"message",id:"u1",parentId:null,timestamp:$ts,message:{role:"user",content:$p}}'
+    printf '{"type":"message","id":"a1","parentId":"u1","timestamp":"%s.200Z","message":{"role":"assistant","model":"gpt-6.1-sol","provider":"openai","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"make check-full"}}],"usage":{"input":100,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":110}}}\n' "$3"
+    printf '{"type":"message","id":"r1","parentId":"a1","timestamp":"%s.500Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[],"isError":false}}\n' "$3"
+    printf '{"type":"message","id":"a2","parentId":"r1","timestamp":"%s.800Z","message":{"role":"assistant","model":"gpt-6.1-sol","provider":"openai","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":120,"output":5,"cacheRead":40,"cacheWrite":0,"totalTokens":165}}}\n' "$3"
+  } > "$1/$3_$2.jsonl"
+}
+
+audit_windows() {
+metrics_setup
 
 claude="$work/claude"; mkdir -p "$claude"
 q c q1 >/dev/null
@@ -100,7 +124,7 @@ for node in na nb nc; do
     nc) transcript "$claude/s2/subagents/agent-c1.jsonl" "$node" "$sha" "$sec"
         transcript "$claude/s2/subagents/agent-c2.jsonl" "$node" "$sha" "$sec" ;;
   esac
-  q q1 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+  fixture_grade q q1 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 done
 
 # s3: another session that worked during nb's window, then, after every
@@ -137,7 +161,7 @@ q q2 u nd handoff --commit "$sha" --reason work >/dev/null
 sec=$(date -u +%Y-%m-%dT%H:%M:%S)
 transcript "$work/claude2/s9/subagents/agent-d1.jsonl" nd "$sha" "$sec"
 harness_report "$work/claude2/s9/subagents/agent-d1.jsonl" toolu_d1 526 4 800 "$sec"
-q q2 u nd grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+fixture_grade q q2 u nd grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 
 # --- today's surface: refusals ---
 expect "unknown quest" E_NOT_FOUND "$(q nope metrics r | jq -r .error.code || true)"
@@ -247,7 +271,7 @@ expect "rescrape no new rows" "$c_before" "$(count na)"
 
 # --- default dirs: main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else ---
 slug=$(git rev-parse --show-toplevel | tr '/.' '--')
-central_derived=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk derive q1 na R1 | jq -r '.path')
+central_derived=$(BP3_Q_BIN="$work/g-bin" ./bin/bp3 harness desk derive q1 na R1 | jq -r '.path')
 central_bucket="${central_derived%/runs/q1/na/R1}"
 central_slug=$(printf '%s' "$central_bucket" | tr '/.' '--')
 other_slug=$(printf '%s' "$work/desks/other-deadbeef" | tr '/.' '--')
@@ -321,7 +345,7 @@ for node in pa pb pc pd pe; do
     # an older hand-written brief: node and commit below the first line, alone
     pe) pi_session "$pi3" "grade-pe-1" pe "$sha" "$sec" 165 "You are a fresh grader.\\nGrade pe at ${sha:0:7}." ;;
   esac
-  q q3 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+  fixture_grade q q3 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 done
 rc=0; out=$(q q3 metrics scrape --claude-dir "$claude3" --pi-dir "$pi3") || rc=$?
 expect "pi: a bad total exits 1" 1 "$rc"
@@ -339,16 +363,39 @@ expect "pa wall: first user line to last entry" 0.7 "$(jq -r '.nodes.pa.cycles."
 expect "pa active_s: first user line to last entry" 0.7 "$(jq -r '.nodes.pa.cycles."1".grade.active_s' <<< "$view")"
 expect "pa tool time: toolCall to toolResult" 0.3 "$(jq -r '.nodes.pa.cycles."1".grade.tool_s' <<< "$view")"
 
-# --- brief.2: each joined grade says whether its brief was bp3's own ---
-pi_brief() { # $1 dir $2 id $3 second $4 prompt (raw text; jq escapes it)
-  mkdir -p "$1"
-  { jq -cn --arg id "$2" --arg ts "$3.050Z" '{type:"session",version:3,id:$id,timestamp:$ts,cwd:"/r"}'
-    jq -cn --arg ts "$3.100Z" --arg p "$4" '{type:"message",id:"u1",parentId:null,timestamp:$ts,message:{role:"user",content:$p}}'
-    printf '{"type":"message","id":"a1","parentId":"u1","timestamp":"%s.200Z","message":{"role":"assistant","model":"gpt-6.1-sol","provider":"openai","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"make check-full"}}],"usage":{"input":100,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":110}}}\n' "$3"
-    printf '{"type":"message","id":"r1","parentId":"a1","timestamp":"%s.500Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[],"isError":false}}\n' "$3"
-    printf '{"type":"message","id":"a2","parentId":"r1","timestamp":"%s.800Z","message":{"role":"assistant","model":"gpt-6.1-sol","provider":"openai","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":120,"output":5,"cacheRead":40,"cacheWrite":0,"totalTokens":165}}}\n' "$3"
-  } > "$1/$3_$2.jsonl"
+# default pi dirs: pi's own naming of main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else
+pslug="--$(git rev-parse --show-toplevel | sed 's#^/##; s#[/:\\]#-#g')--"
+pcentral="--$(printf '%s' "$central_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
+pleghome="--$(printf '%s' "$legacy_home_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
+pother="--$(printf '%s' "$work/desks/other-deadbeef" | sed 's#^/##; s#[/:\\]#-#g')--"
+pisessions="$HOME/.pi/agent/sessions"
+mkdir -p \
+  "$pisessions/$pslug" \
+  "$pisessions/${pcentral%--}-quests-q3--" \
+  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
+  "$pisessions/${pleghome%--}-quests-q3--" \
+  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" \
+  "$pisessions/${pslug%--}-sibling--" \
+  "$pisessions/${pslug%--}-.bp3-worktreesX--" \
+  "$pisessions/${pother%--}-quests-q3--"
+rc=0; out=$(q q3 metrics scrape --claude-dir "$claude3") || rc=$?
+want_pi=$(printf '%s\n' \
+  "$pisessions/$pslug" \
+  "$pisessions/${pcentral%--}-quests-q3--" \
+  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
+  "$pisessions/${pleghome%--}-quests-q3--" \
+  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" | LC_ALL=C sort | paste -sd, -)
+expect "default pi dirs: main + central + legacy home + legacy local only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
+expect "nd writes nothing" "$nd0" "$(metric_count q2 nd)"
+
+printf 'metrics windows: ok (%s assertions)\n' "$n"
 }
+
+# Keep q4's ten casts together on their own ledger and policy, off the
+# critical path of the independent q1–q3 window probes.
+audit_verbatim() {
+metrics_setup
+# --- brief.2: each joined grade says whether its brief was bp3's own ---
 pi4="$work/pi4"
 q c q4 >/dev/null
 mkdir -p docs/quests/q4
@@ -411,18 +458,18 @@ pi_brief "$pi4" grade-va-1 "$sec" "$b_va"
 pi_brief "$pi4" grade-vb-1 "$sec" "$(brief4 vb)
 Focus on parse.ml only."
 pi_brief "$pi4" grade-vc-1 "$sec" "$(brief4 vc)"   # vc's first round: graded, then sent back
-q q4 u vc grade --verdict needs_fix --mechanical --reason "SENTINEL-REASON" >/dev/null
+fixture_grade q q4 u vc grade --verdict needs_fix --mechanical --reason "SENTINEL-REASON" >/dev/null
 echo fix > vc-fix.txt; git add vc-fix.txt; git commit -qm "vc: fix"; c4b=$(git rev-parse HEAD)
 q q4 u vc handoff --commit "$c4b" --reason fix >/dev/null
 sec2=$(date -u +%Y-%m-%dT%H:%M:%S)
 pi_brief "$pi4" grade-vc-2 "$sec2" "$(brief4 vc)"
 # ve: another node (vf) hands off a commit inside ve's range after ve's own
 # handoff; the verb, run later, and the scrape both cut at ve's handoff
-q q4 u ve grade --verdict needs_fix --mechanical --reason x >/dev/null
+fixture_grade q q4 u ve grade --verdict needs_fix --mechanical --reason x >/dev/null
 echo vf > vf.txt; git add vf.txt; git commit -qm "vf: work"; cvf=$(git rev-parse HEAD)
 echo ve > ve-fix.txt; git add ve-fix.txt; git commit -qm "ve: fix"; cve=$(git rev-parse HEAD)
 q q4 u ve handoff --commit "$cve" --reason fix >/dev/null
-s0=$(date -u +%s); while [ "$(date -u +%s)" = "$s0" ]; do :; done   # vf's stamp a whole second later
+sleep 1  # vf's stamp a whole second later
 q q4 u vf handoff --commit "$cvf" --reason work >/dev/null
 b_ve=$(brief4 ve)
 expect "ve's brief, rendered after vf's handoff, leaves vf out" 0 "$(grep -c "${cvf:0:7} (vf)" <<< "$b_ve" || true)"
@@ -439,7 +486,7 @@ claude_brief "$work/claude4/s9/subagents/agent-g9.jsonl" "$sec3" "$(brief4 vg)"
 harness_report "$work/claude4/s9/subagents/agent-g9.jsonl" tu-g9 512 1 100 "$sec3"   # vg: checked; vh: no report, unchecked
 claude_brief "$work/claude4/s9/subagents/agent-h9.jsonl" "$sec3" "$(brief4 vh)
 Ship it if make check passes."
-for node in va vb vc vd ve vf vg vh; do q q4 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null; done
+for node in va vb vc vd ve vf vg vh; do fixture_grade q q4 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null; done
 rc=0; out=$(q q4 metrics scrape --claude-dir "$work/claude4" --pi-dir "$pi4") || rc=$?
 expect "brief check never fails the scrape" 0 "$rc"
 expect "va: the rendered brief, desk included: verbatim" "1 1 0" "$(jq -r '.nodes.va | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
@@ -450,31 +497,14 @@ expect "ve: a later handoff in range changes neither side: verbatim" "1 1 0" "$(
 expect "vg: a Claude subagent given the brief, checked: verbatim" "1 1 0" "$(jq -r '.nodes.vg | "\(.checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
 expect "vh: a Claude subagent given one more line: edited" "1 0 1" "$(jq -r '.nodes.vh | "\(.unchecked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
 
-# default pi dirs: pi's own naming of main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else
-pslug="--$(git rev-parse --show-toplevel | sed 's#^/##; s#[/:\\]#-#g')--"
-pcentral="--$(printf '%s' "$central_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
-pleghome="--$(printf '%s' "$legacy_home_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
-pother="--$(printf '%s' "$work/desks/other-deadbeef" | sed 's#^/##; s#[/:\\]#-#g')--"
-pisessions="$HOME/.pi/agent/sessions"
-mkdir -p \
-  "$pisessions/$pslug" \
-  "$pisessions/${pcentral%--}-quests-q3--" \
-  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
-  "$pisessions/${pleghome%--}-quests-q3--" \
-  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" \
-  "$pisessions/${pslug%--}-sibling--" \
-  "$pisessions/${pslug%--}-.bp3-worktreesX--" \
-  "$pisessions/${pother%--}-quests-q3--"
-rc=0; out=$(q q3 metrics scrape --claude-dir "$claude3") || rc=$?
-want_pi=$(printf '%s\n' \
-  "$pisessions/$pslug" \
-  "$pisessions/${pcentral%--}-quests-q3--" \
-  "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
-  "$pisessions/${pleghome%--}-quests-q3--" \
-  "$pisessions/${pslug%--}-.bp3-worktrees-q3--" | LC_ALL=C sort | paste -sd, -)
-expect "default pi dirs: main + central + legacy home + legacy local only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
-expect "nd writes nothing" "$nd0" "$(metric_count q2 nd)"
+expect "vc: both cycles consumed proof, independent of transcript joins" "verified verified" \
+  "$(q q4 n vc r | jq -r '[.evidence[].status] | join(" ")')"
+printf 'metrics verbatim: ok (%s assertions)\n' "$n"
+}
 
+audit_briefs() {
+metrics_setup
+mkdir -p "$work/empty-pi" "$work/empty-cl" "$work/empty-agy"
 # --- fast-agy-induct agy.1: agy grader + author sessions via --agy-dir ---
 agy5="$work/agy5"
 q c q5 >/dev/null
@@ -501,7 +531,7 @@ mkdir -p "$agy5/conv-auth/.system_generated/logs" "$agy5/conv-grade/.system_gene
   printf '{"step_index":2,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"%sZ","content":"exit 1"}\n' "$sec5"
   printf '{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%sZ","model":"gemini-4-neon-medium","input_tokens":600,"cache_read_tokens":100,"output_tokens":20,"tool_calls":[]}\n' "$sec5"
 } > "$agy5/conv-grade/.system_generated/logs/transcript_full.jsonl"
-q q5 u aa grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+fixture_grade q q5 u aa grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 rc=0; out=$(q q5 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy5") || rc=$?
 expect "agy scrape ok" 0 "$rc"
 expect "agy agy_dirs reported" "$agy5" "$(jq -r '.agy_dirs | join(",")' <<< "$out")"
@@ -512,6 +542,9 @@ expect "agy author run, model, turns" "agy:conv-auth gemini-4-neon-medium 1" "$(
 
 # --- roles.1: parallel specialist graders (correctness + craft + red-chair) aggregate cleanly without ambiguity; same-role collision still marks ambiguous ---
 agy6="$work/agy6"
+jq '.execution.graders.standard={"correctness":"flash","craft":"flash","red-chair":"flash"}' backpack.json > "$work/panel"
+mv "$work/panel" backpack.json
+git add backpack.json && git commit -qm "q6: three-role panel"
 q c q6 >/dev/null
 q q6 c mr >/dev/null
 q q6 c mrdup >/dev/null
@@ -531,7 +564,7 @@ mkdir -p "$agy6/c-corr/.system_generated/logs" "$agy6/c-craft/.system_generated/
   printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mr [red-chair] at %s in quest q6, cycle 1."}\n' "$sec6" "${sha6:0:7}"
   printf '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.200Z","model":"gemini-4-neon-high","input_tokens":300,"cache_read_tokens":50,"output_tokens":20,"tool_calls":[]}\n' "$sec6"
 } > "$agy6/c-rc/.system_generated/logs/transcript.jsonl"
-q q6 u mr grade --verdict ship --verify-verdict pass --rule-ids craft.railway,red-chair.edge --reason ok >/dev/null
+fixture_grade q q6 u mr grade --verdict ship --verify-verdict pass --rule-ids craft.railway,red-chair.edge --reason ok >/dev/null
 # Same-role collision (two [craft] transcripts) -> ambiguous: 1
 sha6b=$(new_commit q6 mrdup)
 q q6 u mrdup handoff --commit "$sha6b" --reason work >/dev/null
@@ -539,7 +572,7 @@ sec6b=$(date -u +%Y-%m-%dT%H:%M:%S)
 mkdir -p "$agy6/c-dup1/.system_generated/logs" "$agy6/c-dup2/.system_generated/logs"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mrdup [craft] at %s in quest q6, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.200Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec6b" "${sha6b:0:7}" "$sec6b" > "$agy6/c-dup1/.system_generated/logs/transcript.jsonl"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mrdup [craft] at %s in quest q6, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.200Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec6b" "${sha6b:0:7}" "$sec6b" > "$agy6/c-dup2/.system_generated/logs/transcript.jsonl"
-q q6 u mrdup grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+fixture_grade q q6 u mrdup grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 rc6=0; out6=$(q q6 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy6") || rc6=$?
 expect "multi-role scrape ok" 0 "$rc6"
 expect "multi-role mr zero ambiguity" "1 0" "$(jq -r '.nodes.mr | "\(.self_checked) \(.ambiguous)"' <<< "$out6")"
@@ -549,11 +582,13 @@ expect "multi-role tokens summed and wall max" "1500 90 350 0.8 0.8 3 3" "$(jq -
 
 # --- grade-active-seconds (metrics.1): stalled grader transcript emits grade.wall_s=2230 and grade.active_s=182 ---
 agy7="$work/agy7"
+fixture_policy metrics-fx
+git commit -qm "restore default roles"
 q c q7 >/dev/null
 q q7 c st >/dev/null
 sha7=$(new_commit q7 st)
 q q7 u st handoff --commit "$sha7" --reason work >/dev/null
-q q7 u st grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+fixture_grade q q7 u st grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 # Stamp st's synthetic ledger timestamps into 2026-11-29T02:03..02:41Z so the 2230s transcript joins without sleeping
 sqlite3 "$BP3_DB" "
   UPDATE ledger_events SET ts='2026-11-29T02:00:00Z' WHERE quest='q7' AND node='st' AND edge='create';
@@ -635,7 +670,7 @@ printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade namb [craft] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.400Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec9" "${sha9a:0:7}" "$sec9" > "$agy9/c-amb-cr1/.system_generated/logs/transcript.jsonl"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade namb [craft] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.400Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec9" "${sha9a:0:7}" "$sec9" > "$agy9/c-amb-cr2/.system_generated/logs/transcript.jsonl"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade nomit [correctness] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.300Z","model":"gemini-4-flash","input_tokens":150,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec9" "${sha9o:0:7}" "$sec9" > "$agy9/c-omit-corr/.system_generated/logs/transcript.jsonl"
-for node in npart namb nomit; do q q9 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null; done
+for node in npart namb nomit; do fixture_grade q q9 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null; done
 
 rc9=0; out9=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9") || rc9=$?
 expect "q9 partial scrape exits 0 (integrity-only ok)" 0 "$rc9"
@@ -660,6 +695,13 @@ expect "q9 npart upgraded tokens_in=500 roles=2" "500 2" \
   "$(jq -r '.nodes.npart.cycles."1".grade | "\(.tokens_in) \(.roles)"' <<< "$v9")"
 out9c=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9")
 expect "q9 third rescrape idempotent" "0 14" "$(jq -r '.nodes.npart | "\(.written) \(.skipped)"' <<< "$out9c")"
+
+printf 'metrics specialist joins: ok (%s assertions)\n' "$n"
+}
+
+audit_cycles() {
+metrics_setup
+mkdir -p "$work/empty-cl" "$work/empty-agy"
 
 # --- Ticket #134: human resume --commit <rb> split brief stays brief_verbatim under metrics scrape (same-second safe) ---
 pi10="$work/pi10"
@@ -690,7 +732,7 @@ b10_c1_craft=$(q q10 n nr brief --role craft --desk /tmp | jq -r .brief)
 sec10_1=$(date -u +%Y-%m-%dT%H:%M:%S)
 pi_brief "$pi10" grade-nr-c1 "$sec10_1" "$b10_c1"
 pi_brief "$pi10" grade-nr-c1-craft "$sec10_1" "$b10_c1_craft"
-q q10 u nr grade --verdict needs_fix --reason "wait for owner" >/dev/null
+fixture_grade q q10 u nr grade --verdict needs_fix --reason "wait for owner" >/dev/null
 q q10 u nr block --reason "owner scope merge" >/dev/null
 sed 's/GATE nr/GATE nr signed/' docs/quests/q10/quest.json > docs/quests/q10/quest.json.tmp
 mv docs/quests/q10/quest.json.tmp docs/quests/q10/quest.json
@@ -706,7 +748,7 @@ expect "q10 craft brief splits Author delta in Read first + Previous round" 2 "$
 sec10=$(date -u +%Y-%m-%dT%H:%M:%S)
 pi_brief "$pi10" grade-nr-corr "$sec10" "$b10_corr"
 pi_brief "$pi10" grade-nr-craft "$sec10" "$b10_craft"
-q q10 u nr grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
+fixture_grade q q10 u nr grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
 rc10=0; out10=$(q q10 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$pi10" --agy-dir "$work/empty-agy") || rc10=$?
 expect "q10 resume-baseline scrape ok" 0 "$rc10"
 expect "q10 nr cycle 1 + cycle 2 split briefs all verbatim" "2 4 0" "$(jq -r '.nodes.nr | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out10")"
@@ -742,20 +784,20 @@ q q11 u nm handoff --commit "$cm1" --reason "c1" >/dev/null
 sec11a=$(date -u +%Y-%m-%dT%H:%M:%S)
 pi_brief "$pi11" g-nm-c1-corr "$sec11a" "Grade nm [correctness] at ${cm1:0:7} in quest q11, cycle 1."
 pi_brief "$pi11" g-nm-c1-craft "$sec11a" "Grade nm [craft] at ${cm1:0:7} in quest q11, cycle 1."
-q q11 u nm grade --verdict needs_fix --mechanical --reason "fix typo" >/dev/null
+fixture_grade q q11 u nm grade --verdict needs_fix --mechanical --reason "fix typo" >/dev/null
 echo m2 > m.txt; git add m.txt; git commit -qm "nm c2"; cm2=$(git rev-parse HEAD)
 q q11 u nm handoff --commit "$cm2" --reason "c2" >/dev/null
 sec11b=$(date -u +%Y-%m-%dT%H:%M:%S)
 pi_brief "$pi11" g-nm-c2-corr "$sec11b" "Grade nm [correctness] at ${cm2:0:7} in quest q11, cycle 2."
-q q11 u nm grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
+fixture_grade q q11 u nm grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
 echo p1 > p.txt; git add p.txt; git commit -qm "np c1"; cp1=$(git rev-parse HEAD)
 q q11 u np handoff --commit "$cp1" --reason "c1" >/dev/null
 sec11c=$(date -u +%Y-%m-%dT%H:%M:%S)
 pi_brief "$pi11" g-np-c1-corr "$sec11c" "Grade np [correctness] at ${cp1:0:7} in quest q11, cycle 1."
-q q11 u np grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
+fixture_grade q q11 u np grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
 echo z1 > z.txt; git add z.txt; git commit -qm "n0 c1"; cz1=$(git rev-parse HEAD)
 q q11 u n0 handoff --commit "$cz1" --reason "c1" >/dev/null
-q q11 u n0 grade --verdict ship --verify-verdict pass --reason "owner" >/dev/null
+fixture_grade q q11 u n0 grade --verdict ship --verify-verdict pass --reason "owner" >/dev/null
 rc11=0; out11=$(q q11 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$pi11" --agy-dir "$work/empty-agy") || rc11=$?
 expect "q11 scrape ok" 0 "$rc11"
 expect "q11 nm mechanical_delta c2 yields 0 role_joins" "2 false" "$(jq -r '.nodes.nm | "\(.self_checked) \(has("role_joins"))"' <<< "$out11")"
@@ -768,3 +810,15 @@ expect "q11 np c1 coverage reports craft missing and complete=false" "craft fals
 expect "q11 n0 0-grade cycle still surfaces coverage" "correctness,craft false" "$(jq -r '.nodes.n0.cycles."1".coverage | "\(.missing_roles | join(",")) \(.complete)"' <<< "$v11")"
 
 echo "metrics tests: ok ($n assertions)"
+}
+
+audit_windows & audit_windows_pid=$!
+audit_verbatim & audit_verbatim_pid=$!
+audit_briefs & audit_briefs_pid=$!
+audit_cycles & audit_cycles_pid=$!
+status=0
+wait "$audit_windows_pid" || status=1
+wait "$audit_verbatim_pid" || status=1
+wait "$audit_briefs_pid" || status=1
+wait "$audit_cycles_pid" || status=1
+exit "$status"

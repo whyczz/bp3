@@ -1,0 +1,409 @@
+{
+  "version": 1,
+  "quest": "grader-diligence",
+  "date": "2026-12-23",
+  "human_feedback": [],
+  "warden_summary": {
+    "sessions_scanned": 115,
+    "human_turns_count": 24,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "context_bloat": 2,
+        "coverage_gap": 1,
+        "cycle_outlier": 11,
+        "grade_inversion": 1,
+        "human_steer": 1,
+        "post_land_bugfix": 1,
+        "tool_retry_loop": 1
+      },
+      "by_layer": {
+        "git": 14,
+        "session": 4
+      },
+      "total": 18
+    },
+    "grade_rule_ids": {
+      "craft.explicit-over-implicit": 6,
+      "craft.railway-result-pipelines": 2,
+      "craft.simple-made-easy-density": 2,
+      "no-rm-rf-var": 1,
+      "red-chair.aggregate-coverage": 1,
+      "red-chair.cleanup-ownership": 1,
+      "red-chair.cleanup-reporting": 1,
+      "red-chair.commit-mismatch-code": 1,
+      "red-chair.continued-include": 1,
+      "red-chair.cross-node-contributors": 1,
+      "red-chair.desk-identity-race": 1,
+      "red-chair.isolate-sequence-guard": 1,
+      "red-chair.lost-breach": 1,
+      "red-chair.masked-acceptance": 1,
+      "red-chair.missing-workload-observations": 1,
+      "red-chair.nested-grade-bypass": 1,
+      "red-chair.owner-breach-report": 1,
+      "red-chair.owner-class-downgrade": 1,
+      "red-chair.plan-scalar-confusion": 1,
+      "red-chair.producer-substitution": 1,
+      "red-chair.receipt-suite-selection": 1,
+      "red-chair.recursive-make-command": 1,
+      "red-chair.stale-diagnostic": 1,
+      "red-chair.tabbed-include": 1,
+      "red-chair.unbound-make-recipe": 1,
+      "red-chair.unbound-recursive-make": 1,
+      "red-chair.unverified-human-kind": 1,
+      "red-chair.unverified-kind-skip": 1,
+      "red-chair.warm-control": 1
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "post_land_bugfix",
+      "severity": "major",
+      "evidence_ref": "git:f353acc",
+      "observed": "1 commits",
+      "classification": "FP",
+      "assessment": "Real post-fin commit, not a production bug fix: only two test files, reviewed follow-ups verified 42/42."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-basis-1-freeze-review-policy:c5",
+      "observed": "5 cycles",
+      "classification": "TP",
+      "assessment": "Plan scalar ambiguity and strict parsing required four revisions before ship."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-cast-1-consume-attempt:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Desk identity, consumption and common-directory locking needed three cycles."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-cast-2-refuse-bare-grades:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "The first review found a substituted direct node and a red receipt; the second found human-gate substitution despite a green receipt. Both fixed."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-fixture-2-migrate-grade-edges:c1",
+      "observed": "705s grade active",
+      "classification": "TP",
+      "assessment": "705.018s active on a single successful migration review."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-fixture-3-preserve-attribution:c6",
+      "observed": "6 cycles",
+      "classification": "TP",
+      "assessment": "Timeouts persisted after the runner backport. Split independent fixture timelines without dropping assertions; c6 passed."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-fixture-4-exercise-host-casts:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Two red receipts preceded an independent two-job pass on the authorized backport."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-guide-1-collect-cold-results:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "c2 lost four suites at their budgets. c3 corrected Warden guidance and passed the full receipt."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-host-1-commit-fixture-gate:c4",
+      "observed": "4 cycles",
+      "classification": "TP",
+      "assessment": "Missing committed gate corrected; repeated gate timeouts resolved by a fresh 41/41 receipt on unchanged 2fe99120."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-proof-2-derive-verdict:c1",
+      "observed": "605s grade active",
+      "classification": "TP",
+      "assessment": "604.533s active on c1. c2 passed with separate owner and concurrent breach handling."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-proof-3-check-observations:c7",
+      "observed": "7 cycles",
+      "classification": "TP",
+      "assessment": "Producer binding and Make parsing needed repeated corrections, including tabbed includes and ambiguous whitespace."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-run-1-reserve-attempt",
+      "observed": "grade 959s vs author 631s (1.52x)",
+      "classification": "TP",
+      "assessment": "959.171s grading vs 631.213s author active; includes a fresh receipt for a mock timeout."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-run-1-reserve-attempt:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "c2 mock health timeout; same-SHA c3 was a new independent receipt, 41/41 and 75 store tests, not an empty fix."
+    },
+    {
+      "rule_id": "tool_retry_loop",
+      "severity": "major",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-grader-diligence--/2026-12-20T02-37-26-457Z_1753e4b3-f1a6-4c14-8dc4-7bd794ad7740.jsonl#step:211",
+      "observed": "3 consecutive failing turns",
+      "classification": "TP",
+      "assessment": "Steps 212 and 214 had Warden budget failures on different commits, then 216 timed out. Repeated gate failures, not evidence of a shared code defect."
+    },
+    {
+      "rule_id": "human_steer",
+      "severity": "major",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--Users-whycz-m-bp3--/2026-12-22T01-37-06-422Z_01a29b65-2376-73a4-b433-1714d848f5b2.jsonl#step:328",
+      "observed": "7 mid-node user inputs",
+      "classification": "FP",
+      "assessment": "Mixed coordinator session. Step 328 concerns induct-waves, not this node; actual recovery and mirror scope interventions are separately recorded."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-host-1-commit-fixture-gate:c4",
+      "observed": "1/2 roles measured (missing: craft)",
+      "classification": "TP",
+      "assessment": "Craft tool result missing at step 8 of aba244f4; the shipping grade records craft ship, not complete telemetry."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-grader-diligence--/2026-12-22T19-48-32-351Z_3d860eae-0620-46e5-a776-aab2e5249a52.jsonl#step:309",
+      "observed": "248k tok (3 turns)",
+      "classification": "TP",
+      "assessment": "High-context author session across the cast lock fix and verification."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--Users-whycz-m-bp3--/2026-12-22T01-37-06-422Z_01a29b65-2376-73a4-b433-1714d848f5b2.jsonl#step:511",
+      "observed": "214 turns (115k tok)",
+      "classification": "TP",
+      "assessment": "Long shared recovery session; query shows store verification and review dispatch. Not all 214 turns are local to this quest."
+    }
+  ],
+  "human_involvement": {
+    "sessions": 15,
+    "interactions": 24,
+    "summary": "Human-log includes delegated startup prompts and map-wide recovery, not 24 approvals. The owner asked for unattended continuation, scoped three mirrors (sp-6), deferred the harness issue without a grade waiver (sp-13), and authorized the reviewed runner backport (sp-15). No planned or automated approvals."
+  },
+  "metrics": {
+    "scrape_exit": 1,
+    "grades": 48,
+    "grades_measured": 47,
+    "partial_grades": 1,
+    "handoffs": 48,
+    "handoffs_measured": 48,
+    "author_wall_s": 332528,
+    "author_active_s": 39219.634,
+    "grade_wall_s": 16697.007,
+    "grade_tool_s": 11315.898,
+    "brief_verbatim": 110,
+    "brief_edited": 0,
+    "limits": "One scrape. Two claimants per role for fixture.3 c2, no unique grade attribution. Host.1 c4 missing craft tool result; partial. No inferred joins."
+  },
+  "verification": {
+    "head": "f353accf72976b8e2ae1413063c40b00ebb73378",
+    "diligence": "Probe f00e23588f88867387453647004d8aac passed; no open questions or pending working copies. All 15 last ship grades match final revisions, node_fin and ancestry. Live grades used the installed predecessor, not the candidate. Author fast checks and independent correctness full receipts are separate.",
+    "nodes": [
+      {
+        "node": "node-basis-1-freeze-review-policy",
+        "cycle": 5,
+        "commit": "a84117de828a1a2d0e6b972fc43c15fecb68b353",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-brief-1-challenge-assumptions",
+        "cycle": 2,
+        "commit": "393d3b8f23062942c009cf2e5aed6279873bd52a",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-cast-1-consume-attempt",
+        "cycle": 3,
+        "commit": "56cc26d145d9bfc2e887df4604f56cc051c36290",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-cast-2-refuse-bare-grades",
+        "cycle": 3,
+        "commit": "4f4b4d7e88eb72e57de7efa2c8673bac66924dc9",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-fixture-1-build-grade-fixtures",
+        "cycle": 2,
+        "commit": "8291ba2292c426ed647c9cc0adb3da0c79f8aa41",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-fixture-2-migrate-grade-edges",
+        "cycle": 1,
+        "commit": "df73fb21489b4183b259b326336be6cf64f1a2e2",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-fixture-3-preserve-attribution",
+        "cycle": 6,
+        "commit": "b1e2752c0f0d2b521daf18ab73de44adf81f89e5",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-fixture-4-exercise-host-casts",
+        "cycle": 3,
+        "commit": "7f196862a2a6620697383d06a6b9f742a3db04d0",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-guide-1-collect-cold-results",
+        "cycle": 3,
+        "commit": "ee5d5f2c096057ebc32328e166b166f3d4dea5e3",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-host-1-commit-fixture-gate",
+        "cycle": 4,
+        "commit": "2fe991209b0a76875c3bfb5026dbfacface5bd72",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-proof-1-verify-role-set",
+        "cycle": 2,
+        "commit": "4851dc02939129d58e48dfda946341bcc21e1e6f",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-proof-2-derive-verdict",
+        "cycle": 2,
+        "commit": "2272ad538ff17e10bf17aa3dbabd5d98223f1145",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-proof-3-check-observations",
+        "cycle": 7,
+        "commit": "92c222073ae93b0ea42a02148d9b666d564b970b",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-run-1-reserve-attempt",
+        "cycle": 3,
+        "commit": "b92b86df652a56786922d0b5835ea272970ce7d2",
+        "verdict": "ship"
+      },
+      {
+        "node": "node-run-2-prepare-retry",
+        "cycle": 2,
+        "commit": "9b7d06c3baa661950c4980ed023c1d1add85aa53",
+        "verdict": "ship"
+      }
+    ],
+    "checks": [
+      "Final correctness receipts passed: 41/41 before grade-evidence registration, 42/42 thereafter. Recovery: fixture.4 231.3s, fixture.3 102.4s, guide.1 177.9s, cast.2 103.7s. Earlier failures retained.",
+      "Wave-auto: make check; 77 store, 18 brief, g and all three guide grep checks; red-first green test-only. BP3_SUITE_JOBS=2 make check-full 42/42 in 224.3s suite wall.",
+      "Scratch demo: missing craft and replay leave handed_off. Eleven scanned rows for ten hits forces needs_fix despite synthetic ships; ten indexed rows pass. Both evidence records remain after cleanup. Recorded demo.cast exit 0."
+    ],
+    "limits": "No integrated gate, merge, deployment, release or installed-home changes. This is Stage A, not map certification."
+  },
+  "wave_auto": [
+    {
+      "commit": "f353accf72976b8e2ae1413063c40b00ebb73378",
+      "files": [
+        "test/g.sh",
+        "test/unit/test_store.ml"
+      ],
+      "verification": "make check-full 42/42"
+    }
+  ],
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "ledger:node-fixture-3-preserve-attribution:c6",
+      "target": "src/quest/run_suites.ml, scripts/receipt",
+      "proposal": "Include effective job count, suite timings and failing suite names in retained diagnostics. Preserve the four-line receipt and budgets. The reviewed runner is already backported at 7f196862; do not assume the worker inherited the setting.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "metrics:node-host-1-commit-fixture-gate:c4",
+      "target": "src/quest/metrics_io.ml, test/pi-metrics.sh",
+      "proposal": "Report missing tool-result and ambiguous attempts separately, using retained dispatch identity where available. Preserve historical ambiguity; never guess which claimant won.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "ledger:node-cast-2-refuse-bare-grades:c3",
+      "target": "test/g.sh",
+      "proposal": "Exercise an ad hoc gate shadowing a committed code node.",
+      "disposition": "applied f353accf72976b8e2ae1413063c40b00ebb73378 (wave-auto)"
+    },
+    {
+      "rank": 4,
+      "evidence_ref": "ledger:node-proof-2-derive-verdict:c2",
+      "target": "test/unit/test_store.ml",
+      "proposal": "Add the standalone passing warm control.",
+      "disposition": "applied f353accf72976b8e2ae1413063c40b00ebb73378 (wave-auto)"
+    },
+    {
+      "rank": 5,
+      "evidence_ref": "ledger:node-fixture-2-migrate-grade-edges:c1",
+      "target": "test/g.sh",
+      "proposal": "Remove the duplicate desk directory export.",
+      "disposition": "applied f353accf72976b8e2ae1413063c40b00ebb73378 (wave-auto)"
+    },
+    {
+      "rank": 6,
+      "evidence_ref": "ledger:node-run-2-prepare-retry:c2",
+      "target": "src/quest/main.ml, test/grade-evidence.sh",
+      "proposal": "Report handoff_committed only for the current cycle.",
+      "disposition": "applied 9dd8f2b6c29d6c07505b521af228b181c28d6d3d (cast.2)"
+    },
+    {
+      "rank": 7,
+      "evidence_ref": "ledger:node-cast-1-consume-attempt:c3",
+      "target": "test/grade-evidence.sh",
+      "proposal": "Refuse a failed common Git directory lookup without creating a fallback lock.",
+      "disposition": "applied 9dd8f2b6c29d6c07505b521af228b181c28d6d3d (cast.2)"
+    },
+    {
+      "rank": 8,
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--Users-whycz-m-bp3--/2026-12-22T01-37-06-422Z_01a29b65-2376-73a4-b433-1714d848f5b2.jsonl#step:328",
+      "target": "src/warden/warden.ml, test/warden.sh",
+      "proposal": "Check the active desk or quest for mid-node steering in shared sessions before attributing unrelated turns.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 9,
+      "evidence_ref": "git:f353acc",
+      "target": "src/warden/warden.ml, test/warden.sh",
+      "proposal": "Distinguish audited Stage A test controls from runtime fixes. Keep uncorroborated test edits visible; a subject or path alone is not authorization.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 10,
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-grader-diligence--/2026-12-22T19-48-32-351Z_3d860eae-0620-46e5-a776-aab2e5249a52.jsonl#step:309",
+      "target": "src/warden/warden.ml, test/warden.sh",
+      "proposal": "Separate per-quest turn totals from whole-session context pressure in multi-quest sessions.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

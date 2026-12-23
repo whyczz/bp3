@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/bin" "$work/repo/plans"
@@ -14,8 +16,7 @@ git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
-export BP3_DESKS_DIR="$work/desks"
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
+export BP3_DB="$work/bp3.sqlite" BP3_DESKS_DIR="$work/desks"
 BP3_VER=$(sed -n 's/.*bp3_version = "\(.*\)".*/\1/p' "$root/src/quest/gitx.ml" | head -1)
 IFS=. read -r _bp3_maj _bp3_min _bp3_pat <<< "$BP3_VER"
 NEXT_MINOR="${_bp3_maj}.$((_bp3_min + 1)).0"
@@ -27,6 +28,23 @@ node_ledger_for() { # $1 quest $2 node
 }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# --- manifest.2: bp3 q r warns W_NO_REPO_CONFIG when backpack.json absent, clears when present; brief shows execution.gate ---
+out=$(q r) || fail "q r all failed"
+echo "$out" | jq -e '.ok == true and any(.warnings[]; (type == "object") and .code == "W_NO_REPO_CONFIG")' >/dev/null || fail "q r missing W_NO_REPO_CONFIG: $out"
+[ -z "$(git status --porcelain)" ] || fail "q r mutated working tree"
+printf '{"version":1,"repo":"g-fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate"}}\n' > backpack.json
+printf '%s\n' '#!/bin/sh' 'grep -qx pass gate.input' > fixture-gate
+chmod +x fixture-gate
+echo pass > gate.input
+git add fixture-gate gate.input backpack.json && git commit -qm "chore: add backpack.json"
+out=$(q r) || fail "q r with backpack failed"
+echo "$out" | jq -e '.ok == true and all((.warnings // [])[]; (type != "object") or (.code != "W_NO_REPO_CONFIG"))' >/dev/null || fail "q r still warned with backpack.json: $out"
+gate_rev=$(git rev-parse HEAD)
+./fixture-gate || fail "scratch gate rejected good input"
+echo fail > gate.input
+if ./fixture-gate; then fail "scratch gate accepted bad input"; fi
+git restore gate.input
 
 # --- create / read verdict shapes, both spellings ---
 out=$(q c demo)
@@ -118,7 +136,7 @@ echo "$out" | jq -e '.ok == true and .state == "handed_off" and .cycle == 1 and 
 if out=$(q demo u parser-fix verify --verdict pass --reason "retired" 2>&1); then fail "retired verify accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "retired verify code: $out"
 # grade --verdict ship auto-lands directly on default plan (2 edges: handoff -> grade)
-out=$(q demo update parser-fix grade --verdict ship --reason "looks right")
+out=$(fixture_grade q demo update parser-fix grade --verdict ship --reason "looks right")
 echo "$out" | jq -e '.ok == true and .state == "landed" and .fin == "node_fin" and .legal_edges == []' >/dev/null || fail "grade ship auto-lands: $out"
 out=$(q r demo)
 echo "$out" | jq -e '.ok == true and (.nodes[] | select(.node == "parser-fix") | .state == "landed" and .fin == "node_fin")' >/dev/null || fail "read after land: $out"
@@ -129,9 +147,10 @@ git add plans/manual.yaml; git commit -qm manual-plan
 out=$(q c manual-demo --type manual)
 echo "$out" | jq -e '.ok == true' >/dev/null || fail "manual quest create: $out"
 out=$(q manual-demo c mn1)
-out=$(q manual-demo u mn1 handoff --commit "$B" --reason "work")
+echo manual > candidate; git add candidate; git commit -qm candidate
+out=$(q manual-demo u mn1 handoff --commit HEAD --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "manual handoff: $out"
-out=$(q manual-demo u mn1 grade --verdict ship --reason "looks right")
+out=$(fixture_grade q manual-demo u mn1 grade --verdict ship --reason "looks right")
 echo "$out" | jq -e '.ok == true and .state == "approved" and (.legal_edges | index("land") != null)' >/dev/null || fail "manual grade approves: $out"
 out=$(q manual-demo u mn1 land --reason "ship it")
 echo "$out" | jq -e '.ok == true and .state == "landed" and .fin == "node_fin"' >/dev/null || fail "manual land: $out"
@@ -192,9 +211,10 @@ out=$(q c fin-demo)
 echo "$out" | jq -e '.ok == true' >/dev/null || fail "fin quest create: $out"
 out=$(q fin-demo c only-node)
 echo "$out" | jq -e '.state == "todo" and .fin == null' >/dev/null || fail "fin node create: $out"
-out=$(q fin-demo u only-node handoff --commit "$B" --reason "work")
+echo finish > candidate; git add candidate; git commit -qm candidate
+out=$(q fin-demo u only-node handoff --commit HEAD --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "fin handoff: $out"
-out=$(q fin-demo u only-node grade --verdict ship --reason "ok")
+out=$(fixture_grade q fin-demo u only-node grade --verdict ship --reason "ok")
 echo "$out" | jq -e '.state == "landed" and .fin == "node_fin"' >/dev/null || fail "fin auto-land: $out"
 out=$(q r fin-demo)
 echo "$out" | jq -e '.rollup == "landed" and .fin == "goal_fin" and (.nodes[0] | .state == "landed" and .fin == "node_fin")' >/dev/null || fail "goal_fin read: $out"
@@ -204,7 +224,7 @@ echo "$out" | jq -e '.fin == null' >/dev/null || fail "unfinished quest has no g
 # --- blocked inbox after needs_fix at max_cycles (default max_cycles=1) ---
 out=$(q demo u parser-fix2 handoff --commit "$B" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "submit2: $out"
-out=$(q demo u parser-fix2 grade --verdict needs_fix --reason "broken")
+out=$(fixture_grade q demo u parser-fix2 grade --verdict needs_fix --reason "broken")
 echo "$out" | jq -e '.ok == true and .state == "blocked" and .human_action_required == true' >/dev/null || fail "needs_fix blocks at max: $out"
 out=$(q r demo)
 echo "$out" | jq -e '(.inbox | length == 1) and .inbox[0].quest == "demo" and .inbox[0].node == "parser-fix2" and .inbox[0].reason == "broken" and (.inbox[0] | has("checkpoint")) and (.inbox[0] | has("cycle")) and (.inbox[0] | has("since"))' >/dev/null || fail "blocked inbox: $out"
@@ -214,23 +234,24 @@ out=$(q demo c pure-node)
 echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "pure create: $out"
 out=$(q demo u pure-node handoff --commit "$B" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "pure handoff: $out"
-out=$(q demo u pure-node grade --verdict ship --verify-verdict pass --commit "$B" --reason "grade ship; verify pass")
+out=$(fixture_grade q demo u pure-node grade --verdict ship --verify-verdict pass --commit "$B" --reason "grade ship; verify pass")
 echo "$out" | jq -e '.ok == true and .state == "landed" and .fin == "node_fin" and .cycle == 1' >/dev/null || fail "combined cast auto-lands: $out"
 node_ledger_for demo pure-node | jq -se '([.[] | select(.edge == "grade")] | length == 1) and ([.[] | select(.edge == "grade")][0] | .verify_verdict == "pass" and .to == "landed")' >/dev/null || fail "combined cast is one ledger line"
-# --verify-verdict fail still overrides ship to needs_fix path (never accidentally lands)
+# A contradictory assertion must not override a verified pass.
 out=$(q demo c vf-fail-node)
 out=$(q demo u vf-fail-node handoff --commit "$B" --reason "work")
-out=$(q demo u vf-fail-node grade --verdict ship --verify-verdict fail --mechanical --reason "receipt failed")
-echo "$out" | jq -e '.ok == true and .state == "todo" and .cycle == 2' >/dev/null || fail "verify-verdict fail must not ship: $out"
+if out=$(fixture_grade q demo u vf-fail-node grade --verdict ship --verify-verdict fail --reason "receipt failed" 2>&1); then fail "contradictory verification accepted"; fi
+jq -e '.error.code=="E_INVALID_SPEC" and (.error.facts.details|index("aggregate mismatch"))' <<<"$out" >/dev/null || fail "verify mismatch: $out"
+q demo n vf-fail-node r | jq -e '.state=="handed_off" and .grades==[] and .preparation.status=="prepared"' >/dev/null
 out=$(q demo c mech-node)
 out=$(q demo u mech-node handoff --commit "$B" --reason "work")
-out=$(q demo u mech-node grade --verdict needs_fix --mechanical --reason "skills/induct/SKILL.md:12 stale term")
+out=$(fixture_grade q demo u mech-node grade --verdict needs_fix --mechanical --reason "skills/induct/SKILL.md:12 stale term")
 echo "$out" | jq -e '.ok == true and .state == "todo" and .cycle == 2' >/dev/null || fail "mechanical needs_fix returns todo at cap, never blocked: $out"
 node_ledger_for demo mech-node | tail -1 | jq -e '.to == "todo" and .fix_class == "mechanical"' >/dev/null || fail "mechanical ledger line"
 out=$(q r demo)
 echo "$out" | jq -e '(.inbox | map(select(.node == "mech-node")) | length == 0)' >/dev/null || fail "mechanical writes no blocked line: $out"
 out=$(q demo u mech-node handoff --commit "$B" --reason "work again")
-out=$(q demo u mech-node grade --verdict needs_fix --reason "same row still failing")
+out=$(fixture_grade q demo u mech-node grade --verdict needs_fix --reason "same row still failing")
 echo "$out" | jq -e '.ok == true and .state == "blocked" and .human_action_required == true' >/dev/null || fail "disagreement blocks at cap: $out"
 out=$(q demo c misuse-node)
 out=$(q demo u misuse-node handoff --commit "$B" --reason "work")
@@ -315,7 +336,7 @@ echo alt-work > alt.txt; git add alt.txt; git commit -qm alt-work
 ALT=$(git rev-parse HEAD)
 out=$(qa demo u alt-node handoff --commit "$ALT" --reason "work")
 echo "$out" | jq -e '.ok == true and .state == "handed_off"' >/dev/null || fail "alt handoff A: $out"
-out=$(qb demo u alt-node grade --verdict ship --reason "ok")
+out=$(fixture_grade qb demo u alt-node grade --verdict ship --reason "ok")
 echo "$out" | jq -e '.ok == true and .state == "landed" and .fin == "node_fin"' >/dev/null || fail "alt grade B auto-lands: $out"
 node_ledger alt-node | jq -se '([.[] | select(.edge == "handoff") | .model] == ["executor-a"]) and ([.[] | select(.edge == "grade") | .model] == ["executor-b"])' >/dev/null || fail "alt ledger models"
 
@@ -334,14 +355,16 @@ echo stale-b > stale.txt; git add stale.txt; git commit -qm stale-b
 STALE_B=$(git rev-parse HEAD)
 out=$(q demo u stale-node handoff --commit "$STALE_B" --reason "second")
 echo "$out" | jq -e '.state == "handed_off" and .cycle == 2' >/dev/null || fail "stale handoff B: $out"
+stale_binding=$(q demo n stale-node prepare-grades --attempt 1 | jq -ec .grade_prep.binding)
+stale_packet=$(fixture_packet "$stale_binding" ship false "")
 before=$(node_ledger stale-node | wc -l)
-if out=$(q demo u stale-node grade --verdict ship --commit "$STALE_A" --reason "stale" 2>&1); then fail "stale grade accepted"; fi
+if out=$(q demo u stale-node grade --evidence "$stale_packet" --verdict ship --commit "$STALE_A" --reason "stale" 2>&1); then fail "stale grade accepted"; fi
 echo "$out" | jq -e --arg b "$STALE_B" '.ok == false and .error.code == "E_COMMIT_MISMATCH" and .error.facts.bound == $b' >/dev/null || fail "stale grade code: $out"
 after=$(node_ledger stale-node | wc -l)
 [ "$before" = "$after" ] || fail "stale verdict ledgered"
 out=$(q demo r stale-node)
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "stale still handed_off: $out"
-out=$(q demo u stale-node grade --verdict ship --commit "$STALE_B" --reason "current")
+out=$(q demo u stale-node grade --evidence "$stale_packet" --verdict ship --commit "$STALE_B" --reason "current")
 echo "$out" | jq -e '.state == "landed" and .fin == "node_fin"' >/dev/null || fail "stale grade current auto-lands: $out"
 
 # --- extra grade after auto-land refused with E_ILLEGAL_EDGE ---
@@ -351,10 +374,10 @@ echo par-work > par.txt; git add par.txt; git commit -qm par-work
 PAR=$(git rev-parse HEAD)
 out=$(q demo u parallel-node handoff --commit "$PAR" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "parallel handoff: $out"
-out=$(q demo u parallel-node grade --verdict ship --reason "ok")
+out=$(fixture_grade q demo u parallel-node grade --verdict ship --reason "ok")
 echo "$out" | jq -e '.state == "landed" and .fin == "node_fin"' >/dev/null || fail "parallel grade auto-lands: $out"
 [ "$(node_ledger parallel-node | grep -c '"to":"landed"')" = "1" ] || fail "parallel landed count"
-if out=$(q demo u parallel-node grade --verdict ship --reason "again" 2>&1); then fail "parallel extra grade accepted"; fi
+if out=$(q demo u parallel-node grade --evidence "$stale_packet" --verdict ship --reason "again" 2>&1); then fail "parallel extra grade accepted"; fi
 echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE" and .error.facts.state == "landed"' >/dev/null || fail "parallel extra grade code: $out"
 if out=$(q demo u parallel-node land --reason "redundant" 2>&1); then fail "redundant land after auto-land accepted"; fi
 echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE" and .error.facts.state == "landed"' >/dev/null || fail "redundant land code: $out"
@@ -384,9 +407,9 @@ out=$(q demo u land-a handoff --commit "$LAND_A" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "land-a handoff: $out"
 out=$(q demo u land-b handoff --commit "$LAND_B" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "land-b handoff: $out"
-out=$(q demo u land-a grade --verdict ship --reason "ok")
+out=$(fixture_grade q demo u land-a grade --verdict ship --reason "ok")
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-a auto-land: $out"
-out=$(q demo u land-b grade --verdict ship --reason "ok")
+out=$(fixture_grade q demo u land-b grade --verdict ship --reason "ok")
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-b auto-land: $out"
 [ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "auto-land created hidden bp3/* refs"
 out=$(q demo r land-b)
@@ -441,7 +464,7 @@ echo cb-work > cb.txt; git add cb.txt; git commit -qm cb-work
 CB_WORK=$(git rev-parse HEAD)
 out=$(q demo u clone-blocked handoff --commit "$CB_WORK" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "clone-blocked handoff: $out"
-out=$(q demo u clone-blocked grade --verdict needs_fix --reason "clone blocked reason")
+out=$(fixture_grade q demo u clone-blocked grade --verdict needs_fix --reason "clone blocked reason")
 echo "$out" | jq -e '.state == "blocked" and .human_action_required == true' >/dev/null || fail "clone-blocked blocks: $out"
 before_clone=$(q r demo | jq -S -c '{quest, state, rollup, nodes: (.nodes | sort_by(.node) | map({node, state, cycle, commit})), inbox: (.inbox | sort_by(.node))}')
 git worktree add -q -b wt-reconstruct "$work/wt-reconstruct"
@@ -579,17 +602,17 @@ echo "$out" | jq -e '.error.code == "E_NOT_HANDED_OFF" and .error.facts.state ==
 # cycle 2: range and other nodes' commits, never the needs_fix reason
 echo b2 > b2.txt; git add b2.txt; git commit -qm "bn2: work"; B2=$(git rev-parse HEAD)
 q brief-demo n bn2 e handoff --commit "$B2" --reason "work" >/dev/null
-q brief-demo n bn e grade --verdict needs_fix --mechanical --reason "SENTINEL-REASON row 1" >/dev/null
+fixture_grade q brief-demo n bn e grade --verdict needs_fix --mechanical --reason "SENTINEL-REASON row 1" >/dev/null
 echo fix > fix.txt; git add fix.txt; git commit -qm "bn: fix"; A2=$(git rev-parse HEAD)
 q brief-demo n bn e handoff --commit "$A2" --reason "fix" >/dev/null
 b=$(q brief-demo n bn brief | jq -r .brief)
 echo "$b" | head -1 | grep -q "cycle 2\.$" || fail "brief cycle 2 line: $b"
-echo "$b" | grep -qF "Previous round: ${A1:0:7} was graded needs_fix. Delta re-grade: run \`RUN-THE-GATE\`, review \`git diff ${A1:0:7}..${A2:0:7}\` (ignoring other nodes' commits below), and re-verify only the Acceptance gates touched by that diff plus any test deletions." || fail "brief range: $b"
+echo "$b" | grep -qF "Previous round: ${A1:0:7} was graded needs_fix. Delta re-grade: run \`./fixture-gate\`, review \`git diff ${A1:0:7}..${A2:0:7}\` (ignoring other nodes' commits below), and re-verify only the Acceptance gates touched by that diff plus any test deletions." || fail "brief range: $b"
 echo "$b" | grep -qF "./scripts/receipt" && fail "brief hardcoded ./scripts/receipt on non-receipt host: $b"
 echo "$b" | grep -qF "Re-judge the gates in full" && fail "brief still says Re-judge the gates in full: $b"
 echo "$b" | grep -qF "Other nodes' commits in that range: ${B2:0:7} (bn2)." || fail "brief others: $b"
 echo "$b" | grep -q SENTINEL-REASON && fail "brief quotes the author's --reason: $b"
-q brief-demo n bn2 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade q brief-demo n bn2 e grade --verdict ship --reason "ok" >/dev/null
 if out=$(q brief-demo n bn2 brief 2>&1); then fail "brief in landed accepted"; fi
 echo "$out" | jq -e '.error.code == "E_NOT_HANDED_OFF" and .error.facts.state == "landed"' >/dev/null || fail "brief landed code: $out"
 # the verb's word is reserved: no node can be named after it
@@ -608,38 +631,30 @@ sdesk=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk prepare --quest stac
   echo B > sb.txt; git add sb.txt; git commit -qm "sb: work"; SB=$(git rev-parse HEAD)
   out_sb=$(q stack-demo n sb e handoff --commit "$SB" --reason b)
   echo "$out_sb" | jq -e '.ok == true and .state == "handed_off" and ((.warnings // []) | index("W_STACKED_HANDOFF") != null)' >/dev/null || fail "stacked handoff must emit W_STACKED_HANDOFF: $out_sb"
-  q stack-demo n sa e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "stacked auto-land sa"
+  fixture_grade q stack-demo n sa e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "stacked auto-land sa"
   [ -z "$(git status --short)" ] || fail "desk dirty after the first stacked land: $(git status --short)"
-  q stack-demo n sb e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "stacked auto-land sb"
+  fixture_grade q stack-demo n sb e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "stacked auto-land sb"
   [ -z "$(git status --short)" ] || fail "desk dirty after the second stacked land"
   [ "$(git rev-parse HEAD)" = "$SB" ] || fail "a land moved the desk's branch"
   [ "$(git rev-parse quest/stack-demo)" = "$SB" ] || fail "quest branch tip"
   echo C > sc.txt; git add sc.txt; git commit -qm "sc: work"; SC=$(git rev-parse HEAD)
   out_sc=$(q stack-demo n sc e handoff --commit "$SC" --reason c)
   echo "$out_sc" | jq -e '.ok == true and .state == "handed_off" and (((.warnings // []) | index("W_STACKED_HANDOFF")) == null)' >/dev/null || fail "unstacked handoff after siblings landed must not emit W_STACKED_HANDOFF: $out_sc"
-  q stack-demo n sc e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "unstacked auto-land sc"
+  fixture_grade q stack-demo n sc e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "unstacked auto-land sc"
 )
 
-# --- manifest.2: bp3 q r warns W_NO_REPO_CONFIG when backpack.json absent, clears when present; brief shows execution.gate ---
-out=$(q r) || fail "q r all failed"
-echo "$out" | jq -e '.ok == true and any(.warnings[]; (type == "object") and .code == "W_NO_REPO_CONFIG")' >/dev/null || fail "q r missing W_NO_REPO_CONFIG: $out"
-[ -z "$(git status --porcelain)" ] || fail "q r mutated working tree"
-printf '{"version":1,"repo":"g-fx","lifecycle":"alpha","execution":{"gate":"echo g-manifest-gate"}}\n' > backpack.json
-git add backpack.json && git commit -qm "chore: add backpack.json"
-out=$(q r) || fail "q r with backpack failed"
-echo "$out" | jq -e '.ok == true and all((.warnings // [])[]; (type != "object") or (.code != "W_NO_REPO_CONFIG"))' >/dev/null || fail "q r still warned with backpack.json: $out"
 q c bf-gate >/dev/null
 q bf-gate c n1 >/dev/null
 BF_SHA=$(git rev-parse HEAD)
 q bf-gate n n1 e handoff --commit "$BF_SHA" --reason "h" >/dev/null
 out=$(q bf-gate n n1 brief) || fail "brief with backpack failed: $out"
-echo "$out" | jq -r '.brief' | grep -qF "Repo gate (backpack.json): echo g-manifest-gate" || fail "brief missing Repo gate: $out"
+echo "$out" | jq -r '.brief' | grep -qF "Repo gate (backpack.json): ./fixture-gate" || fail "brief missing Repo gate: $out"
 # Ticket #88: cycle 2 delta brief on a no-receipt host uses backpack.json#execution.gate, never ./scripts/receipt
-q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "retry on host" >/dev/null
+fixture_grade q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "retry on host" >/dev/null
 echo bf-fix > bf-fix.txt; git add bf-fix.txt; git commit -qm "bf-gate: fix"; BF_SHA2=$(git rev-parse HEAD)
 q bf-gate n n1 e handoff --commit "$BF_SHA2" --reason "h2" >/dev/null
 b_host=$(q bf-gate n n1 brief | jq -r '.brief')
-echo "$b_host" | grep -qF "Previous round: ${BF_SHA:0:7} was graded needs_fix. Delta re-grade: run \`echo g-manifest-gate\`, review \`git diff ${BF_SHA:0:7}..${BF_SHA2:0:7}\`" || fail "host cycle 2 delta gate mismatch: $b_host"
+echo "$b_host" | grep -qF "Previous round: ${BF_SHA:0:7} was graded needs_fix. Delta re-grade: run \`./fixture-gate\`, review \`git diff ${BF_SHA:0:7}..${BF_SHA2:0:7}\`" || fail "host cycle 2 delta gate mismatch: $b_host"
 echo "$b_host" | grep -qF "./scripts/receipt" && fail "host cycle 2 delta brief still mentions ./scripts/receipt: $b_host"
 # Ticket #95: host repo lacking scripts/ with bp3-copied context.json#chapters.grading
 # substitutes backpack.json#execution.gate and omits scripts/receipt & scripts/red-first across all roles,
@@ -672,7 +687,7 @@ cat > context.json <<'EOF'
 EOF
 git add context.json && git commit -qm "chore: add bp3-style context.json on host without scripts"
 BF_SHA3=$(git rev-parse HEAD)
-q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "check host ctx" >/dev/null
+fixture_grade q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "check host ctx" >/dev/null
 q bf-gate n n1 e handoff --commit "$BF_SHA3" --allow-protected --reason "h3" >/dev/null
 for r in correctness craft red-chair; do
   b_role=$(q bf-gate n n1 brief --role "$r" | jq -r '.brief')
@@ -680,13 +695,13 @@ for r in correctness craft red-chair; do
   echo "$b_role" | grep -qF "scripts/red-first" && fail "ticket #95 host $r brief leaked scripts/red-first: $b_role"
 done
 b_host_ctx=$(q bf-gate n n1 brief --role correctness | jq -r '.brief')
-echo "$b_host_ctx" | grep -qF -- "- Command: \`echo g-manifest-gate\`" || fail "ticket #95 host brief did not substitute execution.gate: $b_host_ctx"
+echo "$b_host_ctx" | grep -qF -- "- Command: \`./fixture-gate\`" || fail "ticket #95 host brief did not substitute execution.gate: $b_host_ctx"
 mkdir -p scripts
 printf '#!/usr/bin/env bash\necho ok\n' > scripts/receipt
 printf '#!/usr/bin/env bash\necho ok\n' > scripts/red-first
 git add scripts/receipt scripts/red-first && git commit -qm "chore: add scripts/receipt and scripts/red-first"
 BF_SHA4=$(git rev-parse HEAD)
-q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "check scripts present" >/dev/null
+fixture_grade q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "check scripts present" >/dev/null
 q bf-gate n n1 e handoff --commit "$BF_SHA4" --allow-protected --reason "h4" >/dev/null
 b_with_scripts=$(q bf-gate n n1 brief --role correctness | jq -r '.brief')
 echo "$b_with_scripts" | grep -qF -- "- Command: \`./scripts/receipt\`" || fail "ticket #95 repo with scripts did not restore ./scripts/receipt: $b_with_scripts"
@@ -1138,6 +1153,9 @@ if out=$(q c --file "$work/legacy-top-nodes.json" 2>&1); then fail "strict enfor
 echo "$out" | jq -e '.error.code == "E_INVALID_SPEC" and (.error.guidance | contains("chapters.nodes"))' >/dev/null || fail "strict enforce.1 error: $out"
 # Commit context.json + quest.json, test pre-grade skill+src mix refusal, clean handoff, context.json brief, and --rule-ids on grade
 git rm -qf --ignore-unmatch GRADING.md
+fixture_policy bp3
+printf 'check:\n\t./fixture-gate\n' > Makefile
+git add Makefile
 git add context.json docs/quests/ch-demo/quest.json && git commit -qm "docs: frame ch-demo with context.json"
 q c ch-demo --file docs/quests/ch-demo/quest.json >/dev/null
 q r ch-demo | jq -e '.nodes[0].tldr == "Build pure chapter validation engine and brief tests."' >/dev/null || fail "q r ch-demo json missing node tldr"
@@ -1161,14 +1179,14 @@ echo "$out_br" | jq -r '.brief' | grep -qF "Repo grading rules (context.json#cha
 echo "$out_br" | jq -r '.brief' | grep -qF '[no-rm-rf-var]' || fail "brief missing grading rule id: $out_br"
 echo "$out_br" | jq -r '.brief' | grep -qF "Pure chapter engine." || fail "brief missing node design: $out_br"
 echo "$out_br" | jq -r '.brief' | grep -qF "Term: plug -> chapter" || fail "brief missing decisions[]: $out_br"
-q ch-demo n node-ch-1 e grade --verdict needs_fix --rule-ids constraints-signoff,no-rm-rf-var --reason "needs fix" >/dev/null
-node_ledger_for ch-demo node-ch-1 | tail -n 1 | jq -e '.rule_ids == ["constraints-signoff","no-rm-rf-var"]' >/dev/null || fail "grade --rule-ids not stamped on ledger_events"
+fixture_grade q ch-demo n node-ch-1 e grade --verdict needs_fix --rule-ids check-a,check-b --reason "needs fix" >/dev/null
+node_ledger_for ch-demo node-ch-1 | tail -n 1 | jq -e '.rule_ids == ["check-a","check-b"]' >/dev/null || fail "grade --rule-ids not stamped on ledger_events"
 git rm -qf context.json docs/quests/ch-demo/quest.json src/ch_clean.ml && git commit -qm "chore: clean ch-demo temp files"
 
 # --- Ticket #71: explicit rc_bp3_in_bp3 allows src/skills/skills.ml + SKILL.md only in bp3-in-bp3 ---
 mkdir -p docs/quests/ch-skill-reg
 cat > docs/quests/ch-skill-reg/quest.json <<'JSON'
-{"version":1,"quest":"ch-skill-reg","status":"proposed","date":"2026-12-12","title":"SkillReg","tldr":"Verify bp3-in-bp3 skills.ml exemption.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test fixture"}},"nodes":[{"id":"node-skill-registry-sync","title":"skill-registry-sync","tldr":"Update skill markdown alongside bp3 skill registry.","kind":"code","lane":"micro","intent":"i","output":"skills/demo/SKILL.md, src/skills/skills.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"ch-skill-reg","status":"proposed","date":"2026-12-12","title":"SkillReg","tldr":"Verify bp3-in-bp3 skills.ml exemption.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test fixture"}},"nodes":[{"id":"node-skill-registry-sync","title":"skill-registry-sync","tldr":"Update skill markdown alongside bp3 skill registry.","kind":"code","lane":"micro","intent":"i","output":"skills/demo/SKILL.md, src/skills/skills.ml","acceptance":{"objective":"o","prove_by":["make check"],"done_when":"d"}}]}}
 JSON
 git add docs/quests/ch-skill-reg/quest.json && git commit -qm "docs: frame ch-skill-reg"
 # In $work/repo (tracks src/quest/leak.ml + bin/bp3 -> rc_bp3_in_bp3 = true): q check and handoff both pass
@@ -1181,7 +1199,7 @@ echo "(* registry *)" > src/skills/skills.ml
 git add skills/demo/SKILL.md src/skills/skills.ml && git commit -qm "feat: skill + skills.ml in bp3-in-bp3"
 C_SR_BP3=$(git rev-parse HEAD)
 q ch-skill-reg n node-skill-registry-sync e handoff --commit "$C_SR_BP3" --reason "bp3-in-bp3 skills.ml allowed" >/dev/null || fail "bp3-in-bp3 handoff refused skills.ml + SKILL.md"
-q ch-skill-reg n node-skill-registry-sync e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade q ch-skill-reg n node-skill-registry-sync e grade --verdict ship --reason "clean" >/dev/null
 git rm -qf docs/quests/ch-skill-reg/quest.json skills/demo/SKILL.md src/skills/skills.ml && git commit -qm "chore: clean ch-skill-reg"
 # In a non-bp3 host repo (no src/quest tracked -> rc_bp3_in_bp3 = false): q check and handoff both refuse
 host_repo="$work/host-skill-reg"
@@ -1214,11 +1232,11 @@ q hist-demo c h1 >/dev/null
 echo h1-c1 > h1.txt; git add h1.txt; git commit -qm h1-c1
 H1_C1=$(git rev-parse HEAD)
 q hist-demo n h1 e handoff --commit "$H1_C1" --reason "c1 work" >/dev/null
-q hist-demo n h1 e grade --verdict needs_fix --mechanical --rule-ids craft.railway --reason "fix c1" >/dev/null
+fixture_grade q hist-demo n h1 e grade --verdict needs_fix --mechanical --rule-ids craft.railway --reason "fix c1" >/dev/null
 echo h1-c2 >> h1.txt; git add h1.txt; git commit -qm h1-c2
 H1_C2=$(git rev-parse HEAD)
 q hist-demo n h1 e handoff --commit "$H1_C2" --reason "c2 work" >/dev/null
-q hist-demo n h1 e grade --verdict ship --reason "ship c2" >/dev/null
+fixture_grade q hist-demo n h1 e grade --verdict ship --reason "ship c2" >/dev/null
 out_n=$(q hist-demo n h1 r) || fail "hist-demo node read: $out_n"
 echo "$out_n" | jq -e --arg c1 "$H1_C1" --arg c2 "$H1_C2" '
   (.revisions | length == 2)
@@ -1234,6 +1252,7 @@ echo "$out_q" | jq -e 'all(.nodes[]; (has("revisions") | not) and (has("grades")
 [ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "hist-demo created hidden bp3/* refs"
 
 # --- fsm.1: 1-shot q c --file --prepare-desk, brief --out, handoff --prepare-grades, grade --release-desk ---
+git checkout "$gate_rev" -- backpack.json fixture-gate gate.input
 mkdir -p docs/quests/oneshot-q
 cat > docs/quests/oneshot-q/quest.json <<'JSON'
 {
@@ -1273,6 +1292,10 @@ cat > docs/quests/oneshot-q/quest.json <<'JSON'
 }
 JSON
 git add docs/quests/oneshot-q/quest.json && git commit -qm "docs: add oneshot-q spec"
+git show HEAD:backpack.json | jq -e '.execution.gate == "./fixture-gate"' >/dev/null || fail "missing creation gate"
+git ls-tree HEAD fixture-gate | grep -q '^100755 ' || fail "gate not committed executable"
+git cat-file -e HEAD:plans/default.yaml || fail "missing creation plan"
+./fixture-gate || fail "restored gate failed"
 os_init=$(q c --file docs/quests/oneshot-q/quest.json --prepare-desk) || fail "q c --prepare-desk: $os_init"
 os_desk=$(echo "$os_init" | jq -r '.desk')
 echo "$os_init" | jq -e '.ok == true and .quest == "oneshot-q" and (.desk | length > 0) and .ready == ["node-a-1-core"]' >/dev/null || fail "oneshot init json: $os_init"
@@ -1293,13 +1316,15 @@ os_br=$(q oneshot-q n node-a-1-core brief --role correctness --desk "$os_gdesk" 
 echo "$os_br" | jq -e --arg p "$os_out_bf" '.ok == true and .brief_path == $p and (.brief_digest | length) == 32 and (.prompt_stub | contains("Brief file: "))' >/dev/null || fail "brief --out shape: $os_br"
 [ -f "$os_out_bf" ] || fail "standalone brief --out missing"
 # Dirty grade desk MUST be refused by e grade --release-desk BEFORE casting!
+os_binding=$(q oneshot-q n node-a-1-core r | jq -ec .preparation.binding)
+os_packet=$(fixture_packet "$os_binding" needs_fix true "")
 echo dirty > "$os_gdesk/stray.txt"
-if os_bad=$(q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$os_run" --reason "should fail" 2>&1); then fail "dirty grade desk accepted on --release-desk"; fi
+if os_bad=$(q oneshot-q n node-a-1-core e grade --evidence "$os_packet" --verdict needs_fix --mechanical --release-desk "$os_run" --reason "should fail" 2>&1); then fail "dirty grade desk accepted on --release-desk"; fi
 echo "$os_bad" | jq -e '.ok == false and .error.code == "E_WORKTREE"' >/dev/null || fail "dirty grade desk code: $os_bad"
 q oneshot-q n node-a-1-core r | jq -e '.state == "handed_off"' >/dev/null || fail "dirty grade desk should not have cast grade"
 rm "$os_gdesk/stray.txt"
 # Clean grade desk -> verifies, casts mechanical needs_fix, releases desk + cleans up sibling brief files; cycle 2 handoff --prepare-grades selects mechanical_delta (flash, NOT flash_lite!)
-os_nf=$(q oneshot-q n node-a-1-core e grade --verdict needs_fix --mechanical --release-desk "$os_run" --reason "tiny fix") || fail "grade needs_fix --release-desk: $os_nf"
+os_nf=$(q oneshot-q n node-a-1-core e grade --evidence "$os_packet" --verdict needs_fix --mechanical --release-desk "$os_run" --reason "tiny fix") || fail "grade needs_fix --release-desk: $os_nf"
 echo "$os_nf" | jq -e '.ok == true and .state == "todo" and .released == true and .quest_fin == false' >/dev/null || fail "grade needs_fix json: $os_nf"
 [ ! -d "$os_gdesk" ] || fail "grade desk not released on needs_fix"
 [ ! -f "$os_bf0" ] || fail "sibling brief file not cleaned up on --release-desk: $os_bf0"
@@ -1309,7 +1334,7 @@ OS_SHA2=$(git -C "$os_desk" rev-parse HEAD)
 os_ho2=$(q oneshot-q n node-a-1-core e handoff --commit "$OS_SHA2" --prepare-grades --reason "c2") || fail "c2 handoff --prepare-grades: $os_ho2"
 os_run2=$(echo "$os_ho2" | jq -r '.grade_prep.run_id')
 echo "$os_ho2" | jq -e '.grade_prep.lane == "mechanical_delta" and (.grade_prep.roles | length) == 1 and .grade_prep.roles[0].model == "flash"' >/dev/null || fail "c2 mechanical_delta lane/model: $os_ho2"
-os_ship=$(q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$os_run2" --reason "lgtm") || fail "c2 ship --release-desk: $os_ship"
+os_ship=$(fixture_grade q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$os_run2" --reason "lgtm") || fail "c2 ship --release-desk: $os_ship"
 echo "$os_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == ["node-b-1-doc"] and .quest_fin == false' >/dev/null || fail "c2 ship json: $os_ship"
 # Final node (micro lane) -> quest_fin == true when all nodes land!
 echo "doc" > "$os_desk/doc.txt"
@@ -1318,7 +1343,7 @@ OS_DOC_SHA=$(git -C "$os_desk" rev-parse HEAD)
 os_doc_ho=$(q oneshot-q n node-b-1-doc e handoff --commit "$OS_DOC_SHA" --prepare-grades --reason "doc c1") || fail "doc handoff --prepare-grades: $os_doc_ho"
 os_doc_run=$(echo "$os_doc_ho" | jq -r '.grade_prep.run_id')
 echo "$os_doc_ho" | jq -e '.grade_prep.lane == "micro" and (.grade_prep.roles | length) == 1 and .grade_prep.roles[0].model == "flash"' >/dev/null || fail "doc micro lane/model: $os_doc_ho"
-os_doc_ship=$(q oneshot-q n node-b-1-doc e grade --verdict ship --release-desk "$os_doc_run" --reason "doc lgtm") || fail "doc ship --release-desk: $os_doc_ship"
+os_doc_ship=$(fixture_grade q oneshot-q n node-b-1-doc e grade --verdict ship --release-desk "$os_doc_run" --reason "doc lgtm") || fail "doc ship --release-desk: $os_doc_ship"
 echo "$os_doc_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == [] and .quest_fin == true' >/dev/null || fail "doc ship quest_fin json: $os_doc_ship"
 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest oneshot-q >/dev/null
 
@@ -1335,7 +1360,7 @@ ro_gdesk=$(echo "$ro_ho" | jq -r '.grade_prep.desk')
 ro_bf=$(echo "$ro_ho" | jq -r '.grade_prep.roles[0].brief_path')
 ro_wt_name=$(basename "$ro_gdesk")
 chmod 555 "$work/repo/.git/worktrees/$ro_wt_name" "$work/repo/.git/worktrees"
-ro_ship=$(q ro-grade-q n node-ro-1 e grade --verdict ship --release-desk "$ro_run" --reason "ro lgtm") || { chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/$ro_wt_name"; fail "ro grade --release-desk: $ro_ship"; }
+ro_ship=$(fixture_grade q ro-grade-q n node-ro-1 e grade --verdict ship --release-desk "$ro_run" --reason "ro lgtm") || { chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/$ro_wt_name"; fail "ro grade --release-desk: $ro_ship"; }
 chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/$ro_wt_name"
 echo "$ro_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .metadata_pending == true and (.release_warning | contains("W_WORKTREE_METADATA_PENDING")) and .quest_fin == true' >/dev/null || fail "ro grade json: $ro_ship"
 [ ! -d "$ro_gdesk" ] || fail "ro grade desk dir survived"
@@ -1900,5 +1925,19 @@ echo "$out_pl_tbl" | grep -q "STAGE" || fail "pass list --format=table missing h
 rc=0; out_pl_dup=$(ca_bp3 pass list --format=json --format list 2>&1) || rc=$?
 [ "$rc" -eq 2 ] || fail "pass list dup --format expected exit 2, got $rc: $out_pl_dup"
 echo "$out_pl_dup" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "pass list dup --format code: $out_pl_dup"
+
+# No --file: an ad hoc gate still cannot replace a declared code node.
+mkdir -p "$ca_repo/docs/quests/ca-shadow"
+jq '.quest="ca-shadow" | .chapters.nodes[0] |= (.kind="code" | .id="node-shadow" | .lane="standard")' \
+  "$ca_repo/docs/quests/ca-q1/quest.json" > "$ca_repo/docs/quests/ca-shadow/quest.json"
+git -C "$ca_repo" add docs/quests/ca-shadow/quest.json
+git -C "$ca_repo" commit -qm "declare code obligation"
+ca_bp3 q c ca-shadow >/dev/null
+ca_bp3 q ca-shadow c node-shadow --kind human-gate >/dev/null
+rc=0
+out=$(BP3_DECIDER=human-approved-llm-yolo ca_bp3 q ca-shadow approve node-shadow --reason shadow 2>&1) || rc=$?
+[ "$rc" = 1 ] || fail "ad hoc approval shadowed code: $out"
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' <<<"$out" >/dev/null
+ca_bp3 q ca-shadow n node-shadow r | jq -e '.state=="todo" and .grades==[] and .revisions==[]' >/dev/null
 
 echo "g tests: ok"

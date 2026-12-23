@@ -9,6 +9,8 @@
 # that binds a new commit from bp3 reads alone.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/bin" "$work/repo/plans"
@@ -19,10 +21,11 @@ sed 's/^max_cycles: .*/max_cycles: 1/' "$work/repo/plans/default.yaml" > "$work/
 cd "$work/repo"
 git init -q -b master
 git config user.email t@t.t; git config user.name t
+fixture_policy blocked-fx
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
+export BP3_DB="$work/bp3.sqlite" BP3_DESKS_DIR="$work/desks"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ledger_count() { sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='demo' AND node='$1';"; }
@@ -34,7 +37,7 @@ q demo c cap-node >/dev/null
 echo work > w.txt; git add w.txt; git commit -qm work
 W=$(git rev-parse HEAD)
 q demo u cap-node handoff --commit "$W" --reason work >/dev/null
-out=$(q demo u cap-node grade --verdict needs_fix --reason "choose storage shape")
+out=$(fixture_grade q demo u cap-node grade --verdict needs_fix --reason "choose storage shape")
 echo "$out" | jq -e '.ok == true and .state == "blocked" and .human_action_required == true' >/dev/null || fail "cap blocks: $out"
 out=$(q demo r cap-node)
 echo "$out" | jq -e '.state == "blocked" and .blocked.reason == "choose storage shape" and (.blocked | has("checkpoint")) and (.blocked.since | test("^20")) and (.legal_edges == ["resume", "delete"])' >/dev/null || fail "blocked node read carries decision point: $out"
@@ -131,7 +134,7 @@ q rdelta c n1 >/dev/null
 echo "v1" > src/f1.ml; git add src/f1.ml; git commit -qm "n1 cycle 1"
 C1=$(git rev-parse HEAD)
 q rdelta u n1 handoff --commit "$C1" --reason "c1" >/dev/null
-q rdelta u n1 grade --verdict needs_fix --reason "needs owner scope signoff" >/dev/null
+fixture_grade q rdelta u n1 grade --verdict needs_fix --reason "needs owner scope signoff" >/dev/null
 
 # Invalid --commit fails E_NOT_FOUND (exit 2); non-human resume with --commit fails E_HUMAN_REQUIRED (exit 1)
 rc=0; out=$(BP3_DECIDER=human q rdelta u n1 resume --commit deadbeef --reason "bad" 2>&1) || rc=$?
