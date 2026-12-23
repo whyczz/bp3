@@ -1,0 +1,3 @@
+(test
+ (name test_experiment)
+ (libraries bp3.taste sqlite3 unix))

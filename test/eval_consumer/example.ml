@@ -1,5 +1,5 @@
 (* A one-case arithmetic tutor. No terminal, database or model required. *)
-open Bp3
+open Bp3.Taste
 open Evals
 open Review
 

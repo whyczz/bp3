@@ -5,6 +5,6 @@ module Numbers = struct
   let differences (Guess n) (Exact m) = if n = m then [] else [Wrong]
 end
 open Numbers
-module Grade = Bp3.Evals.Make (Numbers)
+module Grade = Bp3.Taste.Evals.Make (Numbers)
 let prediction = Guess 1
 let _ = Grade.score (Guess 1) (Some prediction)

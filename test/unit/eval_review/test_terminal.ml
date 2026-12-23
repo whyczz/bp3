@@ -1,6 +1,6 @@
 open OUnit2
-open Bp3.Evals
-open Bp3.Review
+open Bp3.Taste.Evals
+open Bp3.Taste.Review
 
 let zero = initial.summary
 let key c = Char c

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-taste-route-providers",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Route bp3 taste to explicitly trusted hosts",
   "tldr": "List providers without launching them and route one review or comparison to a trusted application without centralizing its evidence.",
@@ -23,15 +23,10 @@
         "summary": "The existing registered-repo catalog supplies stable IDs and canonical roots. Registry process envelopes are not a terminal protocol. Strict JSON requires separate stderr and refusal on overflow.",
         "files_read": [
           "docs/maps/bp3-taste/map.json",
-          "docs/maps/bp3-taste/auto-red-ink-record.md",
-          "context.json",
-          "src/registry/registry.ml",
-          "src/registry/registry_io.ml",
-          "src/repo/repo_store.ml",
-          "src/quest/gitx.ml",
-          "src/quest/json_decode.ml",
-          "src/quest/main.ml",
-          "test/suites.tsv"
+          "docs/maps/bp3-taste/auto-red-ink-record.md", "context.json",
+          "src/registry/registry.ml", "src/registry/registry_io.ml",
+          "src/repo/repo_store.ml", "src/quest/gitx.ml",
+          "src/quest/json_decode.ml", "src/quest/main.ml", "test/suites.tsv"
         ],
         "sota_refs": [
           {
@@ -248,10 +243,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims",
-        "context.json#chapters.terms"
+        "context.json#chapters.rules", "context.json#chapters.craft",
+        "context.json#chapters.claims", "context.json#chapters.terms"
       ]
     },
     "nodes": [
@@ -284,17 +277,13 @@
         "tldr": "Resolve exact registered Taste names without starting a provider during discovery.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-router-1-sign-command"
-        ],
+        "depends_on": [ "node-router-1-sign-command" ],
         "intent": "Record approved CLI scope. Implement discovery and a single resolver shared by all calls. Add the fixture suite. Count launches using a sentinel. Reject malformed, absent, unbound and unknown targets separately. Use existing provides[] grammar. Test duplicate declarations, missing, duplicate and malformed bindings, changed roots and executable replacement.",
         "output": "context.json, src/quest/taste_router*.ml, src/quest/{main,cli,names}.ml, src/quest/dune, test/taste_router.sh, test/suites.tsv",
         "acceptance": {
           "objective": "Resolve exact registered Taste names without starting a provider during discovery.",
           "prove_by": [
-            "make check",
-            "./test/taste_router.sh",
-            "make check-full"
+            "make check", "./test/taste_router.sh", "make check-full"
           ],
           "done_when": "Listing invokes no child. Invalid names, stale root and changed executable never launch. Distinct registered names never alias. Rejected bindings have zero launches. Status needs no local name.",
           "trace": [
@@ -310,17 +299,12 @@
         "tldr": "Read bounded status and comparison responses from two isolated installed fixtures.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-5-reject-invalid-targets"
-        ],
+        "depends_on": [ "node-5-reject-invalid-targets" ],
         "intent": "Verify approved binding just before launch. Exercise status, compare, timeout, cancellation, malformed or trailing JSON, unsupported version, oversized responses and nonzero child exit. Test private canaries in discarded streams. Use golden wire documents shared by the two fixtures. Exercise duplicate keys, unknown fields, private payloads, wrong count sums, total failure and exit/payload conflicts.",
         "output": "src/quest/taste_router*.ml and test/taste_router.sh",
         "acceptance": {
           "objective": "Read bounded status and comparison responses from two isolated installed fixtures.",
-          "prove_by": [
-            "./test/taste_router.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "./test/taste_router.sh", "make check-full" ],
           "done_when": "Both native comparisons agree with routed counts. A failed peer is unavailable. No private bytes appear in logs or error output. Golden reports agree. All-unavailable status is a typed failure.",
           "trace": [
             "Design trace: healthy plus timeout -> one valid count and one unavailable host",
@@ -335,17 +319,12 @@
         "tldr": "Transfer review to exactly one confirmed host and restore terminal ownership on every exit.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-5-reject-invalid-targets"
-        ],
+        "depends_on": [ "node-5-reject-invalid-targets" ],
         "intent": "Test foreground behavior using an isolated terminal fixture. Refuse redirected stdin or stdout before provider execution. Never collect private prompts or responses.",
         "output": "src/quest/taste_router*.ml and test/taste_router.sh",
         "acceptance": {
           "objective": "Transfer review to exactly one confirmed host and restore terminal ownership on every exit.",
-          "prove_by": [
-            "./test/taste_router.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "./test/taste_router.sh", "make check-full" ],
           "done_when": "Cancel, EOF, interrupt and error restore the terminal. Both pipe cases return E_NOT_INTERACTIVE and leave a zero-launch sentinel.",
           "trace": [
             "Design trace: pipe -> refusal; confirmed review -> host -> interrupt -> terminal restored",
@@ -369,12 +348,9 @@
         "acceptance": {
           "objective": "Verify public help, format parity, completions and the three downstream feedback plans.",
           "prove_by": [
-            "./test/taste_router.sh",
-            "./test/completion.sh",
-            "./test/cli-format.sh",
-            "bp3 repo list --format json",
-            "bp3 map check bp3-taste --format json",
-            "make check-full"
+            "./test/taste_router.sh", "./test/completion.sh",
+            "./test/cli-format.sh", "bp3 repo list --format json",
+            "bp3 map check bp3-taste --format json", "make check-full"
           ],
           "done_when": "Completion and format suites agree with help. Cap goes first; Dewey and esc3 feed back independently after Cap and the taxonomy prerequisite for esc3. No installed host is required for release.",
           "trace": [

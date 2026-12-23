@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-taste-local-experiments",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Benchmark one local candidate on independent messages",
   "tldr": "Authorized reviews can trigger a bounded local fit; only explicit owner promotion can switch to a valid candidate.",
@@ -23,11 +23,8 @@
         "summary": "Wave 3 establishes a pure comparator and installed consumer. Host code schedules work; the store supplies serializable checks, not an external scheduler.",
         "files_read": [
           "docs/maps/bp3-taste/map.json",
-          "docs/maps/bp3-taste/auto-red-ink-record.md",
-          "context.json",
-          "test/eval_consumer/probe.ml",
-          "src/db/db.ml",
-          "test/unit/dune"
+          "docs/maps/bp3-taste/auto-red-ink-record.md", "context.json",
+          "test/eval_consumer/probe.ml", "src/db/db.ml", "test/unit/dune"
         ],
         "sota_refs": [
           {
@@ -239,10 +236,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims",
-        "context.json#chapters.terms"
+        "context.json#chapters.rules", "context.json#chapters.craft",
+        "context.json#chapters.claims", "context.json#chapters.terms"
       ]
     },
     "nodes": [
@@ -260,8 +255,7 @@
           "objective": "Freeze granted families before building features and reserve fresh evaluation cohorts.",
           "prove_by": [
             "Verify prior wave evidence or rerun dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
-            "dune runtest test/unit/taste_experiment",
-            "make check-full"
+            "dune runtest test/unit/taste_experiment", "make check-full"
           ],
           "done_when": "Generated reorderings, duplicate events and new splits never put one family on both sides. Disabled, stale or insufficient input launches no fit. Only one job reserves a family. No partial claims or later reuse of consumed holdouts.",
           "trace": [
@@ -277,17 +271,14 @@
         "tldr": "Fit one native topic model and report wins, losses and exclusions against both baselines.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-fit-1-freeze-families"
-        ],
+        "depends_on": [ "node-fit-1-freeze-families" ],
         "intent": "Fix tokenization, bounded vocabulary, smoothing, threshold and tie policy before seeing holdout labels. Evaluate from frozen inputs through the pure comparator. Use a mixed cohort with excluded and pending examples whose private payloads are withheld from predictors.",
         "output": "taste/, test/unit/taste_experiment/",
         "acceptance": {
           "objective": "Fit one native topic model and report wins, losses and exclusions against both baselines.",
           "prove_by": [
             "dune runtest test/unit/taste_experiment",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Repeated fits on identical input agree. Altering held-out answers cannot change fitted parameters or guesses. Every item is counted exactly once per baseline. For each baseline all outcome buckets sum to the original selection size.",
           "trace": [
@@ -303,17 +294,14 @@
         "tldr": "Publish and promote only while all contributing grants and evidence stamps remain valid.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-fit-2-fit-local-topics"
-        ],
+        "depends_on": [ "node-fit-2-fit-local-topics" ],
         "intent": "Use two connections with explicit barriers before publication and promotion. Recheck authority and every dependency in each write transaction, including the exact owner-selected candidate. Check typed stale, revoked and invalid selection results independently.",
         "output": "taste/, test/unit/taste_experiment/",
         "acceptance": {
           "objective": "Publish and promote only while all contributing grants and evidence stamps remain valid.",
           "prove_by": [
             "dune runtest test/unit/taste_experiment",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Withdrawal winning either race prevents the write. A ready result alone cannot switch live behavior. A refusal has no publication or pointer effect.",
           "trace": [
@@ -329,17 +317,14 @@
         "tldr": "Disable a promoted candidate on withdrawal without silently promoting a different learner.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-4-race-withdrawal"
-        ],
+        "depends_on": [ "node-4-race-withdrawal" ],
         "intent": "Invalidate affected lineage atomically with revocation. Check at subsequent use and restart, including cached handles. Allow only a previously authorized fixed baseline.",
         "output": "taste/, test/unit/taste_experiment/, test/eval_consumer/",
         "acceptance": {
           "objective": "Disable a promoted candidate on withdrawal without silently promoting a different learner.",
           "prove_by": [
             "dune runtest test/unit/taste_experiment",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "After withdrawal no new decision uses the candidate. Unrelated valid lineages stay eligible. No authorized fallback means abstain.",
           "trace": [
@@ -355,17 +340,14 @@
         "tldr": "Derive authorization, execution and result freshness without conflating their lifetimes.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-4-race-withdrawal"
-        ],
+        "depends_on": [ "node-4-race-withdrawal" ],
         "intent": "Exercise each status axis independently. Pin a stale prior report while a fresh job is running. A status read does not run work.",
         "output": "taste/, test/unit/taste_experiment/",
         "acceptance": {
           "objective": "Derive authorization, execution and result freshness without conflating their lifetimes.",
           "prove_by": [
             "dune runtest test/unit/taste_experiment",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Reading twice emits no duplicate notification, altered data or new fits. Disabled and failed are distinguishable from absent results.",
           "trace": [
@@ -382,8 +364,7 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-4-withdraw-live-candidate",
-          "node-4-derive-experiment-facts"
+          "node-4-withdraw-live-candidate", "node-4-derive-experiment-facts"
         ],
         "intent": "Test the complete host callback after review, duplicate schedules, interruption before and after publication and stale results. Use unique snapshot keys and bounded host retries. Use snapshot ID as the only job key. Crash immediately before dispatch and after delivery before acknowledgement. Test an idempotent host sink.",
         "output": "taste/, test/eval_consumer/, test/unit/taste_experiment/",
@@ -391,8 +372,7 @@
           "objective": "Resume one interrupted host-scheduled fit without duplicating reports or blocking review.",
           "prove_by": [
             "dune runtest test/unit/taste_experiment",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "One report per valid snapshot. No repeated fit for unchanged data, hidden export, network request or promotion. Installed consumer survives restart. One visible notification per valid material result. No duplicate report after interrupted scoring.",
           "trace": [

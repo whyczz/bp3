@@ -22,12 +22,13 @@ let door_pass = "pass"
 let door_tool = "tool"
 let door_registry = "registry"
 let door_log = "log"
+let door_taste = "taste"
 
 let all_doors =
   [ door_q; door_g_legacy; door_harness; door_worktree; door_config;
     door_init_repo; door_hooks; door_icebox; door_warden; door_release;
     door_db; door_repo; door_ticket; door_map; door_red_ink; door_pass;
-    door_tool; door_registry; door_log ]
+    door_tool; door_registry; door_log; door_taste ]
 
 (* ---------- verbs ---------- *)
 let verb_c = "c"
@@ -122,6 +123,14 @@ let flag_expect_seq = "--expect-seq"
 
 (* ---------- error codes ---------- *)
 let e_usage = "E_USAGE"
+let e_unbound_provider = "E_UNBOUND_PROVIDER"
+let e_unknown_taste = "E_UNKNOWN_TASTE"
+let e_not_interactive = "E_NOT_INTERACTIVE"
+let e_provider_failed = "E_PROVIDER_FAILED"
+let e_timeout = "E_TIMEOUT"
+let e_invalid_response = "E_INVALID_RESPONSE"
+let e_protocol_version = "E_PROTOCOL_VERSION"
+let e_no_test_cases = "E_NO_TEST_CASES"
 let e_not_found = "E_NOT_FOUND"
 let e_exists = "E_EXISTS"
 let e_illegal_edge = "E_ILLEGAL_EDGE"

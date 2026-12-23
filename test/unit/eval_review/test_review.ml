@@ -1,6 +1,6 @@
 open OUnit2
-open Bp3.Evals
-open Bp3.Review
+open Bp3.Taste.Evals
+open Bp3.Taste.Review
 
 let evidence = { prompt = "pick"; preferred = "lift"; rejected = Some "plan" }
 let editor = {
@@ -43,13 +43,13 @@ let case_local _ =
   assert_equal (Some "choose l") invalid.warning;
   check_phase (Ready (first, Edit "plan")) invalid;
   let bad = { editor with accept = (fun _ -> Error "cannot accept") } in
-  let refused = Bp3.Review.step ~editor:bad ready (key 'a') in
+  let refused = Bp3.Taste.Review.step ~editor:bad ready (key 'a') in
   check_phase (browse first) refused;
   assert_equal (Some "cannot accept") refused.warning;
   let grant = step (keys ready "el") (Key Enter) in
   check_phase (Ready (first, Grant "lift")) grant;
   let disabled = { editor with preview = (fun _ _ _ -> Error "ambiguous") } in
-  let denied = Bp3.Review.step ~editor:disabled grant (key 's') in
+  let denied = Bp3.Taste.Review.step ~editor:disabled grant (key 's') in
   check_phase grant.phase denied;
   assert_equal (Some "ambiguous") denied.warning;
   assert_equal (keys grant "g") (step grant (Key Enter));
@@ -65,7 +65,7 @@ let case_local _ =
       (keys confirm "y");
     if Option.is_some permission then
       List.iter (fun changed ->
-        let stale = Bp3.Review.step ~editor:changed confirm (key 'y') in
+        let stale = Bp3.Taste.Review.step ~editor:changed confirm (key 'y') in
         check_phase (reload first) stale;
         assert_equal (Some "Stale") stale.warning;
         assert_equal zero stale.summary)

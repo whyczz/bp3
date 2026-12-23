@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-22-taste-local-reviews",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Keep local examples and reviews across restarts",
   "tldr": "Each host profile records eligible examples before prediction and keeps unrelated reviews intact through corrections.",
@@ -23,14 +23,9 @@
         "summary": "Review.save_expected guards a case/run/revision. Adapt the pure transition, not the assumption that every example has a run. Use the immediate transaction pattern, never the bp3 state opener.",
         "files_read": [
           "docs/maps/bp3-taste/map.json",
-          "docs/maps/bp3-taste/auto-red-ink-record.md",
-          "context.json",
-          "evals/review.mli",
-          "evals/evals.mli",
-          "evals/export.mli",
-          "src/db/db.ml",
-          "test/eval_consumer/probe.ml",
-          "test/unit/dune"
+          "docs/maps/bp3-taste/auto-red-ink-record.md", "context.json",
+          "evals/review.mli", "evals/evals.mli", "evals/export.mli",
+          "src/db/db.ml", "test/eval_consumer/probe.ml", "test/unit/dune"
         ],
         "sota_refs": [
           {
@@ -250,10 +245,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims",
-        "context.json#chapters.terms"
+        "context.json#chapters.rules", "context.json#chapters.craft",
+        "context.json#chapters.claims", "context.json#chapters.terms"
       ]
     },
     "nodes": [
@@ -271,8 +264,7 @@
           "objective": "Bind one dedicated SQLite file to an explicit host profile and schema version.",
           "prove_by": [
             "dune runtest test/unit/taste_store",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Reopening the same profile preserves definitions. The neighboring profile cannot read it. Failed migration leaves the prior schema intact. The foreign schema, file contents and journal mode remain unchanged.",
           "trace": [
@@ -288,17 +280,14 @@
         "tldr": "Store typed examples independently of optional predictions and host-specific segmentation.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-store-1-bind-profile"
-        ],
+        "depends_on": [ "node-store-1-bind-profile" ],
         "intent": "Store an unreviewed work and optional typed run independently of an assessment. Test same text at different spans. No answer writer yet.",
         "output": "taste/, test/unit/taste_store/",
         "acceptance": {
           "objective": "Store typed examples independently of optional predictions and host-specific segmentation.",
           "prove_by": [
             "dune runtest test/unit/taste_store",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "After reopen the Dewey item is unreviewed with zero runs and no segmentation fields. Distinct spans stay distinct.",
           "trace": [
@@ -314,17 +303,14 @@
         "tldr": "Recover eligible source commits without backfilling paused or deleted evidence.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-2-isolate-evidence"
-        ],
+        "depends_on": [ "node-2-isolate-evidence" ],
         "intent": "Bind activation and pause to host positions. Simulate crash between commit and projection, changed retry payload, missing position, deletion and rescan.",
         "output": "taste/, test/unit/taste_store/, test/eval_consumer/",
         "acceptance": {
           "objective": "Recover eligible source commits without backfilling paused or deleted evidence.",
           "prove_by": [
             "dune runtest test/unit/taste_store",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Permuting duplicates never changes accepted membership. Inactive, paused, deleted and uncertain events stay excluded even after restart.",
           "trace": [
@@ -340,17 +326,14 @@
         "tldr": "Commit an answer and its optional reuse grant against the exact displayed evidence.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-2-isolate-evidence"
-        ],
+        "depends_on": [ "node-2-isolate-evidence" ],
         "intent": "Extend typed review with absence-of-run checks. Race two writers; preserve existing run-scoped export previews. Never infer permission from a label. Review the no-run example through the guarded writer. Withdraw at r1 and retry a stale save at r1 after restart.",
         "output": "taste/, test/unit/taste_store/",
         "acceptance": {
           "objective": "Commit an answer and its optional reuse grant against the exact displayed evidence.",
           "prove_by": [
             "dune runtest test/unit/taste_store",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Only one save wins at an expected revision. Grants reference the resulting revision. Re-prediction, withdrawal and changed evidence invalidate old use. The label-only answer survives with zero runs. Withdrawal produces r2 with no grants and the stale r1 write fails.",
           "trace": [
@@ -376,8 +359,7 @@
           "objective": "Reuse unchanged siblings after a split and reject edits made against a stale boundary.",
           "prove_by": [
             "dune runtest test/unit/taste_store",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full"
+            "./scripts/run-suites --only eval-consumer", "make check-full"
           ],
           "done_when": "Only the identical sibling retains its own review. Changed context requires new evidence. Old boundary edits fail. All revisions retain the same family. Exactly one wins even if the item in the losing edit was unchanged by the winner.",
           "trace": [

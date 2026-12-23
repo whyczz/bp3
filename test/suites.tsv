@@ -16,7 +16,7 @@
 #   serial    1 when the suite writes the real repo tree; serial rows never overlap.
 #   paths     globs that select the suite for a changed file (red-ink R3').
 # The OCaml unit tests run through `dune test` (make check), not as a row.
-eval-consumer	slow	dune exec test/eval_consumer/probe.exe	60	1	Real Dune install and external compiler processes	evals/*,dune-project,test/eval_consumer/*,test/suites.tsv
+eval-consumer	slow	dune exec test/eval_consumer/probe.exe	60	1	Real Dune install and external compiler processes	taste/*,dune-project,test/eval_consumer/*,test/suites.tsv
 skills	fixture	./test/skills.sh	60	1	-	skills/*,.pi/skills/*,.agents/skills/*,.claude/skills/*,bin/bp3,test/skills.sh
 g	fixture	./test/g.sh	150	0	-	src/*,bin/bp3,test/g.sh
 ready	fixture	./test/ready.sh	60	0	-	src/*,bin/bp3,test/ready.sh
@@ -52,6 +52,7 @@ sqlite-engine-e2e	fixture	./test/sqlite-engine-e2e.sh	60	0	-	src/*,bin/bp3,scrip
 red-ink	fixture	./test/red-ink.sh	60	0	-	src/red_ink/*,src/db/*,src/quest/*,src/map/*,bin/bp3,test/red-ink.sh
 pass	fixture	./test/pass.sh	60	0	-	src/quest/pass.ml,src/quest/pass_io.ml,src/quest/backpack.ml,src/quest/layout.ml,src/quest/main.ml,bin/bp3,test/pass.sh
 tool	fixture	./test/tool.sh	60	0	-	src/tool/*,src/quest/backpack.ml,src/quest/context_spec.ml,src/quest/main.ml,bin/bp3,test/tool.sh
+taste-router	slow	./test/taste_router.sh	90	0	Provider processes, deadlines and foreground terminal	src/quest/taste_router*.ml,src/quest/main.ml,src/quest/names.ml,src/quest/backpack.ml,src/repo/*,docs/maps/bp3-taste/map.json,test/taste_router.sh
 registry	fixture	./test/registry.sh	60	0	-	src/registry/*,src/tool/*,src/db/*,src/quest/backpack.ml,src/quest/release_io.ml,src/map/map_release_io.ml,src/quest/main.ml,bin/bp3,test/registry.sh
 log	fixture	./test/log.sh	60	0	-	src/log/*,src/db/db.ml,src/repo/repo_store.ml,src/quest/util.ml,src/quest/gitx.ml,src/quest/release.ml,src/quest/main.ml,src/quest/names.ml,bin/bp3,test/log.sh
 cli-format	fixture	./test/cli-format.sh	60	0	-	src/*,bin/bp3,test/cli-format.sh
