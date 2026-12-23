@@ -168,6 +168,23 @@ let decode raw =
   Result.bind (preflight raw) (fun () -> run_string definition raw)
   |> Result.map_error (fun es -> Invalid_descriptor es)
 
+(* JSON permits literal DEL. Yojson expands it by five bytes, which can
+   push a valid wire over the cap. Skip escaped backslashes as pairs. *)
+let compact_json json =
+  let raw = Yojson.Safe.to_string json in
+  let out = Buffer.create (String.length raw) in
+  let rec copy start i =
+    match String.index_from_opt raw i '\\' with
+    | None -> Buffer.add_substring out raw start (String.length raw - start)
+    | Some j when j + 6 <= String.length raw && String.sub raw j 6 = {|\u007f|} ->
+        Buffer.add_substring out raw start (j - start);
+        Buffer.add_char out '\x7f';
+        copy (j + 6) (j + 6)
+    | Some j -> copy start (j + 2)
+  in
+  copy 0 0;
+  Buffer.contents out
+
 (* Bound the traversal of caller-built shapes, including shared subtrees.
    Decode the canonical bytes so both directions enforce the same rules. *)
 let encode d =
@@ -212,6 +229,6 @@ let encode d =
                             "labels", strings d.vocabulary.labels];
       "exclusions", strings d.exclusions
     ] in
-    let raw = Yojson.Safe.to_string json in
+    let raw = compact_json json in
     Result.map (fun _ -> raw) (decode raw)
   with Limit msg -> Error (Invalid_descriptor [msg])

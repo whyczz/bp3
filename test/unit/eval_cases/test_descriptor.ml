@@ -66,6 +66,17 @@ let bytes _ =
   rejected (decode (ok (encode exact) ^ " "));
   rejected (encode { exact with purpose = exact.purpose ^ "x" })
 
+let literal_del _ =
+  (* DEL may be literal JSON. Preserve adjacent escaped backslashes too. *)
+  let prefix = {|\\u007f\\|} ^ "\x7f" in
+  let filler = String.make (65536 - String.length raw - String.length prefix) 'z' in
+  let wire = replace definition.purpose (prefix ^ filler ^ definition.purpose) in
+  assert_equal 65536 (String.length wire);
+  let restored = ok (decode wire) in
+  assert_equal ("\\u007f\\\x7f" ^ filler ^ definition.purpose) restored.purpose;
+  assert_equal wire (ok (encode restored));
+  roundtrip restored
+
 let depth _ =
   let rec nested = function
     | 0 -> Shape Text
@@ -111,5 +122,5 @@ let invalid _ =
 
 let () = run_test_tt_main ("descriptor" >::: [
   "shapes" >:: shapes; "bytes" >:: bytes; "depth" >:: depth;
-  "widths" >:: widths; "invalid" >:: invalid
+  "literal_del" >:: literal_del; "widths" >:: widths; "invalid" >:: invalid
 ])
