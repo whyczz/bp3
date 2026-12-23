@@ -1,0 +1,379 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-pi-metrics-attribution",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Harden Pi cross-directory author attribution, micro-lane grading, and role-join diagnostics",
+  "tldr": "Resolve bound Pi author sessions across launch directories, distinguish missing vs mismatched micro-lane grader transcripts, and surface missing tool-call ID/step/session in role_joins.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [ 149, 150, 152 ],
+  "chapters": {
+    "shape": {
+      "problem": "Three Pi metrics scrape blind spots hit dogfood quests: (1) On cap 2026-12-18-capture-pipeline (#149), a Pi coordinator launched outside the cap checkout and cd'd into the quest desk via codemode; default_pi_dirs only scanned repo/desk cwd slugs, leaving 0/3 author handoffs measured with opaque author_missing counters and no unmatched reason. (2) On book-eater 2026-12-21-session-attribution (#150), metrics scrape exited 1 with 31/32 grades and node-skills-1-teach-session-boundaries c1 (micro lane) showing empty measured_roles despite a fresh leaf verdict in the ledger, with no clear diagnostic distinguishing missing vs mismatched transcript or delayed completion. (3) On book-eater 2026-12-21-learning-retrospective (#152), an interrupted codemode wait left an unpaired toolCall in leaf 3ed34a91-8921-4b8f-b63c-f7a84247b5f2, and role_joins reported only reason:\"missing_tool_result\" without identifying the missing toolCallId, step, or session_id.",
+      "goal": "Attribute session-ID-bound Pi author handoffs across directory changes with explicit unmatched reasons, diagnose missing vs mismatched micro-lane grader transcripts (including delayed completions), and include exact session_id, step, and tool_call_id in role_joins diagnostics without relaxing any identity or integrity checks.",
+      "demo": [
+        "$ bp3 q <quest> metrics scrape  # bound PI_SESSION_ID launched from sibling dir outside repo -> authored=1, author_missing=0; missing/out-of-window bound session -> author_missing=1 with author_joins[].reason + session_id",
+        "$ bp3 q <quest> metrics scrape  # micro-lane leaf with delayed in-window completion -> self_checked=1; absent transcript -> unmeasured with reason:\"missing_transcript\"; corrupt/unpaired transcript -> mismatched (exit 1)",
+        "$ bp3 q <quest> metrics scrape  # interrupted codemode wait leaf -> exit 1, role_joins[0] includes status:\"mismatched\", reason:\"missing_tool_result\", session_id, step, tool_call_id"
+      ],
+      "success_picture": [
+        "Session-ID-bound Pi handoffs resolve their transcript from ~/.pi/agent/sessions/*/ even when Pi started outside the repo checkout and even when --<repo>-- already exists, while default_pi_dirs stays scoped to repo/desk dirs and explicit --pi-dir stays isolated.",
+        "Every unmatched or failed author handoff surfaces an explicit reason (session_not_found, time_window, empty_window, unbound) or status (ambiguous, bad_usage) plus bound session_id when present, without breaking grade-only role_joins contracts.",
+        "Unmeasured grade roles explicitly distinguish missing_transcript, time_window, commit_mismatch, and unexpected role_mismatch from mismatched integrity failures, with micro-lane delayed-completion fixture coverage.",
+        "Pi missing_tool_result diagnostics include the exact missing tool_call_id, 1-based transcript step, and session_id while keeping strict integrity failure (exit 1; zero false-positive suppression)."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry and exit passes examined pi_tx.ml, tx.ml, metrics.ml, metrics_io.ml, warden_io.ml, test/metrics.sh, test/pi-metrics.sh, and test/unit/test_metrics.ml. Handoff already stores sanitized PI_SESSION_ID in ledger e_session_id; scrape_view and Warden_io.load resolve dirs before calling scrape/joined_traces -> load_all_inputs so cross-dir fallback must be gated by explicit ~bound_pi_fallback:(pi_dirs = []); Pi_tx.parse already computes 1-based step for toolCall and add_usage; test/metrics.sh:453-475 pins default_pi_dirs and line 647 asserts has(\"role_joins\")==false when grades are clean; test/unit/test_metrics.ml:908-1523 has 6 role_join literals and pins tally_json key count (17/18 when optional lists are empty).",
+        "files_read": [
+          "src/quest/pi_tx.ml",
+          "src/quest/tx.ml",
+          "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml",
+          "src/warden/warden_io.ml",
+          "test/metrics.sh",
+          "test/pi-metrics.sh",
+          "test/unit/test_metrics.ml",
+          "test/unit/test_pi_tx.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md",
+            "takeaway": "Join sessions and tool calls via explicit conversation/tool-call IDs rather than launch-directory path slugs or loose time windows."
+          },
+          {
+            "source": "https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-agent-spans.md",
+            "takeaway": "Propagate explicit session IDs across async and cross-process subagent invocations so delayed completions remain attributable."
+          },
+          {
+            "source": "https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/",
+            "takeaway": "Pi shards JSONL session files under ~/.pi/agent/sessions/--<launch-cwd-slug>--/<ts>_<session-id>.jsonl keyed by initial launch cwd regardless of later shell cd."
+          },
+          {
+            "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use",
+            "takeaway": "Preserve strict 1:1 tool_use -> tool_result integrity and report the exact orphaned tool call ID and step when an interrupted turn leaves one unpaired."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged cwd-slug-only Pi session discovery: when ledger handoffs carry explicit bound e_session_id and CLI --pi-dir was not passed (~bound_pi_fallback:(pi_dirs = [])), locate only those missing bound <ts>_<sid>.jsonl files across ~/.pi/agent/sessions/*/ without broadening default_pi_dirs or parsing unrelated repos.",
+          "Challenged opaque author_missing counts: emit optional author_joins[] (omitted when empty, keeping grade-only role_joins clean and tally_json 17/18-key contracts intact) with explicit unmatched reason (omitted when redundant with status on ambiguous/bad_usage) and bound session_id.",
+          "Challenged parallel tracking lists and string-only integrity errors: collapse Pi_tx.tx.tool_calls into (string * int) list and bad_usages into (int * float option) list, expose flat optional session_id, step, and tool_call_id on role_join, and classify missing_transcript vs unexpected role_mismatch cleanly without weakening any identity or integrity check."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Cross-directory lookup of missing ledger-bound Pi e_session_id files under ~/.pi/agent/sessions/*/ by filename pi_sid_of_path gated by explicit ?(bound_pi_fallback = false) passed as (pi_dirs = []) from scrape_view and Warden_io.load (preserving default_pi_dirs and explicit --pi-dir isolation), plus shared find_session_file lookup by explicit sid and one shared pi_session_id helper",
+        "Structured optional author_joins[] diagnostics on Metrics.tally (omitted when empty, merged in both author_pass and scrape) reporting unmatched/ambiguous/bad_usage author handoffs with optional reason (omitted on ambiguous/bad_usage) and bound session_id, including empty_window in single-session branches",
+        "Collapse Pi_tx.tx.tool_calls into (string * int) list and bad_usages into (int * float option) list, and expose typed Pi_tx.integrity_detail (Bad_usage { step : int } | Missing_tool_result { tool_call_id : string; step : int }) while keeping Pi_tx.check_integrity strict and backward-compatible",
+        "Extend Metrics.role_join with flat optional session_id, step, and tool_call_id fields (omitted when None)",
+        "Distinguish missing_transcript vs unexpected role_mismatch (excluding other expected_roles) / time_window / commit_mismatch vs mismatched integrity failures in diagnose_near_miss (returning Metrics.role_join directly) and grade_pass_with",
+        "Unit tests (updating existing role_join literals in test_metrics.ml) and Pi shell fixtures covering cross-directory bound handoffs, micro-lane delayed completion (in-window vs post-grade / missing vs mismatched), and interrupted codemode wait unpaired toolCall diagnostics"
+      ],
+      "out": [
+        "Relaxing match_author_sessions identity checks (session_id + overlap, zero fallback to casts_handoff), Tx.prompt_names_grade, Brief digest checks, or Pi_tx.check_integrity",
+        "Treating missing_tool_result after interrupted codemode wait as a false positive or changing scrape exit 1 on mismatched transcripts",
+        "Adding unrelated ~/.pi/agent/sessions/* directories into default_pi_dirs or adding new CLI flags / kv_config keys",
+        "Mutating ledger_events or changing bp3.sqlite schema"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 q <quest> metrics scrape [--claude-dir <d>] [--pi-dir <d>] [--agy-dir <d>]",
+        "Ledger handoff events with optional sanitized session_id (e_session_id) and Pi JSONL transcripts under repo/desk dirs or ~/.pi/agent/sessions/*/<ts>_<sid>.jsonl"
+      ],
+      "outputs": [
+        "nodes.<node>.author_joins[] (omitted when empty): array of { cycle, status: \"missing\"|\"ambiguous\"|\"bad_usage\", claimants, reason?: \"session_not_found\"|\"time_window\"|\"empty_window\"|\"unbound\", session_id? } (reason omitted when redundant on ambiguous/bad_usage)",
+        "nodes.<node>.role_joins[] (omitted when empty): existing { cycle, role, status, claimants, reason?, attempt?, digest? } plus flat optional session_id, step, tool_call_id (omitted when None)",
+        "Unmeasured role_joins[].reason explicitly reports \"time_window\" | \"commit_mismatch\" | \"role_mismatch\" | \"missing_transcript\" (role_mismatch only when an in-window node+commit grader has a role outside expected_roles; empty_verdict keeps reason omitted)",
+        "Mismatched missing_tool_result role_joins entry reports reason:\"missing_tool_result\", session_id, step (1-based JSONL line), and tool_call_id (first unpaired toolCall id in file order); scrape exits 1 with ok:false",
+        "pi_dirs output continues listing only repo/desk dirs (default_pi_dirs) unless --pi-dir is passed; cross-dir bound files are loaded strictly by sid without leaking unrelated directories"
+      ],
+      "error_codes": [
+        "Exit 0 (ok:true): all measured or only unmeasured/ambiguous/owner_graded (integrity-only exit semantics preserved)",
+        "Exit 1 (ok:false): any grade mismatched (including missing_tool_result, bad_usage, digest_mismatch, report_mismatch) or author_bad_usage > 0"
+      ]
+    },
+    "design": {
+      "summary": "Keep all identity and integrity gates strict while closing discovery and diagnostic blind spots: (1) pass ~bound_pi_fallback:(pi_dirs = []) from scrape_view and Warden_io.load before resolve_dirs runs so load_all_inputs resolves missing ledger-bound Pi session IDs across ~/.pi/agent/sessions/*/ by filename even when --<repo>-- already exists, and author_pass emits explicit optional author_joins[] merged into scrape's tally; (2) collapse Pi_tx.tx parallel lists into tool_calls : (string * int) list and bad_usages : (int * float option) list so verify_one_grader projects flat optional session_id, step, and tool_call_id into role_joins; (3) diagnose_near_miss takes ~expected_roles and returns Metrics.role_join directly, classifying every unmeasured grade role into time_window, commit_mismatch, unexpected role_mismatch, or missing_transcript without touching buckets_add_up.",
+      "data_models": [
+        "Pi_tx.integrity_error = Bad_usage of { step : int } | Missing_tool_result of { tool_call_id : string; step : int }",
+        "Pi_tx.tx collapses `tool_calls : (string * int) list` (replacing string list) and `bad_usages : (int * float option) list` (replacing bad_usage_stamps)",
+        "Metrics.role_join adds flat optional fields `rj_session : string option; rj_step : int option; rj_tool_call_id : string option`",
+        "Metrics.author_join = { aj_cycle : int; aj_status : string; aj_reason : string option; aj_claimants : int; aj_session : string option }",
+        "Metrics.tally adds `author_joins : author_join list` (serialized only when non-empty)"
+      ],
+      "state_machine": [
+        "author_pass: resolve missing bound sids (when bound_pi_fallback=true) -> match_author_sessions (strict sid+overlap or legacy casts_handoff) -> classify exact outcome: ss=[] -> missing(session_not_found|time_window|unbound), ss=[s] & bad -> bad_usage(reason=None), ss=[s] & empty_entries -> missing(empty_window, claimants=1), ss=[s] & entries -> authored, ss=2+ -> ambiguous(reason=None) -> emit samples + optional author_joins[] merged into scrape.",
+        "grade_pass_with: partition claimants by role -> [substantive_or_bad = [] -> diagnose_near_miss ~expected_roles:span_expected (time_window | commit_mismatch | unexpected role_mismatch | missing_transcript) -> unmeasured role_join] | [single claimant -> verify_one_grader (Pi_tx.integrity_detail + check_stub_digest) -> ok or mismatched with session_id/step/tool_call_id] | [multi -> ambiguous]."
+      ],
+      "functions": [
+        "Metrics_io.pi_session_id : string -> Pi_tx.tx -> string  (* shared by pi_run_of_path, session_id_of, grader_session_id *)",
+        "Metrics_io.bound_pi_session_files : missing_sids:string list -> string list * transcript_warning list",
+        "Metrics_io.load_all_inputs : ?bound_pi_fallback:bool -> edges:... -> dirs:... -> pi_dirs:... -> agy_dirs:... -> ...",
+        "Metrics_io.diagnose_author_miss : sp:Metrics.author_span -> from:float -> upto:float -> sessions:author_session list -> string",
+        "Pi_tx.integrity_detail : Pi_tx.tx -> (unit, Pi_tx.integrity_error) result",
+        "Pi_tx.check_integrity : Pi_tx.tx -> (unit, string) result  (* thin wrapper over integrity_detail *)",
+        "Metrics_io.diagnose_near_miss : node:string -> role:string -> expected_roles:string list -> Metrics.grade_span -> grader list -> Metrics.role_join"
+      ],
+      "layout": [
+        "src/quest/pi_tx.ml: collapse tool_calls into (string * int) list and bad_usages into (int * float option) list; add integrity_detail",
+        "src/quest/metrics.ml: add author_join (optional aj_reason) + optional tally.author_joins; extend role_join with rj_session, rj_step, rj_tool_call_id; update JSON serializers omitting empty/None fields",
+        "src/quest/metrics_io.ml & src/warden/warden_io.ml: shared pi_session_id, bound_pi_session_files gated by ~bound_pi_fallback:(pi_dirs = []) in load_all_inputs/scrape/joined_traces & find_session_file; author_joins emission + tally merge in author_pass and scrape; role_joins detail & diagnose_near_miss ~expected_roles in grade_pass_with",
+        "test/unit/test_pi_tx.ml, test/unit/test_metrics.ml, test/pi-metrics.sh, test/metrics.sh: unit + fixture coverage"
+      ],
+      "names": [
+        "author_joins: mirrors role_joins on tally JSON while keeping grade-only role_joins clean",
+        "bound_pi_fallback: explicit boolean distinguishing omitted CLI --pi-dir from resolved non-empty default_pi_dirs",
+        "missing_transcript / role_mismatch: explicit unmeasured reasons alongside time_window and commit_mismatch",
+        "session_id / step / tool_call_id: flat optional diagnostic keys on role_joins[]"
+      ],
+      "concepts": [
+        "Targeted bound-SID resolution: cross-directory Pi lookup uses the ledger's recorded session_id to load only matching <ts>_<sid>.jsonl files rather than scanning unrelated repos.",
+        "Strict integrity with high-signal diagnostics: never suppress missing_tool_result or relax window/commit identity; surface the exact failing session, step, and tool call ID so operators can inspect the transcript immediately."
+      ],
+      "pseudocode": [
+        "def bound_pi_session_files(missing_sids):",
+        "    if not missing_sids: return [], []",
+        "    hits = []",
+        "    for subdir in list_subdirs(HOME / '.pi/agent/sessions'):",
+        "        for f in list_jsonl(subdir):",
+        "            if pi_sid_of_path(f) in missing_sids: hits.append(f)",
+        "    return hits, warnings",
+        "",
+        "def classify_author(sp, from_ts, upto_ts, matched_sessions, all_sessions, assigned):",
+        "    if matched_sessions == []:",
+        "        reason = 'unbound' if sp.a_session_id is None else (",
+        "            'session_not_found' if not any(sid(s)==sp.a_session_id for s in all_sessions) else 'time_window')",
+        "        return Missing(AuthorJoin(sp.cycle, 'missing', reason, 0, sp.a_session_id))",
+        "    if len(matched_sessions) > 1:",
+        "        return Ambiguous(AuthorJoin(sp.cycle, 'ambiguous', None, len(matched_sessions), sp.a_session_id))",
+        "    w = assigned[key]",
+        "    if w.bad > 0: return BadUsage(AuthorJoin(sp.cycle, 'bad_usage', None, 1, sp.a_session_id))",
+        "    if w.entries == []: return Missing(AuthorJoin(sp.cycle, 'missing', 'empty_window', 1, sp.a_session_id))",
+        "    return Authored(w)",
+        "",
+        "def integrity_detail(tx):",
+        "    if tx.bad_usages != []: return Err(BadUsage(step=tx.bad_usages[0].step))",
+        "    for (cid, step) in tx.tool_calls:",
+        "        if cid not in tx.tool_results: return Err(MissingToolResult(tool_call_id=cid, step=step))",
+        "    return Ok(())"
+      ],
+      "diagrams": [
+        {
+          "title": "Cross-directory bound Pi author lookup (#149)",
+          "format": "ascii",
+          "lines": [
+            "scrape_view / Warden_io.load: bound_pi_fallback = (pi_dirs == []) -> resolve_dirs -> pds",
+            "ledger handoff (e_session_id = Some sid)",
+            "  +-> pds (default_pi_dirs: repo + desk slugs)",
+            "  `-> if bound_pi_fallback and sid not in loaded_pds_sids:",
+            "        probe ~/.pi/agent/sessions/*/<ts>_<sid>.jsonl (filename match only)",
+            "  v",
+            "strict match_author_sessions (session_id == sid && overlaps [from, upto))",
+            "  |-- hit & entries > 0  -> authored = 1",
+            "  `-- miss / bad / ambig -> author_joins[{cycle, status, claimants, reason?, session_id?}]"
+          ]
+        },
+        {
+          "title": "Pi grade role join & diagnostic classification (#150, #152)",
+          "format": "ascii",
+          "lines": [
+            "claimants_by_role (strict prompt_names_grade && span_in_window)",
+            "  |-- 0 substantive -> diagnose_near_miss ~expected_roles -> unmeasured (exit 0)",
+            "  |     reason: time_window | commit_mismatch | role_mismatch (outside expected_roles) | missing_transcript (+ session_id?)",
+            "  |-- 1 claimant -> verify_one_grader (Pi_tx.integrity_detail + digest)",
+            "  |     |-- Ok -> self_checked (grade.* + grade.role.* samples)",
+            "  |     `-- Err -> mismatched (exit 1) + {reason, session_id, step, tool_call_id, attempt, digest}",
+            "  `-- 2+ claimants -> ambiguous (exit 0)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Emit author misses into role_joins with role=\"author\"",
+          "why_rejected": "Conflates author handoffs with specialist grade roles and breaks existing grade-only role_joins assertions (test/metrics.sh:647 nomit expects has(\"role_joins\")==false when grades are clean) and scrape_view has_mismatched_role logic; a sibling optional author_joins[] omitted when empty keeps both boundaries orthogonal."
+        },
+        {
+          "option": "Scan all ~/.pi/agent/sessions/* directories inside default_pi_dirs",
+          "why_rejected": "Breaks pinned default_pi_dirs isolation (test/metrics.sh:453-475) and parses unrelated repos' transcripts; filename-filtered lookup strictly for missing ledger-bound e_session_id values is O(dir entries) with zero unrelated parses."
+        },
+        {
+          "option": "Ignore unpaired codemode toolCall when a later assistant message emits a ship verdict (#152)",
+          "why_rejected": "Ticket #152 explicitly forbids weakening integrity checks or treating missing_tool_result as a false positive; surfacing session_id, step, and tool_call_id gives actionable diagnosis while preserving strict exit 1."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Repo already has a normal ~/.pi/agent/sessions/--<repo>-- dir so resolve_dirs yields non-empty pds before load_all_inputs",
+          "mitigation": "Pass explicit ~bound_pi_fallback:(pi_dirs = []) from scrape_view and Warden_io.load before resolve_dirs runs, so cross-dir lookup fires whenever --pi-dir was omitted and stays disabled whenever explicit --pi-dir was passed."
+        },
+        {
+          "scenario": "Partial standard-lane scrape has passing correctness transcript and absent craft transcript",
+          "mitigation": "diagnose_near_miss receives ~expected_roles:span_expected and only reports role_mismatch when an in-window (node, commit) grader has a role outside expected_roles, keeping absent craft accurately classified as missing_transcript."
+        },
+        {
+          "scenario": "Bound Pi session exists in another directory but its filename does not end with _<sid>.jsonl",
+          "mitigation": "Pi names session files <ts>_<session-id>.jsonl; when filename lookup misses, author_joins reports status:\"missing\", reason:\"session_not_found\", session_id:\"<sid>\" explicitly instead of silently falling back to casts_handoff."
+        },
+        {
+          "scenario": "Micro-lane Pi correctness leaf completes after a long wait or flushes a trailing entry past graded_at + 1s",
+          "mitigation": "In-window delayed completion joins cleanly as self_checked; post-grade trailing flush or absent file reports explicit unmeasured reason (time_window vs missing_transcript) with candidate session_id, cleanly separated from mismatched integrity failures (exit 1)."
+        },
+        {
+          "scenario": "Unreadable sibling subdir inside ~/.pi/agent/sessions/ raises EPERM/EACCES",
+          "mitigation": "Reuse probe_dir_entries so unreadable dirs emit W_TRANSCRIPT_UNREADABLE warnings without crashing the scrape."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Group tickets #149, #150, and #152 into one Pi metrics attribution quest",
+        "before": "Three separate Pi metrics scrape tickets touching metrics.ml, metrics_io.ml, and pi_tx.ml",
+        "after": "One two-node sequential quest (author.1 -> grade.1) closing all three tickets with zero merge friction.",
+        "owner_words": "lgtm 2 quests, we par 139",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "constraints-signoff",
+          "rule_id": "constraints-signoff",
+          "claim": "Zero new languages, libraries, or top-level CLI surfaces.",
+          "evidence": "context.json#chapters.rules",
+          "resolution": "Stays within signed OCaml stdlib/unix/str/yojson and existing bp3 q <quest> metrics scrape door.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "common-sense",
+          "claim": "Telemetry joins rely on explicit session and tool-call IDs rather than launch-cwd slugs, and surface exact failing IDs/steps without relaxing integrity.",
+          "evidence": "OpenTelemetry GenAI semantic conventions, Pi session format, Anthropic tool-use pairing rules",
+          "resolution": "Resolve ledger-bound PI_SESSION_ID across ~/.pi/agent/sessions/*/ by filename and project exact session_id/step/tool_call_id into diagnostics.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.bound-pi-fallback-masked-by-resolve-dirs",
+          "rule_id": "red-chair.bound-pi-fallback-masked-by-resolve-dirs",
+          "claim": "Exit red-chair + simplifier: resolve_dirs runs before load_all_inputs in scrape_view and Warden_io.load, turning CLI pi_dirs=[] into non-empty pds.",
+          "evidence": "src/quest/metrics_io.ml:1037,1067,1081,1191-1193; src/warden/warden_io.ml:1088,1360",
+          "resolution": "Added explicit ?(bound_pi_fallback = false) on load_all_inputs, scrape, and joined_traces, passed as (pi_dirs = []) from scrape_view and Warden_io.load before resolve_dirs runs, passing missing_sids directly to bound_pi_session_files.",
+          "layer": "llm",
+          "severity": "critical",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.collapse-pi-tx-lists",
+          "rule_id": "simplifier.collapse",
+          "claim": "Exit simplifier: avoid parallel tool_calls/tool_call_steps and bad_usage_stamps/bad_usage_steps lists, and make Bad_usage step non-optional.",
+          "evidence": "src/quest/pi_tx.ml:36,47,119,141,186,190; test/unit/test_pi_tx.ml:45",
+          "resolution": "Collapsed tool_calls into (string * int) list, collapsed bad_usages into (int * float option) list, and made Bad_usage of { step : int } non-optional.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.diagnose-near-miss-expected-roles",
+          "rule_id": "red-chair.diagnose-near-miss-needs-expected-roles",
+          "claim": "Exit red-chair + simplifier: diagnose_near_miss must know expected_roles so passing sibling roles are not misclassified as role_mismatch, and should return Metrics.role_join directly instead of a 4-tuple.",
+          "evidence": "src/quest/metrics_io.ml:638-665,677-700; test/metrics.sh:643-644",
+          "resolution": "Passed ~expected_roles:span_expected into diagnose_near_miss, returning Metrics.role_join directly and emitting role_mismatch only for roles outside expected_roles.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.empty-window-branch-and-author-joins-merge",
+          "rule_id": "red-chair.empty-window-branch-and-tally-merge",
+          "claim": "Exit red-chair + simplifier: emit empty_window/bad_usage in single-session branches, omit redundant aj_reason on ambiguous/bad_usage, merge author_joins in both author_pass and scrape, and unify pi_session_id helper.",
+          "evidence": "src/quest/metrics_io.ml:297-301,775-782,870-876,892-923,1089-1091",
+          "resolution": "Made aj_reason : string option (None on ambiguous/bad_usage), emitted empty_window (claimants=1) in single-session empty branches, merged author_joins in both author_pass and scrape, and shared pi_session_id.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.existing-role-join-unit-literals",
+          "rule_id": "red-chair.existing-role-join-unit-literals",
+          "claim": "Exit red-chair: six existing Metrics.role_join literals in test/unit/test_metrics.ml need the three new optional fields, and lines 992 & 1523 pin rj_reason = None on absent craft.",
+          "evidence": "test/unit/test_metrics.ml:908,918,928,937,991-992,1522-1523",
+          "resolution": "Scoped updating those 6 literals (setting rj_reason = Some \"missing_transcript\" on absent craft while keeping empty_verdict omitting reason at 1682-1686) into node-grade-1.",
+          "layer": "llm",
+          "severity": "minor",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-author-1-attribute-cross-dir-pi-handoffs",
+        "node": "author.1",
+        "title": "attribute-cross-dir-pi-handoffs",
+        "tldr": "Resolve bound Pi author sessions across launch directories and emit explicit unmatched author_joins reasons.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extract shared pi_session_id helper and add targeted filename-based lookup of missing ledger-bound Pi e_session_id transcripts across ~/.pi/agent/sessions/*/ gated by explicit ?(bound_pi_fallback = false) passed as (pi_dirs = []) from scrape_view and Warden_io.load (plus explicit-sid lookup in find_session_file), preserving default_pi_dirs and explicit --pi-dir isolation; add optional author_joins[] diagnostics to Metrics.tally (with optional aj_reason omitted on ambiguous/bad_usage, empty_window emitted in single-session branches, and author_joins merged in both author_pass and scrape) without relaxing strict session_id + time-overlap checks; add unit tests and cross-directory regression in test/pi-metrics.sh.",
+        "output": "src/quest/metrics.ml, src/quest/metrics_io.ml, src/warden/warden_io.ml, test/unit/test_metrics.ml, test/unit/test_pi_tx.ml, test/pi-metrics.sh",
+        "acceptance": {
+          "objective": "Attribute bound Pi handoffs launched outside the repo checkout (even when the repo already has its own Pi session dir) without weakening identity checks, and report explicit unmatched reasons for every missed author handoff.",
+          "prove_by": [
+            "Regression in test/pi-metrics.sh: with an existing ~/.pi/agent/sessions/--<repo>-- dir AND a bound Pi session stored under ~/.pi/agent/sessions/--<other-dir>--/<ts>_<sid>.jsonl, metrics scrape without --pi-dir attributes authored=1, author_missing=0, default_pi_dirs stays unchanged, and explicit --pi-dir stays isolated.",
+            "Unit and shell tests proving each unmatched status/reason (session_not_found, time_window, empty_window, unbound, ambiguous without redundant reason, bad_usage without redundant reason) appears in author_joins[] with bound session_id while empty author_joins is omitted from tally_json and grade-only role_joins stays untouched.",
+            "make check && make check-full"
+          ],
+          "done_when": "Cross-directory bound Pi author sessions attribute cleanly without relaxing identity checks, unmatched author handoffs report explicit reasons in optional author_joins[], and make check-full passes.",
+          "trace": [
+            "src/quest/metrics.ml",
+            "src/quest/metrics_io.ml",
+            "src/warden/warden_io.ml",
+            "test/pi-metrics.sh",
+            "test/unit/test_metrics.ml",
+            "#149"
+          ]
+        }
+      },
+      {
+        "id": "node-grade-1-diagnose-pi-role-joins-and-micro",
+        "node": "grade.1",
+        "title": "diagnose-pi-role-joins-and-micro",
+        "tldr": "Surface missing tool-call ID/step/session on Pi role_joins and distinguish missing vs mismatched micro-lane transcripts.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-author-1-attribute-cross-dir-pi-handoffs" ],
+        "intent": "Collapse Pi_tx.tx.tool_calls into (string * int) list and bad_usages into (int * float option) list and expose typed Pi_tx.integrity_detail (Bad_usage { step : int } | Missing_tool_result { tool_call_id : string; step : int }, keeping check_integrity strict); extend Metrics.role_join with flat optional session_id, step, and tool_call_id fields (omitted when None); update Metrics_io.diagnose_near_miss (passing ~expected_roles:span_expected and returning Metrics.role_join directly) and grade_pass_with to emit explicit missing_transcript vs unexpected role_mismatch / time_window / commit_mismatch reasons on unmeasured roles and exact session_id/step/tool_call_id on mismatched Pi transcripts; update the 6 existing role_join unit literals in test/unit/test_metrics.ml and add micro-lane delayed-completion and interrupted codemode wait fixtures in test/unit/test_metrics.ml, test/unit/test_pi_tx.ml, and test/pi-metrics.sh.",
+        "output": "src/quest/pi_tx.ml, src/quest/metrics.ml, src/quest/metrics_io.ml, test/unit/test_pi_tx.ml, test/unit/test_metrics.ml, test/pi-metrics.sh",
+        "acceptance": {
+          "objective": "Distinguish missing vs mismatched micro-lane grader transcripts and identify exact session_id, step, and tool_call_id for Pi missing_tool_result failures without weakening integrity checks.",
+          "prove_by": [
+            "Unit and shell fixture for interrupted codemode wait (#152): Pi leaf with an unpaired toolCall (missing toolResult) followed by a substantive ship verdict stays status:\"mismatched\" (scrape exits 1, ok:false) and role_joins[0] reports reason:\"missing_tool_result\", exact session_id, 1-based step, and missing tool_call_id.",
+            "Micro-lane fixture (#150) covering delayed in-window completion (joins cleanly, correctness measured, exit 0), post-grade delayed completion (unmeasured with reason:\"time_window\" + session_id, exit 0), absent transcript (unmeasured with reason:\"missing_transcript\", exit 0), unexpected extra-role transcript (unmeasured with reason:\"role_mismatch\" while partial standard-lane scrapes with passing sibling correctness still report missing_transcript for absent craft), and mismatched transcript (mismatched + exact reason/session_id, exit 1).",
+            "Updated test/unit/test_metrics.ml (keeping empty_verdict omitting reason), test/unit/test_pi_tx.ml, and test/metrics.sh remain green.",
+            "make check && make check-full"
+          ],
+          "done_when": "Pi role_joins reports missing tool_call_id, step, and session_id on missing_tool_result while preserving exit 1, micro-lane delayed completion and missing vs mismatched transcripts are explicitly diagnosed and fixture-tested, and make check-full passes.",
+          "trace": [
+            "src/quest/pi_tx.ml",
+            "src/quest/metrics.ml",
+            "src/quest/metrics_io.ml",
+            "test/unit/test_metrics.ml",
+            "test/pi-metrics.sh",
+            "#150",
+            "#152"
+          ]
+        }
+      }
+    ]
+  }
+}
