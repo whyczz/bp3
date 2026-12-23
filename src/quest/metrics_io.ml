@@ -553,15 +553,36 @@ let grader_timestamps = function
   | Pi (_, tx) -> (tx.first_ts, tx.last_ts)
   | Agy (_, tx) -> (tx.first_ts, tx.last_ts)
 
+let grader_session_id = function
+  | Pi (path, tx) ->
+      let sid = pi_session_id path tx in
+      if sid <> "" then Some sid else None
+  | Agy (_, tx) -> if tx.conv_id <> "" then Some tx.conv_id else None
+  | Claude (path, tx) ->
+      let sid =
+        if tx.session <> "" then tx.session
+        else Filename.basename (Filename.dirname (Filename.dirname path)) in
+      if sid <> "" && sid <> "." && sid <> "/" then Some sid else None
+
 let is_clean_empty_verdict = function
   | Pi (_, tx) -> Result.is_ok (Pi_tx.check_integrity tx) && not (Pi_tx.has_verdict_output tx)
   | Claude _ | Agy _ -> false
 
+type verify_err = {
+  ve_skipped : int;
+  ve_reason : string;
+  ve_step : int option;
+  ve_tool_call_id : string option;
+}
+
 let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
+  let err ?step ?tool_call_id skipped reason =
+    Error { ve_skipped = skipped; ve_reason = reason;
+            ve_step = step; ve_tool_call_id = tool_call_id } in
   let verify_digest skipped_lines prompt v =
     match check_stub_digest ~role ~brief_i prompt with
     | Ok () -> Ok v
-    | Error reason -> Error (skipped_lines, reason) in
+    | Error reason -> err skipped_lines reason in
   match g with
   | Claude (path, tx) ->
       let cost = Claude_tx.cost tx and run = run_of_path path tx in
@@ -569,24 +590,29 @@ let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
       (match report_for path tx with
        | Some r ->
            let cut = covered r in
-           if cut.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           if cut.bad_usage > 0 then err tx.skipped_lines "bad_usage"
            else if not (Claude_tx.agrees (Claude_tx.cost cut) r) then
-             Error (tx.skipped_lines, "report_mismatch")
+             err tx.skipped_lines "report_mismatch"
            else
              verify_digest tx.skipped_lines tx.first_prompt
                (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
                   ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Checked
                   ~skipped_lines:tx.skipped_lines)
        | None ->
-           if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           if tx.bad_usage > 0 then err tx.skipped_lines "bad_usage"
            else
              verify_digest tx.skipped_lines tx.first_prompt
                (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
                   ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Unchecked
                   ~skipped_lines:tx.skipped_lines))
   | Pi (path, tx) ->
-      (match Pi_tx.check_integrity tx with
-       | Error reason -> Error (tx.skipped_lines, reason)
+      (match Pi_tx.integrity_detail tx with
+       | Error (Pi_tx.Bad_usage { step }) ->
+           let step = if step > 0 then Some step else None in
+           err ?step tx.skipped_lines "bad_usage"
+       | Error (Pi_tx.Missing_tool_result { tool_call_id; step }) ->
+           let step = if step > 0 then Some step else None in
+           err ?step ~tool_call_id tx.skipped_lines "missing_tool_result"
        | Ok () ->
            let cost = Pi_tx.cost tx and run = pi_run_of_path path tx in
            verify_digest tx.skipped_lines tx.first_prompt
@@ -594,8 +620,8 @@ let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
                 ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked
                 ~skipped_lines:tx.skipped_lines))
   | Agy (path, tx) ->
-      if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
-      else if tx.msgs = [] then Error (tx.skipped_lines, "report_mismatch")
+      if tx.bad_usage > 0 then err tx.skipped_lines "bad_usage"
+      else if tx.msgs = [] then err tx.skipped_lines "report_mismatch"
       else
         let cost = Agy_tx.cost tx and run = "agy:" ^ tx.conv_id in
         verify_digest tx.skipped_lines tx.first_prompt
@@ -665,7 +691,17 @@ let expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle ~commit =
     else explicit_node_lane_for_cycle ~quest ~node ~commit in
   Metrics.expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical
 
-let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
+let diagnose_near_miss ~node ~role ~expected_roles (sp : Metrics.grade_span) all_graders =
+  let mk ~reason ?g () =
+    let (rj_attempt, rj_digest) =
+      match g with
+      | Some g -> extract_attempt_and_digest (grader_prompt g)
+      | None -> (None, None) in
+    { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+      rj_status = "unmeasured"; rj_claimants = 0;
+      rj_reason = Some reason; rj_attempt; rj_digest;
+      rj_session = Option.bind g grader_session_id;
+      rj_step = None; rj_tool_call_id = None } in
   let same_role =
     List.filter (fun g -> grader_role ~node ~cycle:sp.g_cycle g = role) all_graders in
   let time_miss =
@@ -676,9 +712,7 @@ let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
         && not (Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at))
       same_role in
   match time_miss with
-  | Some g ->
-      let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
-      (Some "time_window", att, dig)
+  | Some g -> mk ~reason:"time_window" ~g ()
   | None ->
       let commit_miss =
         List.find_opt (fun g ->
@@ -689,10 +723,21 @@ let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
             && not (Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit))
           same_role in
       (match commit_miss with
-       | Some g ->
-           let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
-           (Some "commit_mismatch", att, dig)
-       | None -> (None, None, None))
+       | Some g -> mk ~reason:"commit_mismatch" ~g ()
+       | None ->
+           let role_miss =
+             List.find_opt (fun g ->
+                 let prompt = grader_prompt g in
+                 let (first_ts, last_ts) = grader_timestamps g in
+                 let g_role = grader_role ~node ~cycle:sp.g_cycle g in
+                 g_role <> role
+                 && not (List.mem g_role expected_roles)
+                 && Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit
+                 && Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at)
+               all_graders in
+           (match role_miss with
+            | Some g -> mk ~reason:"role_mismatch" ~g ()
+            | None -> mk ~reason:"missing_transcript" ()))
 
 let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
@@ -717,31 +762,39 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
                   let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
                   { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
                     rj_status = "empty_verdict"; rj_claimants = 1;
-                    rj_reason = None; rj_attempt; rj_digest } :: acc)
+                    rj_reason = None; rj_attempt; rj_digest;
+                    rj_session = grader_session_id g;
+                    rj_step = None; rj_tool_call_id = None } :: acc)
                 i_acc clean_empty in
             match substantive_or_bad with
             | [] ->
-                let (rj_reason, rj_attempt, rj_digest) =
-                  if clean_empty <> [] then (None, None, None)
-                  else diagnose_near_miss ~node ~role sp all_graders in
-                let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "unmeasured"; rj_claimants = 0;
-                           rj_reason; rj_attempt; rj_digest } in
+                let rj =
+                  if clean_empty <> [] then
+                    { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                      rj_status = "unmeasured"; rj_claimants = 0;
+                      rj_reason = None; rj_attempt = None; rj_digest = None;
+                      rj_session = None; rj_step = None; rj_tool_call_id = None }
+                  else
+                    diagnose_near_miss ~node ~role ~expected_roles:span_expected sp all_graders in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
             | [ g ] -> (
                 let brief_i = Lazy.force brief_i_lazy in
                 match verify_one_grader ~role ~brief_i node sp g with
                 | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
-                | Error (sl, reason) ->
+                | Error ve ->
                     let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
                     let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
                                rj_status = "mismatched"; rj_claimants = 1;
-                               rj_reason = Some reason; rj_attempt; rj_digest } in
-                    (v_acc, rj :: i_acc, sl_acc + sl, true, amb_acc))
+                               rj_reason = Some ve.ve_reason; rj_attempt; rj_digest;
+                               rj_session = grader_session_id g;
+                               rj_step = ve.ve_step;
+                               rj_tool_call_id = ve.ve_tool_call_id } in
+                    (v_acc, rj :: i_acc, sl_acc + ve.ve_skipped, true, amb_acc))
             | gs ->
                 let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
                            rj_status = "ambiguous"; rj_claimants = List.length gs;
-                           rj_reason = None; rj_attempt = None; rj_digest = None } in
+                           rj_reason = None; rj_attempt = None; rj_digest = None;
+                           rj_session = None; rj_step = None; rj_tool_call_id = None } in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
           ([], [], 0, false, false) roles_to_check in
       let vrs = List.rev vrs_rev in

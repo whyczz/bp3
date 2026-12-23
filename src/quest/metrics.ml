@@ -354,6 +354,9 @@ type role_join = {
   rj_reason : string option;
   rj_attempt : int option;
   rj_digest : string option;
+  rj_session : string option;
+  rj_step : int option;
+  rj_tool_call_id : string option;
 }
 
 type author_join = {
@@ -385,9 +388,10 @@ let buckets_add_up t =
   t.checked + t.unchecked + t.self_checked + t.ambiguous + t.mismatched + t.owner_graded = t.grades
   && t.authored + t.author_missing + t.author_ambiguous + t.author_bad_usage = t.handoffs
 
+let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> []
+let opt_int k = function Some n -> [ (k, `Int n) ] | None -> []
+
 let role_join_to_json rj =
-  let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> [] in
-  let opt_int k = function Some n -> [ (k, `Int n) ] | None -> [] in
   `Assoc (
     [ ("cycle", `Int rj.rj_cycle);
       ("role", `String rj.rj_role);
@@ -395,10 +399,12 @@ let role_join_to_json rj =
       ("claimants", `Int rj.rj_claimants) ]
     @ opt_str "reason" rj.rj_reason
     @ opt_int "attempt" rj.rj_attempt
-    @ opt_str "digest" rj.rj_digest)
+    @ opt_str "digest" rj.rj_digest
+    @ opt_str "session_id" rj.rj_session
+    @ opt_int "step" rj.rj_step
+    @ opt_str "tool_call_id" rj.rj_tool_call_id)
 
 let author_join_to_json aj =
-  let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> [] in
   `Assoc (
     [ ("cycle", `Int aj.aj_cycle);
       ("status", `String aj.aj_status);

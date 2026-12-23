@@ -33,7 +33,7 @@ type tx = {
   last_ts : string;
   stamps : float list;     (* epoch seconds of non-session entries from first user message onward *)
   entries : entry list;    (* file order *)
-  tool_calls : string list;    (* toolCall ids, first-seen order *)
+  tool_calls : (string * int) list;    (* (toolCallId, 1-based line step), first-seen order *)
   tool_results : string list;  (* toolResult toolCallIds *)
   tool_spans : (float * float) list;   (* [toolCall entry, toolResult entry) per paired call (measure.1) *)
   tool_events : Tx.tool_event list;
@@ -44,7 +44,7 @@ type tx = {
   has_assistant_text : bool;
   skipped_lines : int;     (* not JSON, or JSON that is not an object *)
   bad_usage : int;         (* usage lacking a count, or whose totalTokens is not their sum *)
-  bad_usage_stamps : float list;   (* epoch seconds of rejected usage entries *)
+  bad_usages : (int * float option) list;   (* (1-based line step, epoch seconds) of rejected usage entries *)
 }
 
 let member = Tx.member
@@ -98,7 +98,7 @@ let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
   let entries = ref [] and calls = ref [] and results = ref [] and skipped = ref 0 and bad = ref 0 in
-  let bad_stamps = ref [] and raw_shell_calls = ref [] and result_texts = ref [] in
+  let bad_usages = ref [] and raw_shell_calls = ref [] and result_texts = ref [] in
   let helper_outputs = Hashtbl.create 8 in
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 and result_end_at = Hashtbl.create 64 in
   let turn_seq = ref 0 in
@@ -110,7 +110,7 @@ let parse text =
                              e_model = model; e_usage = u; e_assistant = assistant } :: !entries
     | None ->
         incr bad;
-        (match Tx.seconds (str "timestamp" j) with Some at -> bad_stamps := at :: !bad_stamps | None -> ()) in
+        bad_usages := (step, Tx.seconds (str "timestamp" j)) :: !bad_usages in
   List.iteri (fun line_idx line ->
       if String.trim line <> "" then
         match (try Some (Yojson.Safe.from_string line) with Yojson.Json_error _ -> None) with
@@ -145,7 +145,7 @@ let parse text =
                              let id = str "id" b in
                              if Hashtbl.mem seen_call id then Hashtbl.replace helper_outputs id None
                              else if id <> "" then begin
-                               Hashtbl.replace seen_call id (); calls := id :: !calls;
+                               Hashtbl.replace seen_call id (); calls := (id, step) :: !calls;
                                let name = str "name" b in
                                let cmd = shell_payload ~name (member "arguments" b) in
                                let start_s = Option.value (Tx.seconds ts) ~default:0. in
@@ -206,16 +206,31 @@ let parse text =
     shell_calls; tool_result_texts = List.rev !result_texts;
     tool_errors = !tool_errors;
     has_assistant_text = !has_assistant_text;
-    skipped_lines = !skipped; bad_usage = !bad; bad_usage_stamps = List.rev !bad_stamps }
+    skipped_lines = !skipped; bad_usage = !bad; bad_usages = List.rev !bad_usages }
 
 (* The read agrees with itself: every usage line added up, and every
-   tool call has its result. Returns exact violated invariant on failure;
-   wall time has no check (quest.json, Ticket #109). *)
+   tool call has its result. Returns exact violated invariant (plus 1-based
+   transcript step and missing tool_call_id) on failure; wall time has no
+   check (quest.json, Tickets #109, #152). *)
+type integrity_error =
+  | Bad_usage of { step : int }
+  | Missing_tool_result of { tool_call_id : string; step : int }
+
+let integrity_detail tx =
+  match tx.bad_usages with
+  | (step, _) :: _ -> Error (Bad_usage { step })
+  | [] ->
+      if tx.bad_usage > 0 then Error (Bad_usage { step = 0 })
+      else
+        match List.find_opt (fun (cid, _) -> not (List.mem cid tx.tool_results)) tx.tool_calls with
+        | Some (tool_call_id, step) -> Error (Missing_tool_result { tool_call_id; step })
+        | None -> Ok ()
+
 let check_integrity tx =
-  if tx.bad_usage > 0 then Error "bad_usage"
-  else if not (List.for_all (fun c -> List.mem c tx.tool_results) tx.tool_calls) then
-    Error "missing_tool_result"
-  else Ok ()
+  match integrity_detail tx with
+  | Ok () -> Ok ()
+  | Error (Bad_usage _) -> Error "bad_usage"
+  | Error (Missing_tool_result _) -> Error "missing_tool_result"
 
 let self_checks tx = Result.is_ok (check_integrity tx)
 
@@ -495,8 +510,10 @@ let assign ?(helper_step = fun _ -> None) tx windows =
                  if in_w && take ("m" ^ string_of_int i) then Some e else None) in
         let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
         let bad =
-          List.filteri (fun i t -> inside_f w t && take ("b" ^ string_of_int i))
-            tx.bad_usage_stamps in
+          List.filteri (fun i (_, ts_opt) ->
+              (match ts_opt with Some t -> inside_f w t | None -> false)
+              && take ("b" ^ string_of_int i))
+            tx.bad_usages in
         let min_step =
           Tx.min_int_opt (List.map (fun (e : Tx.tool_event) -> e.te_step) events) in
         let handoff_step =

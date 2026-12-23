@@ -42,7 +42,7 @@ let case_a_pi_session_reads_into_the_claude_cost_record _ =
   assert_equal ~printer:Fun.id "Grade nd at abc1234." tx.first_prompt;
   assert_equal ~printer:Fun.id "2026-11-21T12:00:01.000Z" tx.first_ts;
   assert_equal ~printer:Fun.id "2026-11-21T12:00:43.500Z" tx.last_ts;
-  assert_equal [ "t1" ] tx.tool_calls;
+  assert_equal [ ("t1", 4) ] tx.tool_calls;
   let c = Pi_tx.cost tx in
   let i = string_of_int in
   assert_equal ~printer:string_of_float 42.5 c.wall_s;
@@ -641,9 +641,12 @@ let case_pi_check_integrity_and_has_verdict_output _ =
   let bad_u = Pi_tx.parse (Gen.text (swap 6 (assistant ~id:"a2" ~ts:"2026-11-21T12:00:43.500Z"
     ~u:(usage ~total:999 (120, 5, 0, 0)) (120, 5, 0, 0)) grader)) in
   assert_equal (Error "bad_usage") (Pi_tx.check_integrity bad_u);
+  assert_equal (Error (Pi_tx.Bad_usage { step = 7 })) (Pi_tx.integrity_detail bad_u);
   assert_bool "self_checks wraps check_integrity (bad_usage)" (not (Pi_tx.self_checks bad_u));
   let unpaired = Pi_tx.parse (Gen.text (List.filteri (fun j _ -> j <> 4) grader)) in
   assert_equal (Error "missing_tool_result") (Pi_tx.check_integrity unpaired);
+  assert_equal (Error (Pi_tx.Missing_tool_result { tool_call_id = "t1"; step = 4 }))
+    (Pi_tx.integrity_detail unpaired);
   assert_bool "self_checks wraps check_integrity (missing_tool_result)" (not (Pi_tx.self_checks unpaired));
   (* Empty-verdict runs: zero assistant messages or blank/toolCall-only assistant content *)
   let no_ast = Pi_tx.parse (Gen.text [ header "e0"; user ~ts:"2026-11-21T12:00:01.000Z" "Grade nd at abc1234." ]) in

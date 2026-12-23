@@ -297,4 +297,145 @@ expect "xdir explicit --pi-dir stays isolated" "0" "$(jq -r '.nodes.n1.authored'
 expect "xdir explicit --pi-dir reports session_not_found" "missing:session_not_found:pi-xdir-1" \
   "$(jq -r '.nodes.n1.author_joins[0] | "\(.status):\(.reason):\(.session_id)"' <<< "$scrape_xd_iso")"
 
+# Ticket #152: interrupted codemode wait leaf with unpaired toolCall followed by a substantive ship
+# verdict stays mismatched (exit 1) and reports exact session_id, 1-based step, and missing tool_call_id.
+mkdir -p "$work/pi-mtr"
+bp q c q-mtr --type default >/dev/null
+bp q q-mtr c n1 --kind code >/dev/null
+echo mtr1 >> a.txt; git add a.txt; git commit -qm mtr1
+sha_mtr=$(git rev-parse HEAD)
+bp q q-mtr n n1 e handoff --commit "$sha_mtr" --reason "mtr handoff" >/dev/null
+t_mtr_start=$(now_iso)
+sleep 1
+t_mtr_end=$(now_iso)
+cat > "$work/pi-mtr/2026-12-22T18-00-00-000Z_3ed34a91-8921-4b8f-b63c-f7a84247b5f2.jsonl" <<EOF
+{"type":"session","id":"3ed34a91-8921-4b8f-b63c-f7a84247b5f2","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_mtr_start","message":{"role":"user","content":"Grade n1 [correctness] at ${sha_mtr:0:7} in quest q-mtr, cycle 1."}}
+{"type":"message","id":"a1","timestamp":"$t_mtr_start","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"call_cm_wait_1","name":"codemode","arguments":{"code":"await waitForReceipt();"}}],"usage":{"input":110,"output":20,"cacheRead":0,"cacheWrite":0,"totalTokens":130}}}
+{"type":"message","id":"a2","timestamp":"$t_mtr_end","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":120,"output":15,"cacheRead":0,"cacheWrite":0,"totalTokens":135}}}
+EOF
+bp q q-mtr n n1 e grade --verdict ship --reason "ok" >/dev/null
+rc_mtr=0
+scrape_mtr=$(bp q q-mtr metrics scrape --pi-dir "$work/pi-mtr") || rc_mtr=$?
+expect "mtr interrupted wait exits 1" "1" "$rc_mtr"
+expect "mtr ok=false" "false" "$(jq -r '.ok' <<< "$scrape_mtr")"
+expect "mtr mismatched=1" "1" "$(jq -r '.nodes.n1.mismatched' <<< "$scrape_mtr")"
+expect "mtr role_join detail" "mismatched:missing_tool_result:3ed34a91-8921-4b8f-b63c-f7a84247b5f2:3:call_cm_wait_1" \
+  "$(jq -r '.nodes.n1.role_joins[0] | "\(.status):\(.reason):\(.session_id):\(.step):\(.tool_call_id)"' <<< "$scrape_mtr")"
+
+# Ticket #150: micro-lane quest (expected_roles = [correctness]) distinguishing delayed in-window
+# completion, post-grade delayed flush (time_window), absent transcript (missing_transcript),
+# unexpected extra-role transcript (role_mismatch), and mismatched corrupt transcript (exit 1).
+mkdir -p "$work/pi-micro" "$work/pi-micro-bad" docs/quests/q-micro docs/quests/q-micro-bad
+cat > docs/quests/q-micro/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q-micro",
+  "status": "proposed",
+  "title": "Q-Micro Diagnostics",
+  "tldr": "Exercise micro-lane Pi grading joins and missing vs mismatched diagnostics.",
+  "bump": "patch",
+  "chapters": {
+    "nodes": [
+      {"id": "nm-delay", "title": "nm-delay", "lane": "micro", "intent": "delayed ok", "output": "a", "acceptance": {"objective": "a", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "nm-late", "title": "nm-late", "lane": "micro", "intent": "post-grade flush", "output": "b", "acceptance": {"objective": "b", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "nm-absent", "title": "nm-absent", "lane": "micro", "intent": "no file", "output": "c", "acceptance": {"objective": "c", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "nm-role", "title": "nm-role", "lane": "micro", "intent": "wrong role", "output": "d", "acceptance": {"objective": "d", "prove_by": ["make check"], "done_when": "ok"}}
+    ]
+  }
+}
+JSON
+cat > docs/quests/q-micro-bad/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q-micro-bad",
+  "status": "proposed",
+  "title": "Q-Micro Bad",
+  "tldr": "Exercise micro-lane mismatched integrity failure.",
+  "bump": "patch",
+  "chapters": {
+    "nodes": [
+      {"id": "nm-bad", "title": "nm-bad", "lane": "micro", "intent": "bad usage", "output": "e", "acceptance": {"objective": "e", "prove_by": ["make check"], "done_when": "ok"}}
+    ]
+  }
+}
+JSON
+git add docs/quests/q-micro/quest.json docs/quests/q-micro-bad/quest.json
+git commit -qm "micro-lane quest specs"
+bp q c q-micro --type default >/dev/null
+for nd in nm-delay nm-late nm-absent nm-role; do bp q q-micro c "$nd" --kind code >/dev/null; done
+bp q c q-micro-bad --type default >/dev/null
+bp q q-micro-bad c nm-bad --kind code >/dev/null
+
+echo m1 >> a.txt; git add a.txt; git commit -qm m1; sha_m1=$(git rev-parse HEAD)
+echo m2 >> a.txt; git add a.txt; git commit -qm m2; sha_m2=$(git rev-parse HEAD)
+echo m3 >> a.txt; git add a.txt; git commit -qm m3; sha_m3=$(git rev-parse HEAD)
+echo m4 >> a.txt; git add a.txt; git commit -qm m4; sha_m4=$(git rev-parse HEAD)
+echo m5 >> a.txt; git add a.txt; git commit -qm m5; sha_m5=$(git rev-parse HEAD)
+
+bp q q-micro n nm-delay e handoff --commit "$sha_m1" --reason "delay" >/dev/null
+bp q q-micro n nm-late e handoff --commit "$sha_m2" --reason "late" >/dev/null
+bp q q-micro n nm-absent e handoff --commit "$sha_m3" --reason "absent" >/dev/null
+bp q q-micro n nm-role e handoff --commit "$sha_m4" --reason "role" >/dev/null
+bp q q-micro-bad n nm-bad e handoff --commit "$sha_m5" --reason "bad" >/dev/null
+t_m_start=$(now_iso)
+sleep 2
+t_m_mid=$(now_iso)
+
+# nm-delay: delayed in-window completion (2s gap inside handoff..grade window)
+cat > "$work/pi-micro/2026-12-22T18-10-00-000Z_pi-micro-delay.jsonl" <<EOF
+{"type":"session","id":"pi-micro-delay","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_m_start","message":{"role":"user","content":"Grade nm-delay [correctness] at ${sha_m1:0:7} in quest q-micro, cycle 1."}}
+{"type":"message","id":"a1","timestamp":"$t_m_mid","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"totalTokens":120}}}
+EOF
+
+# nm-role: in-window transcript tagged [craft] on micro-lane node expecting only [correctness]
+cat > "$work/pi-micro/2026-12-22T18-10-00-000Z_pi-micro-wrong-role.jsonl" <<EOF
+{"type":"session","id":"pi-micro-wrong-role","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_m_start","message":{"role":"user","content":"Grade nm-role [craft] at ${sha_m4:0:7} in quest q-micro, cycle 1."}}
+{"type":"message","id":"a1","timestamp":"$t_m_mid","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":90,"output":15,"cacheRead":0,"cacheWrite":0,"totalTokens":105}}}
+EOF
+
+# nm-bad: corrupt bad_usage transcript on micro-lane node
+cat > "$work/pi-micro-bad/2026-12-22T18-10-00-000Z_pi-micro-bad.jsonl" <<EOF
+{"type":"session","id":"pi-micro-bad","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_m_start","message":{"role":"user","content":"Grade nm-bad [correctness] at ${sha_m5:0:7} in quest q-micro-bad, cycle 1."}}
+{"type":"message","id":"a1","timestamp":"$t_m_mid","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":90,"output":15,"cacheRead":0,"cacheWrite":0,"totalTokens":999}}}
+EOF
+
+for nd in nm-delay nm-late nm-absent nm-role; do bp q q-micro n "$nd" e grade --verdict ship --reason "ok" >/dev/null; done
+bp q q-micro-bad n nm-bad e grade --verdict ship --reason "ok" >/dev/null
+sleep 2
+t_m_after=$(now_iso)
+
+# nm-late: transcript finishes strictly after graded_at + 1s
+cat > "$work/pi-micro/2026-12-22T18-10-00-000Z_pi-micro-late.jsonl" <<EOF
+{"type":"session","id":"pi-micro-late","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_m_start","message":{"role":"user","content":"Grade nm-late [correctness] at ${sha_m2:0:7} in quest q-micro, cycle 1."}}
+{"type":"message","id":"a1","timestamp":"$t_m_after","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":80,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":90}}}
+EOF
+
+rc_micro=0
+scrape_micro=$(bp q q-micro metrics scrape --pi-dir "$work/pi-micro") || rc_micro=$?
+expect "micro scrape exits 0 (unmeasured only)" "0" "$rc_micro"
+expect "micro scrape ok=true" "true" "$(jq -r '.ok' <<< "$scrape_micro")"
+expect "micro nm-delay self_checked=1 no role_joins" "1 false" \
+  "$(jq -r '.nodes["nm-delay"] | "\(.self_checked) \(has("role_joins"))"' <<< "$scrape_micro")"
+read_micro=$(bp q q-micro metrics r)
+expect "micro nm-delay coverage complete" "true:correctness" \
+  "$(jq -r '.nodes["nm-delay"].cycles["1"].coverage | "\(.complete):\(.measured_roles | join(","))"' <<< "$read_micro")"
+expect "micro nm-late unmeasured time_window + session_id" "1 unmeasured:time_window:pi-micro-late" \
+  "$(jq -r '.nodes["nm-late"] | "\(.owner) \(.role_joins[0].status):\(.role_joins[0].reason):\(.role_joins[0].session_id)"' <<< "$scrape_micro")"
+expect "micro nm-absent unmeasured missing_transcript no session_id" "1 unmeasured:missing_transcript:false" \
+  "$(jq -r '.nodes["nm-absent"] | "\(.owner) \(.role_joins[0].status):\(.role_joins[0].reason):\(.role_joins[0] | has("session_id"))"' <<< "$scrape_micro")"
+expect "micro nm-role correctness unmeasured role_mismatch + session_id" "unmeasured:role_mismatch:pi-micro-wrong-role" \
+  "$(jq -r '.nodes["nm-role"].role_joins[] | select(.role == "correctness") | "\(.status):\(.reason):\(.session_id)"' <<< "$scrape_micro")"
+
+rc_mbad=0
+scrape_mbad=$(bp q q-micro-bad metrics scrape --pi-dir "$work/pi-micro-bad") || rc_mbad=$?
+expect "micro bad exits 1" "1" "$rc_mbad"
+expect "micro bad ok=false" "false" "$(jq -r '.ok' <<< "$scrape_mbad")"
+expect "micro bad role_join detail" "1 mismatched:bad_usage:pi-micro-bad:3:false" \
+  "$(jq -r '.nodes["nm-bad"] | "\(.mismatched) \(.role_joins[0].status):\(.role_joins[0].reason):\(.role_joins[0].session_id):\(.role_joins[0].step):\(.role_joins[0] | has("tool_call_id"))"' <<< "$scrape_mbad")"
+
 echo "pi-metrics tests: ok ($n assertions)"
