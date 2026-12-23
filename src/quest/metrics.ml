@@ -356,6 +356,14 @@ type role_join = {
   rj_digest : string option;
 }
 
+type author_join = {
+  aj_cycle : int;
+  aj_status : string;    (* "missing" | "ambiguous" | "bad_usage" *)
+  aj_reason : string option;  (* "session_not_found" | "time_window" | "empty_window" | "unbound" *)
+  aj_claimants : int;
+  aj_session : string option;
+}
+
 type tally = {
   grades : int; checked : int; unchecked : int; self_checked : int; ambiguous : int;
   mismatched : int; owner_graded : int; written : int; skipped : int;
@@ -364,12 +372,14 @@ type tally = {
   author_bad_usage : int;
   brief_verbatim : int; brief_edited : int;   (* brief.2: beside the buckets, never one of them *)
   role_joins : role_join list;                (* orthogonal per-role diagnostics, serialized only when non-empty *)
+  author_joins : author_join list;            (* orthogonal per-handoff author diagnostics, serialized only when non-empty *)
 }
 
 let zero = { grades = 0; checked = 0; unchecked = 0; self_checked = 0; ambiguous = 0;
              mismatched = 0; owner_graded = 0; written = 0; skipped = 0; skipped_lines = 0;
              handoffs = 0; authored = 0; author_missing = 0; author_ambiguous = 0;
-             author_bad_usage = 0; brief_verbatim = 0; brief_edited = 0; role_joins = [] }
+             author_bad_usage = 0; brief_verbatim = 0; brief_edited = 0; role_joins = [];
+             author_joins = [] }
 
 let buckets_add_up t =
   t.checked + t.unchecked + t.self_checked + t.ambiguous + t.mismatched + t.owner_graded = t.grades
@@ -387,10 +397,22 @@ let role_join_to_json rj =
     @ opt_int "attempt" rj.rj_attempt
     @ opt_str "digest" rj.rj_digest)
 
+let author_join_to_json aj =
+  let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> [] in
+  `Assoc (
+    [ ("cycle", `Int aj.aj_cycle);
+      ("status", `String aj.aj_status);
+      ("claimants", `Int aj.aj_claimants) ]
+    @ opt_str "reason" aj.aj_reason
+    @ opt_str "session_id" aj.aj_session)
+
 let tally_json t =
   let role_joins_field =
     if t.role_joins = [] then []
     else [ ("role_joins", `List (List.map role_join_to_json t.role_joins)) ] in
+  let author_joins_field =
+    if t.author_joins = [] then []
+    else [ ("author_joins", `List (List.map author_join_to_json t.author_joins)) ] in
   `Assoc ([ ("grades", `Int t.grades); ("checked", `Int t.checked); ("unchecked", `Int t.unchecked);
             ("self_checked", `Int t.self_checked);
             ("ambiguous", `Int t.ambiguous); ("mismatched", `Int t.mismatched);
@@ -400,7 +422,8 @@ let tally_json t =
             ("author_missing", `Int t.author_missing); ("author_ambiguous", `Int t.author_ambiguous);
             ("author_bad_usage", `Int t.author_bad_usage);
             ("brief_verbatim", `Int t.brief_verbatim); ("brief_edited", `Int t.brief_edited) ]
-          @ role_joins_field)
+          @ role_joins_field
+          @ author_joins_field)
 
 (* ---------- the node-cost deriver (derive.1) ---------- *)
 

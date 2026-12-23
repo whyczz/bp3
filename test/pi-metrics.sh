@@ -246,5 +246,55 @@ EOF
 scrape_miss=$(bp q q-bound-miss metrics scrape --pi-dir "$work/pi-bound-missing")
 expect "bound-miss authored=0 (zero fallback)" "0" "$(jq -r '.nodes.n1.authored' <<< "$scrape_miss")"
 expect "bound-miss author_missing=1" "1" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_miss")"
+expect "bound-miss author_joins reason=session_not_found" "missing:session_not_found:pi-bound-a" \
+  "$(jq -r '.nodes.n1.author_joins[0] | "\(.status):\(.reason):\(.session_id)"' <<< "$scrape_miss")"
+expect "bound-miss keeps grade role_joins absent" "false" "$(jq -r '.nodes.n1 | has("role_joins")' <<< "$scrape_miss")"
+
+# Ticket #149: cross-directory bound Pi author attribution (even when repo's own Pi session dir already exists)
+repo_real=$(cd "$work/repo" && pwd -P)
+repo_pi_slug="--$(printf '%s' "${repo_real#/}" | tr '/\\:' '---')--"
+mkdir -p "$HOME/.pi/agent/sessions/$repo_pi_slug" "$HOME/.pi/agent/sessions/--outside-caps-dir--" "$work/pi-empty-explicit"
+# Put an unrelated session in the repo's own Pi dir so default_pi_dirs() is non-empty
+cat > "$HOME/.pi/agent/sessions/$repo_pi_slug/2026-12-22T09-00-00-000Z_unrelated-repo-sess.jsonl" <<EOF
+{"type":"session","id":"unrelated-repo-sess","cwd":"$repo_real"}
+{"type":"message","id":"u1","timestamp":"2026-12-22T09:00:01.000Z","message":{"role":"user","content":"hi"}}
+EOF
+
+bp q c q-xdir --type default >/dev/null
+bp q q-xdir c n1 --kind code >/dev/null
+t_xd_start=$(now_iso)
+sleep 1
+echo xd1 >> a.txt; git add a.txt; git commit -qm xd1
+sha_xd1=$(git rev-parse HEAD)
+t_xd1=$(now_iso)
+PI_SESSION_ID=pi-xdir-1 bp q q-xdir n n1 e handoff --commit "$sha_xd1" --reason "xdir handoff" >/dev/null
+sleep 1
+bp q q-xdir n n1 e grade --verdict ship --reason "ok" >/dev/null
+
+# Author session lives under an outside launch cwd slug (--outside-caps-dir--)
+cat > "$HOME/.pi/agent/sessions/--outside-caps-dir--/2026-12-22T17-41-00-000Z_pi-xdir-1.jsonl" <<EOF
+{"type":"session","id":"pi-xdir-1","cwd":"/tmp/outside-caps"}
+{"type":"message","id":"u1","timestamp":"$t_xd_start","message":{"role":"user","content":"cd repo && induct"}}
+{"type":"message","id":"a1","timestamp":"$t_xd1","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"xd1","name":"codemode","arguments":{"code":"await cdAndHandoff();"}}],"usage":{"input":175,"output":30,"cacheRead":0,"cacheWrite":0,"totalTokens":205}}}
+{"type":"message","id":"r1","timestamp":"$t_xd1","message":{"role":"toolResult","toolCallId":"xd1","toolName":"codemode","content":[{"type":"text","text":"done"}],"isError":false}}
+EOF
+
+# Default scrape (no --pi-dir): resolves cross-dir bound session even with non-empty default_pi_dirs,
+# without leaking --outside-caps-dir-- into .pi_dirs
+scrape_xd=$(bp q q-xdir metrics scrape)
+expect "xdir scrape ok" "true" "$(jq -r '.ok' <<< "$scrape_xd")"
+expect "xdir authored=1" "1" "$(jq -r '.nodes.n1.authored' <<< "$scrape_xd")"
+expect "xdir author_missing=0" "0" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_xd")"
+expect "xdir omits empty author_joins" "false" "$(jq -r '.nodes.n1 | has("author_joins")' <<< "$scrape_xd")"
+expect "xdir pi_dirs excludes outside dir" "0" "$(jq '[.pi_dirs[] | select(contains("outside-caps"))] | length' <<< "$scrape_xd")"
+read_xd=$(bp q q-xdir metrics r)
+expect "xdir run=pi:pi-xdir-1" "pi:pi-xdir-1" "$(jq -r '.nodes.n1.cycles["1"].author.run' <<< "$read_xd")"
+expect "xdir tokens_in=175" "175" "$(jq -r '.nodes.n1.cycles["1"].author.tokens_in' <<< "$read_xd")"
+
+# Explicit --pi-dir stays strictly isolated (does NOT fall back to ~/.pi/agent/sessions/*/)
+scrape_xd_iso=$(bp q q-xdir metrics scrape --pi-dir "$work/pi-empty-explicit")
+expect "xdir explicit --pi-dir stays isolated" "0" "$(jq -r '.nodes.n1.authored' <<< "$scrape_xd_iso")"
+expect "xdir explicit --pi-dir reports session_not_found" "missing:session_not_found:pi-xdir-1" \
+  "$(jq -r '.nodes.n1.author_joins[0] | "\(.status):\(.reason):\(.session_id)"' <<< "$scrape_xd_iso")"
 
 echo "pi-metrics tests: ok ($n assertions)"
