@@ -492,12 +492,15 @@ module Review = struct
         if get_opt j "quest" = Some quest && Util.member "nodes" (Util.member "chapters" j) = `List []
         then Ok None else Ok (Some (Blueprint.sha256 raw))
 
+  let creation_event quest =
+    with_repo_read ~default:None (fun db repo_id ->
+      latest "create" (Store_db.read_quest_events_in db ~repo_id ~quest))
+    |> require "creation"
+
   let resolve_review (row:Store_db.node_row) (s:Store.node_state) ~commit history =
     let quest = row.n_quest and node = row.n_node in
     let* revision = require "missing creation commit" (approved_revision ~quest history) in
-    let creation = with_repo_read ~default:None (fun db repo_id ->
-      latest "create" (Store_db.read_quest_events_in db ~repo_id ~quest)) in
-    let* creation = require "creation" creation in
+    let* creation = creation_event quest in
     (* Ad hoc direct tasks may attest to earlier work. They still take
        landing policy from creation, never from that historical commit. *)
     let ad_hoc_skip = s.node_kind <> Code && get_opt creation "spec_file" = None in
@@ -536,6 +539,27 @@ module Review = struct
       quest_type; node_type=s.node_type;
       kind=s.node_kind; lane=row.n_lane; declaration_digest;
       mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact}
+
+  (* Human approvals do not need a grade. They must not replace a Book
+     node, even via an ad hoc creation with the same identifier. *)
+  let authorize_approval (row:Store_db.node_row) s head =
+    let quest = row.n_quest in
+    let history = events quest row.n_node in
+    let* creation = creation_event quest in
+    let* declared = match get_opt creation "spec_file", approved_revision ~quest history with
+      | Some _, _ -> Ok true
+      | None, None -> Ok false
+      | None, Some revision ->
+          let* book = read revision (quest_json_path quest) in
+          match bytes book with
+          | None -> Ok false
+          | Some raw ->
+              let+ spec = Quest_spec.parse_string raw in
+              Option.is_some (Quest_spec.find_node spec row.n_node) in
+    if not declared then Ok () else
+    let* commit = require "approval target" head in
+    let* policy = resolve_review row s ~commit history in
+    match policy with Skip _ -> Ok () | Review _ -> park "graded declaration"
 
   let checks (r:review) =
     List.map (fun (o:Workload.obligation) ->
@@ -1498,6 +1522,7 @@ let do_update quest node edge fl id =
                            ("head_commit", opt_str head_commit)])
                   "Commit does not match target HEAD; re-run bp3 q approve --show and retry." 1)
        | None -> ());
+      unwrap_cli_result (Review.authorize_approval nrow s head_commit |> Review.trust);
       let commit_extra =
         match head_commit with
         | Some c -> [("approved_commit", json_str c)]

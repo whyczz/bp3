@@ -235,7 +235,22 @@ fixture_main() (
   jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
   q declared n task r | jq -e '.state=="todo" and .grades==[]' >/dev/null
   q genuine u task handoff --commit HEAD --reason genuine | jq -e '.state=="landed"' >/dev/null
-  echo 'grade-evidence: aliases, frozen policy and kind, retry, replay, cleanup, both verdicts and exactly one winning cast'
+  # Substitution must not work through the separate approval door either.
+  mkdir -p docs/quests/claimed docs/quests/planned
+  jq '.quest="claimed"' "$book" > docs/quests/claimed/quest.json
+  jq '.chapters.nodes[0].kind="human-gate"' docs/quests/claimed/quest.json > "$w/gate.json"
+  jq '.quest="planned"' "$w/gate.json" > docs/quests/planned/quest.json
+  git add docs; git commit -qm gates
+  q c --file "$w/gate.json" >/dev/null
+  q c --file docs/quests/planned/quest.json >/dev/null
+  before=$(projection claimed n task r)
+  rc=0
+  BP3_DECIDER=human-approved-llm-yolo q claimed approve task --reason substituted >"$w/error" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
+  [ "$before" = "$(projection claimed n task r)" ]
+  BP3_DECIDER=human-approved-llm-yolo q planned approve task --reason genuine | jq -e '.state=="landed"' >/dev/null
+  echo 'grade-evidence: aliases, frozen policy and kind, approval, retry, replay, cleanup, both verdicts and exactly one winning cast'
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then fixture_main; fi
