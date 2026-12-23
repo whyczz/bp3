@@ -1251,8 +1251,85 @@ let case_policy _ =
   assert_equal (Ok pin) (policy_of_events "prop" [forged;real]);
   assert_bool "duplicate bootstrap" (Result.is_error (policy_of_events "prop" [real;real]))
 
+let case_combined _ =
+  let open Quest_map in
+  let source = String.make 40 'a' and reference = String.make 40 'b' in
+  let fixture = String.make 64 'c' and environment = String.make 64 'd' in
+  let snapshot quest phase revision =
+    let path = "blueprints/blueprint.v1.json" in
+    let bytes = Printf.sprintf {|{"version":1,"components":[{"id":"db","facets":[],"checks":[{
+      "id":"budget","metric":{"name":"logical_scans","comparison":"absolute"},
+      "direction":"at_most","limit":100,"repeats":3,"max_spread":10,
+      "workload":{"operation":"read","fixture":"%s","environment":"%s","phase":"%s",
+        "load":{"volume":100,"concurrency":2,"mix":[{"operation":"read","weight":80},
+        {"operation":"write","weight":20}]}},"contributors":[{"quest":"left","node":"scan"},
+        {"quest":"right","node":"scan"}]}]}]}|} fixture environment phase in
+    let blueprint = Blueprint.{revision; repo_path=Layout.quest_dir quest ^ "/" ^ path;
+                               mode="100644";bytes} in
+    let bytes = Printf.sprintf {|{"version":1,"quest":"%s","status":"proposed","date":"2026-12-18",
+      "title":"Fixture","tldr":"t","bump":"none","chapters":{"design":{
+        "correctness_radius":"low","perf_radius":"high","blueprint":{
+        "pin":{"path":"%s","sha256":"%s"},"components":["db"],"checks":[{"component":"db","check":"budget"}]}},
+        "nodes":[{"id":"scan","title":"scan","kind":"code","intent":"i","output":"o",
+        "acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+      quest path (Blueprint.sha256 bytes) in
+    {book=Blueprint.{revision;repo_path=Store.quest_json_path quest;mode="100644";bytes};
+     blueprint=Some blueprint} in
+  let row q phase = q,snapshot q phase reference,snapshot q phase source in
+  let left = row "left" "mixed" and right = row "right" "recovery" in
+  let members = ["left";"right"] and landed = ["left","scan";"right","scan"] in
+  let contract = combined_contract ~source ~reference ~members in
+  let ok = function Ok x -> x | Error e -> assert_failure (String.concat "; " e) in
+  let both = ok (contract ~landed [left;right]) in
+  assert_equal 2 (List.length both.definitions);
+  let q,b,a = left in
+  let missing = q,b,{a with blueprint=None} in
+  let reject rows = assert_bool "invalid contract" (Result.is_error (contract ~landed rows)) in
+  reject [missing;right]; reject [left]; reject [left;left];
+  reject [(q,b,snapshot q "recovery" source);right];
+  assert_bool "missing contributor" (Result.is_error (contract ~landed:["left","scan"] [left;right]));
+  let series q phase value =
+    let digest = List.assoc (q,"db","budget") both.definitions in
+    let side n = Printf.sprintf {|{"fixture":"%s","environment":"%s","operation":"read",
+      "phase":"%s","concurrency":2,"offered":[{"operation":"read","count":80},
+      {"operation":"write","count":20}],"value":%d}|} fixture environment phase n in
+    let pairs = List.init 3 (fun i -> Printf.sprintf {|{"index":%d,"baseline":%s,"candidate":%s}|}
+      (i+1) (side 10) (side value)) in
+    Printf.sprintf {|{"quest":"%s","component":"db","check":"budget","definition_digest":"%s",
+      "unit":"count","pairs":[%s]}|} q digest (String.concat "," pairs) in
+  let pass ?(token="attempt") c rows =
+    ok (combined_checks c ~binding:"attempt" (Printf.sprintf
+      {|{"binding":"%s","revision":"%s","baseline":"%s","series":[%s]}|}
+      token source reference (String.concat "," rows))) in
+  let mixed = series "left" "mixed" and recovery = series "right" "recovery" 90 in
+  let independent key item =
+    let bindings = List.filter (fun (owner,_) -> owner = key) both.bindings in
+    let expected = Workload_evidence.{binding="isolated";revision=source;baseline=Some reference} in
+    let raw = Printf.sprintf {|{"binding":"isolated","revision":"%s","baseline":"%s","series":[%s]}|}
+      source reference item in
+    Workload_evidence.satisfied (ok (Workload_evidence.evaluate ~approved:bindings ~expected (Some raw))) in
+  assert_bool "isolated passes" (independent "left" (mixed 90) && independent "right" recovery);
+  assert_bool "all observations" (pass both [mixed 90;recovery]);
+  assert_bool "mixed breach" (not (pass both [mixed 101;recovery]));
+  assert_bool "missing recovery" (not (pass both [mixed 90]));
+  assert_bool "stale" (not (pass ~token:"old" both [mixed 90;recovery]));
+  let digest = List.assoc ("right","db","budget") both.definitions in
+  let changed = String.split_on_char '"' recovery |> List.map (fun s -> if s=digest then "old" else s)
+                |> String.concat "\"" in
+  assert_bool "changed definition" (not (pass both [mixed 90;changed]));
+  let empty s =
+    let json = Yojson.Safe.from_string s.book.bytes in
+    let change = function
+      | "chapters", `Assoc fs -> "chapters", `Assoc (List.remove_assoc "design" fs)
+      | other -> other in
+    let bytes = Yojson.Safe.to_string (`Assoc (List.map change (Yojson.Safe.Util.to_assoc json))) in
+    {book={s.book with bytes};blueprint=None} in
+  let none = ok (combined_contract ~members:[q] ~landed ~reference ~source [q,empty b,empty a]) in
+  assert_bool "verified empty" (pass none [] && not (pass none [mixed 90]))
+
 let suite =
   "quest_map" >::: [
+    "case_combined" >:: case_combined;
     "case_policy" >:: case_policy;
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;

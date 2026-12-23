@@ -1437,6 +1437,57 @@ let integration_terminal spec =
       else Error "integration terminal must depend on every contributor"
   | _ -> Error "integration requires one terminal in an acyclic map"
 
+(* Only an independently read Book can establish that no pin is required.
+   The caller obtains landed identities from checked contributor ancestry. *)
+type book_snapshot = { book : Blueprint.blob; blueprint : Blueprint.blob option }
+type combined = {
+  bindings : (string * Blueprint.binding) list;
+  definitions : (Workload.key * string) list;
+  reference : string;
+  source : string;
+}
+
+let resolve_snapshot quest revision snapshot =
+  let open Syntax.Result_syntax in
+  let b = snapshot.book in
+  if b.revision <> revision || b.repo_path <> Store.quest_json_path quest ||
+     b.mode <> "100644" then Error ["wrong Book source: " ^ quest]
+  else
+    let* spec = Quest_spec.parse_string b.bytes in
+    if Option.is_some (Quest_spec.quest_pin spec.chapters) <> Option.is_some snapshot.blueprint
+    then Error ["missing or unexpected blueprint: " ^ quest]
+    else
+      let+ binding = Quest_spec.resolve_blueprint ~quest ~revision ~blob:snapshot.blueprint spec in
+      binding, List.map (fun (n:Blueprint.node_scope) -> quest,n.node_id)
+        (Quest_spec.blueprint_scopes spec)
+
+let combined_contract ~members ~landed ~reference ~source books =
+  let open Syntax.Result_syntax in
+  let add acc (quest, before, after) =
+    let* bindings, nodes = acc in
+    let* binding, ids = resolve_snapshot quest reference before in
+    let* _ = resolve_snapshot quest source after in
+    if before.book.bytes <> after.book.bytes then Error ["changed Book: " ^ quest]
+    else Ok ((quest,binding)::bindings, ids @ nodes) in
+  let owners = List.map (fun (q,_,_) -> q) books in
+  if List.sort String.compare owners <> List.sort_uniq String.compare members then
+    Error ["missing, duplicate or unexpected combined Book"]
+  else
+    let* bindings, nodes = List.fold_left add (Ok ([],[])) books in
+    let* checks = Workload.required ~approved:bindings in
+    let present id = List.mem id nodes && List.mem id landed in
+    if List.for_all (fun (o:Workload.obligation) ->
+        List.for_all present o.definition.contributors) checks then
+      let definitions = List.map (fun (o:Workload.obligation) -> o.key,o.definition_digest) checks in
+      Ok {bindings;definitions;reference;source}
+    else Error ["unverified workload contributor"]
+
+let combined_checks contract ~binding raw =
+  let open Syntax.Result_syntax in
+  let expected = Workload_evidence.{binding; revision=contract.source; baseline=Some contract.reference} in
+  let+ report = Workload_evidence.evaluate ~approved:contract.bindings ~expected (Some raw) in
+  Workload_evidence.satisfied report
+
 let rollup_json ?source ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   let src = Option.value source ~default:("checkout:" ^ path) in
