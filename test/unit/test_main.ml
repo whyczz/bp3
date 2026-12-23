@@ -256,22 +256,47 @@ let case_bp3_cli_run_captured_in_process _ =
   let r_hook2 = Bp3_cli.run_captured ~stdin:{|{"hook_event_name":"Stop","session_id":"S-none"}|} [ "q"; "hooks" ] in
   assert_equal ~printer:string_of_int 0 r_hook2.exit_code;
   assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string r_hook2.stdout |> member "ok" |> to_bool);
+  (* Consecutive In_channel.input_all & partial input_line calls never retain stale stdin bytes *)
+  let r_in1 = Bp3_cli.run_captured_fn ~stdin:{|{"kind":"fact","body":"first"}|} (fun () ->
+    print_string (In_channel.input_all Stdlib.stdin); 0) in
+  let r_in2 = Bp3_cli.run_captured_fn ~stdin:{|{"kind":"gotcha","body":"second"}|} (fun () ->
+    print_string (In_channel.input_all Stdlib.stdin); 0) in
+  assert_equal ~printer:Fun.id {|{"kind":"fact","body":"first"}|} r_in1.stdout;
+  assert_equal ~printer:Fun.id {|{"kind":"gotcha","body":"second"}|} r_in2.stdout;
+  let r_part1 = Bp3_cli.run_captured_fn ~stdin:"line1\nunread-tail-bytes\n" (fun () ->
+    print_string (input_line Stdlib.stdin); 0) in
+  let r_part2 = Bp3_cli.run_captured_fn ~stdin:"fresh-second-payload" (fun () ->
+    print_string (In_channel.input_all Stdlib.stdin); 0) in
+  assert_equal ~printer:Fun.id "line1" r_part1.stdout;
+  assert_equal ~printer:Fun.id "fresh-second-payload" r_part2.stdout;
+  (* Non-empty stderr capture (unknown command prints usage to stderr and returns exit 2) *)
+  let r_unk = Bp3_cli.run_captured [ "no-such-door" ] in
+  assert_equal ~printer:string_of_int 2 r_unk.exit_code;
+  assert_bool "stderr captured usage" (Util.contains_sub r_unk.stderr "bp3");
+  (* Empty-string env override clears an outer Db.with_env binding *)
+  Db.with_env [ ("BP3_DECIDER", Some "outer-val") ] (fun () ->
+    let r_clr = Bp3_cli.run_captured_fn ~env:[ ("BP3_DECIDER", "") ] (fun () ->
+      print_string (match Db.getenv_opt "BP3_DECIDER" with None -> "NONE" | Some v -> v); 0) in
+    assert_equal ~printer:Fun.id "NONE" r_clr.stdout;
+    assert_equal (Some "outer-val") (Db.getenv_opt "BP3_DECIDER"));
   (* Large >100KB stdout capture never deadlocks (temp file, not 64KB pipe) *)
   let big = String.make 131072 'x' in
   let r_big = Bp3_cli.run_captured_fn (fun () -> print_string big; 0) in
   assert_equal ~printer:string_of_int 0 r_big.exit_code;
   assert_equal ~printer:string_of_int 131072 (String.length r_big.stdout);
-  (* Exception inside captured fn still restores cwd and env cleanly *)
+  (* Exception inside captured fn still restores cwd, root, and env cleanly *)
+  let orig_root = Gitx.current_root () in
   let tmp = Filename.get_temp_dir_name () in
   let raised =
     try
-      ignore (Bp3_cli.run_captured_fn ~cwd:tmp ~env:[ ("BP3_DECIDER", "test-boom") ]
+      ignore (Bp3_cli.run_captured_fn ~cwd:tmp ~env:[ ("BP3_DECIDER", "test-boom"); ("BP3_ROOT", tmp) ]
                 (fun () -> failwith "boom"));
       false
     with Failure msg -> msg = "boom"
   in
   assert_bool "exception propagated" raised;
   assert_equal ~printer:Fun.id orig_cwd (Sys.getcwd ());
+  assert_equal ~printer:Fun.id orig_root (Gitx.current_root ());
   assert_bool "env restored" (Db.getenv_opt "BP3_DECIDER" <> Some "test-boom")
 
 let () =

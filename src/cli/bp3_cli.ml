@@ -2342,55 +2342,83 @@ let safe_close fd =
 let safe_unlink path =
   try Unix.unlink path with Unix.Unix_error _ -> ()
 
+(* Force OCaml's Stdlib.stdin in_channel buffer (64KB) to invalidate before seeking to 0,
+   since seek_in 0 within [0, max) satisfies in-memory without discarding stale bytes. *)
+let reset_stdin_channel () =
+  try
+    let p = pos_in Stdlib.stdin in
+    seek_in Stdlib.stdin (p + 131072);
+    seek_in Stdlib.stdin 0
+  with Sys_error _ -> ()
+
 let run_captured_fn ?cwd ?(env = []) ?stdin f =
   let orig_cwd = Sys.getcwd () in
   let orig_root = Gitx.current_root () in
+  let orig_guard = !Gitx.write_guard in
   let overrides =
     List.map (fun (k, v) -> (k, if v = "" then None else Some v)) env
   in
-  let out_path, out_fd = open_capture_file "out" in
-  let err_path, err_fd = open_capture_file "err" in
-  let in_opt =
-    match stdin with
-    | None -> None
-    | Some data ->
-        let p, fd = open_capture_file "in" in
-        write_fd_all fd data;
-        Some (p, fd)
-  in
-  let orig_stdout = Unix.dup Unix.stdout in
-  let orig_stderr = Unix.dup Unix.stderr in
-  let orig_stdin = Unix.dup Unix.stdin in
+  let out_ref = ref None in
+  let err_ref = ref None in
+  let in_ref = ref None in
+  let orig_stdout = ref None in
+  let orig_stderr = ref None in
+  let orig_stdin = ref None in
   let cleanup () =
     (try flush stdout with Sys_error _ -> ());
     (try flush stderr with Sys_error _ -> ());
-    (try Unix.dup2 orig_stdout Unix.stdout with Unix.Unix_error _ -> ());
-    (try Unix.dup2 orig_stderr Unix.stderr with Unix.Unix_error _ -> ());
-    (try Unix.dup2 orig_stdin Unix.stdin with Unix.Unix_error _ -> ());
-    safe_close orig_stdout;
-    safe_close orig_stderr;
-    safe_close orig_stdin;
+    (match !in_ref with Some _ -> reset_stdin_channel () | None -> ());
+    (match !orig_stdout with
+     | Some fd ->
+         (try Unix.dup2 fd Unix.stdout with Unix.Unix_error _ -> ());
+         safe_close fd
+     | None -> ());
+    (match !orig_stderr with
+     | Some fd ->
+         (try Unix.dup2 fd Unix.stderr with Unix.Unix_error _ -> ());
+         safe_close fd
+     | None -> ());
+    (match !orig_stdin with
+     | Some fd ->
+         (try Unix.dup2 fd Unix.stdin with Unix.Unix_error _ -> ());
+         safe_close fd
+     | None -> ());
     (try Unix.chdir orig_cwd with Unix.Unix_error _ -> ());
     Store.close_cached_db ();
     Gitx.set_root orig_root;
-    safe_close out_fd;
-    safe_close err_fd;
-    safe_unlink out_path;
-    safe_unlink err_path;
-    (match in_opt with
-     | Some (p, fd) -> safe_close fd; safe_unlink p
-     | None -> ())
+    Gitx.write_guard := orig_guard;
+    List.iter (fun r ->
+      match !r with
+      | Some (p, fd) -> safe_close fd; safe_unlink p
+      | None -> ())
+      [ out_ref; err_ref; in_ref ]
   in
   Fun.protect ~finally:cleanup (fun () ->
+      let _, out_fd as out_pair = open_capture_file "out" in
+      out_ref := Some out_pair;
+      let _, err_fd as err_pair = open_capture_file "err" in
+      err_ref := Some err_pair;
+      let in_fd_opt =
+        match stdin with
+        | None -> None
+        | Some data ->
+            let _, fd as pair = open_capture_file "in" in
+            in_ref := Some pair;
+            write_fd_all fd data;
+            Some fd
+      in
+      orig_stdout := Some (Unix.dup Unix.stdout);
+      orig_stderr := Some (Unix.dup Unix.stderr);
+      orig_stdin := Some (Unix.dup Unix.stdin);
       Db.with_env overrides (fun () ->
           flush stdout;
           flush stderr;
           Unix.dup2 out_fd Unix.stdout;
           Unix.dup2 err_fd Unix.stderr;
-          (match in_opt with
-           | Some (_, fd) ->
+          (match in_fd_opt with
+           | Some fd ->
                Unix.dup2 fd Unix.stdin;
-               (try seek_in Stdlib.stdin 0 with Sys_error _ -> ())
+               reset_stdin_channel ()
            | None -> ());
           (match cwd with Some dir -> Unix.chdir dir | None -> ());
           Store.close_cached_db ();
