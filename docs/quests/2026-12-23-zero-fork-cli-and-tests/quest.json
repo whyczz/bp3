@@ -109,6 +109,7 @@
         "Replacing real git object/mutation operations (`git show`, `git status --porcelain`, desk add/remove, `git merge-tree`, `git push`, `git log`) with a custom OCaml git implementation",
         "Migrating the remaining real-git / real-HTTP / shell-native / Pi-Node suites (`release-door.sh`, `worktree.sh`, `registry.sh`, `tool.sh`, `log.sh`, `sqlite-engine-e2e.sh`, `cli-format.sh`, `completion.sh`, `check-constraints.sh`, `run-suites.sh`, `install.sh`, `check-tiers.sh`, `release-sync.sh`, `release.sh`, `receipt.sh`, `red-first.sh`, `pi-ext.sh`, `pi-e2e.sh`, `hooks-pi.sh`, `cleanliness.sh`) or deleting any suite row from `test/suites.tsv`",
         "Replacing the other `make lint` bash scripts (`check-constraints`, `check-concepts`, `check-bump`, `check-gates`) or batching `warden_io.ml` commit-loop `git diff-tree`/`git show` calls (optional follow-up)",
+        "Persistent local Unix-socket API daemon for 0-fork Pi/Neovim/UI extensions (deferred to `docs/icebox/2026-12-23-bp3-unix-socket-daemon.json`)",
         "Adding any new language, OCaml library, SQLite table, or top-level CLI surface (`context.json#chapters.rules` untouched; `statusline` lives under existing `bp3 harness`)"
       ]
     },
