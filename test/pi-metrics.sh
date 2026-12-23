@@ -290,6 +290,10 @@ expect "xdir pi_dirs excludes outside dir" "0" "$(jq '[.pi_dirs[] | select(conta
 read_xd=$(bp q q-xdir metrics r)
 expect "xdir run=pi:pi-xdir-1" "pi:pi-xdir-1" "$(jq -r '.nodes.n1.cycles["1"].author.run' <<< "$read_xd")"
 expect "xdir tokens_in=175" "175" "$(jq -r '.nodes.n1.cycles["1"].author.tokens_in' <<< "$read_xd")"
+# warden human-log --session <sid> without --pi-dir also resolves cross-directory Pi sessions
+hlog_xd=$(bp warden human-log --session pi-xdir-1 --format json)
+expect "xdir warden human-log ok" "true" "$(jq -r '.ok' <<< "$hlog_xd")"
+expect "xdir warden human-log sid" "pi-xdir-1" "$(jq -r '.session_id' <<< "$hlog_xd")"
 
 # Explicit --pi-dir stays strictly isolated (does NOT fall back to ~/.pi/agent/sessions/*/)
 scrape_xd_iso=$(bp q q-xdir metrics scrape --pi-dir "$work/pi-empty-explicit")

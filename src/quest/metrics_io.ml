@@ -351,10 +351,12 @@ let agent_of_path path (tx : Claude_tx.tx) =
   else let b = Filename.chop_suffix (Filename.basename path) ".jsonl" in
     if String.starts_with ~prefix:"agent-" b then String.sub b 6 (String.length b - 6) else b
 
+let claude_session_id path (tx : Claude_tx.tx) =
+  if tx.session <> "" then tx.session
+  else Filename.basename (Filename.dirname (Filename.dirname path))
+
 let run_of_path path (tx : Claude_tx.tx) =
-  let session = if tx.session <> "" then tx.session
-    else Filename.basename (Filename.dirname (Filename.dirname path)) in
-  "claude:" ^ session ^ "/" ^ agent_of_path path tx
+  "claude:" ^ claude_session_id path tx ^ "/" ^ agent_of_path path tx
 
 (* The harness report for one subagent file lives in the parent
    session file beside the session's folder. Its key is the agent id
@@ -559,9 +561,7 @@ let grader_session_id = function
       if sid <> "" then Some sid else None
   | Agy (_, tx) -> if tx.conv_id <> "" then Some tx.conv_id else None
   | Claude (path, tx) ->
-      let sid =
-        if tx.session <> "" then tx.session
-        else Filename.basename (Filename.dirname (Filename.dirname path)) in
+      let sid = claude_session_id path tx in
       if sid <> "" && sid <> "." && sid <> "/" then Some sid else None
 
 let is_clean_empty_verdict = function
@@ -898,14 +898,12 @@ let match_author_sessions ~quest ~node ~(sp : Metrics.author_span) ~from ~upto ~
         | _ -> regular in
       List.concat_map claims sessions
 
-let diagnose_author_miss ~(sp : Metrics.author_span) ~from ~upto sessions =
+let diagnose_author_miss ~(sp : Metrics.author_span) sessions =
   match sp.a_session_id with
   | None -> "unbound"
   | Some sid ->
-      let by_id = List.filter (fun s -> session_id_of s = sid) sessions in
-      if by_id = [] then "session_not_found"
-      else if not (List.exists (session_overlaps ~from ~upto) by_id) then "time_window"
-      else "empty_window"
+      if List.exists (fun s -> session_id_of s = sid) sessions then "time_window"
+      else "session_not_found"
 
 (* Every handoff of the quest, in time order, finds the one session
    that cast it; each session's windows are then assigned together so
@@ -975,13 +973,20 @@ let author_pass q all sessions =
   let mk_aj (sp : Metrics.author_span) ~status ~reason ~claimants =
     { Metrics.aj_cycle = sp.a_cycle; aj_status = status; aj_reason = reason;
       aj_claimants = claimants; aj_session = sp.a_session_id } in
+  let add_single_miss n (sp : Metrics.author_span) one ~bad =
+    if bad then
+      add n ([], [], { one with author_bad_usage = 1;
+                       author_joins = [ mk_aj sp ~status:"bad_usage" ~reason:None ~claimants:1 ] })
+    else
+      add n ([], [], { one with author_missing = 1;
+                       author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some "empty_window") ~claimants:1 ] }) in
   List.iter (fun (n, (sp : Metrics.author_span), ss) ->
       let one = { Metrics.zero with handoffs = 1 } in
       match ss with
       | [] ->
           let reason =
             match Tx.seconds sp.a_from, Tx.seconds sp.a_upto with
-            | Some from, Some upto -> diagnose_author_miss ~sp ~from ~upto sessions
+            | Some _, Some _ -> diagnose_author_miss ~sp sessions
             | _ -> if sp.a_session_id = None then "unbound" else "time_window" in
           add n ([], [], { one with author_missing = 1;
                            author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some reason) ~claimants:0 ] })
@@ -991,12 +996,7 @@ let author_pass q all sessions =
       | [ Claude_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, cs, (w : Claude_tx.window_spend)) = Hashtbl.find assigned_c key in
-          if w.w_bad > 0 then
-            add n ([], [], { one with author_bad_usage = 1;
-                             author_joins = [ mk_aj sp ~status:"bad_usage" ~reason:None ~claimants:1 ] })
-          else if w.w_msgs = [] then
-            add n ([], [], { one with author_missing = 1;
-                             author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some "empty_window") ~claimants:1 ] })
+          if w.w_bad > 0 || w.w_msgs = [] then add_single_miss n sp one ~bad:(w.w_bad > 0)
           else
             let c = Claude_tx.author_cost ~tool_errors:w.w_errors w.w_msgs w.w_tools in
             let tm = Claude_tx.window_times cs ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
@@ -1006,12 +1006,7 @@ let author_pass q all sessions =
       | [ Agy_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, ax, (w : Agy_tx.window_spend)) = Hashtbl.find assigned_a key in
-          if w.w_bad > 0 then
-            add n ([], [], { one with author_bad_usage = 1;
-                             author_joins = [ mk_aj sp ~status:"bad_usage" ~reason:None ~claimants:1 ] })
-          else if w.w_msgs = [] then
-            add n ([], [], { one with author_missing = 1;
-                             author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some "empty_window") ~claimants:1 ] })
+          if w.w_bad > 0 || w.w_msgs = [] then add_single_miss n sp one ~bad:(w.w_bad > 0)
           else
             let c = Agy_tx.author_cost w.w_msgs w.w_tools w.w_errors in
             let tm = Agy_tx.window_times ax ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
@@ -1021,12 +1016,7 @@ let author_pass q all sessions =
       | [ Pi_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, px, (w : Pi_tx.window_spend)) = Hashtbl.find assigned_p key in
-          if w.w_bad > 0 then
-            add n ([], [], { one with author_bad_usage = 1;
-                             author_joins = [ mk_aj sp ~status:"bad_usage" ~reason:None ~claimants:1 ] })
-          else if w.w_entries = [] then
-            add n ([], [], { one with author_missing = 1;
-                             author_joins = [ mk_aj sp ~status:"missing" ~reason:(Some "empty_window") ~claimants:1 ] })
+          if w.w_bad > 0 || w.w_entries = [] then add_single_miss n sp one ~bad:(w.w_bad > 0)
           else
             let c = Pi_tx.author_cost w.w_entries w.w_tools w.w_errors in
             let tm = Pi_tx.window_times px ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in

@@ -785,13 +785,11 @@ let load_human_log_target target ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_d
   (sessions, interactions, truncated, ws)
 
 let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
-  let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
   if sid <> "latest" then
-    let picked =
-      Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf))
-        (Metrics_io.pick_session_file ~sid files) in
-    (picked, ws)
+    let (sf_opt, ws) = Metrics_io.find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+    (Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf)) sf_opt, ws)
   else
+    let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
     let sorted =
       List.sort
         (fun (a : Metrics_io.session_file) (b : Metrics_io.session_file) ->
