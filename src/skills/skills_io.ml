@@ -102,10 +102,10 @@ let exe_root () =
   let dir = Filename.dirname real in
   if Filename.basename dir = "bin" then Filename.dirname dir
   else
-    (* _build/default/src/quest/main.exe -> walk up until repo root (skills/ + scripts/check-skills) *)
+    (* _build/default/src/quest/main.exe -> walk up until repo root (skills/ + bin/bp3) *)
     let rec walk d n =
       if n <= 0 then dir
-      else if is_dir (Filename.concat d "skills") && file_exists (Filename.concat d "scripts/check-skills") then d
+      else if is_dir (Filename.concat d "skills") && file_exists (Filename.concat d "bin/bp3") then d
       else
         let parent = Filename.dirname d in
         if parent = d then dir else walk parent (n - 1) in
@@ -115,7 +115,6 @@ type resolved_paths = {
   self_root : string option;
   share_dir : string;
   src_dir : string;
-  check_skills_bin : string;
   completions_dir : string;
   pi_ext_dir : string;
 }
@@ -132,12 +131,6 @@ let resolve_paths () =
         let repo_skills = Filename.concat base_root "skills" in
         if is_dir repo_skills then repo_skills
         else Filename.concat share_dir "skills" in
-  let check_skills_bin = match getenv_nonempty "BP3_CHECK_SKILLS" with
-    | Some b -> b
-    | None ->
-        let repo_chk = Filename.concat base_root "scripts/check-skills" in
-        if file_exists repo_chk then repo_chk
-        else Filename.concat share_dir "scripts/check-skills" in
   let completions_dir =
     let repo_comp = Filename.concat base_root "completions" in
     if is_dir repo_comp then repo_comp
@@ -148,7 +141,7 @@ let resolve_paths () =
         let repo_ext = Filename.concat base_root "extensions/bp3" in
         if is_dir repo_ext then repo_ext
         else Filename.concat share_dir "extensions/bp3" in
-  { self_root; share_dir; src_dir; check_skills_bin; completions_dir; pi_ext_dir }
+  { self_root; share_dir; src_dir; completions_dir; pi_ext_dir }
 
 let resolve_target_root paths =
   match getenv_nonempty "BP3_TARGET" with
@@ -177,15 +170,43 @@ let current_release_tag paths =
       | _ -> None
     with Sys_error _ | Yojson.Json_error _ -> None
 
-let run_check_skills bin src_dir =
-  try
-    let pid = Unix.create_process bin [| bin; src_dir |] Unix.stdin Unix.stdout Unix.stderr in
-    match snd (Unix.waitpid [] pid) with
-    | Unix.WEXITED c -> c
-    | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> 1
-  with Unix.Unix_error (e, _, _) ->
-    Printf.eprintf "check-skills failed (%s): %s\n%!" bin (Unix.error_message e);
-    1
+let validate_skills_dirs dirs =
+  let validate_dir acc dir =
+    if not (is_dir dir) then Error ("no SKILL.md files in " ^ dir)
+    else
+      let entries = readdir_sorted dir in
+      let skill_files =
+        List.filter_map
+          (fun id ->
+            let p = Filename.concat (Filename.concat dir id) "SKILL.md" in
+            if file_exists p && not (is_dir p) then Some (id, p) else None)
+          entries
+      in
+      if skill_files = [] then Error ("no SKILL.md files in " ^ dir)
+      else
+        List.fold_left
+          (fun res (id, source) ->
+            match res with
+            | Error _ as e -> e
+            | Ok count -> (
+                let content =
+                  try Ok (read_file source)
+                  with Sys_error msg -> Error (source ^ ": " ^ msg)
+                in
+                match content with
+                | Error _ as e -> e
+                | Ok raw -> (
+                    match Skills.validate_skill_md ~id raw with
+                    | Ok () -> Ok (count + 1)
+                    | Error msg -> Error (source ^ ": " ^ msg))))
+          (Ok acc) skill_files
+  in
+  List.fold_left
+    (fun res dir ->
+      match res with
+      | Error _ as e -> e
+      | Ok acc -> validate_dir acc dir)
+    (Ok 0) dirs
 
 let install_one ~paths ~release_tag ~scope ~skill ~harness ~base =
   let target_dir =
@@ -258,10 +279,13 @@ let run_install argv =
           Printf.printf "mode: %s (derived from %s: tracked %s + bin/bp3)\n%!" m t Layout.engine_src;
           (t, m)
         end in
-      (* Preflight check-skills before writing any file. *)
-      let chk = run_check_skills paths.check_skills_bin paths.src_dir in
-      if chk <> 0 then chk
-      else
+      (* Preflight pure-OCaml frontmatter check before writing any file (0 forks). *)
+      match validate_skills_dirs [ paths.src_dir ] with
+      | Error msg ->
+          Printf.eprintf "%s\n%!" msg;
+          1
+      | Ok count ->
+        Printf.printf "skills check: ok (%d files)\n%!" count;
         let hook_cmd = Skills.hook_cmd_default in
         let plan_opt enabled path planner =
           if not enabled then Ok None
@@ -357,11 +381,19 @@ let run_install argv =
             else 0
 
 let run_check argv =
-  match Skills.parse_no_args argv with
+  match Skills.parse_check_args argv with
   | Error msg ->
       Printf.eprintf "%s\n%!" msg;
       2
-  | Ok () ->
+  | Ok (Skills.Frontmatter dirs) -> (
+      match validate_skills_dirs dirs with
+      | Ok count ->
+          Printf.printf "skills check: ok (%d files)\n%!" count;
+          0
+      | Error msg ->
+          Printf.eprintf "%s\n%!" msg;
+          1)
+  | Ok Skills.Freshness ->
       let paths = resolve_paths () in
       let ghome = global_home () in
       let target = resolve_target_root paths in

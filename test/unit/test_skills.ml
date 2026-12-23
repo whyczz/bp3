@@ -202,6 +202,62 @@ let law_hook_merges_are_idempotent_and_preserve_custom_keys =
         | Error _ -> false in
       claude_ok && agy_ok)
 
+let case_validate_skill_md_and_frontmatter_args _ =
+  (* Valid single-line, double-quoted, single-quoted, and block-scalar frontmatter *)
+  let ok_cases = [
+    ("warden", "---\nname: warden\ndescription: Land a bp3 quest.\n---\n# Body\n");
+    ("add-yap-skill", "---\nname: add-yap-skill\ndescription: \"Add a skill: clarify, prior art, and tests.\"\n---\n");
+    ("quoted-single", "---\nname: 'quoted-single'\ndescription: 'It''s a single-quoted description: ok.'\n---\n");
+    ("folded-desc", "---\nname: folded-desc\ndescription: >-\n  Multi-line folded\n  description text.\n---\n");
+    ("literal-desc", "---\nname: literal-desc\ndescription: |\n  Line one.\n  Line two.\n---\n");
+    ("crlf-ok", "---\r\nname: crlf-ok\r\ndescription: Works on CRLF.\r\n---\r\n");
+  ] in
+  List.iter (fun (id, src) ->
+    match Skills.validate_skill_md ~id src with
+    | Ok () -> ()
+    | Error e -> assert_failure (Printf.sprintf "expected Ok for %s, got Error: %s" id e))
+    ok_cases;
+  (* Negative cases: missing fences, bad id, name mismatch, blank/non-string desc, broken YAML *)
+  let bad_cases = [
+    ("BadId", "---\nname: BadId\ndescription: ok\n---\n");
+    ("missing-open", "name: missing-open\ndescription: ok\n---\n");
+    ("missing-close", "---\nname: missing-close\ndescription: ok\n");
+    ("wrong-name", "---\nname: other\ndescription: ok\n---\n");
+    ("no-desc", "---\nname: no-desc\n---\n");
+    ("blank-desc", "---\nname: blank-desc\ndescription: \"   \"\n---\n");
+    ("bool-desc", "---\nname: bool-desc\ndescription: true\n---\n");
+    ("num-desc", "---\nname: num-desc\ndescription: 42\n---\n");
+    ("arr-desc", "---\nname: arr-desc\ndescription: [a, b]\n---\n");
+    ("obj-desc", "---\nname: obj-desc\ndescription: {a: 1}\n---\n");
+    ("null-desc", "---\nname: null-desc\ndescription: null\n---\n");
+    ("unclosed-dq", "---\nname: unclosed-dq\ndescription: \"unterminated\n---\n");
+    ("unclosed-sq", "---\nname: unclosed-sq\ndescription: 'unterminated\n---\n");
+    ("bad-line", "---\nname: bad-line\nnot a mapping line\ndescription: ok\n---\n");
+    ("unquoted-colon", "---\nname: unquoted-colon\ndescription: foo: bar\n---\n");
+  ] in
+  List.iter (fun (id, src) ->
+    match Skills.validate_skill_md ~id src with
+    | Error _ -> ()
+    | Ok () -> assert_failure ("expected Error for negative case: " ^ id))
+    bad_cases;
+  (* Check real repo skills directory via Skills_io.validate_skills_dirs (0 forks) *)
+  (match Skills_io.validate_skills_dirs [ "../../skills" ] with
+   | Ok n -> assert_bool "validated >= 13 repo skills" (n >= 13)
+   | Error e -> assert_failure ("repo skills frontmatter failed: " ^ e));
+  (match Skills_io.validate_skills_dirs [ "/nonexistent-bp3-skills-dir" ] with
+   | Error _ -> ()
+   | Ok _ -> assert_failure "nonexistent dir must fail");
+  (* CLI check arg parsing *)
+  assert_equal (Ok Skills.Freshness) (Skills.parse_check_args []);
+  assert_equal (Ok (Skills.Frontmatter [ "skills"; ".pi/skills" ]))
+    (Skills.parse_check_args [ "--frontmatter"; "skills"; ".pi/skills" ]);
+  (match Skills.parse_check_args [ "--frontmatter" ] with
+   | Error _ -> ()
+   | Ok _ -> assert_failure "--frontmatter without dirs must fail");
+  (match Skills.parse_check_args [ "--mode=self" ] with
+   | Error msg -> assert_bool "mentions derived" (Util.contains_sub msg "derived from the repo")
+   | Ok _ -> assert_failure "--mode must fail")
+
 let suite =
   "skills" >::: [
     "case_render_skill_notice_and_freshness" >:: case_render_skill_notice_and_freshness;
@@ -209,6 +265,7 @@ let suite =
     "case_plan_agy_hooks_and_pi_settings_merge" >:: case_plan_agy_hooks_and_pi_settings_merge;
     "case_plan_prune_json_surgery_preserves_user_entries_and_empties_cleanly" >:: case_plan_prune_json_surgery_preserves_user_entries_and_empties_cleanly;
     "case_cli_arg_parsing_and_skill_set_completeness" >:: case_cli_arg_parsing_and_skill_set_completeness;
+    "case_validate_skill_md_and_frontmatter_args" >:: case_validate_skill_md_and_frontmatter_args;
     QCheck_ounit.to_ounit2_test law_render_and_strip_notice_round_trips;
     QCheck_ounit.to_ounit2_test law_hook_merges_are_idempotent_and_preserve_custom_keys;
   ]

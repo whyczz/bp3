@@ -7,7 +7,7 @@
 #   ./scripts/check-constraints (the owner-signed stack, context.json#chapters.rules)
 #   ./scripts/check-bump (forward-only bump: frontmatter on proposed/active quests)
 #   the shellcheck run over scripts/shell-files (refusing an empty list)
-#   ./scripts/check-skills over the four skill trees
+#   dune build + ./bin/bp3 skills check --frontmatter over the four skill trees
 #   dune build of both binaries (SDKROOT= allowed)
 #   dune test
 # and `make -n check-full` must be the same plan with the last step
@@ -52,7 +52,7 @@ steps=(
   '\./scripts/check-bump'
   '\./scripts/check-concepts'
   'files=\$\(\./scripts/shell-files\) && \[ -n "\$files" \] && shellcheck \$files'
-  '\./scripts/check-skills skills \.pi/skills \.agents/skills \.claude/skills'
+  "$dune build src/quest/main\\.exe && \\./bin/bp3 skills check --frontmatter skills \\.pi/skills \\.agents/skills \\.claude/skills"
   "$dune build src/quest/main\\.exe src/quest/run_suites\\.exe"
   "$dune test"
 )
