@@ -630,12 +630,23 @@ let matches_at s i prefix =
       else go (j + 1) in
     go 0
 
+let has_prose_word lower word =
+  let n = String.length word and m = String.length lower in
+  let rec from i =
+    match Tx.find_from lower i word with
+    | None -> false
+    | Some j ->
+        ((j = 0 || not (is_ascii_word_char lower.[j - 1]))
+         && (j + n = m || not (is_ascii_word_char lower.[j + n])))
+        || from (j + 1) in
+  n > 0 && from 0
+
 let strip_fix_clause item =
   let n = String.length item in
   let lower = String.lowercase_ascii item in
   let rec scan i =
     if i >= n then item
-    else if i > 0 && is_ascii_word_char item.[i - 1] then scan (i + 1)
+    else if i > 0 && (is_ascii_word_char item.[i - 1] || item.[i - 1] = '-') then scan (i + 1)
     else if List.exists (matches_at lower i) fix_clause_headers then
       String.sub item 0 i
     else scan (i + 1) in
@@ -643,8 +654,8 @@ let strip_fix_clause item =
 
 let has_test_subject body =
   let lower = String.lowercase_ascii body in
-  List.exists (Tx.has_word lower) test_subject_words
-  || List.exists (contains_ci lower) test_subject_substrings
+  List.exists (has_prose_word lower) test_subject_words
+  || List.exists (Tx.contains lower) test_subject_substrings
 
 let split_finding_items scope =
   let n = String.length scope in
@@ -677,17 +688,15 @@ let split_finding_items scope =
     else if matches_at lower i "[minor]" then Some 7
     else None in
   let is_item_start i =
-    if i = 0 then None
-    else if is_sep_boundary i then
+    if i = 0 || not (is_sep_boundary i) then None
+    else
       match numbered_prefix_end i with
       | Some e -> Some e
       | None ->
-          if is_line_start i then
-            match bullet_prefix_end i with
-            | Some e -> Some e
-            | None -> (match severity_tag_len i with Some l -> Some (i + l) | None -> None)
-          else (match severity_tag_len i with Some l -> Some (i + l) | None -> None)
-    else None in
+          let bullet = if is_line_start i then bullet_prefix_end i else None in
+          (match bullet with
+           | Some e -> Some e
+           | None -> Option.map (fun l -> i + l) (severity_tag_len i)) in
   let skip_prefix_sev i =
     let rec ws j = if j < n && is_hws scope.[j] then ws (j + 1) else j in
     let j = ws i in
@@ -729,7 +738,7 @@ let find_vacuous_signal_in_item item =
        | Some term when has_test_subject body -> Some term
        | _ ->
            let lower = String.lowercase_ascii body in
-           if Tx.has_word lower "mutant" || Tx.has_word lower "mutants" then
+           if has_prose_word lower "mutant" || has_prose_word lower "mutants" then
              match List.find_opt (contains_ci body) explicit_mutant_kill_cues with
              | Some cue -> Some ("mutant:" ^ cue)
              | None ->

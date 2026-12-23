@@ -373,7 +373,13 @@ let case_plug_4_vacuous_test_bounce _ =
     [ "FINDINGS:\n1. [major] test assertion succeeds vacuously on an empty array.";
       "FINDINGS:\n1. [major] unit suite check is tautological when fixtures are empty.";
       "FINDINGS:\n1. [major] mutant escaped: explicitly changing both forbidden databases still passed. FIX: assert both DBs reject writes.";
-      "FINDINGS:\n1. [major] real production bug in parser.\n2. [major] test_report.ml mutant survived when guard was deleted." ]
+      "FINDINGS:\n1. [major] real production bug in parser.\n2. [major] test_report.ml mutant survived when guard was deleted.";
+      "FINDINGS:\n1. [major] check is vacuous in the unit test.";
+      "FINDINGS:\n1. [major] check is tautological in this suite.";
+      "FINDINGS:\n1. [major] assertion fails to kill mutant.";
+      "FINDINGS:\n1. [major] unkilled mutant.";
+      "FINDINGS:\n1. [major] unit-test check is vacuous.";
+      "FINDINGS:\n1. [major] hot-fix: test stays green when branch deleted." ]
 
 let case_plug_5_grade_inversion _ =
   (* below 180s floor: 170s vs 50s (3.4x) does NOT fire *)
