@@ -305,6 +305,27 @@ let invalidate change path b other =
   change other train.stamp;
   assert (snd (receipts path)=[] && predict t "setup"=Ok Abstain)
 
+let older_retry _ b other =
+  let train,test,a,_ = prepared b in
+  let t = local b and u = local other in
+  ok (failed t a);
+  let later = row other "later" 21 in
+  let second = ok (reserve u ~cutoff:10 [train;later]) in
+  ok (publish u (ok (fit u second)));
+  ignore (review other later.stamp Withdraw);
+  let resumed = ok (reserve t ~cutoff:10 [train;test]) in
+  assert (id resumed=id a);
+  let observe handle =
+    match ok (status handle) with
+    | {enabled=true;execution=Running job;latest=Stale prior} ->
+        assert (job=id a && prior.key=id second)
+    | _ -> failwith "older retry hidden by later report" in
+  observe t; observe u;
+  let c = ok (fit u resumed) in
+  observe t;
+  ok (publish t c);
+  assert ((ok (status u)).execution=Idle)
+
 let malformed path b _ =
   ignore (prepared b);
   let db = Sqlite3.db_open path in
@@ -315,6 +336,7 @@ let malformed path b _ =
   assert (status (local b)=Error (Database Storage))
 
 let () =
+  fixture older_retry;
   fixture malformed;
   fixture live;
   fixture (invalidate (fun b _ -> ok (delete_family b ~family:"test")));

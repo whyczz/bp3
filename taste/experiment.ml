@@ -148,11 +148,14 @@ let reserve t ~cutoff cohort =
           [text t.name;text family] in
       if prior=[] then Ok () else Error (Wait No_fresh_holdout))
       (families members split.train) in
-    let+ () = if existing<>[] then
-      execute t {|
-        UPDATE experiments SET failed=0 WHERE snapshot=? AND failed=1
-        AND NOT EXISTS (SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|} [text key]
-    else
+    (* Creation order is not attempt order: an older job can resume
+       after another report. Never advance a published job on replay. *)
+    let* () = execute t {|
+      UPDATE experiments SET failed=0,attempted=(
+        SELECT max(attempted)+1 FROM experiments WHERE name=? AND version=?)
+      WHERE snapshot=? AND NOT EXISTS (
+        SELECT 1 FROM reports WHERE snapshot=experiments.snapshot)|} (scope t @ [text key]) in
+    let+ () = if existing<>[] then Ok () else
       let* _ = traverse (claim t key) (families members split.test) in
       let+ _ = members |> List.filter (fun m -> List.mem (item m) (split.train @ split.test))
         |> traverse (fun m ->
@@ -390,7 +393,7 @@ let failed t (s:snapshot) =
 let execution t enabled =
   let* jobs = query t {|
     SELECT e.snapshot,e.failed,r.snapshot FROM experiments e LEFT JOIN reports r USING(snapshot)
-    WHERE e.name=? AND e.version=? ORDER BY e.rowid DESC LIMIT 1|} (scope t) in
+    WHERE e.name=? AND e.version=? ORDER BY e.attempted DESC LIMIT 1|} (scope t) in
   match jobs with
   | [] -> Ok (None,if enabled then Waiting_for_evidence else Idle)
   | [[|TEXT key;INT failed;NULL|]] ->

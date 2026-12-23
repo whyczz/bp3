@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L | 10L | 11L | 12L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L | 10L | 11L | 12L | 13L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -168,7 +168,7 @@ let migrate db version =
     ALTER TABLE experiments ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
     PRAGMA user_version = 11;
   |} in
-  if version >= 12L then Ok () else
+  let* () = if version >= 12L then Ok () else
   exec db {|
     CREATE TABLE fixed_rules(
       name TEXT NOT NULL, version INTEGER NOT NULL, rule TEXT NOT NULL,
@@ -199,6 +199,13 @@ let migrate db version =
          WHERE i.event_id=new.event_id);
     END;
     PRAGMA user_version = 12;
+  |} in
+  if version >= 13L then Ok () else
+  exec db {|
+    ALTER TABLE experiments ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;
+    UPDATE experiments SET attempted=rowid;
+    CREATE INDEX last_attempt ON experiments(name,version,attempted);
+    PRAGMA user_version = 13;
   |}
 
 let dedicated_file path =
