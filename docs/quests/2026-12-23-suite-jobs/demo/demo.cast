@@ -1,0 +1,9 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1798058374,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.038, "o", "+ BP3_SUITE_JOBS=2 scripts/run-suites --table rows \r\n"]
+[0.148, "o", "run-suites: 2 suites, 2 jobs, HOME isolated\r\n"]
+[0.008, "o", "run-suites: ok 2/2  wall 0.1s  (serial sum 0.2s)\r\n+ BP3_SUITE_JOBS=0 scripts/run-suites --table rows\r\n"]
+[0.035, "o", "run-suites: BP3_SUITE_JOBS must be a positive integer\r\n"]
+[0.001, "o", "+ BP3_SUITE_JOBS=0 scripts/run-suites --table rows --jobs 1\r\n"]
+[0.239, "o", "run-suites: 2 suites, 1 jobs, HOME isolated\r\n"]
+[0.009, "o", "run-suites: ok 2/2  wall 0.2s  (serial sum 0.2s)\r\n"]
+[0.009, "x", "0"]
