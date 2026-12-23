@@ -148,13 +148,13 @@ let reserve t ~cutoff cohort =
           [text t.name;text family] in
       if prior=[] then Ok () else Error (Wait No_fresh_holdout))
       (families members split.train) in
-    let* _ = if existing<>[] then Ok [] else
-      traverse (claim t key) (families members split.test) in
-    let+ _ = if existing<>[] then Ok [] else
-      members |> List.filter (fun m -> m.granted && List.mem (item m) (split.train @ split.test))
-      |> traverse (fun m ->
-        execute t "INSERT INTO experiment_items VALUES(?,?,?,?)"
-          [text key;text (item m);text m.family;int (Bool.to_int (List.mem (item m) split.train))]) in
+    let+ () = if existing<>[] then Ok () else
+      let* _ = traverse (claim t key) (families members split.test) in
+      let+ _ = members |> List.filter (fun m -> List.mem (item m) (split.train @ split.test))
+        |> traverse (fun m ->
+          execute t "INSERT INTO experiment_items VALUES(?,?,?,?)"
+            [text key;text (item m);text m.family;int (Bool.to_int (List.mem (item m) split.train))]) in
+      () in
     {key;epoch;selection;members;split})
 
 let check t s =
@@ -176,8 +176,14 @@ let consume t s =
     if consumed then Ok () else
     execute t "UPDATE experiments SET consumed=1 WHERE snapshot=?" [text s.key])
 
-let cancel t s =
+let reservations t =
+  let* pending = query t {|
+    SELECT snapshot FROM experiments WHERE name=? AND version=? AND consumed=0 ORDER BY rowid|}
+    (scope t) in
+  traverse (function [|TEXT key|] -> Ok key | _ -> Error (Database Storage)) pending
+
+let cancel t key =
   transaction t.db (fun () ->
     execute t {|
       DELETE FROM experiments WHERE name=? AND version=? AND snapshot=? AND consumed=0|}
-      (scope t @ [text s.key]))
+      (scope t @ [text key]))

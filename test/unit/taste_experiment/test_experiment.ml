@@ -76,13 +76,13 @@ let freeze _ b other =
   let held = row b "H" 20 in
   ignore (ok (run t [later;held]));
   assert (reserve u ~cutoff:2 [early;later] = Error (Wait No_fresh_holdout));
-  ok (cancel u prior);
+  ok (cancel u (id prior));
   let partial = ok (run t (fresh::a)) in
-  ok (cancel u partial);
+  ok (cancel u (id partial));
   let next = ok (run u (fresh::late::a)) in
   ok (consume u next);
   ok (consume t (ok (run t (fresh::late::a))));
-  ok (cancel t next);
+  ok (cancel t (id next));
   assert (run u (fresh::a) = Error (Wait No_fresh_holdout));
   ok (consume t s);
   let replacement = {input="c";context="";key="new"} in
@@ -93,4 +93,55 @@ let freeze _ b other =
   let last = row b "M4" 25 in
   assert (reserve u ~cutoff:20 (edited::last::a) = Error (Wait No_fresh_holdout))
 
-let () = fixture freeze
+let reopen path f =
+  let db,b = connect path in
+  Fun.protect ~finally:(fun () -> close db) (fun () -> f b (local b))
+
+let recovery consumed =
+  let path = Filename.temp_file "restart" ".sqlite" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+    let train,test,key = reopen path (fun b t ->
+      ok (activate b ~at:1 ~authorized:true);
+      ok (authorize t ~enabled:true);
+      let train = row b "train" 1 and test = row b "test" 15 in
+      let s = ok (reserve t ~cutoff:10 [train;test]) in
+      if consumed then ok (consume t s);
+      train,test,id s) in
+    reopen path (fun b t ->
+      let current = List.find (fun x -> x.source.family="test") (ok (examples b)) in
+      let revised = granted b current ["events"] 16 in
+      assert (reserve t ~cutoff:10 [train;test] = Error Stale_evidence);
+      assert (reservations t = Ok (if consumed then [] else [key]));
+      ok (cancel t key);
+      let attempt = reserve t ~cutoff:10 [train;revised] in
+      if consumed then assert (attempt=Error (Wait No_fresh_holdout))
+      else assert (id (ok attempt) <> key)))
+
+(* Open independent connections, then release both writers at one barrier. *)
+let contend path b _ =
+  let t = local b in
+  ok (authorize t ~enabled:true);
+  let train = row b "early" 1 and held = row b "later" 15 in
+  let attempt t cutoff =
+    match reserve t ~cutoff [train;held] with
+    | Ok _ -> 0
+    | Error (Database Busy | Wait No_fresh_holdout) -> 1
+    | Error _ -> failwith "unexpected contention result" in
+  let ready,signal = Unix.pipe () and start,go = Unix.pipe () in
+  let send fd = assert (Unix.write_substring fd "!" 0 1 = 1); Unix.close fd in
+  let wait fd = assert (Unix.read fd (Bytes.create 1) 0 1 = 1); Unix.close fd in
+  match Unix.fork () with
+  | 0 ->
+      Unix.close ready; Unix.close go;
+      Unix._exit (reopen path (fun _ u -> send signal; wait start; attempt u 8))
+  | child ->
+      Unix.close signal; Unix.close start; wait ready; send go;
+      let result = attempt t 10 in
+      assert (snd (Unix.waitpid [] child) = Unix.WEXITED (1-result));
+      assert (List.length (ok (reservations t)) = 1)
+
+let () =
+  fixture freeze;
+  recovery false;
+  recovery true;
+  fixture contend

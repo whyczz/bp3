@@ -24,4 +24,8 @@ val reserve : Store.local -> cutoff:int -> selection list -> (snapshot,error) re
 val id : snapshot -> string
 val split : snapshot -> split
 val consume : Store.local -> snapshot -> (unit,error) result
-val cancel : Store.local -> snapshot -> (unit,error) result
+
+(** Recover abandoned reservations even after review or authority changes.
+    Cancellation by ID is idempotent and never frees a consumed family. *)
+val reservations : Store.local -> (string list,error) result
+val cancel : Store.local -> string -> (unit,error) result
