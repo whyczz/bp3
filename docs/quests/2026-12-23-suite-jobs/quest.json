@@ -5,7 +5,7 @@
   "tldr": "Let BP3_SUITE_JOBS set the default for --jobs without skipping tests or changing timeouts.",
   "date": "2026-12-23",
   "bump": "minor",
-  "status": "proposed",
+  "status": "landed",
   "chapters": {
     "shape": {
       "problem": "The full gate calls the runner without flags. On shared hosts, concurrent grades each default to one suite per recommended CPU, competing for time inside fixed budgets.",
@@ -21,13 +21,9 @@
         "mode": "full",
         "summary": "Entry passes: 7cc77a97-46bc-4aed-b1e5-811607406374, 6a11001f-822f-4b17-a51b-31fea2676eab, 9a5f1929-9b6f-46c4-9afd-bd11cf9e1695. The working checkout builds and runs its own runner; installing bp3 does not change old commits.",
         "files_read": [
-          "src/quest/run_suites.ml",
-          "src/quest/suites.ml",
-          "scripts/run-suites",
-          "Makefile",
-          "scripts/check-gates",
-          "scripts/receipt",
-          "test/run-suites.sh"
+          "src/quest/run_suites.ml", "src/quest/suites.ml",
+          "scripts/run-suites", "Makefile", "scripts/check-gates",
+          "scripts/receipt", "test/run-suites.sh"
         ],
         "sota_refs": [
           {
@@ -109,8 +105,7 @@
     ],
     "red_chair": {
       "context_citations": [
-        "context.json#chapters.craft",
-        "context.json#chapters.rules"
+        "context.json#chapters.craft", "context.json#chapters.rules"
       ],
       "findings": [
         {
