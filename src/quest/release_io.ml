@@ -191,7 +191,7 @@ let opt_json = function Some s -> json_str s | None -> `Null
 let default_heartbeat_s = 15.0
 
 let resolve_heartbeat_s () =
-  match Sys.getenv_opt "BP3_RELEASE_HEARTBEAT_S" with
+  match Db.getenv_opt "BP3_RELEASE_HEARTBEAT_S" with
   | Some raw ->
       (match float_of_string_opt (String.trim raw) with
        | Some v when Float.is_finite v && v >= 0.1 && v <= 300.0 -> v
@@ -220,10 +220,10 @@ let mk_progress ~dry_run ~force ?heartbeat_s () =
    checked out, else root) so bp3 release works from either master or a desk. *)
 let default_self_install ~install_root ~tag ~version ~commit : (string option, cli_err) result =
   let prefix =
-    match Sys.getenv_opt "PREFIX" with
+    match Db.getenv_opt "PREFIX" with
     | Some p when p <> "" -> p
     | _ ->
-        let home = match Sys.getenv_opt "HOME" with Some h -> h | None -> "." in
+        let home = match Db.getenv_opt "HOME" with Some h -> h | None -> "." in
         Filename.concat home ".local" in
   let install_script = Filename.concat install_root "scripts/install-bp3.sh" in
   let env = [ "PREFIX=" ^ prefix ] in
@@ -233,7 +233,7 @@ let default_self_install ~install_root ~tag ~version ~commit : (string option, c
                 ("commit", json_str commit); ("prefix", json_str prefix);
                 ("local_tagged", `Bool true); ("detail", json_str detail) ])
       "Local release tag succeeded, but local install to PREFIX failed; run make release && make install." 1 in
-  match Sys.getenv_opt "BP3_RELEASE_ARTIFACT" with
+  match Db.getenv_opt "BP3_RELEASE_ARTIFACT" with
   | Some art when art <> "" ->
       let out, err_s, code = run_capture_both ~env [ install_script; art ] in
       if code <> 0 then fail (if err_s <> "" then err_s else out)
@@ -283,8 +283,8 @@ let has_host_on_release_deploy install_root =
 let run_post_tag_deploy ?on_release_deploy ~(opts : opts) ~target_wts ~tag_opt ~next_ver ~new_tip ~decider ~progress ()
   : (string option * post_deploy_summary, cli_err) result =
   let env_skip =
-    Sys.getenv_opt "BP3_RELEASE_NO_DEPLOY" = Some "1"
-    || Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
+    Db.getenv_opt "BP3_RELEASE_NO_DEPLOY" = Some "1"
+    || Db.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
   let skip = opts.no_install || env_skip in
   let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
   match repo_mode (), tag_opt, next_ver with
@@ -801,7 +801,7 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt ~(progress : progre
              ("lint", "make lint", Some (`Make "lint"))
          | _ -> ("skipped_no_gate", "none", None))
     | Release.Code ->
-        (match Sys.getenv_opt "BP3_RELEASE_VERIFY_CMD" with
+        (match Db.getenv_opt "BP3_RELEASE_VERIFY_CMD" with
          | Some c when String.trim c <> "" -> ("custom", "custom", Some (`Shell c))
          | _ ->
              (match mk_opt with

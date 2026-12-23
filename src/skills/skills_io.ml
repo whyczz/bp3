@@ -1,7 +1,7 @@
 (* skills_io — filesystem, git, and Repo_store I/O for `bp3 skills` / `bp3 init`. *)
 
 let getenv_nonempty name =
-  match Sys.getenv_opt name with
+  match Db.getenv_opt name with
   | Some s when s <> "" -> Some s
   | _ -> None
 

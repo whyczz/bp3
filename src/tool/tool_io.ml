@@ -22,7 +22,7 @@ let default_probe_timeout_s = 5.0
 let max_probe_stdout_bytes = 262144 (* 256 KB *)
 
 let probe_timeout_s () =
-  match Sys.getenv_opt "BP3_TOOL_PROBE_TIMEOUT_S" with
+  match Db.getenv_opt "BP3_TOOL_PROBE_TIMEOUT_S" with
   | Some raw ->
       (match float_of_string_opt (String.trim raw) with
        | Some v when v > 0.0 && v <= 60.0 -> v
@@ -46,7 +46,7 @@ let resolve_binary ~root ~bin =
     let repo_bin = Filename.concat (Filename.concat root "bin") bin in
     if is_executable repo_bin then Some repo_bin
     else
-      let path_env = Option.value (Sys.getenv_opt "PATH") ~default:"" in
+      let path_env = Option.value (Db.getenv_opt "PATH") ~default:"" in
       String.split_on_char ':' path_env
       |> List.find_map (fun dir ->
            if dir = "" then None
@@ -170,7 +170,7 @@ let lookup_registered_tool ~repos name : (loaded_tool, cli_err) result =
 
 let cwd_git_root_opt () =
   let base =
-    match Sys.getenv_opt "BP3_ROOT" with
+    match Db.getenv_opt "BP3_ROOT" with
     | Some p when String.trim p <> "" -> p
     | _ -> Sys.getcwd () in
   Git_discover.toplevel base

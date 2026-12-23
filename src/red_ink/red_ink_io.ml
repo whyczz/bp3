@@ -418,10 +418,10 @@ let adopt_all_copies ~root copied_files : (unit, cli_err) result =
 (* ---------- CLI subcommands ---------- *)
 
 let env_session_id () =
-  match Sys.getenv_opt "BP3_SESSION_ID" with
+  match Db.getenv_opt "BP3_SESSION_ID" with
   | Some s when String.trim s <> "" -> Some (String.trim s)
   | _ ->
-      (match Sys.getenv_opt "PI_SESSION_ID" with
+      (match Db.getenv_opt "PI_SESSION_ID" with
        | Some s when String.trim s <> "" -> Some (String.trim s)
        | _ -> None)
 

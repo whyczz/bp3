@@ -62,7 +62,7 @@ let list_names_in db = list_in db |> List.map (fun r -> r.name)
 let exists_in db name = find_by_name_in db name <> None
 
 let default_caller_path () =
-  match Sys.getenv_opt "BP3_ROOT" with
+  match Db.getenv_opt "BP3_ROOT" with
   | Some r when r <> "" -> r
   | _ -> Sys.getcwd ()
 

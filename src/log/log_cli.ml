@@ -25,7 +25,7 @@ let help_log =
 let is_help = function "-h" | "--help" -> true | _ -> false
 
 let parse_timeout_env () : (float, cli_err) result =
-  match Sys.getenv_opt "BP3_LOG_GIT_TIMEOUT_S" with
+  match Db.getenv_opt "BP3_LOG_GIT_TIMEOUT_S" with
   | None -> Ok Log_io.default_git_timeout_s
   | Some raw ->
       let s = String.trim raw in

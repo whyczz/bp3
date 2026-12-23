@@ -104,20 +104,32 @@ let resolve_path_of ~bp3_db ~xdg_data_home ~home =
             (Filename.concat (Filename.concat (Filename.concat h ".local") "share") "bp3")
             "bp3.sqlite")
 
+let env_overrides : (string * string option) list ref = ref []
+
+let getenv_opt k =
+  match List.assoc_opt k !env_overrides with
+  | Some v -> v
+  | None -> Sys.getenv_opt k
+
+let with_env overrides f =
+  let prev = !env_overrides in
+  env_overrides := overrides @ prev;
+  Fun.protect ~finally:(fun () -> env_overrides := prev) f
+
 let resolve_default_path () =
   resolve_path_of
     ~bp3_db:None
-    ~xdg_data_home:(Sys.getenv_opt "XDG_DATA_HOME")
-    ~home:(Sys.getenv_opt "HOME")
+    ~xdg_data_home:(getenv_opt "XDG_DATA_HOME")
+    ~home:(getenv_opt "HOME")
 
 let resolve_path () =
   resolve_path_of
-    ~bp3_db:(Sys.getenv_opt "BP3_DB")
-    ~xdg_data_home:(Sys.getenv_opt "XDG_DATA_HOME")
-    ~home:(Sys.getenv_opt "HOME")
+    ~bp3_db:(getenv_opt "BP3_DB")
+    ~xdg_data_home:(getenv_opt "XDG_DATA_HOME")
+    ~home:(getenv_opt "HOME")
 
 let is_explicit_db_override ?path () =
-  if non_empty (Sys.getenv_opt "BP3_DB") <> None then true
+  if non_empty (getenv_opt "BP3_DB") <> None then true
   else
     match path with
     | Some p -> p <> resolve_default_path ()
@@ -665,10 +677,10 @@ let migrate ?db_path db =
   migrate_with
     ~db_path:p
     ~default_path:(resolve_default_path ())
-    ~bp3_db_env:(Sys.getenv_opt "BP3_DB")
-    ~self_root:(Sys.getenv_opt "BP3_SELF_ROOT")
+    ~bp3_db_env:(getenv_opt "BP3_DB")
+    ~self_root:(getenv_opt "BP3_SELF_ROOT")
     ~exe_path:Sys.executable_name
-    ~allow_migrate:(allow_schema_migrate_of_env (Sys.getenv_opt "BP3_ALLOW_SCHEMA_MIGRATE"))
+    ~allow_migrate:(allow_schema_migrate_of_env (getenv_opt "BP3_ALLOW_SCHEMA_MIGRATE"))
     db
 
 let open_db ?path () =

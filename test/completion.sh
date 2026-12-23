@@ -12,7 +12,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # --- static lists: every spelling in the scripts exists in the door's source ---
 main_ml="$work/door.ml"
-cat "$root/src/quest/main.ml" "$root/src/quest/cli.ml" > "$main_ml"
+cat "$root/src/cli/bp3_cli.ml" "$root/src/quest/main.ml" "$root/src/quest/cli.ml" > "$main_ml"
 for shell_file in "$root/completions/_bp3" "$root/completions/bp3.bash"; do
   [ -f "$shell_file" ] || fail "missing completion script: $shell_file"
   flags=$(sed -n 's/^_bp3_flags=//p' "$shell_file" | tr -d "()'" | tr ' ' '\n' | sed '/^$/d')

@@ -230,6 +230,50 @@ let case_select_pending_approval_handles_zero_one_and_many _ =
       assert_equal 2 (List.length cands)
   | Ok _ -> assert_failure "expected E_CONFLICT on 2 pending"
 
+let case_bp3_cli_run_captured_in_process _ =
+  let orig_cwd = Sys.getcwd () in
+  (* --version and -h run in-process with exact exit codes and stdout *)
+  let r_ver = Bp3_cli.run_captured [ "--version" ] in
+  assert_equal ~printer:string_of_int 0 r_ver.exit_code;
+  assert_equal ~printer:Fun.id Gitx.bp3_version (String.trim r_ver.stdout);
+  assert_equal ~printer:Fun.id "" r_ver.stderr;
+  let r_help = Bp3_cli.run_captured [ "-h" ] in
+  assert_equal ~printer:string_of_int 0 r_help.exit_code;
+  assert_bool "help mentions bp3 q" (Util.contains_sub r_help.stdout "bp3 q");
+  (* Verdict refusal returns exit 2 and valid JSON without raising *)
+  let r_bad = Bp3_cli.run_captured [ "config"; "--bogus" ] in
+  assert_equal ~printer:string_of_int 2 r_bad.exit_code;
+  let err_j = Yojson.Safe.from_string r_bad.stdout in
+  assert_equal ~printer:Fun.id Names.e_usage
+    Yojson.Safe.Util.(err_j |> member "error" |> member "code" |> to_string);
+  (* Stdin-reading door (q hooks) reads captured stdin and fails open on garbage *)
+  let r_hook = Bp3_cli.run_captured ~stdin:"{not-json" [ "q"; "hooks" ] in
+  assert_equal ~printer:string_of_int 0 r_hook.exit_code;
+  let hj = Yojson.Safe.from_string r_hook.stdout in
+  assert_equal true Yojson.Safe.Util.(hj |> member "ok" |> to_bool);
+  assert_equal `Null Yojson.Safe.Util.(hj |> member "event_line");
+  (* Second stdin-reading call confirms Stdlib.stdin buffer resets cleanly *)
+  let r_hook2 = Bp3_cli.run_captured ~stdin:{|{"hook_event_name":"Stop","session_id":"S-none"}|} [ "q"; "hooks" ] in
+  assert_equal ~printer:string_of_int 0 r_hook2.exit_code;
+  assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string r_hook2.stdout |> member "ok" |> to_bool);
+  (* Large >100KB stdout capture never deadlocks (temp file, not 64KB pipe) *)
+  let big = String.make 131072 'x' in
+  let r_big = Bp3_cli.run_captured_fn (fun () -> print_string big; 0) in
+  assert_equal ~printer:string_of_int 0 r_big.exit_code;
+  assert_equal ~printer:string_of_int 131072 (String.length r_big.stdout);
+  (* Exception inside captured fn still restores cwd and env cleanly *)
+  let tmp = Filename.get_temp_dir_name () in
+  let raised =
+    try
+      ignore (Bp3_cli.run_captured_fn ~cwd:tmp ~env:[ ("BP3_DECIDER", "test-boom") ]
+                (fun () -> failwith "boom"));
+      false
+    with Failure msg -> msg = "boom"
+  in
+  assert_bool "exception propagated" raised;
+  assert_equal ~printer:Fun.id orig_cwd (Sys.getcwd ());
+  assert_bool "env restored" (Db.getenv_opt "BP3_DECIDER" <> Some "test-boom")
+
 let () =
   run_test_tt_main
     ("main" >::: [
@@ -248,4 +292,5 @@ let () =
        "case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks" >:: case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks;
        "case_reject_approve_flags_refuses_show_and_expect_seq" >:: case_reject_approve_flags_refuses_show_and_expect_seq;
        "case_select_pending_approval_handles_zero_one_and_many" >:: case_select_pending_approval_handles_zero_one_and_many;
+       "case_bp3_cli_run_captured_in_process" >:: case_bp3_cli_run_captured_in_process;
      ])

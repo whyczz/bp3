@@ -48,7 +48,7 @@ let not_found what name =
 
 (* ---------- shell / git helpers ---------- *)
 let initial_root =
-  match Sys.getenv_opt "BP3_ROOT" with
+  match Db.getenv_opt "BP3_ROOT" with
   | Some r when r <> "" -> r
   | _ -> Sys.getcwd ()
 
@@ -451,7 +451,7 @@ let set_root dir =
    resolve the enclosing git repo toplevel so subdirectory calls work
    identically to the retired bash wrapper's target_root. *)
 let resolve_git_root () =
-  match Sys.getenv_opt "BP3_ROOT" with
+  match Db.getenv_opt "BP3_ROOT" with
   | Some r when r <> "" -> ()
   | _ ->
       let cwd = Sys.getcwd () in

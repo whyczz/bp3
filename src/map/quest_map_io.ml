@@ -662,12 +662,12 @@ let do_wave args =
   if wp.wp_ok then 0 else 1
 
 let decider_is_human () =
-  match Sys.getenv_opt "BP3_DECIDER" with
+  match Db.getenv_opt "BP3_DECIDER" with
   | Some "human" -> true
   | _ -> false
 
 let current_decider () =
-  match Sys.getenv_opt "BP3_DECIDER" with
+  match Db.getenv_opt "BP3_DECIDER" with
   | Some s when String.trim s <> "" -> String.trim s
   | _ -> "agent"
 

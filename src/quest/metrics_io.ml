@@ -176,7 +176,7 @@ let probe_stat_opt path =
   | Unix.Unix_error _ -> Ok None
 
 let default_dirs () =
-  let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".claude/projects" in
+  let base = Filename.concat (match Db.getenv_opt "HOME" with Some h -> h | None -> "") ".claude/projects" in
   let mains = List.sort_uniq compare (List.map slug_of_path (candidate_roots (main_root ()))) in
   let central_prefixes =
     List.sort_uniq compare
@@ -208,7 +208,7 @@ let pi_matches_prefix d pref =
   && String.length d > String.length pref + 2
 
 let pi_sessions_base () =
-  Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".pi/agent/sessions"
+  Filename.concat (match Db.getenv_opt "HOME" with Some h -> h | None -> "") ".pi/agent/sessions"
 
 let default_pi_dirs () =
   let base = pi_sessions_base () in
@@ -224,7 +224,7 @@ let default_pi_dirs () =
   (entries |> List.filter ours |> List.map (Filename.concat base), ws)
 
 let default_agy_dirs () =
-  let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".gemini/antigravity-cli/brain" in
+  let base = Filename.concat (match Db.getenv_opt "HOME" with Some h -> h | None -> "") ".gemini/antigravity-cli/brain" in
   let (ok, ws) = probe_dir_readable base in
   ((if ok then [ base ] else []), ws)
 

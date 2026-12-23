@@ -10,7 +10,7 @@ let probe_timeout_s = 5.0
 let max_capture_bytes = 65536
 
 let getenv_nonempty name =
-  match Sys.getenv_opt name with
+  match Db.getenv_opt name with
   | Some s when String.trim s <> "" -> Some (String.trim s)
   | _ -> None
 

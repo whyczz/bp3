@@ -1217,7 +1217,7 @@ let handle () =
               | Some _ as v -> v
               | None ->
                   if is_pi then
-                    match Sys.getenv_opt key with
+                    match Db.getenv_opt key with
                     | Some s when String.trim s <> "" -> Some (String.trim s)
                     | _ -> None
                   else None in

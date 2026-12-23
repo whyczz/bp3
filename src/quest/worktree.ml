@@ -38,7 +38,7 @@ let main_root () =
   | None -> canon (current_root ())
 
 let desks_base () =
-  Layout.desks_base_of (Sys.getenv_opt Layout.desks_env_var)
+  Layout.desks_base_of (Db.getenv_opt Layout.desks_env_var)
 
 let current_repo_key () =
   let common = match git_common_dir () with
@@ -51,7 +51,7 @@ let repo_desks_dir () =
   Layout.repo_desks_dir (desks_base ()) (current_repo_key ())
 
 let legacy_home_repo_desks_dir () =
-  Layout.legacy_home_desks_dir (Sys.getenv_opt "HOME") (current_repo_key ())
+  Layout.legacy_home_desks_dir (Db.getenv_opt "HOME") (current_repo_key ())
 
 (* ---------- derivation ---------- *)
 let has_dotdot s =

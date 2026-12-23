@@ -45,7 +45,7 @@ type identity = {
 }
 
 let run_id_of_env () =
-  match Sys.getenv_opt "BP3_RUN_ID" with Some v when v <> "" -> Some v | _ -> None
+  match Db.getenv_opt "BP3_RUN_ID" with Some v when v <> "" -> Some v | _ -> None
 
 let effective_run_id () = run_id_of_env ()
 
@@ -59,19 +59,19 @@ let stamp_run_id = function
   | v -> v
 
 let identity () =
-  let h = Sys.getenv_opt "BP3_HARNESS" in
+  let h = Db.getenv_opt "BP3_HARNESS" in
   (match h with
    | Some v when v <> "" ->
        if not (List.mem v ["muse-code"; "codex"; "muse"; "human"; "claude"; "pi"; "agy"]) then
          err Names.e_identity (`Assoc [("harness", json_str v)])
            "BP3_HARNESS must be one of muse-code, codex, muse, human, claude, pi, agy." 2
    | _ -> ());
-  let decider = decider_of_string (Sys.getenv_opt "BP3_DECIDER") in
+  let decider = decider_of_string (Db.getenv_opt "BP3_DECIDER") in
   let decider_human = (decider = Human) in
   let harness = match h with Some v when v <> "" -> v | _ -> "unknown" in
   let model =
     if decider_human then "none"
-    else match Sys.getenv_opt "BP3_MODEL" with Some v when v <> "" -> v | _ -> "unknown" in
+    else match Db.getenv_opt "BP3_MODEL" with Some v when v <> "" -> v | _ -> "unknown" in
   let incomplete = harness = "unknown" || model = "unknown" in
   { harness; model; decider; decider_human; incomplete; run_id = run_id_of_env () }
 

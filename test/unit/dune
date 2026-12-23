@@ -12,4 +12,4 @@
   ../../backpack.json
   ../../docs/maps/sqlite-engine/map.json
   (source_tree ../../skills))
- (libraries bp3_quest bp3_warden bp3_db bp3_repo bp3_ticket bp3_skills bp3_map bp3_red_ink bp3_tool bp3_registry bp3_log sqlite3 ounit2 qcheck-core qcheck-ounit yojson str))
+ (libraries bp3_cli bp3_quest bp3_warden bp3_db bp3_repo bp3_ticket bp3_skills bp3_map bp3_red_ink bp3_tool bp3_registry bp3_log sqlite3 ounit2 qcheck-core qcheck-ounit yojson str))
