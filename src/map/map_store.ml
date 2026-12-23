@@ -192,7 +192,13 @@ let optional_blob root revision path =
    candidate. A checkout override is not a change to the approval root. *)
 let target_branch root =
   let* master = fresh_tip ~root "master" in
-  let default = if master <> None then "master" else "main" in
+  let* main = fresh_tip ~root "main" in
+  let* default =
+    if master <> None then Ok "master" else if main <> None then Ok "main"
+    else
+      let cwd = Repo_store.resolve_main_root root in
+      let+ name = git_read cwd "HEAD" ["branch"; "--show-current"] in
+      String.trim name in
   let* head = fresh_tip ~root default in
   let* manifest = optional_blob root head Layout.manifest_file in
   let bad msg = cli_error Names.e_invalid_config (`Assoc []) msg 1 in
@@ -205,6 +211,17 @@ let target_branch root =
   | Ok (Some cfg) when target cfg <> trusted -> bad "Release target differs from committed configuration"
   | Ok _ -> Ok trusted
 
+let legacy_metadata =
+  let open Json_decode in
+  let track _ = strict_object ~scope:"track" ~allowed:["id";"quests";"title"]
+    (let+ id = req_non_empty_string "id"
+     and+ _ = field "quests" (list_items ~field:"quests" (fun _ -> value)) in id) in
+  strict_object ~scope:"legacy map"
+    ~allowed:["version";"map";"title";"tldr";"status";"tracks"]
+    (let+ slug = req_non_empty_string "map"
+     and+ tracks = field "tracks" (non_empty_list ~field:"tracks" track) in
+     slug, tracks)
+
 let policy_book slug bytes =
   match Quest_map.parse_string bytes with
   | Ok spec when spec.id = slug ->
@@ -213,15 +230,9 @@ let policy_book slug bytes =
        | Error msg -> invalid slug msg)
   | _ ->
       (* Legacy desk metadata predates the full Book format. *)
-      let ordinary = function
-        | `Assoc fields -> List.assoc_opt "id" fields <> Some (`String "integration")
-        | _ -> false in
-      match Yojson.Safe.from_string bytes with
-      | `Assoc fields when List.assoc_opt "map" fields = Some (`String slug)
-          && not (List.mem_assoc "id" fields) &&
-          (match List.assoc_opt "tracks" fields with
-           | Some (`List ts) -> List.for_all ordinary ts | _ -> false) -> Ok None
-      | _ | exception Yojson.Json_error _ -> invalid slug "Invalid integration map Book"
+      match Json_decode.run_string legacy_metadata bytes with
+      | Ok (id, tracks) when id = slug && not (List.mem "integration" tracks) -> Ok None
+      | _ -> invalid slug "Invalid integration map Book"
 
 let map_at ~root slug revision =
   let path = Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file in

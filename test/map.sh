@@ -1101,6 +1101,18 @@ done
   mapfile=docs/maps/pin/map.json
   printf '%s\n' '{"version":1,"id":"pin","title":"Pin","context":"c","status":"proposed","tldr":"t","tracks":[{"id":"old","title":"Old"}],"quests":[{"slug":"finish","summary":"s","track":"old","owns":["src/"]}]}' > "$mapfile"
   git add . && git commit -qm legacy
+  (
+    git branch -m trunk
+    jq '.release.target="trunk"' backpack.json > new && mv new backpack.json
+    git commit -qam trunk
+    export BP3_DB="$work/trunk.sqlite"
+    "$bin" map start pin | jq -e '.ok' >/dev/null
+    "$bin" harness desk prepare --map pin | jq -e '.ok' >/dev/null
+    "$bin" harness desk release --map pin >/dev/null
+    git branch -d map/pin >/dev/null
+    git branch -m master
+    git revert --no-edit HEAD >/dev/null
+  )
   git branch old
   "$bin" map start pin --reason '{"kind":"policy","v":1}' >/dev/null
   jq '.tracks[0].id="integration" | .quests[0].track="integration"' "$mapfile" > new
