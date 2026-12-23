@@ -7,6 +7,7 @@
 # --report. Planted suites live in test/run-suites/. TMPDIR points
 # inside $work for the whole test, so nothing leaks.
 set -euo pipefail
+unset BP3_SUITE_JOBS # Each probe controls its own runner default.
 root=$(cd "$(dirname "$0")/.." && pwd)
 rs="$root/scripts/run-suites"
 p="$root/test/run-suites"
@@ -36,11 +37,13 @@ row() { # name tier cmd budget serial why
 mkdir -p "$work/realhome" "$work/kept"
 
 # 1. HOME and env: the caller's HOME and leaking vars never reach a suite
-HOME="$work/realhome" GIT_DIR=/nonexistent BP3_DECIDER=x LC_MESSAGES=C \
+HOME="$work/realhome" GIT_DIR=/nonexistent BP3_DECIDER=x LC_MESSAGES=C BP3_SUITE_JOBS=02 \
   "$rs" --table "$work/t.tsv" --only leak,envprobe > "$work/iso.out" 2>&1 || fail "isolation run: $(cat "$work/iso.out")"
 [ ! -e "$work/realhome/.bp3-leak" ] || fail "suite wrote the caller's HOME"; ok
 ! grep -q '^GIT_DIR=' "$work/env.out" || fail "GIT_DIR leaked into a suite"; ok
 ! grep -q '^BP3_DECIDER=' "$work/env.out" || fail "BP3_DECIDER leaked into a suite"; ok
+grep -q '^run-suites: 2 suites, 2 jobs,' "$work/iso.out" || fail "environment job count ignored"; ok
+! grep -q '^BP3_SUITE_JOBS=' "$work/env.out" || fail "job count leaked into a suite"; ok
 grep -q '^BP3_SUITE=envprobe$' "$work/env.out" || fail "BP3_SUITE missing"; ok
 grep -q '^GIT_CONFIG_NOSYSTEM=1$' "$work/env.out" || fail "GIT_CONFIG_NOSYSTEM missing"; ok
 grep -q '^LC_MESSAGES=C$' "$work/env.out" || fail "LC_* not passed through"; ok
@@ -166,7 +169,7 @@ ln -s "$(command -v sleep)" "$work/pipe-sleep"
 printf '%s\n' "quick${T}fixture${T}sleep 0.5${T}5${T}0${T}-${T}-" \
   "held${T}fixture${T}echo \$\$ > $work/pipe.pid; exec $work/pipe-sleep 30${T}60${T}0${T}-${T}-" > "$work/pipe.tsv"
 mkdir -p "$work/rp"
-{ rc=0; TMPDIR="$work/rp" "$rs" --table "$work/pipe.tsv" 2> "$work/pipe.err" || rc=$?; echo "$rc" > "$work/pipe.rc"; } | head -1 > /dev/null
+{ rc=0; TMPDIR="$work/rp" "$rs" --table "$work/pipe.tsv" --jobs 2 2> "$work/pipe.err" || rc=$?; echo "$rc" > "$work/pipe.rc"; } | head -1 > /dev/null
 [ "$(cat "$work/pipe.rc")" = 2 ] || fail "closed reader exit: $(cat "$work/pipe.rc") ($(cat "$work/pipe.err"))"; ok
 if pgrep -f "$work/pipe-sleep" > /dev/null; then pkill -f "$work/pipe-sleep"; fail "a closed reader left a suite running"; fi; ok
 [ -z "$(ls "$work/rp")" ] || fail "a closed reader left the runner temp dir"; ok
@@ -189,7 +192,25 @@ if pgrep -f "$work/strag-sleep" > /dev/null; then pkill -f "$work/strag-sleep"; 
 
 # 3. serial rows never overlap; the same rows without the flag do
 "$rs" --table "$work/t.tsv" --only serial-a,serial-b --jobs 4 > "$work/serial.out" 2>&1 || fail "serial rows overlapped: $(cat "$work/serial.out")"; ok
-if TMPDIR="$work/kept" "$rs" --table "$work/t.tsv" --only free-a,free-b --jobs 4 > "$work/free.out" 2>&1; then fail "control: non-serial rows did not overlap, so the serial check proves nothing"; fi; ok
+BP3_SUITE_JOBS=1 "$rs" --table "$work/t.tsv" --only free-a,free-b > "$work/one.out" 2>&1 || fail "one job allowed overlap"
+grep -q '^run-suites: ok 2/2' "$work/one.out" || fail "one job did not run both rows"; ok
+rc=0
+BP3_SUITE_JOBS=1 TMPDIR="$work/kept" "$rs" --table "$work/t.tsv" --only free-a,free-b --jobs 4 > "$work/free.out" 2>&1 || rc=$?
+if [ "$rc" != 1 ] || ! grep -q 'lock held: overlap' "$work/free.out"; then fail "explicit --jobs did not restore overlap"; fi; ok
+
+# 3a. Only the winning job count is parsed, before any suite starts.
+BP3_SUITE_JOBS=bad "$rs" --jobs 1 --table "$work/t.tsv" --list > /dev/null || fail "bad env defeated --jobs"; ok
+BP3_SUITE_JOBS=bad "$rs" --help | grep -q 'BP3_SUITE_JOBS' || fail "missing jobs help"; ok
+rm -f "$work/env.out"
+for bad in '' 0 -1 +2 ' 2' 1_0 0x2 999999999999999999999999; do
+  rc=0
+  BP3_SUITE_JOBS="$bad" "$rs" --table "$work/t.tsv" --only envprobe > "$work/bad-jobs.out" 2>&1 || rc=$?
+  if [ "$rc" != 2 ] || ! grep -q 'BP3_SUITE_JOBS must be a positive integer' "$work/bad-jobs.out"; then fail "bad job count '$bad' (rc=$rc)"; fi
+done; ok
+[ ! -e "$work/env.out" ] || fail "invalid setting started a suite"; ok
+rc=0
+BP3_SUITE_JOBS=1 "$rs" --jobs 0 --list > "$work/bad-flag.out" 2>&1 || rc=$?
+if [ "$rc" != 2 ] || ! grep -q -- '--jobs must be a positive integer' "$work/bad-flag.out"; then fail "bad --jobs fell back to env"; fi; ok
 
 # 4. table validation and selection
 printf '%s\n' "slowpoke${T}slow${T}true${T}5${T}0${T}-${T}-" > "$work/bad.tsv"
