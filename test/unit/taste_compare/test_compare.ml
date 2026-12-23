@@ -275,3 +275,34 @@ let () =
     (fun _ _ change -> assert (change=Merge_next);Ok ()) = Ok ());
   assert (visit [Char 'e';Char 'a';Enter;Char 'y']
     (fun _ _ change -> assert (change=Relabel "a");Ok ()) = Ok ())
+
+let () = List.iter (fun adjacent ->
+  with_path (fun path -> at path (fun b ->
+    ok (activate b ~at:1 ~authorized:true);
+    let child key = {item with key;input=key} in
+    assert (record b source (List.map child ["a";"b";"c"]) = Ok Created);
+    let flag disposition reason =
+      let w = get b in
+      ignore (ok (submit b w ~change:(fun a -> {a with disposition;reason}) reason));
+      w.displayed in
+    let a = flag Cannot_judge "merge" in
+    ignore (flag adjacent "next");
+    let c = flag Flagged "remaining" in
+    let open Attention in
+    let digest = digest ~as_of:42 ~max_age:10 ~limit:3 ~samples:1 ~seed:1 (ok (triage b)) in
+    let seen = ref [] in
+    let load stamp =
+      seen := stamp::!seen;
+      let boundary,xs = ok (projection b ~event:source.event) in
+      let rows = List.map (fun (x:(_,_,_,_) example) ->
+        {stamp=x.stamp;original=x.item.input;proposal="";suggestion="";answer=""}) xs in
+      Ok {parent="work";boundary;rows} in
+    let save card target action =
+      assert (action=Merge_next && target=a);
+      replace_expected ~also:(List.nth card.rows 1).stamp b ~event:source.event
+        ~boundary:card.boundary target [child "ab";child "c"] |> Result.map ignore in
+    let keys = ref [Review.Char 'm';Char 'y';Char 'q'] in
+    let read () = let k = List.hd !keys in keys:=List.tl !keys;Some k in
+    let result = run digest ~load ~save ~display:ignore ~read ~columns:80 in
+    assert (List.map (fun x -> x.item.input) (ok (examples b)) = ["ab";"c"]);
+    assert (result=Ok () && List.rev !seen=[a;c])))) [Uncertain;Routine]

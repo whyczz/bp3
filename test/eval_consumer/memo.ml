@@ -19,12 +19,16 @@ let bindings : (string,string,string list,string list) Preview.bindings = {
 }
 let source = {event="fixture-1";family="M";source_version=1;position=Some 1}
 let ok = Result.get_ok
-let with_store ~file f =
+let with_bound ~file f =
+  let ( let* ) = Result.bind in
   let path = Filename.concat (Sys.getcwd ()) file in
-  let db = ok (open_profile ~path ~host:"cap" ~profile:"synthetic") in
+  let* db = open_profile ~path ~host:"cap" ~profile:"synthetic" in
   Fun.protect ~finally:(fun () -> close db) (fun () ->
-    ok (define db draft);
-    f (ok (bind db draft bindings)))
+    let* () = define db draft in
+    let* b = bind db draft bindings in
+    f b)
+
+let with_store ~file f = ok (with_bound ~file (fun b -> Ok (f b)))
 
 let shape = Descriptor.(Record ("memo",Field ("span",Text,Field ("text",Text,
   Field ("parent",Text,Field ("vocabulary",List Text,
@@ -92,7 +96,7 @@ let save b (card:Attention.card) stamp change =
   cut [] card.rows
 
 let inbox b =
-  Attention.digest ~as_of:42 ~max_age:7 ~limit:3 ~samples:1 ~seed:42 (ok (triage b))
+  triage b |> Result.map (Attention.digest ~as_of:42 ~max_age:7 ~limit:3 ~samples:1 ~seed:42)
 
 let rehearse () = with_store ~file:"review.sqlite" (fun b ->
   ok (activate b ~authorized:true ~at:1);

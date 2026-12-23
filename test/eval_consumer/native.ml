@@ -41,14 +41,17 @@ let read () = match input_char stdin with
   | ch -> Some (Char ch)
 
 let review () =
-  let session () = at (fun b ->
-    Attention.run (Memo.inbox b) ~load:(Memo.load b) ~save:(Memo.save b)
+  let session () = Memo.with_bound ~file:"native.sqlite" (fun b ->
+    let ( let* ) = Result.bind in
+    let* inbox = Memo.inbox b in
+    Attention.run inbox ~load:(Memo.load b) ~save:(Memo.save b)
       ~display:(fun s -> print_endline s;flush stdout) ~read ~columns:40) in
   match Attention.terminal session with
   | Error Not_interactive -> fail (2,"E_NOT_INTERACTIVE")
   | Ok (Error Stale) -> fail (1,"E_STALE_REVIEW")
   | Ok (Ok ()) -> ()
-  | _ -> fail (2,"E_INVALID_SUGGESTION")
+  | Ok (Error Invalid) -> fail (2,"E_INVALID_SUGGESTION")
+  | Ok (Error _) | Error _ -> fail (1,"E_REVIEW_UNAVAILABLE")
   | exception Sys.Break -> exit 130
 
 let interrupt () =

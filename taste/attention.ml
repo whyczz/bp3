@@ -100,7 +100,14 @@ let run digest ~load ~save ~display ~read ~columns =
         let stamp = g.focus.target in
         let* card = load stamp in
         if not (List.exists (fun r -> r.stamp=stamp) card.rows) then Error Store.Stale else
-        let advance () = select (List.filteri (fun i _ -> i<>index) active) other index in
+        let advance ?(merged=false) () =
+          let rec consumed = function
+            | r::next::_ when r.stamp=stamp -> Some next.stamp
+            | _::rest -> consumed rest
+            | [] -> None in
+          let neighbor = if merged then consumed card.rows else None in
+          let keep x = x.focus.target<>stamp && Some x.focus.target<>neighbor in
+          select (List.filter keep active) (List.filter keep other) index in
         let rec edit mode =
           display (render ~columns g card mode);
           match Option.fold ~none:Quit ~some:(step mode) (read ()) with
@@ -111,7 +118,9 @@ let run digest ~load ~save ~display ~read ~columns =
           | Previous -> select active other (index-1)
           | Switch when other<>[] -> select other active 0
           | Switch -> edit Browse
-          | Save change -> let* () = save card stamp change in advance () in
+          | Save change ->
+              let* () = save card stamp change in
+              advance ~merged:(change=Merge_next) () in
         edit Browse in
   select digest.attention digest.spots 0
 
