@@ -247,8 +247,8 @@ let benchmark labels s examples model tests =
           {reference={stamp;boundary;permitted;answer=None};before=None;after=None} in
     Compare.topics ~vocabulary:labels ~current ~candidate:version (List.map row s.members)
     |> Result.map_error (fun _ -> Invalid_selection) in
-  let* fixed = paired "conference-rule-v1" (fun rule _ -> rule) in
-  let+ lookup = paired "overlap-v1" (fun _ prior -> prior) in
+  let* fixed = paired rule (fun rule _ -> rule) in
+  let+ lookup = paired nearest (fun _ prior -> prior) in
   let count ids = List.length (families s.members ids) in
   let report = {snapshot_id=s.key;training_items=List.length examples;
                 training_families=count s.split.train;test_families=count s.split.test;
@@ -263,3 +263,37 @@ let fit t s =
   let model = Topic_model.fit t.labels examples in
   let* tests = load t s s.split.test in
   benchmark t.labels s examples model tests
+
+let summary r =
+  let counts (p:Compare.report) =
+    `List [`String p.current;`Int p.total;`Int p.excluded;`Int p.pending;`Int p.abstained;
+           `Int p.improved;`Int p.regressed;`Int p.still_passing;`Int p.still_failing] in
+  Yojson.Safe.to_string (`List [`Int r.training_items;`Int r.training_families;
+    `Int r.test_families;counts r.fixed;counts r.lookup;`Null])
+
+let publish t c =
+  let parameters = Topic_model.encode c.model and totals = summary c.report in
+  let s = c.snapshot in
+  transaction t.db (fun () ->
+    let* consumed = check t s in
+    if not consumed || c.labels<>t.labels then Error Invalid_selection else
+    let args = List.map text [s.key;Topic_model.version;parameters;totals] in
+    let* prior = query t "SELECT snapshot,algorithm,parameters,summary FROM reports WHERE snapshot=?"
+        [text s.key] in
+    match prior with
+    | [] -> execute t "INSERT INTO reports VALUES(?,?,?,?)" args
+    | [row] when Array.to_list row=args -> Ok ()
+    | _ -> Error Invalid_selection)
+
+type decision = Declined | Owner_selected of string
+
+let promote t s decision =
+  if decision<>Owner_selected s.key then Error Invalid_selection else
+  transaction t.db (fun () ->
+    let* consumed = check t s in
+    let* stored = query t "SELECT algorithm FROM reports WHERE snapshot=?" [text s.key] in
+    if not consumed || stored<>[[|text Topic_model.version|]] then Error Invalid_selection else
+    execute t {|
+      INSERT INTO live_topics VALUES(?,?,?)
+      ON CONFLICT(name,version) DO UPDATE SET snapshot=excluded.snapshot|}
+      (scope t @ [text s.key]))

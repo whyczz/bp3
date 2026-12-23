@@ -186,7 +186,64 @@ let benchmark changed =
                        Proposed ["trade"];Proposed ["events"];Abstain]);
       c,ordered))
 
+let prepared b =
+  let train = row b "train" 1 and test = row b "test" 15 in
+  let t = local b in
+  ok (authorize t ~enabled:true);
+  let s = ok (reserve t ~cutoff:10 [train;test]) in
+  train,test,s,ok (fit t s)
+
+let receipts path =
+  let db = Sqlite3.db_open ~mode:`READONLY path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
+    let all table =
+      let stmt = Sqlite3.prepare db ("SELECT snapshot FROM " ^ table) in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt)) (fun () ->
+        let rc,ids = Sqlite3.fold stmt ~init:[]
+            ~f:(fun xs row -> Sqlite3.Data.to_string_exn row.(0)::xs) in
+        Sqlite3.Rc.check rc; ids) in
+    all "reports",all "live_topics")
+
+(* Each barrier returns only after the independent writer has committed. *)
+let race before_publish change expected path b other =
+  let train,test,s,c = prepared b in
+  let t = local b in
+  let decision = Owner_selected (id s) in
+  let barrier () = change other train test in
+  if before_publish then (
+    barrier ();
+    assert (publish t c=Error expected);
+    assert (receipts path=([],[])))
+  else (
+    ok (publish t c);
+    barrier ();
+    assert (promote t s decision=Error expected);
+    assert (receipts path=([id s],[])))
+
+let selection path b other =
+  let _,_,s,c = prepared b in
+  let t = local b and u = local other in
+  let decision = Owner_selected (id s) in
+  assert (promote t s decision=Error Invalid_selection);
+  assert (receipts path=([],[]));
+  ok (publish t c);
+  ok (publish u c);
+  assert (promote u s Declined=Error Invalid_selection);
+  assert (promote t s (Owner_selected "different")=Error Invalid_selection);
+  assert (receipts path=([id s],[]));
+  ok (promote u s decision);
+  assert (receipts path=([id s],[id s]))
+
 let () =
+  fixture selection;
+  List.iter (fun before ->
+    let withdraw b x = ignore (review b x.stamp Withdraw) in
+    fixture (race before (fun b train _ -> withdraw b train) Stale_evidence);
+    fixture (race before (fun b _ test -> withdraw b test) Stale_evidence);
+    fixture (race before (fun b _ _ -> ok (authorize (local b) ~enabled:false)) Revoked_authority);
+    fixture (race before (fun b train _ ->
+      ok (replay_expected b train.stamp ~predictor:"new" Abstain)) Stale_evidence)
+  ) [true;false];
   let initial,before = benchmark false and altered,after = benchmark true in
   assert (same_model initial altered && before=after);
   fixture freeze;

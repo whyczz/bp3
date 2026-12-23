@@ -1,6 +1,8 @@
 open Store
 
 let version = "topic-count-v1"
+let rule = "conference-rule-v1"
+let nearest = "overlap-v1"
 
 (* One vote per distinct ASCII word. Bound the work before tokenization,
    then keep the first 64 distinct words in lexical order. *)
@@ -27,6 +29,11 @@ let lookup examples words =
 
 module Words = Map.Make(String)
 type t = (int * int list) Words.t
+
+let encode model =
+  let entry (word,(total,hits)) =
+    `List [`String word;`Int total;`List (List.map (fun n -> `Int n) hits)] in
+  Yojson.Safe.to_string (`List (List.map entry (Words.bindings model)))
 
 (* Each column counts documents tagged with one label, in the immutable
    descriptor order. The vocabulary never sees test words. *)

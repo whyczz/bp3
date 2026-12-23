@@ -49,3 +49,10 @@ val fit : Store.local -> snapshot -> (candidate,error) result
 val report : candidate -> report
 val same_model : candidate -> candidate -> bool
 val guesses : candidate -> (string * string list Store.prediction) list
+
+(** Idempotent publication of one model and both aggregate comparisons.
+    Only the host can authenticate an independent human decision. Pass
+    the exact ID the owner selected, not the latest available result. *)
+val publish : Store.local -> candidate -> (unit,error) result
+type decision = Declined | Owner_selected of string
+val promote : Store.local -> snapshot -> decision -> (unit,error) result

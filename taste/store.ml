@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L | 6L | 7L | 8L | 9L | 10L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -127,7 +127,7 @@ let migrate db version =
       assessed_at INTEGER NOT NULL, PRIMARY KEY(name,version,submission_id));
     PRAGMA user_version = 8;
   |} in
-  if version >= 9L then Ok () else
+  let* () = if version >= 9L then Ok () else
   exec db {|
     CREATE TABLE learning(
       name TEXT NOT NULL, version INTEGER NOT NULL, epoch INTEGER NOT NULL,
@@ -151,6 +151,17 @@ let migrate db version =
       PRIMARY KEY(name,family));
     CREATE INDEX reserved_by ON holdouts(snapshot);
     PRAGMA user_version = 9;
+  |} in
+  if version >= 10L then Ok () else
+  exec db {|
+    CREATE TABLE reports(
+      snapshot TEXT PRIMARY KEY NOT NULL REFERENCES experiments(snapshot),
+      algorithm TEXT NOT NULL, parameters TEXT NOT NULL, summary TEXT NOT NULL);
+    CREATE TABLE live_topics(
+      name TEXT NOT NULL, version INTEGER NOT NULL,
+      snapshot TEXT NOT NULL UNIQUE REFERENCES reports(snapshot),
+      PRIMARY KEY(name,version));
+    PRAGMA user_version = 10;
   |}
 
 let dedicated_file path =
