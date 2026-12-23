@@ -1423,7 +1423,8 @@ let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
 Shared flags: --format json|table|tree, --target <name>, --kind code|direct|research|explore|human-gate|human-actor, --max-iterations <n>.\n\
 Example: bp3 q my-quest u node-1 handoff --commit abc123 --prepare-grades --reason \"ready\"\n"
 
-let help_harness = "bp3 harness - machine-local desks:\n\
+let help_harness = "bp3 harness - machine-local desks & statusline:\n\
+  bp3 harness statusline [--format ansi|json] [--cwd <dir>] [--no-color]\n\
   bp3 harness desk <verb> ...   verbs: derive, create, inspect, remove, prepare, check, exit, release, land, list\n\
   bp3 harness desk prepare <quest> <node> --run <run-id> [--commit <sha>] [--path <dir>]\n\
   bp3 harness desk prepare --quest <quest> [--base <ref>]\n\
@@ -1466,8 +1467,9 @@ let do_harness = function
   | h :: _ when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: (h :: _) when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: rest -> run_worktree_cmd rest
+  | "statusline" :: rest -> Statusline_io.run rest
   | sub :: _ ->
-      usage ("bp3 harness supports only: desk <derive|create|inspect|remove|prepare|check|exit|release|land|list> (unknown subcommand: " ^ sub ^ ")")
+      usage ("bp3 harness supports only: statusline | desk <derive|create|inspect|remove|prepare|check|exit|release|land|list> (unknown subcommand: " ^ sub ^ ")")
 
 let help_icebox = "bp3 q icebox r - search frozen icebox entries (read-only):\n\
   bp3 q icebox r [term...] [--format json|table|tree|list]  list entries matching all terms\n\
@@ -2254,6 +2256,7 @@ let run argv =
   | "tool" :: rest -> Tool_cli.run rest
   | "registry" :: rest -> Registry_cli.run rest
   | "log" :: rest -> Log_cli.run rest
+  | "harness" :: "statusline" :: rest -> Statusline_io.run rest
   | "harness" :: rest -> Gitx.resolve_git_root (); do_harness rest
   | "config" :: (h :: _) when is_help h -> print_string help_config; 0
   | "config" :: rest ->
