@@ -64,6 +64,14 @@ bp_in() {
 }
 
 desk_q() { bp_in "$PWD" q "$@"; }
+assert_wave_grade() {
+  local readback
+  readback=$(bp_in "$1" q "$2" n "$3" r)
+  assert jq -e --arg binding "$(jq -er .consumed <<< "$4")" '
+    .state=="landed" and (.grades|length)==1 and .evidence[0].status=="verified" and
+    .evidence[0].proof.binding.id==$binding and .evidence[0].proof.binding.gate_command=="true"
+    and .evidence[0].proof.gate_passed' <<< "$readback" >/dev/null
+}
 
 # ---------- 1. Setup fake-bp3 (2-wave map) & fake-app (sibling repo) ----------
 fake_bp3="$work/fake-bp3"
@@ -256,6 +264,8 @@ assert jq -e '.ok == true and .state == "handed_off"' <<< "$out_h1" >/dev/null
 out_g1=$(cd "$q1_desk" && fixture_grade desk_q q1-auto n n1 e grade --verdict ship --reason "ship w1")
 assert jq -e '.ok == true and .fin == "node_fin" and .consumed and .released' <<< "$out_g1" >/dev/null
 
+assert_wave_grade "$q1_desk" q1-auto n1 "$out_g1"
+
 # Merge q1-auto onto map/demo-map, release quest desk, record merged + wave-pass
 git -C "$map_desk" merge --no-ff -qm "merge q1-auto into map/demo-map" quest/q1-auto
 q1_merge_sha=$(git -C "$map_desk" rev-parse HEAD)
@@ -319,6 +329,7 @@ q2_sha=$(git -C "$q2_desk" rev-parse HEAD)
 bp_in "$q2_desk" q q2-manual n n2 e handoff --commit "$q2_sha" --reason "ready" >/dev/null
 out_g2=$(cd "$q2_desk" && fixture_grade desk_q q2-manual n n2 e grade --verdict ship --reason "ship w2")
 assert jq -e '.ok and .fin=="node_fin" and .consumed and .released' <<< "$out_g2" >/dev/null
+assert_wave_grade "$q2_desk" q2-manual n2 "$out_g2"
 git -C "$map_desk" merge --no-ff -qm "merge q2-manual into map/demo-map" quest/q2-manual
 q2_merge_sha=$(git -C "$map_desk" rev-parse HEAD)
 bp_in "$fake_bp3" harness desk release --quest q2-manual >/dev/null
