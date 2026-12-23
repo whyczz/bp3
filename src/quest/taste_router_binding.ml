@@ -55,7 +55,7 @@ let read ~home repos =
           Unix.realpath file = file) then unbound ()
   else
     let raw = In_channel.with_open_bin file In_channel.input_all in
-    match Json_decode.run_string decode raw with Ok rows -> Ok rows | Error _ -> unbound ()
+    match Taste_router_json.decode decode raw with Ok rows -> Ok rows | Error _ -> unbound ()
 
 let installed repos b =
   let path = b.executable in

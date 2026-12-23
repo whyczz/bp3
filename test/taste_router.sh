@@ -82,6 +82,10 @@ for filter in '.bindings+=.bindings' '.version=2' '.bindings[0].canonical_root="
   jq "$filter" good >"$file"
   refuse 2 E_UNBOUND_PROVIDER status cap
 done
+for invalid in 's/"version":/version:/' 's/"version":/\/\*comment\*\/"version":/' 's/"version": 1,/"version": 1, "version": 1,/'; do
+  sed "$invalid" good >"$file"
+  refuse 2 E_UNBOUND_PROVIDER status cap
+done
 echo broken >"$file"
 taste list --format=list | grep -qx cap.topics
 refuse 2 E_UNBOUND_PROVIDER status cap

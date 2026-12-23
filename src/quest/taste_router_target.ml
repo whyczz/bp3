@@ -54,23 +54,28 @@ let registered () =
   with Db.Error _ ->
     cli_error Names.e_db_error (`Assoc []) "Cannot read registered providers." 1
 
-let discover (repo : Repo_store.repo) =
+let declarations (repo : Repo_store.repo) capabilities =
   let invalid () =
     cli_error Names.e_invalid_config (`Assoc []) "Check Taste capabilities in backpack.json." 2 in
-  match Backpack.load_opt repo.root_path with
-  | Error _ -> invalid ()
-  | Ok None -> Ok None
-  | Ok (Some book) ->
-      let offers = book.provides |> List.filter_map (fun cap ->
+  let rec collect base offers = function
+    | [] ->
+        (match base, offers with
+         | false, [] -> Ok None
+         | true, _ :: _ when valid_repo repo.name -> Ok (Some {repo; offers=List.rev offers})
+         | _ -> invalid ())
+    | "taste:provider" :: rest -> collect true offers rest
+    | cap :: rest ->
         match String.split_on_char ':' cap with
-        | ["taste"; "offers"; local] -> Some local
-        | "taste" :: ("provider" | "offers") :: _ when cap <> "taste:provider" -> Some ""
-        | _ -> None) in
-      match List.mem "taste:provider" book.provides, offers with
-      | false, [] -> Ok None
-      | true, _ :: _ when valid_repo repo.name && List.for_all valid_local offers ->
-          Ok (Some {repo; offers})
-      | _ -> invalid ()
+        | ["taste"; "offers"; local] when valid_local local -> collect base (local :: offers) rest
+        | "taste" :: ("provider" | "offers") :: _ -> invalid ()
+        | _ -> collect base offers rest
+  in collect false [] capabilities
+
+let discover (repo : Repo_store.repo) =
+  match Backpack.load_opt repo.root_path with
+  | Error _ -> cli_error Names.e_invalid_config (`Assoc []) "Invalid backpack.json." 2
+  | Ok None -> Ok None
+  | Ok (Some book) -> declarations repo book.provides
 
 let providers repos =
   let rec loop acc = function
