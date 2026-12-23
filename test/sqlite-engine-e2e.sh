@@ -27,6 +27,8 @@ stat_mtime() {
 }
 host_db_mtime_before=$(stat_mtime "$real_host_db")
 
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/bp3-sqlite-e2e.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
@@ -60,6 +62,8 @@ bp_in() {
   local dir="$1"; shift
   (cd "$dir" && BP3_ROOT="$dir" "$dir/bin/bp3" "$@")
 }
+
+desk_q() { bp_in "$PWD" q "$@"; }
 
 # ---------- 1. Setup fake-bp3 (2-wave map) & fake-app (sibling repo) ----------
 fake_bp3="$work/fake-bp3"
@@ -249,8 +253,8 @@ git -C "$q1_desk" commit -qm "feat(q1): add wave 1 output"
 q1_sha=$(git -C "$q1_desk" rev-parse HEAD)
 out_h1=$(bp_in "$q1_desk" q q1-auto n n1 e handoff --commit "$q1_sha" --reason "ready")
 assert jq -e '.ok == true and .state == "handed_off"' <<< "$out_h1" >/dev/null
-out_g1=$(bp_in "$q1_desk" q q1-auto n n1 e grade --verdict ship --reason "ship w1")
-assert jq -e '.ok == true and .fin == "node_fin"' <<< "$out_g1" >/dev/null
+out_g1=$(cd "$q1_desk" && fixture_grade desk_q q1-auto n n1 e grade --verdict ship --reason "ship w1")
+assert jq -e '.ok == true and .fin == "node_fin" and .consumed and .released' <<< "$out_g1" >/dev/null
 
 # Merge q1-auto onto map/demo-map, release quest desk, record merged + wave-pass
 git -C "$map_desk" merge --no-ff -qm "merge q1-auto into map/demo-map" quest/q1-auto
@@ -313,7 +317,8 @@ git -C "$q2_desk" add src/w2.txt
 git -C "$q2_desk" commit -qm "feat(q2): add wave 2 output"
 q2_sha=$(git -C "$q2_desk" rev-parse HEAD)
 bp_in "$q2_desk" q q2-manual n n2 e handoff --commit "$q2_sha" --reason "ready" >/dev/null
-bp_in "$q2_desk" q q2-manual n n2 e grade --verdict ship --reason "ship w2" >/dev/null
+out_g2=$(cd "$q2_desk" && fixture_grade desk_q q2-manual n n2 e grade --verdict ship --reason "ship w2")
+assert jq -e '.ok and .fin=="node_fin" and .consumed and .released' <<< "$out_g2" >/dev/null
 git -C "$map_desk" merge --no-ff -qm "merge q2-manual into map/demo-map" quest/q2-manual
 q2_merge_sha=$(git -C "$map_desk" rev-parse HEAD)
 bp_in "$fake_bp3" harness desk release --quest q2-manual >/dev/null
