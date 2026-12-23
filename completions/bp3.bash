@@ -87,6 +87,14 @@ _bp3_tools() {
   "$cmd" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
 }
 
+_bp3_taste_targets() {
+  local cmd
+  cmd="$(_bp3_cmd)" || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  "$cmd" taste list --format json 2>/dev/null |
+    jq -r --arg verb "$1" '.providers[]? | if $verb=="status" then .repo else .tastes[] end' 2>/dev/null || true
+}
+
 _bp3_registry_entries() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
@@ -128,6 +136,17 @@ _bp3_format_values_for() {
   local w0="${ws[0]:-}" w1="${ws[1]:-}" w2="${ws[2]:-}"
   if [ "$in_sp_flag" -eq 1 ]; then
     _bp3_words "$_bp3_sp_format_values"
+  elif [ "$w0" = 'taste' ]; then
+    case "$w1" in
+      list) _bp3_words "$_bp3_collection_fmt_values" ;;
+      status)
+        if _bp3_has_positional_after 2 "$end" "${ws[@]}"; then
+          _bp3_words "$_bp3_tool_fmt_values"
+        else
+          _bp3_words "$_bp3_collection_fmt_values"
+        fi ;;
+      compare) _bp3_words "$_bp3_tool_fmt_values" ;;
+    esac
   elif [ "$w0" = 'red-ink' ] && [ "$w1" = 'status' ]; then
     _bp3_words "$_bp3_red_ink_fmt_values"
   elif [ "$w0" = 'tool' ] && [ "$w1" = 'teach' ]; then
@@ -232,6 +251,11 @@ _bp3_candidates() {
           install) printf '%s\n' --harness -h --help | _bp3_filter "$cur" ;;
           *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
         esac
+      elif [ "${words[0]}" = 'taste' ]; then
+        case "${words[1]:-}" in
+          list|status|compare) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
+          *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
+        esac
       elif [ "${words[0]}" = 'registry' ]; then
         case "${words[1]:-}" in
           list) printf '%s\n' --type --format -h --help | _bp3_filter "$cur" ;;
@@ -291,7 +315,22 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q map red-ink pass tool registry log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q map red-ink pass tool registry taste log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${a[0]}" = 'taste' ]; then
+      if [ "${#a[@]}" -eq 1 ]; then
+        printf '%s\n' list status review compare -h --help | _bp3_filter "$cur"
+      else
+        {
+          case "${a[1]}" in
+            status|review|compare)
+              if ! _bp3_has_positional_after 2 "$((n - 2))" "${a[@]}"; then
+                _bp3_taste_targets "${a[1]}"
+              fi ;;
+          esac
+          case "${a[1]}" in list|status|compare) printf '%s\n' --format ;; esac
+          printf '%s\n' -h --help
+        } | _bp3_filter "$cur"
+      fi
     elif [ "${#a[@]}" -ge 1 ] && [ "${a[0]}" = 'log' ]; then
       printf '%s\n' --last --from --to --repo --kind --milestones --branches --mine --author --limit --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'registry' ]; then

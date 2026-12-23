@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Disposable installations and registry only. No caller bindings or operational data.
 set -euo pipefail
-bin=$(cd "$(dirname "$0")/.." && pwd -P)/_build/default/src/quest/main.exe
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+bin="$root/_build/default/src/quest/main.exe"
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
@@ -28,6 +29,13 @@ manifest() {
 declare_host() {
   manifest "$1" '"taste:provider","taste:offers:topics"'
 }
+"$bin" --help | grep -qF 'bp3 taste'
+for verb in list status review compare; do
+  taste --help | grep -qF "bp3 taste $verb"
+  taste "$verb" -h | grep -qF "bp3 taste $verb"
+done
+refuse 2 E_USAGE next cap.topics
+refuse 2 E_USAGE suggest cap.topics
 taste list | jq -e '.providers==[]' >/dev/null
 taste status | jq -e '.providers==[]' >/dev/null
 [[ ! -e $BP3_DB ]] || fail "created registry"
@@ -170,6 +178,16 @@ for name in cap cap-test; do
   taste status "$name" | jq -e --slurpfile native "$HOME/counts" \
     '.providers|length==1 and .[0].data==$native[0].data' >/dev/null
 done
+for name in cap cap-test; do
+  taste compare "$name.topics" --format table | grep -qF held-out
+  taste status "$name" --format=table | grep -qF running
+done
+script -q /dev/null "$bin" taste compare cap.topics </dev/null >table.out
+grep -qF still_failing table.out || fail "TTY compare missing counts"
+if grep -qF '"ok":' table.out; then fail "TTY compare emitted JSON"; fi
+script -q /dev/null "$bin" taste compare cap.topics --format=json </dev/null >json.out
+grep -qF '"total":10' json.out || fail "TTY compare JSON override"
+[[ $(taste status --format=list | sort) == "$(printf 'cap\ncap-test')" ]] || fail "status IDs"
 echo "PASS native parity: two hosts; flags=2 running/stale; total=10 improved=3 regressed=1"
 
 echo bad >"$HOME/cap.mode"
@@ -294,3 +312,20 @@ terminal interrupt 'y\n' 1 cap
 terminal router-int 'y\n' 1 cap
 terminal orphan 'y\n' 1 cap
 echo "PASS terminal: pipe-in/out refused, cancel/EOF zero launches, both foreground hosts, error, interrupt and orphan restored"
+
+# Check proposed addresses and prerequisite edges, not machine-local registrations.
+jq -e '
+  .shared_context.metadata.host_followups as $hosts |
+  [$hosts[] | [.repo,.quest,.requires,.tastes]] == [
+    ["cap","2026-12-22-taste-messages",["bp3:bp3-taste"],["cap.segmentation","cap.topics"]],
+    ["dewey","2026-12-22-taste-work-labels",
+     ["bp3:bp3-taste","cap:2026-12-22-taste-messages"],["dewey.category","dewey.tags"]],
+    ["esc3","2026-12-22-taste-activity-meaning",
+     ["bp3:bp3-taste","cap:2026-12-22-taste-messages","esc3:2026-12-19-game-taxonomy-refactor"],
+     ["esc3.meaning"]]
+  ] and all($hosts[]; .proof | contains("compare offline"))
+    and ($hosts[0].proof | contains("zero extra deliveries"))
+    and ($hosts[1].proof | contains("profile isolation"))
+    and ($hosts[2].proof | contains("without duplicating a log"))
+' "$root/docs/maps/bp3-taste/map.json" >/dev/null
+echo "PASS proposed handoffs: bp3 -> Cap -> Dewey / esc3 (+taxonomy)"

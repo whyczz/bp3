@@ -40,6 +40,7 @@ for shell_file in "$root/completions/_bp3" "$root/completions/bp3.bash"; do
   grep -qF 'q "$quest" r --format json' "$shell_file" || fail "_bp3_nodes in $shell_file missing --format json"
   grep -qF 'map list --format json' "$shell_file" || fail "_bp3_maps in $shell_file missing --format json"
   grep -qF 'tool list --format json' "$shell_file" || fail "_bp3_tools in $shell_file missing --format json"
+  grep -qF 'taste list --format json' "$shell_file" || fail "missing static Taste discovery"
   grep -qF 'registry list --format json' "$shell_file" || fail "_bp3_registry_entries in $shell_file missing --format json"
 done
 grep -q '#compdef bp3' "$root/completions/_bp3" || fail "zsh script lacks #compdef bp3"
@@ -457,6 +458,33 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand release "")
   has "$out" --no-deploy; has "$out" --no-install
 fi
+
+# Completion reads only the advertised names, without installed bindings.
+(
+  export HOME="$work/taste-home" BP3_DB="$work/taste.db"
+  mkdir -p "$HOME"
+  printf '%s\n' '{"version":1,"repo":"cap","lifecycle":"alpha","provides":["taste:provider","taste:offers:topics"]}' >backpack.json
+  "$BP3_Q_BIN" repo add "$work/repo" --name cap >/dev/null
+  check_taste() {
+    local get=$1 out
+    has "$("$get" "")" taste
+    out=$("$get" taste "")
+    for v in list status review compare; do has "$out" "$v"; done
+    lacks "$out" next; lacks "$out" suggest
+    has "$("$get" taste status "")" cap
+    has "$("$get" taste review cap.)" cap.topics
+    has "$("$get" taste compare "")" cap.topics
+    lacks "$("$get" taste review cap.topics --)" --format
+    has "$("$get" taste compare cap.topics --)" --format
+    has "$("$get" taste list --format "")" list
+    has "$("$get" taste status --format=)" --format=list
+    lacks "$("$get" taste status cap --format "")" list
+    out=$("$get" taste compare cap.topics --format "")
+    has "$out" json; has "$out" table; lacks "$out" list
+  }
+  check_taste _bp3_candidates
+  if command -v zsh >/dev/null 2>&1; then check_taste zcand; fi
+)
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---
 mkdir -p "$work/nowhere"
