@@ -183,6 +183,72 @@ let recovery path order =
     assert ((only (ok (examples b))).source = commit 4));
   sqlite path (fun db -> assert (scalar db "SELECT count(*) FROM runs" = "0"))
 
+let preview item run answer purpose =
+  let rejected = match purpose,run with
+    | Export Dpo,Some {prediction=Proposed p; _} -> Some p
+    | _ -> None in
+  Some { Review.prompt = item.input; preferred = answer; rejected }
+
+let valid_answer answer = List.mem answer draft.vocabulary.labels
+let save b stamp = save_expected b stamp ~valid_answer ~preview
+let permission purpose run =
+  { purpose; preview = Option.get (preview item run "book" purpose) }
+
+let review path =
+  let at f = with_profile path "A" (fun t -> ok (define t draft); f (work t)) in
+  let read b = only (ok (examples b)) in
+  let local = permission Local_training None in
+  let decision = Save ("book", Some local) in
+  let first = at (fun a ->
+    ok (activate a ~at:1 ~authorized:true);
+    assert (record a source [item] = Ok Created);
+    let s = (read a).stamp in
+    assert (save a s (Save ("bad",None)) = Error Invalid);
+    assert (save a s (Save ("book",Some (permission (Export Sft) None))) = Error Invalid);
+    assert (save a {s with evidence=2} decision = Error Stale);
+    at (fun b ->
+      (* B commits during A's conversion. A must compare again under lock. *)
+      let interleave i r answer purpose =
+        let won = ok (save b s decision) in
+        assert (won.revision = 1);
+        preview i r answer purpose in
+      assert (save_expected a s ~valid_answer ~preview:interleave decision = Error Stale));
+    let x = read a in
+    assert (x.stamp.revision = 1 && x.runs = [] && x.answer = Some "book");
+    assert (x.grant = Some {name=draft.name; version=1; approved=x.stamp; permission=local});
+    x.stamp) in
+  at (fun b ->
+    assert ((read b).stamp = first);
+    assert (save b first Withdraw = Ok {first with revision=2}));
+  at (fun b ->
+    let x = read b in
+    assert (x.stamp.revision = 2 && x.grant = None && x.answer = Some "book" && x.runs = []);
+    assert (save b first decision = Error Stale);
+    assert (read b = x);
+    let s = ok (save b x.stamp (Save ("film",None))) in
+    assert ((read b).grant = None);
+    ok (replay_expected b s ~predictor:"rule" (Proposed "film"));
+    assert (save b s decision = Error Stale);
+    let y = read b in
+    let run = only y.runs in
+    let dpo = permission (Export Dpo) (Some run) in
+    let changed = {dpo with preview={dpo.preview with prompt="later"}} in
+    assert (save b y.stamp (Save ("book",Some changed)) = Error Invalid);
+    assert (read b = y);
+    let stamp = ok (save b y.stamp (Save ("book",Some dpo))) in
+    assert (stamp.run_id = Some run.id);
+    assert ((read b).grant = Some {name=draft.name; version=1; approved=stamp; permission=dpo}));
+  at (fun b ->
+    let x = read b in
+    assert (Option.is_some x.grant);
+    ok (replay_expected b x.stamp ~predictor:"new" Abstain);
+    let y = read b in
+    assert (y.grant = None && y.answer = Some "book" && y.stamp.revision=x.stamp.revision);
+    assert (save b x.stamp Withdraw = Error Stale);
+    ok (delete_family b ~family:source.family);
+    assert (save b y.stamp decision = Error Stale));
+  sqlite path (fun db -> assert (scalar db "SELECT count(*) FROM reviews" = "0"))
+
 let () =
   if Array.length Sys.argv = 3 && Sys.argv.(1) = "crash-writer" then (
     let db = Sqlite3.db_open Sys.argv.(2) in
@@ -198,6 +264,7 @@ let () =
       foreign_wal (file "other");
       migration (file "prior");
       evidence (file "works");
+      review (file "reviews");
       spans (file "memo");
       recovery (file "forward") [1;2;3;4;2;4];
       recovery (file "reverse") [4;4;3;2;2;1])

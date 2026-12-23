@@ -77,6 +77,13 @@ items with occurrence keys. The host decides which values and spans are
 valid. `Store.examples` reads one snapshot. No run, an abstention and an
 explicit proposal are distinct. `Store.assess` adds advice, never an answer.
 
+Use `Store.save_expected` with the displayed stamp and current host
+validation rules. A label needs no run and grants nothing by itself.
+Local reuse and run-scoped export are separate choices. Confirm the exact
+preview bytes. Read only the current snapshot's grant; replay keeps the
+answer but invalidates permission. Withdrawal advances the review even
+when the answer is unchanged. No operation here actually exports data.
+
 ## Optional: compare with Cap
 
 Set `CAP_CHECKOUT` to a local Git repository containing the revision below.

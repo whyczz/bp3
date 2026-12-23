@@ -31,6 +31,10 @@ type 'a assessment = {
   reason : string;
   suggestion : 'a option;
 }
+type purpose = Local_training | Export of Evals.format
+type permission = { purpose : purpose; preview : Review.preview }
+type grant = { name : string; version : int; approved : stamp; permission : permission }
+type 'a decision = Save of 'a * permission option | Withdraw
 type ('i, 'c, 'p, 'a) example = {
   source : source;
   item : ('i, 'c) item;
@@ -38,6 +42,7 @@ type ('i, 'c, 'p, 'a) example = {
   runs : 'p run list;
   assessments : 'a assessment list;
   answer : 'a option;
+  grant : grant option;
 }
 
 (** Bind the exact stored version to its compiled witnesses. Host validates
@@ -70,3 +75,13 @@ val examples : ('i, 'c, 'p, 'a) bound ->
 val replay_expected : ('i, 'c, 'p, 'a) bound -> stamp -> predictor:string ->
   'p prediction -> (unit, error) result
 val assess : ('i, 'c, 'p, 'a) bound -> 'a assessment -> (unit, error) result
+
+(** Validate outside the write lock. Supply the host's current answer rule
+    and pure encoder of the exact approved prompt and targets. Export
+    requires a proposal; Dpo also requires a distinct rejected target.
+    Withdraw keeps the answer and, like Save, advances the review revision
+    once. Only the resulting stamp may carry the requested permission. *)
+val save_expected : ('i, 'c, 'p, 'a) bound -> stamp ->
+  valid_answer:('a -> bool) ->
+  preview:(('i, 'c) item -> 'p run option -> 'a -> purpose -> Review.preview option) ->
+  'a decision -> (stamp, error) result

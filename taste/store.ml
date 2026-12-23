@@ -20,7 +20,7 @@ let verify db host profile =
   if marker <> [[|int 0x54535445|]] then Error Foreign_store else
   let* schema = rows db "PRAGMA user_version" [] in
   match schema with
-  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L as version)|]] ->
+  | [[|Sqlite3.Data.INT (1L | 2L | 3L | 4L | 5L as version)|]] ->
       let* header = rows db "SELECT host,profile FROM taste_profile" [] in
       (match header with
        | [row] when row = [|text host; text profile|] -> Ok version
@@ -59,7 +59,7 @@ let migrate db version =
       reason TEXT NOT NULL, suggestion TEXT);
     PRAGMA user_version = 3;
   |} in
-  if version >= 4L then Ok () else
+  let* () = if version >= 4L then Ok () else
   exec db {|
     CREATE TABLE capture(
       name TEXT NOT NULL, version INTEGER NOT NULL, at_position INTEGER NOT NULL,
@@ -70,6 +70,15 @@ let migrate db version =
       name TEXT NOT NULL, kind TEXT NOT NULL, identifier TEXT NOT NULL,
       PRIMARY KEY(name,kind,identifier));
     PRAGMA user_version = 4;
+  |} in
+  if version >= 5L then Ok () else
+  exec db {|
+    CREATE TABLE reviews(
+      item TEXT NOT NULL REFERENCES items ON DELETE CASCADE,
+      revision INTEGER NOT NULL, run_id INTEGER REFERENCES runs, answer TEXT NOT NULL,
+      purpose TEXT, prompt TEXT, preferred TEXT, rejected TEXT,
+      PRIMARY KEY(item,revision));
+    PRAGMA user_version = 5;
   |}
 
 let dedicated_file path =
@@ -158,6 +167,10 @@ type 'a assessment = {
   reason : string;
   suggestion : 'a option;
 }
+type purpose = Local_training | Export of Evals.format
+type permission = { purpose : purpose; preview : Review.preview }
+type grant = { name : string; version : int; approved : stamp; permission : permission }
+type 'a decision = Save of 'a * permission option | Withdraw
 type ('i, 'c, 'p, 'a) example = {
   source : source;
   item : ('i, 'c) item;
@@ -165,6 +178,7 @@ type ('i, 'c, 'p, 'a) example = {
   runs : 'p run list;
   assessments : 'a assessment list;
   answer : 'a option;
+  grant : grant option;
 }
 
 let bind store (draft : Descriptor.t) bindings =
@@ -310,6 +324,39 @@ let read_assessment shape item_id evidence = function
         judge; policy; disposition; reason; suggestion }
   | _ -> Error Storage
 
+(* A permission belongs to exactly one review and optional run. Neither
+   later reviews nor new runs inherit it. Keep the history append-only. *)
+let permission_of_row purpose prompt preferred rejected =
+  match purpose, prompt, preferred, rejected with
+  | Sqlite3.Data.NULL, Sqlite3.Data.NULL, Sqlite3.Data.NULL, Sqlite3.Data.NULL -> Ok None
+  | TEXT kind, TEXT prompt, TEXT preferred, data ->
+      let* purpose = match kind with
+        | "local" -> Ok Local_training | "sft" -> Ok (Export Sft)
+        | "dpo" -> Ok (Export Dpo) | _ -> Error Storage in
+      let+ rejected = optional (function
+        | Sqlite3.Data.TEXT x -> Ok x | _ -> Error Storage) data in
+      Some { purpose; preview = { Review.prompt; preferred; rejected } }
+  | _ -> Error Storage
+
+let reviewed b item_id evidence run_id =
+  let* review = rows b.store.db {|
+    SELECT revision,run_id,answer,purpose,prompt,preferred,rejected
+    FROM reviews WHERE item=? ORDER BY revision DESC LIMIT 1|} [text item_id] in
+  match review with
+  | [] -> Ok ({item_id; evidence; revision = 0; run_id}, None, None)
+  | [[|Sqlite3.Data.INT n; run; TEXT raw; purpose; prompt; preferred; rejected|]] ->
+      let* revision = number n in
+      let* answer = Value.decode b.bindings.answer raw in
+      let stamp = { item_id; evidence; revision; run_id } in
+      let+ permission = permission_of_row purpose prompt preferred rejected in
+      let grant =
+        if run <> nullable int run_id then None else
+        Option.map (fun permission ->
+          { name = b.draft.name; version = b.draft.version; approved = stamp; permission })
+          permission in
+      stamp, Some answer, grant
+  | _ -> Error Storage
+
 let read_example b = function
   | [|Sqlite3.Data.TEXT event; TEXT family; INT version; INT pos; TEXT item_id;
       INT generation; TEXT key; TEXT raw_input; TEXT raw_context|] ->
@@ -327,27 +374,31 @@ let read_example b = function
       let* advice = rows db {|
         SELECT revision,run_id,judge,policy,disposition,reason,suggestion
         FROM assessments WHERE item=? ORDER BY id|} [text item_id] in
-      let+ assessments = traverse (read_assessment b.bindings.answer item_id evidence) advice in
+      let* assessments = traverse (read_assessment b.bindings.answer item_id evidence) advice in
+      let+ stamp,answer,grant = reviewed b item_id evidence run_id in
       { source = { event; family; source_version; position = Some position }; item = {key; input; context};
-        stamp = { item_id; evidence; revision = 0; run_id }; runs; assessments; answer = None }
+        stamp; runs; assessments; answer; grant }
   | _ -> Error Storage
 
-let examples b =
+let snapshot b item_id =
   transaction ~read_only:true b.store.db (fun () ->
     let* data = rows b.store.db {|
       SELECT e.event,e.family,e.source_version,e.position,i.id,i.evidence,
              i.item_key,i.input,i.context
       FROM events e JOIN items i ON i.event_id=e.id
-      WHERE e.name=? AND e.version=? ORDER BY e.position,e.event,i.ordinal|} (scope b) in
+      WHERE e.name=? AND e.version=? AND (?3 IS NULL OR i.id=?3)
+      ORDER BY e.position,e.event,i.ordinal|} (scope b @ [nullable text item_id]) in
     traverse (read_example b) data)
+
+let examples b = snapshot b None
 
 let check_stamp b expected =
   let* current = rows b.store.db {|
-    SELECT i.evidence,(SELECT max(id) FROM runs WHERE item=i.id)
+    SELECT i.evidence,(SELECT max(id) FROM runs WHERE item=i.id),
+           coalesce((SELECT max(revision) FROM reviews WHERE item=i.id),0)
     FROM items i JOIN events e ON i.event_id=e.id
     WHERE e.name=? AND e.version=? AND i.id=?|} (scope b @ [text expected.item_id]) in
-  if expected.revision = 0 &&
-     current = [[|int expected.evidence; nullable int expected.run_id|]]
+  if current = [[|int expected.evidence; nullable int expected.run_id; int expected.revision|]]
   then Ok () else Error Stale
 
 let replay_expected b expected ~predictor prediction =
@@ -375,3 +426,50 @@ let assess b a =
       VALUES(?,?,?,?,?,?,?,?)|}
       [text s.item_id; int s.revision; nullable int s.run_id; text a.judge;
        text a.policy; text status; text a.reason; edit])
+
+let permission_fields = function
+  | None -> List.init 4 (fun _ -> Sqlite3.Data.NULL)
+  | Some {purpose; preview = {prompt; preferred; rejected}} ->
+      let kind = match purpose with
+        | Local_training -> "local" | Export Sft -> "sft" | Export Dpo -> "dpo" in
+      [text kind; text prompt; text preferred; nullable text rejected]
+
+let valid_preview purpose run (p : Review.preview) =
+  List.for_all valid (p.prompt :: p.preferred :: Option.to_list p.rejected) &&
+  match purpose,run,p.rejected with
+  | Local_training,_,None -> true
+  | Export Sft,Some {prediction=Proposed _; _},None -> true
+  | Export Dpo,Some {prediction=Proposed _; _},Some other -> other <> p.preferred
+  | _ -> false
+
+let prepare_review x ~valid_answer ~preview decision =
+  match decision with
+  | Withdraw ->
+      (match x.answer with Some answer -> Ok (answer,None) | None -> Error Invalid)
+  | Save (answer,_) when not (valid_answer answer) -> Error Invalid
+  | Save (answer,None) -> Ok (answer,None)
+  | Save (answer,Some permission) ->
+      let run = List.nth_opt (List.rev x.runs) 0 in
+      if valid_preview permission.purpose run permission.preview &&
+         preview x.item run answer permission.purpose = Some permission.preview
+      then Ok (answer,Some permission) else Error Invalid
+
+let save_expected b expected ~valid_answer ~preview decision =
+  (* Convert against a consistent snapshot outside the write transaction.
+     No caller code runs between the guarded comparison and the append. *)
+  let* current = snapshot b (Some expected.item_id) in
+  match current with
+  | [x] when x.stamp = expected ->
+      if expected.revision = max_int then Error Invalid else
+      let* answer,permission = prepare_review x ~valid_answer ~preview decision in
+      let* raw = Value.encode b.bindings.answer answer in
+      let next = { expected with revision = expected.revision + 1 } in
+      transaction b.store.db (fun () ->
+        let* () = check_stamp b expected in
+        let+ () = write b.store.db {|
+          INSERT INTO reviews(item,revision,run_id,answer,purpose,prompt,preferred,rejected)
+          VALUES(?,?,?,?,?,?,?,?)|}
+          ([text next.item_id; int next.revision; nullable int next.run_id; text raw]
+            @ permission_fields permission) in
+        next)
+  | _ -> Error Stale
