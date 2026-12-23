@@ -468,7 +468,13 @@ let git_show ref_ path =
       let v = if code = 0 then Some out else None in
       Hashtbl.replace show_cache key v; v
 
+let has_rev_expr_chars s =
+  String.contains s '~' || String.contains s '^' || String.contains s ':'
+  || Util.contains_sub s "@{"
+
 let resolve_commit_fast ~root refname =
+  if has_rev_expr_chars refname then `Fallback
+  else
   match Git_discover.discover root with
   | None -> `Fallback
   | Some info ->

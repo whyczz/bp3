@@ -81,7 +81,7 @@ type claims_chapter = {
 
 type craft_rule = {
   cr_id : string;
-  cr_scope : string;        (* "design" | "data" | "state" | "functions" | "errors" | "modules" *)
+  cr_scope : string;        (* "design" | "data" | "state" | "functions" | "errors" | "modules" | "tests" *)
   cr_when : string;
   cr_prefer : string;
   cr_avoid : string;
