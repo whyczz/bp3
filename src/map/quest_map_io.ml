@@ -732,6 +732,110 @@ let resolve_commit_r raw_commit : (string, cli_err) result =
   | Some sha -> Ok sha
   | None -> cli_not_found "commit" raw_commit
 
+let not_ready slug message =
+  cli_error Names.e_not_ready (`Assoc ["map",json_str slug]) message 1
+
+let ancestry ~root ancestor tip =
+  match run_status ~env:["GIT_NO_REPLACE_OBJECTS=1"]
+      ["git";"-C";root;"merge-base";"--is-ancestor";ancestor;tip] with
+  | 0 -> Ok true
+  | 1 -> Ok false
+  | _ -> cli_error Names.e_verify_failed
+      (`Assoc ["ancestor",json_str ancestor; "tip",json_str tip]) "Cannot establish Git ancestry" 1
+
+let parents_at ~root commit =
+  let* header = Map_store.git_read root commit ["cat-file";"commit";commit] in
+  let rec loop = function
+    | [] | ""::_ -> []
+    | line::rest when String.starts_with ~prefix:"parent " line ->
+        String.sub line 7 (String.length line-7) :: loop rest
+    | _::rest -> loop rest in
+  Ok (loop (String.split_on_char '\n' header))
+
+let landed_node owner (node:Quest_spec.node_spec) =
+  let reject () = not_ready owner ("Missing landed evidence: " ^ node.id) in
+  match Store.fold_node owner node.id with
+  | Some (_,state,text) when state.st="landed" && state.node_kind=node.kind ->
+      let history = Store.history_of_text text in
+      (match node.kind, state.last_commit with
+       | (Human_gate | Human_actor), _ when state.approved_decider <> None -> Ok (node.id,None)
+       | (Human_gate | Human_actor), _ -> reject ()
+       | _,Some sha ->
+           let handoff = List.exists (fun (r:Store.revision_entry) ->
+             r.rev_commit=sha && r.rev_cycle=state.cycle) history.revisions in
+           let graded = node.kind <> Code || (state.grade_ok &&
+             List.exists (fun (g:Store.grade_entry) ->
+               g.gr_commit=Some sha && g.gr_cycle=state.cycle && g.gr_verdict="ship")
+               history.grades) in
+           if handoff && graded then Ok (node.id,Some sha) else reject ()
+       | _,None -> reject ())
+  | _ -> reject ()
+
+let contributor_nodes ~root ~reference owner =
+  let* book = Map_store.blob ~root ~commit:reference (Store.quest_json_path owner) in
+  match Quest_spec.parse_string book.bytes, Store.fold_quest owner with
+  | Ok spec, Some (row,state,_,_,_) when spec.quest=owner && row.q_status="active" &&
+                                        state.st <> "deleted" ->
+      let nodes = spec.chapters.ch_nodes in
+      let ids = List.map (fun (n:Quest_spec.node_spec) -> n.id) nodes in
+      if List.sort compare ids <> List.sort compare (Store.list_nodes owner)
+      then not_ready owner "Ledger and approved node roster differ"
+      else
+        List.fold_left (fun acc n ->
+          let* prior = acc in
+          let+ node = landed_node owner n in node::prior) (Ok []) nodes
+  | _ -> not_ready owner "Missing approved or active contributor"
+
+let check_tip ~root ~owner ~tip commits =
+  let* () = result_iter (fun sha ->
+    let* present = ancestry ~root sha tip in
+    if present then Ok () else not_ready owner "Landed commit missing from quest tip") commits in
+  (* Only Stage A material may follow the last landed revision. *)
+  let allowed path = path = Layout.quest_dir owner ^ "/feedback.json" ||
+    String.starts_with ~prefix:(Layout.quest_dir owner ^ "/demo/") path in
+  let rec covered = function
+    | [] -> not_ready owner "Unreviewed delta after landed revisions"
+    | sha::rest ->
+        let* delta = Map_store.git_read root owner
+            ["diff";"--name-only";"--no-renames";"-z";sha;tip;"--"] in
+        if List.for_all (fun p -> p="" || allowed p) (String.split_on_char '\000' delta)
+        then Ok () else covered rest in
+  covered commits
+
+let contribution ~root ~reference (e:Quest_map.map_event) =
+  match e.me_quest,e.me_wave,e.me_commit_sha with
+  | Some owner, Some wave, Some merge ->
+      let* nodes = contributor_nodes ~root ~reference owner in
+      let commits = List.filter_map snd nodes in
+      let* branch = Map_store.fresh_tip ~root (Layout.work_branch owner) in
+      let* tip, parents = match commits, branch with
+        | [], (None | Some _) ->
+            if branch=None || branch=Some merge then Ok (None,[])
+            else not_ready owner "Outstanding commitless branch"
+        | _,None -> not_ready owner "Missing quest branch"
+        | _,Some tip ->
+            let* () = check_tip ~root ~owner ~tip commits in
+            let* parents = parents_at ~root merge in
+            (match parents with
+             | [first;second] when second = tip ->
+                 let* previous = ancestry ~root tip first in
+                 if previous then not_ready owner "Contributor already included"
+                 else
+                   let* () = result_iter (fun commit ->
+                     let* included = ancestry ~root commit first in
+                     if included then not_ready owner "Misattributed landed commit" else Ok ()) commits in
+                   Ok (Some tip,parents)
+             | _ -> not_ready owner "Wrong contributor parent") in
+      Ok Quest_map.{owner;wave;event_id=e.me_id;merge;parents;tip;nodes}
+  | _ -> Map_store.invalid "merge" "Incomplete contributor event"
+
+let contributions ~root ~reference events =
+  let add acc (e:Quest_map.map_event) =
+    let* rows = acc in
+    if e.me_edge <> "quest_merged" then Ok rows
+    else let+ row = contribution ~root ~reference e in row::rows in
+  let+ rows = List.fold_left add (Ok []) events in List.rev rows
+
 let do_start_r args : (int, cli_err) result =
   let* fl = parse_write_flags ~cmd:"start" ~allowed:[ "--branch"; "--reason" ] args in
   let* slug = require_opt ~msg:"bp3 map start requires <slug>" fl.wf_slug in

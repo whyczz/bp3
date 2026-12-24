@@ -1327,8 +1327,38 @@ let case_combined _ =
   let none = ok (combined_contract ~members:[q] ~landed ~reference ~source [q,empty b,empty a]) in
   assert_bool "verified empty" (pass none [] && not (pass none [mixed 90]))
 
+let case_assembled _ =
+  let open Quest_map in
+  let spec = reviewed_spec () in
+  let spec = {spec with quests=List.map (fun q -> match q.q_slug with
+    | "b" -> {q with q_depends_on=[]}
+    | "c" -> {q with q_depends_on=["a";"b"]}
+    | _ -> q) spec.quests} in
+  let a = {owner="a";wave=1;event_id=2;merge="ma";parents=["base";"ta"];
+           tip=Some "ta";nodes=["build",Some "ra"]} in
+  let b = {a with owner="b";event_id=3;merge="mb";parents=["ma";"tb"];
+           tip=Some "tb";nodes=["run",Some "rb"]} in
+  let proof = {opened=4;completed=5;number=1;checked="mb";topology=graph_digest spec} in
+  let eligible ?(receipt=Some proof) ?(head="mb") ?(wave=2) rows =
+    terminal_eligibility ~spec ~terminal:"c" ~wave ~base:"base" ~head ~active:true
+      ~unlocked:false ~proof:receipt rows |> Result.is_ok in
+  assert_bool "assembled" (eligible [a;b]);
+  List.iter (fun rows -> assert_bool "invalid chain" (not (eligible rows)))
+    [[b];[a;a;b];[a;{b with parents=["base";"tb"]}];[a;{b with parents=["ma";"ta"]}];
+     [a;{b with wave=2}];[a;{b with event_id=6}];[a;{b with nodes=[]}]];
+  assert_bool "wrong wave" (not (eligible ~wave:3 [a;b]));
+  assert_bool "stale HEAD" (not (eligible ~head:"other" [a;b]));
+  assert_bool "missing receipt" (not (eligible ~receipt:None [a;b]));
+  List.iter (fun receipt -> assert_bool "bad proof" (not (eligible ~receipt:(Some receipt) [a;b])))
+    [{proof with checked="old"};{proof with number=2};{proof with topology="old"};
+     {proof with completed=3}];
+  let approval = {b with merge="ma";tip=None;parents=[];nodes=["approve",None]} in
+  assert_bool "commitless approval" (eligible ~head:"ma"
+    ~receipt:(Some {proof with checked="ma"}) [a;approval])
+
 let suite =
   "quest_map" >::: [
+    "case_assembled" >:: case_assembled;
     "case_combined" >:: case_combined;
     "case_policy" >:: case_policy;
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;

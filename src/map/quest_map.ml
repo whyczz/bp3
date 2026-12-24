@@ -1488,6 +1488,66 @@ let combined_checks contract ~binding raw =
   let+ report = Workload_evidence.evaluate ~approved:contract.bindings ~expected (Some raw) in
   Workload_evidence.satisfied report
 
+type contribution = {
+  owner : string; wave : int; event_id : int; merge : string;
+  parents : string list; tip : string option; nodes : (string * string option) list;
+}
+
+type wave_proof = {
+  opened : int; completed : int; number : int; checked : string; topology : string;
+}
+
+(* Compute the fixed schedule from the approved DAG, not the live ready set. *)
+let schedule spec =
+  let rec step wave assigned remaining =
+    match remaining with
+    | [] -> Ok assigned
+    | _ ->
+        let satisfied dep = List.mem_assoc dep assigned ||
+          not (List.exists (fun q -> q.q_slug = dep) spec.quests) in
+        let ready, rest = List.partition (fun q -> List.for_all satisfied q.q_depends_on) remaining in
+        if ready = [] then Error "cyclic contributor graph"
+        else step (wave+1) (List.map (fun q -> q.q_slug,wave) ready @ assigned) rest in
+  step 1 [] spec.quests
+
+let assembled ~spec ~through ~base ~head rows =
+  let open Syntax.Result_syntax in
+  let* waves = schedule spec in
+  let expected = List.filter (fun (_,w) -> w <= through) waves in
+  let actual = List.map (fun c -> c.owner,c.wave) rows in
+  let rec serial previous last_wave last_id = function
+    | [] -> if previous = head then Ok () else Error "assembled tip changed"
+    | c::rest ->
+        let commits = List.filter_map snd c.nodes in
+        let valid = match c.tip, c.parents with
+          | None, [] -> commits = [] && c.merge = previous
+          | Some tip, [first;second] ->
+              commits <> [] && first = previous && second = tip && first <> second
+          | _ -> false in
+        if not valid || c.nodes = [] || c.event_id <= last_id || c.wave < last_wave
+        then Error ("invalid serial contribution: " ^ c.owner)
+        else serial c.merge c.wave c.event_id rest in
+  if through < 1 || not (List.exists (fun (_,w) -> w=through) waves)
+     || List.sort compare expected <> List.sort compare actual
+  then Error "incomplete, duplicate or misattributed contributors"
+  else serial base 0 0 rows
+
+let terminal_eligibility ~spec ~terminal ~wave ~base ~head ~active ~unlocked ~proof rows =
+  let open Syntax.Result_syntax in
+  let* sink = integration_terminal spec in
+  let* waves = schedule spec in
+  let manual = List.exists (fun q -> q.q_slug=terminal && q.q_manual) spec.quests in
+  if not active || sink <> Some terminal || List.assoc_opt terminal waves <> Some wave ||
+     (manual && not unlocked) then Error "terminal membership, wave or unlock mismatch"
+  else if wave = 1 then
+    if rows = [] && head = base then Ok () else Error "unexpected initial integration base"
+  else
+    let* () = assembled ~spec ~through:(wave-1) ~base ~head rows in
+    match proof with
+    | Some p when p.number = wave-1 && p.checked = head && p.topology = graph_digest spec &&
+                  p.completed > p.opened && List.for_all (fun c -> c.event_id < p.opened) rows -> Ok ()
+    | _ -> Error "missing or stale preceding wave evidence"
+
 let rollup_json ?source ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   let src = Option.value source ~default:("checkout:" ^ path) in
