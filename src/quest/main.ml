@@ -310,7 +310,7 @@ let do_node_create quest node fl id =
   let explore_max = if nkind = Explore then fl.max_iterations else None in
   if fold_node quest node <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest); ("node", json_str node)]) "Node already exists." 1;
-  let deps = List.map canon_node_id (parse_dep_list fl.depends_on) in
+  let deps = List.map canon_node_id (parse_dep_list fl.depends_on) |> Quest_spec.dedup in
   validate_deps quest node deps;
   let st = { (fresh_state ()) with
              node_kind = nkind;

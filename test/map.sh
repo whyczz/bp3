@@ -445,7 +445,8 @@ EOF
   refused attempt
   refused proof_cmd q q2 c repair --kind direct --depends-on node-terminal
   refused proof_cmd q q2 c repair --kind code
-  proof_cmd q q2 c repair --kind code --depends-on node-terminal >/dev/null
+  proof_cmd q q2 c repair --kind code --depends-on node-terminal,exp-terminal |
+    jq -e '.deps == ["node-terminal"]' >/dev/null
   refused proof_cmd release --map proof --dry-run
   echo '{"phase":"open"}' >"$index"
   refused attempt
