@@ -1451,7 +1451,7 @@ let checked_identity ~root ~slug ~desk ~source ~owner =
   | _ -> wave_error slug Names.e_worktree ("Expected owned clean detached review checkout at "^desk)
 
 let review_checkout ~root ~slug ~desk ~source ~digest =
-  let+ _ = checked_identity ~root ~slug ~desk ~source ~owner:(Some (review_owner digest)) in ()
+  let+ _ = checked_identity ~root ~slug ~desk ~source ~owner:(review_owner digest) in ()
 
 let review_exists slug path =
   try ignore (Unix.lstat path); Ok true
@@ -1462,23 +1462,15 @@ let dispose_review ~root ~slug ~desk ~source ~digest =
   let* exists = review_exists slug desk in
   if not exists then Ok () else
   let refuse () = wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk) in
-  let* locked = checked_identity ~root ~slug ~desk ~source ~owner:(Some (review_owner digest)) in
-  if not (Worktree.git_in_ok root ["worktree";"unlock";desk]) then refuse () else
-  Worktree.with_checkout_locks locked (fun () ->
-    let* unlocked = checked_identity ~root ~slug ~desk ~source ~owner:None in
-    if locked<>unlocked then refuse () else
-    (* Detach the public pathname before the final cleanliness check. A
-       replacement at that path must never become the removal target. *)
-    let* private_dir =
+  let check () = checked_identity ~root ~slug ~desk ~source ~owner:(review_owner digest) in
+  let* identity = check () in
+  Worktree.with_checkout_locks identity (fun () ->
+    let* dir =
       try Ok (Filename.temp_dir ~temp_dir:(Filename.dirname desk) ~perms:0o700 ".dispose-" "")
       with Sys_error _ | Unix.Unix_error _ -> refuse () in
-    let isolated = Filename.concat private_dir "checkout" in
     Fun.protect ~finally:(fun () ->
-      try Unix.rmdir private_dir with Unix.Unix_error _ -> ()) (fun () ->
-      if not (Worktree.git_in_ok root ["worktree";"move";desk;isolated]) then refuse () else
-      let* manifest = Worktree.review_manifest isolated in
-      Worktree.retire_review ~root ~path:isolated ~manifest ~identity:locked
-        ~check:(checked_identity ~root ~slug ~desk:isolated ~source)))
+      try Unix.rmdir dir with Unix.Unix_error _ -> ()) (fun () ->
+      Worktree.retire_review ~root ~path:desk ~dir ~identity ~check))
 
 let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in

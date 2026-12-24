@@ -773,12 +773,22 @@ case " $* " in
   *' --git-common-dir '*)
     if test -n "$contender"; then touch "$contender/ready"; fi ;;
   *' status '*)
-    if test -n "$late" && test -e "$late/unlocked" && test "$2" = "$late/desk"; then
+    if test -n "$swap" && test "$2" = "$swap/desk"; then
+      "$real" "$@" && "$real" -C "$swap/desk" switch -qc '(detached)' HEAD
+      exit $?
+    fi
+    if test -n "$late$race$stage" && test "${2##*/}" = desk; then
+      admin=$("$real" -C "$2" rev-parse --absolute-git-dir) || exit 1
+      if test ! -e "$admin/index.lock"; then exec "$real" "$@"; fi
+    fi
+    if test -n "$late" && test "$2" = "$late/desk"; then
       "$real" "$@" || exit 1
       echo preserve >"$late/desk/private.ignored"
       exit 0
     fi
-    if test -n "$race" && test -f "$race/unlocked" && test "$2" = "$race/desk"; then
+    if test -n "$race" && test "$2" = "$race/desk"; then
+      touch "$race/fenced"
+      await_file "$race/go"
       "$real" "$@" || exit 1
       if "$real" -C "$2" switch -qc late HEAD 2>"$race/switch"; then
         touch "$race/switched"
@@ -788,7 +798,7 @@ case " $* " in
       fi
       exit 0
     fi
-    if test -n "$stage" && test "${2##*/}" = checkout; then
+    if test -n "$stage" && test "$2" = "$stage/desk"; then
       "$real" "$@" || exit 1
       if "$real" worktree move "$2" "$stage/moved" 2>"$stage/blocked"; then
         "$real" worktree move "$stage/foreign" "$2" || exit 1
@@ -800,15 +810,6 @@ case " $* " in
     fi
     if test -n "$drift" && test -f "$drift/review.md" && test "$2" = "$drift/desk"; then
       "$real" update-ref refs/heads/master "$tip" || exit 1
-    fi ;;
-  *' worktree unlock '*)
-    if test -n "$swap"; then
-      "$real" "$@" && "$real" -C "$swap/desk" switch -qc '(detached)' HEAD
-      exit $?
-    fi
-    if test -n "$late"; then
-      "$real" "$@" && touch "$late/unlocked"
-      exit $?
     fi ;;
   *' worktree list --porcelain -z '*)
     if test -n "$held"; then
@@ -822,11 +823,8 @@ case " $* " in
     fi
     if test -n "$reuse"; then
       "$real" worktree prune --expire now || exit 1
-      for archive in "$reuse"/.dispose-*/files; do
-        other=$(dirname "$archive")/checkout
-        "$real" worktree add -q --detach "$other" master || exit 1
-        echo retain >"$other/private.ignored"
-      done
+      "$real" worktree add -q --detach "$reuse/desk" master || exit 1
+      echo retain >"$reuse/desk/private.ignored"
     fi
     if test -n "$retiring"; then
       "$real" worktree prune --expire now || exit 1
@@ -834,20 +832,10 @@ case " $* " in
       kill -KILL "$(cat "$writer")"
       exit 1
     fi
-    if test -n "$replace"; then
-      if test -d "$replace/desk"; then
-        "$real" worktree move "$replace/desk" "$replace/other" || exit 1
-      fi
-      "$real" worktree add -q --detach "$replace/desk" master || exit 1
-    fi ;;
+    ;;
 esac
 if test -n "$race"; then
   case " $* " in
-    *' worktree unlock '*)
-      "$real" "$@" || exit 1
-      touch "$race/unlocked"
-      await_file "$race/go"
-      exit 0 ;;
     *' worktree list --porcelain -z '*)
       "$real" "$@" || exit 1
       "$real" update-ref refs/heads/master HEAD
@@ -919,7 +907,7 @@ EOF
     fail "discarded late ignored file"
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
-  grep -q preserve "$dir"/.dispose-*/checkout/private.ignored
+  grep -q preserve "$dir/desk/private.ignored"
   abandon_review
   (
     cd "$dir/desk"
@@ -958,7 +946,8 @@ EOF
     fail "accepted reused retirement path"
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
-  grep -qx retain "$dir"/.dispose-*/checkout/private.ignored
+  grep -qx retain "$dir/desk/private.ignored"
+  test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
   abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
   echo busy >"$admin/index.lock"
@@ -990,7 +979,7 @@ EOF
   echo staged >"$dir/foreign/notes"
   git -C "$dir/foreign" add notes
   echo unstaged >"$dir/foreign/notes"
-  PATH="$work/review-bin:$PATH" real="$real" replace="$dir" stage="$dir" "$review_bin" "${wave[@]}" >/dev/null
+  PATH="$work/review-bin:$PATH" real="$real" stage="$dir" "$review_bin" "${wave[@]}" >/dev/null
   test ! -e "$dir/moved"
   grep -qi locked "$dir/blocked"
   test "$foreign" = "$(git -C "$dir/foreign" rev-parse --absolute-git-dir)"
@@ -998,7 +987,7 @@ EOF
   grep -qx unstaged "$dir/foreign/notes"
   test ! -e "$dir/staged"
   grep -q index.lock "$dir/conflict"
-  test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
+  test ! -e "$dir/desk"
 
   review_gate
   "$review_bin" "${wave[@]}" >"$work/pending"
@@ -1015,12 +1004,14 @@ EOF
   PATH="$work/review-bin:$PATH" real="$real" race="$dir" "$review_bin" "${wave[@]}" >"$work/result" &
   reviewer=$!
   for _ in {1..250}; do
-    test ! -e "$dir/unlocked" || break
+    test ! -e "$dir/fenced" || break
     sleep .02
   done
-  test -e "$dir/unlocked" || { touch "$dir/go"; fail "did not reach cleanup"; }
+  test -e "$dir/fenced" || { touch "$dir/go"; fail "did not reach cleanup"; }
   (
     PATH="$work/review-bin:$PATH" real="$real" contender="$dir" "$review_bin" worktree remove "$dir/desk" >/dev/null || :
+    # The retired record now names this path until ordinary Git maintenance.
+    git worktree prune --expire now
     "$review_bin" worktree create "$dir/desk" --commit "$sha" >"$work/new"
     touch "$dir/replaced"
   ) &

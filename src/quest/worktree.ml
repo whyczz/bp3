@@ -100,18 +100,14 @@ let checkout_identity ~common ~path ~owner =
   let matches name expected =
     let file = Filename.concat admin name in
     (Unix.lstat file).st_kind=Unix.S_REG && String.trim (read_file_or file "")=expected in
-  let lock_matches () = match owner with
-    | Some reason -> matches "locked" reason
-    | None ->
-        try ignore (Unix.lstat (Filename.concat admin "locked")); false
-        with Unix.Unix_error (Unix.ENOENT,_,_) -> true in
+  let inode p = let s = Unix.lstat p in s.st_dev,s.st_ino in
   try
     let dotgit = Filename.concat path ".git" in
     let registration = Unix.lstat dotgit in
     if rc=0 && admin<>"" && Unix.realpath path=path && registration.st_kind=Unix.S_REG &&
        Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
-       matches "gitdir" dotgit && lock_matches ()
-    then Some (admin,registration.st_dev,registration.st_ino,(Unix.stat admin).st_ino)
+       matches "gitdir" dotgit && matches "locked" owner
+    then Some (admin,inode admin,inode path,inode dotgit,inode (Filename.concat admin "locked"))
     else None
   with Unix.Unix_error _ | Sys_error _ -> None
 
@@ -131,7 +127,7 @@ let with_checkout_lock admin name f =
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
     Fun.protect ~finally:release f)
 
-let with_checkout_locks (admin,_,_,_) f =
+let with_checkout_locks (admin,_,_,_,_) f =
   with_checkout_lock admin "HEAD.lock" (fun () ->
     with_checkout_lock admin "index.lock" f)
 
@@ -181,8 +177,8 @@ let review_manifest ?registration path =
   with Sys_error _ | Unix.Unix_error _ | End_of_file ->
     cli_error Names.e_worktree (`Assoc ["path",json_str path]) "Cannot inspect retained review files." 1
 
-let retire_review ~root ~path ~manifest ~identity:((admin,_,_,_) as identity) ~check =
-  let dir = Filename.dirname path in
+let retire_review ~root ~path ~dir ~identity ~check =
+  let admin,_,directory,pointer_id,lock_id = identity in
   let archive = Filename.concat dir "files" and registration = Filename.concat dir "registration" in
   let refuse () = cli_error Names.e_worktree (`Assoc ["path",json_str dir])
       ("Inspect retained review files at "^dir) 1 in
@@ -190,29 +186,34 @@ let retire_review ~root ~path ~manifest ~identity:((admin,_,_,_) as identity) ~c
     try ignore (Unix.lstat file); refuse ()
     with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
        | Unix.Unix_error _ -> refuse () in
-  (* Fence moves on the original admin directory, not whichever worktree
-     happens to occupy the path. Git treats an empty locked file as a
-     worktree lock without a reason. Verify ownership under all three locks. *)
-  let* () = with_checkout_lock admin "locked" (fun () ->
-    let* moved = check ~owner:(Some "") in
-    if moved<>identity then refuse () else
-    let* () = missing registration in
-    let* () = missing archive in
+  (* The original Git ownership lock fences moves and pruning from
+     allocation through archival. Never unlock a public path to move it. *)
+  let* manifest = review_manifest path in
+  let* current = check () in
+  if current<>identity then refuse () else
+  let* observed = review_manifest path in
+  if observed<>manifest then refuse () else
+  let* () = missing registration in
+  let* () = missing archive in
+  let lock = Filename.concat admin "locked" and pointer = Filename.concat path ".git" in
+  let inode file = let s = Unix.lstat file in s.st_dev,s.st_ino in
+  let* () =
     try
-      let pointer = Filename.concat path ".git" in
-      let _,dev,ino,_ = identity and current = Unix.lstat pointer in
-      if current.st_dev<>dev || current.st_ino<>ino then refuse () else begin
-        (* Detach before releasing the move lock, even on interruption. *)
+      if inode lock<>lock_id || inode path<>directory || inode pointer<>pointer_id then refuse ()
+      else begin
         Unix.rename pointer registration;
-        Unix.rename path archive;
-        Ok ()
+        if inode registration<>pointer_id || inode path<>directory then refuse ()
+        else (Unix.rename path archive; Ok ())
       end
-    with Unix.Unix_error _ -> refuse ()) in
+    with Unix.Unix_error _ -> refuse () in
   let verify () =
     let* () = missing path in
     let* retained = review_manifest ~registration archive in
     if retained=manifest then Ok () else refuse () in
   let* () = verify () in
+  let* () =
+    try if inode lock<>lock_id then refuse () else (Unix.unlink lock; Ok ())
+    with Unix.Unix_error _ -> refuse () in
   (* Removal by pathname can delete a replacement between the last
      observation and Git's lookup. Only inspect the retired registration;
      Git's normal maintenance owns reclamation of prunable metadata. *)
