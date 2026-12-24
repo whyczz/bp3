@@ -85,20 +85,23 @@ let abs_path p =
 let git_in dir args = run_capture ("git" :: "-C" :: dir :: args)
 let git_in_ok dir args = run_status ("git" :: "-C" :: dir :: args) = 0
 
+let common_dir_at root =
+  let common,rc = git_in root ["rev-parse";"--path-format=absolute";"--git-common-dir"] in
+  if rc=0 && common<>"" then Ok (canon common)
+  else cli_error Names.e_worktree (`Assoc []) "Cannot resolve repository for desk operations." 1
+
 (* A reserved path and matching HEAD alone do not prove ownership. Git
    records the lock reason during add, before control returns to the caller. *)
-let locked_checkout ~path ~owner =
+let locked_checkout ~common ~path ~owner =
   let admin,rc = git_in path ["rev-parse";"--absolute-git-dir"] in
   let matches name expected =
     let file = Filename.concat admin name in
     (Unix.lstat file).st_kind=Unix.S_REG && String.trim (read_file_or file "")=expected in
   try
-    match git_common_dir () with
-    | Some common when rc=0 && Unix.realpath path=path &&
-        (Unix.lstat (Filename.concat path ".git")).st_kind=Unix.S_REG &&
-        Filename.dirname (Unix.realpath admin)=Filename.concat (canon common) "worktrees" ->
-        matches "gitdir" (Filename.concat path ".git") && matches "locked" owner
-    | _ -> false
+    rc=0 && Unix.realpath path=path &&
+    (Unix.lstat (Filename.concat path ".git")).st_kind=Unix.S_REG &&
+    Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
+    matches "gitdir" (Filename.concat path ".git") && matches "locked" owner
   with Unix.Unix_error _ | Sys_error _ -> false
 
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
@@ -523,13 +526,15 @@ let save_record_r r : (bool, cli_err) result =
 (* Filesystem mutations are outside SQLite. Use one stable per-repository
    advisory lock from the last live identity check through the optional
    cleanup. Closing the descriptor releases it even after interruption. *)
-let with_desk_lock f =
+let with_desk_lock ?root f =
   let acquire () =
     try
-      let* common = match git_common_dir () with
-        | Some path -> Ok (Unix.realpath path)
-        | None -> cli_error Names.e_worktree (`Assoc [])
-            "Cannot resolve the common Git directory for the desk lock." 1 in
+      let* common = match root with
+        | Some root -> common_dir_at root
+        | None -> (match git_common_dir () with
+            | Some path -> Ok (Unix.realpath path)
+            | None -> cli_error Names.e_worktree (`Assoc [])
+                "Cannot resolve the common Git directory for the desk lock." 1) in
       let dir = Store_db.statusline_cache_dir ~git_common_dir:common in
       Util.mkdir_p dir;
       let fd = Unix.openfile (Filename.concat dir "desks.lock")

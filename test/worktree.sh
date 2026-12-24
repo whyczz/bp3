@@ -739,19 +739,39 @@ EOF
   "$review_bin" map merged last --quest sink --commit "$sha" --reason assembled >/dev/null
   index="$work/phase"
   wave=(map wave-pass last --wave 1 --commit "$sha" --reason fixture --evidence "$index")
-  echo '{"phase":"open"}' >"$index"
-  "$review_bin" "${wave[@]}" >"$work/open"
-  dir=$(jq -er .directory "$work/open")
-  mkdir -p "$dir"
-  jq --arg out "$(./fixture-gate)" '{attempt,binding,command:.candidate.gate,exit:0,output:$out,
-     head_before:.candidate.source,head_after:.candidate.source,clean_before:true,clean_after:true}' "$work/open" >"$dir/gate.json"
-  jq '{binding,revision:.candidate.source,baseline:.candidate.reference,series:[]}' "$work/open" >"$dir/checks.json"
-  jq --arg a "$(shasum -a 256 "$dir/gate.json"|awk '{print $1}')" --arg b "$(shasum -a 256 "$dir/checks.json"|awk '{print $1}')" \
-    '{binding,files:{"gate.json":$a,"checks.json":$b}}' "$work/open" >"$dir/retained.json"
-  jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$work/open" >"$index"
+  review_gate() {
+    echo '{"phase":"open"}' >"$index"
+    "$review_bin" "${wave[@]}" >"$work/open"
+    dir=$(jq -er .directory "$work/open")
+    mkdir -p "$dir"
+    jq --arg out "$(./fixture-gate)" '{attempt,binding,command:.candidate.gate,exit:0,output:$out,
+       head_before:.candidate.source,head_after:.candidate.source,clean_before:true,clean_after:true}' "$work/open" >"$dir/gate.json"
+    jq '{binding,revision:.candidate.source,baseline:.candidate.reference,series:[]}' "$work/open" >"$dir/checks.json"
+    jq --arg a "$(shasum -a 256 "$dir/gate.json"|awk '{print $1}')" --arg b "$(shasum -a 256 "$dir/checks.json"|awk '{print $1}')" \
+      '{binding,files:{"gate.json":$a,"checks.json":$b}}' "$work/open" >"$dir/retained.json"
+    jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$work/open" >"$index"
+  }
+  review_gate
   real=$(command -v git)
   cat >"$work/review-bin/git" <<'EOF'
 #!/bin/sh
+if test -n "$dirty" && test -e "$dirty/review.md" && test ! -e "$dirty/changed"; then
+  echo changed >>"$dirty/desk/final"
+  touch "$dirty/changed"
+fi
+if test -n "$race"; then
+  case " $* " in
+    *' worktree unlock '*)
+      "$real" "$@" || exit 1
+      touch "$race/unlocked"
+      while test ! -e "$race/go"; do sleep .02; done
+      exit 0 ;;
+    *' worktree remove '*)
+      "$real" "$@" || exit 1
+      "$real" update-ref refs/heads/master HEAD
+      exit $? ;;
+  esac
+fi
 if test -e "$cut"; then
   kill -KILL "$(cat "$writer")"
   exit 1
@@ -764,6 +784,12 @@ EOF
       bash -c 'echo $$ >"$writer"; exec "$@"' _ "$review_bin" "${wave[@]}" >"$work/lost" && fail "did not interrupt $1"
     test -e "$dir/$1" && test ! -s "$work/lost"
   }
+  if PATH="$work/review-bin:$PATH" real="$real" dirty="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "dispatched after late edit"
+  fi
+  grep -q changed "$dir/desk/final"
+  jq -e '.error.code=="E_WORKTREE" and .prompt_stub==null' "$work/refused" >/dev/null
+  review_gate
   interrupt desk/.git
   test ! -e "$dir/review.md"
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
@@ -780,6 +806,40 @@ EOF
   echo dirty >>"$dir/desk/final"
   if "$review_bin" "${wave[@]}" >/dev/null; then fail "discarded dirty desk"; fi
   grep -q dirty "$dir/desk/final"
+
+  review_gate
+  "$review_bin" "${wave[@]}" >"$work/pending"
+  jq --slurpfile op "$work/open" '{attempt,pending,binding:$op[0].binding,brief_digest,child_id:"race"}' \
+    "$work/pending" >"$dir/dispatch.json"
+  jq '{child_id:"race",brief_digest,answer:{role:"red-chair",binding:.desk,verdict:"ship",
+        assumption:"terminal produces final",probe:"trace final into fixture-gate",observation:"final exists",
+        proof:{kind:"source",path:"final",first:1,last:1,excerpt:"yes"},uncertainty:"other inputs",
+        findings:[]}}' "$work/pending" >"$dir/review.json"
+  jq --arg a "$(shasum -a 256 "$dir/dispatch.json" | awk '{print $1}')" \
+     --arg b "$(shasum -a 256 "$dir/review.json" | awk '{print $1}')" \
+     '{binding,files:{"dispatch.json":$a,"review.json":$b}}' "$work/open" >"$dir/review-retained.json"
+  jq '{attempt,phase:"review",review:"review.json"}' "$work/open" >"$index"
+  PATH="$work/review-bin:$PATH" real="$real" race="$dir" "$review_bin" "${wave[@]}" >"$work/result" &
+  reviewer=$!
+  for _ in {1..250}; do
+    test ! -e "$dir/unlocked" || break
+    sleep .02
+  done
+  test -e "$dir/unlocked" || { touch "$dir/go"; fail "did not reach cleanup"; }
+  (
+    "$review_bin" worktree remove "$dir/desk" >/dev/null || :
+    "$review_bin" worktree create "$dir/desk" --commit "$sha" >"$work/new"
+    touch "$dir/replaced"
+  ) &
+  replacer=$!
+  sleep .3
+  touch "$dir/go"
+  if wait "$reviewer"; then fail "passed after target drift"; fi
+  wait "$replacer"
+  test -f "$dir/replaced"
+  test -f "$dir/desk/final"
+  jq -e '.error.code=="E_STALE_WORLD"' "$work/result" >/dev/null
+  "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="wave_pass")' >/dev/null
 )
 
 echo "worktree tests: ok"

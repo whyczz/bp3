@@ -1439,13 +1439,14 @@ let review_brief ~attempt ~subject ~receipt ~dir =
 
 let review_owner digest = "bp3.review:" ^ digest
 
-let review_checkout ~slug ~desk ~source ~digest =
+let review_checkout ~root ~slug ~desk ~source ~digest =
+  let* common = Worktree.common_dir_at root in
   let git = Worktree.git_in desk in
   let _,branch_rc = git ["symbolic-ref";"--quiet";"HEAD"] in
   let head,head_rc = git ["rev-parse";"--verify";"HEAD"] in
   let status,status_rc = git ["status";"--porcelain=v1";"--untracked-files=all";
                               "--ignored";"--ignore-submodules=none"] in
-  if Worktree.locked_checkout ~path:desk ~owner:(review_owner digest) &&
+  if Worktree.locked_checkout ~common ~path:desk ~owner:(review_owner digest) &&
      branch_rc=1 && head_rc=0 && head=source && status_rc=0 && status="" then Ok ()
   else wave_error slug Names.e_worktree ("Expected owned clean detached review checkout at "^desk)
 
@@ -1454,15 +1455,15 @@ let review_exists slug path =
   with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok false
      | Unix.Unix_error _ -> wave_error slug Names.e_worktree ("Cannot inspect "^path)
 
-let dispose_review ~slug ~desk ~source ~digest =
+let dispose_review ~root ~slug ~desk ~source ~digest =
   let* exists = review_exists slug desk in
   if not exists then Ok () else
-  let* () = review_checkout ~slug ~desk ~source ~digest in
-  if run_status (git ["worktree";"unlock";desk])=0 &&
-     run_status (git ["worktree";"remove";desk])=0 then Ok ()
+  let* () = review_checkout ~root ~slug ~desk ~source ~digest in
+  if Worktree.git_in_ok root ["worktree";"unlock";desk] &&
+     Worktree.git_in_ok root ["worktree";"remove";desk] then Ok ()
   else wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk)
 
-let prepare_review ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
+let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in
   let desk = Filename.concat dir "desk" in
   let claim = Map_store.Allocating (attempt,receipt,desk,digest) in
@@ -1475,18 +1476,19 @@ let prepare_review ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~
   | Some saved when saved<>claim -> Map_store.invalid slug "Review reservation changed"
   | Some _ ->
       let* () =
-        if allocated then review_checkout ~slug ~desk ~source ~digest
-        else if run_status (git ["worktree";"add";"--quiet";"--detach";"--lock";
-                  "--reason";review_owner digest;desk;source])=0 then Ok ()
+        if allocated then review_checkout ~root ~slug ~desk ~source ~digest
+        else if Worktree.git_in_ok root ["worktree";"add";"--quiet";"--detach";"--lock";
+                  "--reason";review_owner digest;desk;source] then Ok ()
         else wave_error slug Names.e_worktree ("Cannot allocate "^desk) in
       let seal () =
-        let* () = review_checkout ~slug ~desk ~source ~digest in
+        let* () = review_checkout ~root ~slug ~desk ~source ~digest in
         let* exists = review_exists slug path in
         let* () = if exists then Ok () else Pass_io.write_pass_brief ~path ~content in
         let* () = recheck () in
         let* retained = read_evidence slug path in
         if retained=content then Ok () else Map_store.invalid slug "Review brief changed during checkout" in
       let* () = seal () in
+      let* () = review_checkout ~root ~slug ~desk ~source ~digest in
       Ok (`Review (Map_store.Pending (attempt,receipt,desk,digest),
         ["desk",json_str desk;"brief_path",json_str path;"brief_digest",json_str digest;
          "prompt_stub",json_str stub;"attempt",`Int attempt;"receipt",json_str receipt;
@@ -1646,7 +1648,7 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
       match reservation with
       | Some (Map_store.Allocating (_,_,desk,digest)) ->
           let source = Option.value opening.me_commit_sha ~default:"" in
-          dispose_review ~slug ~desk ~source ~digest
+          dispose_review ~root ~slug ~desk ~source ~digest
       | _ -> Ok () in
     let reserve ~unresolved opening attempt desk =
       let source = Option.value opening.Quest_map.me_commit_sha ~default:commit_sha in
@@ -1662,7 +1664,7 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
                 | (_,Map_store.Pending (id,_,desk,digest))::(opening,Map_store.Opened _)::_ ->
                     let* _ = reserve ~unresolved opening id desk in
                     let source = Option.value opening.me_commit_sha ~default:"" in
-                    let+ () = dispose_review ~slug ~desk ~source ~digest
+                    let+ () = dispose_review ~root ~slug ~desk ~source ~digest
                       |> Result.map_error (spend "open" opening) in
                     spend "open" opening
                 | _ -> Map_store.invalid slug "Unmatched dispatch recovery" in
@@ -1703,7 +1705,7 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
                     let* fresh = validate () in
                     if fresh.subject=subject && observed=receipt then Ok ()
                     else wave_error slug Names.e_stale_world "Wave changed during review checkout" in
-                  prepare_review ~reservation ~recheck ~slug ~attempt ~subject ~receipt
+                  prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt
                     ~dir:(capture_dir directory binding) ~source:commit_sha in
         (match verify () with
          | Error e ->
@@ -1728,7 +1730,7 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
           if base<>directory || opening.me_commit_sha<>Some commit_sha ||
              desk<>Filename.concat dir "desk" then
             wave_error slug Names.e_stale_world "Changed review binding" else
-          let* () = review_checkout ~slug ~desk ~source:commit_sha ~digest in
+          let* () = review_checkout ~root ~slug ~desk ~source:commit_sha ~digest in
           let* gate,series = validate_gate ~slug ~directory ~attempt ~subject
             ~source:commit_sha ~checks:(Some "checks.json") "gate.json" in
           let* current = validate () in
@@ -1740,14 +1742,16 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
           let previous = previous_sessions db ~repo_id ~coordinator current.rows history in
           let* proof = verify_challenge ~root ~slug ~attempt ~pending:pending.me_id ~binding ~dir
             ~desk ~digest ~source:commit_sha ~previous ~snapshots name in
+          Ok (Blueprint.sha256 (receipt^proof)) in
+        let finish () =
+          let result = verify () in
+          let source = Option.value opening.me_commit_sha ~default:"" in
+          let* () = dispose_review ~root ~slug ~desk ~source ~digest in
+          let* receipt = result in
           let* fresh = validate () in
           if fresh.subject<>subject then wave_error slug Names.e_stale_world "Review drift"
-          else Ok (Blueprint.sha256 (receipt^proof)) in
-        let result = verify () in
-        let source = Option.value opening.me_commit_sha ~default:"" in
-        let* () = dispose_review ~slug ~desk ~source ~digest
-          |> Result.map_error (spend "review" opening) in
-        (match result with
+          else Ok receipt in
+        (match finish () with
          | Error e -> Error (spend "review" opening e)
          | Ok receipt ->
              let proof = append (Map_store.Passed (attempt,receipt)) in
@@ -1771,7 +1775,7 @@ let do_wave_pass_r args : (int, cli_err) result =
   let root = current_root () in
   let directory = Filename.concat (Worktree.canon_best (Worktree.repo_desks_dir ())) "waves" in
   let decider = current_decider () in
-  let run retry = Map_store.with_wave ~root ~slug (fun db ~repo_id row events policy ->
+  let transact retry = Map_store.with_wave ~root ~slug (fun db ~repo_id row events policy ->
     match policy,fl.wf_evidence with
     | None,None ->
         let* _ = load_map_by_slug_r ~root slug in
@@ -1789,6 +1793,9 @@ let do_wave_pass_r args : (int, cli_err) result =
           ~path ~directory ~row ~events ~policy) in
   (* Commit the reservation before any Git or brief I/O. Only the caller
      that consumes it under the second write lock receives the stub. *)
+  let run retry = match fl.wf_evidence with
+    | None -> transact retry
+    | Some _ -> Worktree.with_desk_lock ~root (fun () -> transact retry) in
   let* stage = run None in
   let* result = match stage with `Retry raw -> run (Some raw) | done_ -> Ok done_ in
   let+ payload = match result with
