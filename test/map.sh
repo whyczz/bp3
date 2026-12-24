@@ -1246,7 +1246,14 @@ EOF
   opening() {
     echo '{"phase":"open"}' >"$index"
     attempt >"$cap/open"
+    evidence_dir=$(jq -er .directory "$cap/open")
+    mkdir -p "$evidence_dir"
     jq -e --arg s "$sha" '.event=="wave_start" and .candidate.source==$s and .candidate.gate=="./gate.sh"' "$cap/open" >/dev/null
+  }
+  seal() {
+    local digest
+    digest=$(shasum -a 256 "$evidence_dir/gate.json" | awk '{print $1}')
+    jq --arg hash "$digest" '{binding,files:{"gate.json":$hash}}' "$cap/open" >"$evidence_dir/retained.json"
   }
   capture() {
     local before output
@@ -1255,10 +1262,45 @@ EOF
     output=$(./gate.sh)
     test -z "$(git status --porcelain)"
     jq --arg before "$before" --arg after "$(git rev-parse HEAD)" --arg output "$output" \
-      '{attempt,binding,command:.candidate.gate,exit:0,output:$output,head_before:$before,head_after:$after,clean_before:true,clean_after:true}' "$cap/open" >"$cap/gate"
-    jq '{phase:"gate",attempt,gate:"gate",checks:null}' "$cap/open" >"$index"
+      '{attempt,binding,command:.candidate.gate,exit:0,output:$output,head_before:$before,head_after:$after,clean_before:true,clean_after:true}' "$cap/open" >"$evidence_dir/gate.json"
+    seal
+    jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
   }
   refused pass
+  opening
+  capture
+  S=$approved refused attempt
+  refused attempt
+  opening
+  capture
+  git branch -f master "$sha"
+  refused attempt
+  git branch -f master "$approved"
+  refused attempt
+  opening
+  capture
+  git branch -f master "$(git commit-tree 'HEAD^{tree}' -m divergent)"
+  refused attempt
+  git branch -f master "$approved"
+  refused attempt
+  opening
+  capture
+  git branch -f master "$(git commit-tree "$(git mktree </dev/null)" -m missing)"
+  refused attempt
+  git branch -f master "$approved"
+  refused attempt
+  opening
+  capture
+  jq '.output="command: ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  refused attempt
+  opening
+  capture
+  cp "$evidence_dir/gate.json" "$cap/old.json"
+  opening
+  jq --slurpfile fresh "$cap/open" '.attempt=$fresh[0].attempt | .binding=$fresh[0].binding' "$cap/old.json" >"$evidence_dir/gate.json"
+  jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
+  refused attempt
   echo '{"phase":"open","phase":"open"}' >"$index"
   refused attempt
   echo '{"phase":"open"}' >"$index"
@@ -1269,7 +1311,8 @@ EOF
   rm dirty
   opening
   capture
-  jq '.exit=1' "$cap/gate" >"$cap/bad" && mv "$cap/bad" "$cap/gate"
+  jq '.exit=1' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
   refused attempt
   opening
   capture
@@ -1277,25 +1320,26 @@ EOF
   refused attempt
   opening
   capture
-  cp "$cap/gate" "$cap/stale"
+  cp "$evidence_dir/gate.json" "$cap/stale"
   cp "$index" "$cap/old"
   opening
   cp "$cap/old" "$index"
   refused attempt
   capture
-  cp "$cap/stale" "$cap/gate"
+  cp "$cap/stale" "$evidence_dir/gate.json"
   refused attempt
   capture
   refused attempt
   opening
   capture
-  jq '.output=.command' "$cap/gate" >"$cap/bad" && mv "$cap/bad" "$cap/gate"
+  jq '.output=.command' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
   refused attempt
   opening
   capture
-  mv "$cap/gate" "$cap/saved" && ln -s saved "$cap/gate"
+  mv "$evidence_dir/gate.json" "$cap/saved" && ln -s saved "$evidence_dir/gate.json"
   refused attempt
-  rm "$cap/gate"
+  rm "$evidence_dir/gate.json"
   opening
   capture
   attempt | jq -e '.event=="wave_pass" and .next_wave==2 and .proof>.attempt' >/dev/null

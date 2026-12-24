@@ -422,11 +422,15 @@ let record_quest_started ~root ~slug ~quest ?commit_sha () : (unit, cli_err) res
             Ok ()
         | _ -> Ok ())
 
-let require_active_in ~root db ~repo_id ~slug ~edge =
+let active_row_in db ~repo_id ~slug ~edge =
   match get_map_in db ~repo_id slug with
-  | Some r when r.mr_status = Quest_map.Map_active -> let+ () = ensure_policy db ~repo_id ~root ~slug r in r
+  | Some r when r.mr_status = Quest_map.Map_active -> Ok r
   | Some r -> illegal_map_edge_r ~slug ~status:r.mr_status ~edge
   | None -> illegal_map_edge_r ~slug ~status:Quest_map.Map_proposed ~edge
+
+let require_active_in ~root db ~repo_id ~slug ~edge =
+  let* row = active_row_in db ~repo_id ~slug ~edge in
+  let+ () = ensure_policy db ~repo_id ~root ~slug row in row
 
 let unlock_quest ~root ~slug ~quest ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
@@ -517,9 +521,13 @@ let append_wave_in db ~repo_id ~slug ~wave ~commit_sha ~note op =
 
 let with_wave ~root ~slug f =
   with_repo_write_r ~root (fun db repo_id ->
-    let* row = require_active_in ~root db ~repo_id ~slug ~edge:"wave-pass" in
+    let* row = active_row_in db ~repo_id ~slug ~edge:"wave-pass" in
     let events = events_in db repo_id slug in
     let* policy = policy_of_events slug events in
+    (* A pinned gate must first identify the opening to spend on drift. *)
+    let* () = match policy with
+      | Some _ -> Ok ()
+      | None -> ensure_policy db ~repo_id ~root ~slug row in
     f db ~repo_id row events policy)
 
 let ordinary_pass_in db ~repo_id row ~wave ~commit_sha ~decider ~reason =
