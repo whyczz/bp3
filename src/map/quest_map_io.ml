@@ -1174,10 +1174,14 @@ let gate_output command output =
               | x::xs,y::ys when x=y -> drop xs ys
               | _ -> true in
             echo<>[] && drop echo tokens in
-      let printable = function
-        | '\n' | '\r' | '\t' -> true
-        | c -> Char.code c >= 32 && Char.code c <> 127 in
-      String.for_all printable output && result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
+      let rec printable i =
+        if i=String.length output then true else
+        let d = String.get_utf_8_uchar output i in
+        let c = Uchar.to_int (Uchar.utf_decode_uchar d) in
+        Uchar.utf_decode_is_valid d &&
+        (c=9 || c=10 || c=13 || (c>=32 && (c<127 || c>159))) &&
+        printable (i + Uchar.utf_decode_length d) in
+      printable 0 && result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
         (" "^String.concat " " tokens))
 
 let validate_gate ~slug ~directory ~attempt ~subject ~source name =

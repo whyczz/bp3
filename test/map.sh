@@ -190,6 +190,12 @@ EOF
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
   opening
   capture
+  jq '.output="\u009b32mcommand:./gate.sh\u009b0m"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  out=$(attempt) && fail "C1 colored label advanced wave"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
+  opening
+  capture
   cp "$evidence_dir/gate.json" "$cap/old.json"
   opening
   jq --slurpfile fresh "$cap/open" '.attempt=$fresh[0].attempt | .binding=$fresh[0].binding' "$cap/old.json" >"$evidence_dir/gate.json"
