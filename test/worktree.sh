@@ -788,6 +788,10 @@ case " $* " in
       exit $?
     fi ;;
   *' worktree remove '*)
+    if test -n "$held"; then
+      touch "$held/write"
+      while test ! -e "$held/written"; do sleep .02; done
+    fi
     if test -n "$replace"; then
       if test -d "$replace/desk"; then
         "$real" worktree move "$replace/desk" "$replace/other" || exit 1
@@ -874,6 +878,29 @@ EOF
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
   grep -q preserve "$dir"/.dispose-*/checkout/private.ignored
+  abandon_review
+  (
+    cd "$dir/desk"
+    touch "$dir/holding"
+    for _ in {1..500}; do
+      if test -e "$dir/write"; then
+        echo preserve >private.ignored
+        touch "$dir/written"
+        exit 0
+      fi
+      sleep .02
+    done
+    exit 1
+  ) &
+  holder=$!
+  while test ! -e "$dir/holding"; do sleep .02; done
+  if PATH="$work/review-bin:$PATH" real="$real" held="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "missed write through retained working directory"
+  fi
+  wait "$holder"
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -q preserve "$dir"/.dispose-*/files/private.ignored
+  test -f "$dir"/.dispose-*/registration
   abandon_review
   PATH="$work/review-bin:$PATH" real="$real" replace="$dir" "$review_bin" "${wave[@]}" >/dev/null
   test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
