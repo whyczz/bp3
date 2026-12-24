@@ -1246,7 +1246,17 @@ let review_brief ~attempt ~subject ~receipt ~dir =
   let digest,stub = Pass.prompt_stub_of ~header ~brief_path ~rendered in
   brief_path,rendered,digest,stub
 
-let prepare_review ~slug ~attempt ~subject ~receipt ~dir ~source =
+let review_checkout ~slug ~desk ~source =
+  let git = Worktree.git_in desk in
+  let top,top_rc = git ["rev-parse";"--show-toplevel"] in
+  let _,branch_rc = git ["symbolic-ref";"--quiet";"HEAD"] in
+  let head,head_rc = git ["rev-parse";"--verify";"HEAD"] in
+  let status,status_rc = git ["status";"--porcelain=v1";"--untracked-files=all";"--ignore-submodules=none"] in
+  if top_rc=0 && Worktree.canon_best top=desk && branch_rc=1 &&
+     head_rc=0 && head=source && status_rc=0 && status="" then Ok ()
+  else wave_error slug Names.e_worktree ("Expected clean detached review checkout at "^desk)
+
+let prepare_review ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in
   let desk = Filename.concat dir "desk" in
   let* () =
@@ -1254,10 +1264,17 @@ let prepare_review ~slug ~attempt ~subject ~receipt ~dir ~source =
     with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
        | Unix.Unix_error _ -> wave_error slug Names.e_worktree "Cannot inspect review path" in
   let* () = Pass_io.write_pass_brief ~path ~content in
-  let+ _ = Worktree.do_create desk None (Some source) in
-  Map_store.Pending (attempt,receipt,desk,digest),
+  let* _ = Worktree.do_create desk None (Some source) in
+  let* () = review_checkout ~slug ~desk ~source in
+  let* () = match recheck () with
+    | Ok () -> Ok ()
+    | Error e ->
+        let* () = review_checkout ~slug ~desk ~source in
+        if run_status (git ["worktree";"remove";desk])=0 then Error e
+        else wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk) in
+  Ok (Map_store.Pending (attempt,receipt,desk,digest),
   ["desk",json_str desk;"brief_path",json_str path;"brief_digest",json_str digest;
-   "prompt_stub",json_str stub;"attempt",`Int attempt;"receipt",json_str receipt]
+   "prompt_stub",json_str stub;"attempt",`Int attempt;"receipt",json_str receipt])
 
 let phase_error ~slug ~phase ~attempt e =
   let details = ["map",json_str slug;"phase",json_str phase;"mismatch",json_str e.ce_guidance] in
@@ -1330,7 +1347,11 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
               match final.contract with
               | None -> Ok (`Pass receipt)
               | Some _ ->
-                  let+ pending = prepare_review ~slug ~attempt ~subject ~receipt
+                  let recheck () =
+                    let* fresh = validate () in
+                    if fresh.subject=subject then Ok ()
+                    else wave_error slug Names.e_stale_world "Wave changed during review checkout" in
+                  let+ pending = prepare_review ~recheck ~slug ~attempt ~subject ~receipt
                     ~dir:(capture_dir directory binding) ~source:commit_sha in
                   `Review pending in
         (match verify () with

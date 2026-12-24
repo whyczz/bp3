@@ -318,6 +318,20 @@ EOF
   refused attempt
   test ! -e "$evidence_dir/desk"
   combined
+  hook=$(git rev-parse --git-path hooks/post-checkout)
+  printf '%s\n' '#!/bin/sh' "git update-ref refs/heads/master $(git commit-tree 'HEAD^{tree}' -m fork)" >"$hook"
+  chmod +x "$hook"
+  out=$(attempt) && fail "fork during checkout survived"
+  jq -e '.error.code=="E_NOT_FAST_FORWARD" and (has("prompt_stub")|not)' <<<"$out" >/dev/null
+  test ! -e "$evidence_dir/desk"
+  git branch -f master "$approved"
+  combined
+  printf '%s\n' '#!/bin/sh' 'echo changed >>final' >"$hook"
+  out=$(attempt) && fail "dirty review dispatched"
+  jq -e '.error.code=="E_WORKTREE" and (has("prompt_stub")|not)' <<<"$out" >/dev/null
+  grep -q changed "$evidence_dir/desk/final"
+  rm "$hook"
+  combined
   attempt >"$cap/pending"
   jq -e '.event=="review_pending" and .next_wave==2 and (.prompt_stub|split("\n")|length)==4' "$cap/pending" >/dev/null
   desk=$(jq -er .desk "$cap/pending")
