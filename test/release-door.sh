@@ -798,6 +798,17 @@ GIT
     [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
     [ -z "$(git tag)" ] || fail "partial tag"
   done
+  # The index writer cannot preserve an empty source subtree: refuse
+  # rather than silently deleting it during the transformation.
+  empty=$(git mktree </dev/null)
+  tree=$({ git ls-tree map/stamp; printf '040000 tree %s\tkeep\n' "$empty"; } | git mktree)
+  with_empty=$(git commit-tree "$tree" -p "$source_sha" -m "keep empty")
+  git update-ref refs/heads/map/stamp "$with_empty" "$source_sha"
+  rc=0; out=$(release_stamp) || rc=$?
+  [ "$rc" = 1 ] || fail "deleted empty tree: $out"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null || fail "$out"
+  [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
+  git update-ref refs/heads/map/stamp "$source_sha" "$with_empty"
   # The source is still a host even when the clean caller looks like self.
   git switch -qc caller
   mkdir -p src/quest bin

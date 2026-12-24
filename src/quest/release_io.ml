@@ -662,26 +662,39 @@ let stamp_failure path =
   cli_error Names.e_verify_failed (`Assoc ["stamp",json_str path])
     "Release commit differs from the deterministic status and version stamps" 1
 
-(* Rebuild from the immutable base in a separate index. A recursive path
-   diff alone cannot see an empty subtree inserted into the commit. *)
+(* Rebuild just the ancestor trees of changed blobs. An index cannot
+   represent an empty subtree, even if that subtree was present in S. *)
 let expected_stamp_tree ~root ~base_tree files =
-  let idx = tmp_path "expected-stamp" in
-  let env = ["GIT_INDEX_FILE=" ^ idx; "GIT_NO_REPLACE_OBJECTS=1"] in
-  let run ?input args =
-    match run_capture ~env ?input ("git" :: "-C" :: root :: args) with
-    | out,0 -> Ok out
+  let run ~input args =
+    match run_capture ~env:["GIT_NO_REPLACE_OBJECTS=1"] ~input ("git" :: "-C" :: root :: args) with
+    | out,0 when Code_lookup_io.object_id out -> Ok out
     | _ -> stamp_failure "expected tree" in
-  let update (path,bytes) =
-    let* before = Code_lookup_io.read_blob ~env:(Unix.environment ())
-        ~run:Code_lookup_io.run_git ~root ~commit:base_tree path in
-    let* oid = run ~input:bytes ["hash-object";"-w";"--stdin"] in
-    let input = before.mode ^ " " ^ oid ^ "\t" ^ path ^ "\000" in
-    let+ _ = run ~input ["update-index";"-z";"--index-info"] in () in
-  Fun.protect ~finally:(fun () -> try Unix.unlink idx with Unix.Unix_error (Unix.ENOENT,_,_) -> ())
-    (fun () ->
-      let* _ = run ["read-tree";base_tree] in
-      let* () = result_iter update files in
-      run ["write-tree"])
+  let read = Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~cwd:root in
+  let rec replace tree parts blob =
+    match parts with
+    | [] -> stamp_failure "path"
+    | name::rest ->
+        let* entries = read ~path:name ["ls-tree";"-z";tree] in
+        let rows = String.split_on_char '\000' entries |> List.filter ((<>) "") in
+        let named row = match String.index_opt row '\t' with
+          | None -> false
+          | Some i -> String.sub row (i+1) (String.length row-i-1) = name in
+        match List.partition named rows with
+        | [entry], others ->
+            let* header =
+              let meta = String.sub entry 0 (String.index entry '\t') in
+              match String.split_on_char ' ' meta, rest with
+              | [("100644"|"100755") as mode;"blob";_], [] -> Ok (mode ^ " blob " ^ blob)
+              | ["040000";"tree";child], _::_ ->
+                  let+ oid = replace child rest blob in "040000 tree " ^ oid
+              | _ -> stamp_failure name in
+            let input = String.concat "\000" ((header ^ "\t" ^ name)::others) ^ "\000" in
+            run ~input ["mktree";"-z";"--missing"]
+        | _ -> stamp_failure name in
+  List.fold_left (fun acc (path,bytes) ->
+    let* tree = acc in
+    let* blob = run ~input:bytes ["hash-object";"-w";"--stdin"] in
+    replace tree (String.split_on_char '/' path) blob) (Ok base_tree) files
 
 let verify_stamp ~root ~base_tree ~parents ~files ~commit =
   let read = Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~cwd:root in
