@@ -454,12 +454,15 @@ let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cl
    a transition. Gate records are canonical, so unknown/duplicate keys fail. *)
 type wave_record =
   | Opened of string * string
+  | Pending of int * string * string * string
   | Passed of int * string
   | Invalidated of int
 
 let wave_reason note op =
   let kind,fields = match op with
     | Opened (subject,directory) -> "open", ["subject",json_str subject;"directory",json_str directory]
+    | Pending (attempt,receipt,desk,digest) -> "review",
+        ["attempt",`Int attempt;"receipt",json_str receipt;"desk",json_str desk;"digest",json_str digest]
     | Passed (id,receipt) -> "pass", ["attempt",`Int id;"receipt",json_str receipt]
     | Invalidated id -> "spent", ["attempt",`Int id] in
   `Assoc (["v",`Int 1;"kind",json_str kind;"reason",json_str note] @ fields)
@@ -475,6 +478,10 @@ let decode_wave slug raw =
       | "open" ->
           let+ subject = req_non_empty_string "subject" and+ dir = req_non_empty_string "directory" in
           Opened (subject,dir)
+      | "review" ->
+          let+ id = attempt and+ receipt = req_non_empty_string "receipt"
+          and+ desk = req_non_empty_string "desk" and+ digest = req_non_empty_string "digest" in
+          Pending (id,receipt,desk,digest)
       | "pass" -> let+ id = attempt and+ receipt = req_non_empty_string "receipt" in Passed (id,receipt)
       | "spent" -> let+ id = attempt in Invalidated id
       | _ -> fun _ -> Error ["unknown wave operation"]) in
@@ -503,7 +510,7 @@ let wave_history ~slug ~wave events =
       let* _,op = decode_wave slug e.me_reason in
       let valid = match op,rows with
         | Opened _,_ -> e.me_edge="wave_start"
-        | (Passed (id,_) | Invalidated id), (opening,Opened _)::_ ->
+        | (Pending (id,_,_,_) | Passed (id,_) | Invalidated id), (opening,Opened _)::_ ->
             opening.Quest_map.me_id=id && opening.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
         | _ -> false in

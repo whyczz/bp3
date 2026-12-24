@@ -290,6 +290,41 @@ EOF
     capture
     attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
   )
+
+  W=2
+  proof_cmd q c --file docs/quests/q2/quest.json --base map/proof >/dev/null
+  git switch -qc quest/q2
+  echo complete >final
+  git add final && git commit -qm final
+  proof_cmd q q2 n n1 e handoff --commit HEAD --reason built >/dev/null
+  git switch -q map/proof
+  git merge -q --no-ff -m combined quest/q2
+  sha=$(git rev-parse HEAD)
+  proof_cmd map merged proof --quest q2 --commit "$sha" --reason combined >/dev/null
+  combined() {
+    opening
+    capture
+    jq '{binding,revision:.candidate.source,baseline:.candidate.reference,series:[]}' "$cap/open" >"$evidence_dir/checks.json"
+    jq --arg hash "$(shasum -a 256 "$evidence_dir/checks.json" | awk '{print $1}')" \
+      '.files["checks.json"]=$hash' "$evidence_dir/retained.json" >"$cap/combined"
+    mv "$cap/combined" "$evidence_dir/retained.json"
+    jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$cap/open" >"$index"
+  }
+  opening
+  capture
+  refused attempt
+  combined
+  echo ' ' >>"$evidence_dir/checks.json"
+  refused attempt
+  test ! -e "$evidence_dir/desk"
+  combined
+  attempt >"$cap/pending"
+  jq -e '.event=="review_pending" and .next_wave==2 and (.prompt_stub|split("\n")|length)==4' "$cap/pending" >/dev/null
+  desk=$(jq -er .desk "$cap/pending")
+  test "$(git -C "$desk" rev-parse HEAD)" = "$sha"
+  ! git -C "$desk" symbolic-ref -q HEAD || fail "review not detached"
+  test "$(openssl dgst -md5 <"$(jq -r .brief_path "$cap/pending")" | awk '{print $NF}')" = "$(jq -r .brief_digest "$cap/pending")"
+  refused attempt
 ) &
 proof_pid=$!
 
