@@ -321,13 +321,19 @@ let do_node_create quest node fl id =
       (match explore_target with Some t -> [("target", json_str t)] | None -> []) @
       (match explore_max with Some m -> [("max_iterations", `Int m)] | None -> [])
     else [] in
-  let event = mk_event ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
-    ~commit:None ~verdict:None ~reason:"" ~id
-    ~extra:([("node_type", json_str etype);
-             ("node_kind", json_str (node_kind_to_string nkind));
-             ("depends_on", `List (List.map json_str deps))] @ explore_extra) () in
-  ignore (create_node ~quest ~node ~kind:(node_kind_to_string nkind) ~lane:"standard"
-            ~depends_on:deps ~event);
+  let root = current_root () and node = canon_node_id node in
+  let row = unwrap_cli_result (Map_store.with_repo_write_r ~root (fun db repo_id ->
+    let open Syntax.Result_syntax in
+    let* link,record = Quest_map_io.reserve_correction db ~repo_id ~root ~quest ~node ~deps
+        ~code:(nkind=Code && etype="default") in
+    let event = mk_event ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
+      ~commit:None ~verdict:None ~reason:"" ~id
+      ~extra:(["node_type",json_str etype;"node_kind",json_str (node_kind_to_string nkind);
+               "depends_on",`List (List.map json_str deps)] @ explore_extra @ link) () in
+    let* row = Store_db.insert_node_row_in db ~repo_id ~quest ~node ~kind:(node_kind_to_string nkind)
+        ~lane:"standard" ~depends_on:deps ~ts:event.ne_ts ~event in
+    record (); Ok row)) in
+  bump_statusline ~quest ~seq:row.n_seq;
   let extra_res = if nkind = Explore then [("explore", explore_json st)] else [] in
   with_warnings id true ([("ok", `Bool true); ("quest", json_str quest);
     ("node", json_str node); ("kind", json_str (node_kind_to_string nkind));
@@ -535,10 +541,24 @@ module Review = struct
       else if rev = revision && p = Layout.manifest_file then Ok manifest
       else read rev p in
     let* artifact = read_file_r (executable ()) |> Result.map_error (fun _ -> ["missing binary"]) in
-    resolve ~read {repo=current_main_root ();quest;node;commit;cycle=s.cycle;revision;
-      quest_type; node_type=s.node_type;
-      kind=s.node_kind; lane=row.n_lane; declaration_digest;
-      mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact}
+    let link = Option.bind (latest "create" history) (fun j -> get_opt j "correction_of") in
+    let request = {repo=current_main_root ();quest;node;commit;cycle=s.cycle;revision;
+      quest_type; node_type=s.node_type; kind=s.node_kind; lane=row.n_lane; declaration_digest;
+      mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact} in
+    match link with
+    | None -> resolve ~read request
+    | Some original ->
+        (* Inherit every check and the full roster, even after a mechanical
+           delta. Keep the new identity in the desk, binding and digest. *)
+        let* created = require "correction" (latest "create" history) in
+        if get_opt created "review_revision"<>Some revision || row.n_depends_on<>[original]
+        then park "changed correction basis" else
+        let* policy = resolve ~read {request with node=original;mechanical_from=None} in
+        match policy with
+        | Review (knobs,r) when r.differences=[] ->
+            let contract_digest = Blueprint.sha256 (r.contract_digest^":"^node) in
+            Ok (Review (knobs,{r with request={request with mechanical_from=None};contract_digest}))
+        | _ -> park "changed correction contract"
 
   (* Human approvals do not need a grade. They must not replace a Book
      node, even via an ad hoc creation with the same identifier. *)
@@ -690,10 +710,18 @@ module Review = struct
     let inputs = {inputs with quest_json=bytes book; context_json=bytes context; gate=Some r.gate} in
     let prepared = {Brief.basis_commit=q.revision; trusted_bp3=executable ();
       mandatory=r.acceptance @ List.map Yojson.Safe.to_string (checks r); gate_command} in
+    let* scope = match Option.bind (latest "create" (events q.quest q.node))
+        (fun j -> get_opt j "correction_of") with
+      | None -> Ok ""
+      | Some original ->
+          let* raw = require "correction Book" (bytes book) in
+          let* spec = Quest_spec.parse_string raw in
+          let+ n = require original (Quest_spec.find_node spec original) in
+          "\nCorrection of "^original^": "^Quest_spec.render_acceptance n^"\n" in
     let role (role,tier) =
       let name = Backpack.grade_role_to_string role in
       let brief_path = Layout.brief_file_path (Worktree.repo_desks_dir ()) q.quest q.node q.cycle attempt name in
-      let rendered = Brief.render ~prepared ~role ~desk inputs in
+      let rendered = Brief.render ~prepared ~role ~desk inputs ^ scope in
       let digest,stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path ~rendered inputs in
       let fields = ["role",json_str name; "model",json_str (Backpack.model_tier_to_string tier);
         "brief_path",json_str brief_path; "brief_digest",json_str digest;
@@ -2765,7 +2793,13 @@ let run argv =
           pd_detail = s.rds_detail;
         } in
       Release_io.run
-        ~on_map:(Map_release_io.run ~on_release_deploy)
+        ~on_map:(fun opts id ->
+          let open Syntax.Result_syntax in
+          let root = current_root () and slug = Option.value opts.Release_io.map ~default:"" in
+          let* events = Map_store.list_events ~root slug in
+          let* closed,pending = Map_store.corrections slug events in
+          if closed<>[] || pending<>None then Quest_map_io.not_ready slug "Require renewed promotion proof"
+          else Map_release_io.run ~on_release_deploy opts id)
         ~on_release_deploy rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->

@@ -484,7 +484,7 @@ let help_map =
   bp3 map wave [<slug>] [--branch <ref> | --file <path>] [--format json|table]      hard-gated wave launch plan\n\
   bp3 map start <slug> [--branch <ref>]                                             activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
   bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
-  bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"                   record quest merge commit on map/<slug>\n\
+  bp3 map merged <slug> --quest <q> --commit <sha> [--supersedes <previous-merge>] --reason \"...\"  record merge or reviewed correction on map/<slug>\n\
   bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 ordinary Stage B pass; reviewed maps also require --evidence FILE (open or gate)\n\
     Reviewed gate output ends with checks: ok N/N (positive decimal N) or run-suites: ok N/N (required for make check-full; timing suffix allowed).\n\
   bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
@@ -681,13 +681,14 @@ type write_flags = {
   wf_commit : string option;
   wf_wave : int option;
   wf_evidence : string option;
+  wf_supersedes : string option;
   wf_reason : string option;
 }
 
 let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
   let init = {
     wf_slug = None; wf_branch = None; wf_quest = None;
-    wf_commit = None; wf_wave = None; wf_reason = None; wf_evidence = None;
+    wf_commit = None; wf_wave = None; wf_reason = None; wf_evidence = None; wf_supersedes = None;
   } in
   let allow flag = List.mem flag allowed in
   let rec loop acc = function
@@ -701,6 +702,9 @@ let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
     | ("--commit" as f) :: v :: rest when allow f ->
         if acc.wf_commit <> None then cli_usage "duplicate flag --commit"
         else loop { acc with wf_commit = Some v } rest
+    | ("--supersedes" as f) :: v :: rest when allow f ->
+        if acc.wf_supersedes <> None then cli_usage "duplicate flag --supersedes"
+        else loop { acc with wf_supersedes = Some v } rest
     | ("--evidence" as f) :: v :: rest when allow f ->
         if acc.wf_evidence <> None then cli_usage "duplicate flag --evidence"
         else loop { acc with wf_evidence = Some v } rest
@@ -802,7 +806,7 @@ let landed_node db ~repo_id ~quest (node:Quest_spec.node_spec) row =
   | None -> not_ready quest ("Missing landed evidence: " ^ node.id)
   | Some proof -> Ok (node.id, proof)
 
-let contributor_nodes db ~repo_id ~root ~reference quest =
+let contributor_nodes db ~repo_id ~root ~reference ~fixes quest =
   let* book = Map_store.blob ~root ~commit:reference (Store.quest_json_path quest) in
   match Quest_spec.parse_string book.bytes, Store_db.get_quest_in db ~repo_id ~slug:quest with
   | Ok spec, Some row when spec.quest=quest && row.q_status="active" ->
@@ -810,7 +814,7 @@ let contributor_nodes db ~repo_id ~root ~reference quest =
       let rows = Store_db.list_nodes_in db ~repo_id ~quest in
       let ids = List.map (fun (n:Quest_spec.node_spec) -> n.id) nodes in
       let roster = List.map (fun (r:Store_db.node_row) -> r.n_node,r) rows in
-      if List.sort compare ids <> List.sort compare (List.map fst roster)
+      if List.sort compare (fixes @ ids) <> List.sort compare (List.map fst roster)
       then not_ready quest "Ledger and approved node roster differ"
       else
         List.fold_left (fun acc (n:Quest_spec.node_spec) ->
@@ -884,12 +888,15 @@ let approval_tip ~root ~owner ~wave ~merge ~before ~branch events =
          | [] -> not_ready owner "Missing approval parent")
   | _ -> not_ready owner "Missing or ambiguous approval start"
 
-let contribution db ~repo_id ~root ~reference events (e:Quest_map.map_event) =
+let contribution db ~repo_id ~root ~reference ~closed events (e:Quest_map.map_event) =
   match e.me_quest,e.me_wave,e.me_commit_sha with
   | Some owner, Some wave, Some merge ->
-      let* nodes = contributor_nodes db ~repo_id ~root ~reference owner in
+      let fixes = List.filter_map (fun ((c:Map_store.correction),_) ->
+        if c.owner=owner then Some c.fix else None) closed in
+      let* nodes = contributor_nodes db ~repo_id ~root ~reference ~fixes owner in
       let commits = Quest_map.revisions nodes in
-      let* branch = Map_store.fresh_tip ~root (Layout.work_branch owner) in
+      let* branch = if fixes=[] then Map_store.fresh_tip ~root (Layout.work_branch owner)
+        else let+ parents = parents_at ~root merge in List.nth_opt parents 1 in
       let* () = check_approvals ~root ~owner ~tip:(Option.value branch ~default:merge) nodes in
       let* tip, parents = match commits, branch with
         | [], _ -> approval_tip ~root ~owner ~wave ~merge ~before:e.me_id ~branch events
@@ -900,11 +907,11 @@ let contribution db ~repo_id ~root ~reference events (e:Quest_map.map_event) =
       Ok Quest_map.{owner;wave;event_id=e.me_id;merge;parents;tip;nodes}
   | _ -> Map_store.invalid "merge" "Incomplete contributor event"
 
-let contributions db ~repo_id ~root ~reference events =
+let contributions db ~repo_id ~root ~reference ~closed events =
   let add acc (e:Quest_map.map_event) =
     let* rows = acc in
-    if e.me_edge <> "quest_merged" then Ok rows
-    else let+ row = contribution db ~repo_id ~root ~reference events e in row::rows in
+    if e.me_edge <> "quest_merged" || List.exists (fun (_,r) -> r=e) closed then Ok rows
+    else let+ row = contribution db ~repo_id ~root ~reference ~closed events e in row::rows in
   let+ rows = List.fold_left add (Ok []) events in List.rev rows
 
 let do_start_r args : (int, cli_err) result =
@@ -958,29 +965,7 @@ let do_unlock_r args : (int, cli_err) result =
   Render.print_verdict ~fmt:"json" payload;
   0
 
-let do_merged_r args : (int, cli_err) result =
-  let* fl = parse_write_flags ~cmd:"merged" ~allowed:[ "--quest"; "--commit"; "--reason" ] args in
-  let* slug = require_opt ~msg:"bp3 map merged requires <slug>" fl.wf_slug in
-  let* quest = require_opt ~msg:"bp3 map merged requires --quest <slug>" fl.wf_quest in
-  let* raw_commit = require_opt ~msg:"bp3 map merged requires --commit <sha>" fl.wf_commit in
-  let* reason = require_non_empty_reason_r ~cmd:"merged" fl.wf_reason in
-  let root = current_root () in
-  let* lm = load_map_by_slug_r ~root slug in
-  let* () = require_quest_in_map_r lm quest in
-  let* commit_sha = resolve_commit_r raw_commit in
-  let+ row =
-    Map_store.record_merged ~root ~slug ~quest ~commit_sha ~decider:(current_decider ()) ~reason in
-  let payload = `Assoc [
-    ("ok", `Bool true);
-    ("map", json_str row.mr_slug);
-    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
-    ("event", json_str "quest_merged");
-    ("wave", `Int row.mr_current_wave);
-    ("quest", json_str quest);
-    ("commit", json_str commit_sha);
-  ] in
-  Render.print_verdict ~fmt:"json" payload;
-  0
+
 
 type phase = Open | Gate of int * string * string option | Review of int * string
 
@@ -1132,6 +1117,50 @@ let checked_map slug = function
   | Ok x -> Ok x
   | Error message -> not_ready slug message
 
+let correction_parent db ~repo_id ~root ~spec (c:Map_store.correction) merge =
+  let quest = c.owner and node = c.fix in
+  let* parents = parents_at ~root merge in
+  let* tip = match parents with
+    | [first;second] when first=c.base && first<>second -> Ok second
+    | _ -> not_ready quest "Expected a serial correction merge" in
+  let history = Store_db.read_node_events_in db ~repo_id ~quest ~node in
+  let* () = match Store_db.get_node_in db ~repo_id ~quest ~node with
+    | Some row when row.n_depends_on=[c.original] && row.n_lane="standard" &&
+        landing ~kind:Store.Code row history=Some (Quest_map.Revision tip) &&
+        List.exists (fun (e:Store_db.ledger_event) ->
+          e.ev_edge="grade" && e.ev_commit_sha=Some tip && e.ev_cycle=row.n_cycle &&
+          e.ev_verdict=Some "ship" &&
+          Util.member "evidence" (Store_db.event_to_json e)<>`Null) history -> Ok ()
+    | _ -> not_ready quest "Correction must end on its evidenced ship" in
+  let* included = ancestry ~root c.base tip in
+  let* tree = Map_store.git_read root quest ["rev-parse";merge^"^{tree}";tip^"^{tree}"] in
+  let* delta = Map_store.git_read root quest ["diff-tree";"--no-commit-id";"-r";"--name-only";
+    "--no-renames";"--ignore-submodules=none";"-z";c.base;tip;"--"] in
+  let owned path = List.exists (fun (q:Quest_map.map_quest_spec) ->
+    q.q_slug=quest && List.exists (fun pattern -> Quest_map.glob_matches ~pattern path) q.q_owns)
+    spec.Quest_map.quests in
+  let paths = List.filter ((<>) "") (String.split_on_char '\000' delta) in
+  match String.split_on_char '\n' tree with
+  | [a;b;""] when included && a=b && paths<>[] && List.for_all owned paths -> Ok tip
+  | _ -> not_ready quest "Correction must extend S, stay in owns and merge the exact graded tree"
+
+let corrected_rows db ~repo_id ~root ~spec ~source ~slug rows closed =
+  let apply acc ((c:Map_store.correction),(e:Quest_map.map_event)) =
+    let* previous,rows = acc in
+    let merge = Option.value e.me_commit_sha ~default:"" in
+    let* tip = correction_parent db ~repo_id ~root ~spec c merge in
+    let+ rows = Quest_map.supersede ~owner:c.owner ~prior:c.prior ~base:c.base ~first:previous
+      ~tip ~merge ~event_id:e.me_id ~fix:c.fix rows |> checked_map slug in
+    merge,rows in
+  let first = match closed with [] -> source | (c,_)::_ -> c.Map_store.base in
+  let* head,rows = List.fold_left apply (Ok (first,rows)) closed in
+  let+ () = result_iter (fun (r:Quest_map.contribution) ->
+    if not (List.exists (fun (c,_) -> c.Map_store.owner=r.owner) closed) then Ok ()
+    else
+      let* branch = Map_store.fresh_tip ~root (Layout.work_branch r.owner) in
+      if branch=r.tip then Ok () else not_ready slug "Changed correction branch") rows in
+  head,rows
+
 let wave_candidate db ~repo_id ~root ~slug ~wave ~(policy:Map_store.policy) events =
   let reference = policy.revision and branch = Layout.map_branch slug in
   let* source = fresh_required ~root branch in
@@ -1143,9 +1172,14 @@ let wave_candidate db ~repo_id ~root ~slug ~wave ~(policy:Map_store.policy) even
     | Some (spec,Some sink) when sink=policy.terminal && Quest_map.graph_digest spec=policy.graph -> Ok spec
     | _ -> Map_store.invalid slug "Invalid pinned map" in
   let external_states = wave_dependencies db ~repo_id ~root spec in
-  let* rows = contributions db ~repo_id ~root ~reference events in
+  let* closed,pending = Map_store.corrections slug events in
+  if pending<>None then not_ready slug "Awaiting a graded replacement merge" else
+  let* rows = contributions db ~repo_id ~root ~reference ~closed events in
+  let initial = match closed with [] -> source | (c,_)::_ -> c.base in
   let* () = Quest_map.assembled ~external_states ~spec ~through:wave ~base:reference
-      ~head:source rows |> checked_map slug in
+      ~head:initial rows |> checked_map slug in
+  let* head,rows = corrected_rows db ~repo_id ~root ~spec ~slug ~source rows closed in
+  if head<>source then not_ready slug "Changed correction tip" else
   let* gate = approved_gate ~root ~slug ~reference ~source ~target in
   let* contract = combined ~root ~slug ~reference ~source ~terminal:policy.terminal rows in
   let checks = match contract with None -> `Null | Some c -> obligations c in
@@ -1155,6 +1189,109 @@ let wave_candidate db ~repo_id ~root ~slug ~wave ~(policy:Map_store.policy) even
     "graph_digest",json_str policy.graph;"reference",json_str reference;"gate",json_str gate;
     "contributors",`List (List.map contribution_json rows)] |> Yojson.Safe.to_string in
   Ok {contract;subject;source;target;gate;spec;rows;external_states}
+
+let reviewed_memberships db ~repo_id ~root ~quest =
+  let inspect acc (row:Map_store.map_row) =
+    let* found = acc in
+    let slug = row.mr_slug in
+    let events = Map_store.events_in db repo_id slug in
+    let* policy = Map_store.policy_of_events slug events in
+    match policy with
+    | None -> Ok found
+    | Some p ->
+        let* approved = Map_store.map_at ~root slug (Some p.revision) in
+        match approved with
+        | Some (spec,Some _) when List.exists (fun q -> q.Quest_map.q_slug=quest) spec.quests ->
+            let+ () = Map_store.ensure_policy db ~repo_id ~root ~slug row in
+            (row,p,spec,events)::found
+        | Some _ -> Ok found
+        | None -> Map_store.invalid slug "Missing pinned map" in
+  List.fold_left inspect (Ok []) (Map_store.active_in db repo_id)
+
+let reserve_correction db ~repo_id ~root ~quest ~node ~deps ~code =
+  let* matches = reviewed_memberships db ~repo_id ~root ~quest in
+  match matches with
+  | [] -> Ok ([],Fun.id)
+  | [(row,policy,spec,events)] when code ->
+      let slug = row.mr_slug and reference = policy.revision in
+      let* book = Map_store.blob ~root ~commit:reference (Store.quest_json_path quest) in
+      let* declaration = Quest_spec.parse_string book.bytes |> checked_spec slug in
+      let* original = Quest_map.correction_scope ~fix:node ~deps declaration |> checked_map slug in
+      let* plan = Map_store.blob ~root ~commit:reference
+          (Store.plan_path ~quest_type:declaration.goal_type ~node_type:"default") in
+      let* knobs = Store.approved_knobs plan.bytes |> checked_spec slug in
+      let* () = match Store_db.get_quest_in db ~repo_id ~slug:quest with
+        | Some q when q.q_goal_type=declaration.goal_type && knobs.grade_required -> Ok ()
+        | _ -> not_ready slug "Correction requires the original graded plan" in
+      let external_states = wave_dependencies db ~repo_id ~root spec in
+      let* schedule = Quest_map.schedule ~external_states spec |> checked_map slug in
+      let wave = List.assoc policy.terminal schedule in
+      let* candidate = wave_candidate db ~repo_id ~root ~slug ~wave ~policy events in
+      let* history = Map_store.wave_history ~slug ~wave events in
+      let* spend = match history with
+        | (_,Map_store.Passed (id,_))::_ -> Ok (Some id)
+        | (_,Map_store.Invalidated _)::_ | [] -> Ok None
+        | _ -> not_ready slug "Settle the outstanding attempt before correction" in
+      let* prior = match List.find_opt (fun r -> r.Quest_map.owner=quest) candidate.rows with
+        | Some r -> Ok r.merge
+        | None -> not_ready quest "No contribution to supersede" in
+      let base = candidate.source in
+      let c = Map_store.{owner=quest;fix=node;original=original.id;prior;base;wave} in
+      let record () =
+        Option.iter (fun id -> ignore (Map_store.append_wave_in db ~repo_id ~slug ~wave
+          ~commit_sha:base ~note:"Correction started" (Map_store.Invalidated id))) spend;
+        Map_store.append_event_in db ~repo_id ~slug ~wave ~quest ~commit_sha:base
+          ~edge:"wave_start" ~decider:"bp3.correction" ~reason:(Map_store.correction_reason c) () in
+      Ok (["correction_of",json_str original.id;"review_revision",json_str reference],record)
+  | _ -> not_ready quest "Require one reviewed map and a standard graded correction"
+
+let record_merge ~root ~slug ~quest ~commit_sha ~supersedes ~reason =
+  Map_store.with_repo_write_r ~root (fun db repo_id ->
+    let* row = Map_store.require_active_in ~root db ~repo_id ~slug ~edge:"merged" in
+    let events = Map_store.events_in db repo_id slug in
+    let* policy = Map_store.policy_of_events slug events in
+    let* _,pending = Map_store.corrections slug events in
+    let duplicate = List.exists (fun (e:Quest_map.map_event) ->
+      e.me_edge="quest_merged" && e.me_quest=Some quest) events in
+    let* wave,decider = match policy,supersedes,pending with
+      | None,None,_ -> Ok (row.mr_current_wave,current_decider ())
+      | Some _,None,None when not duplicate -> Ok (row.mr_current_wave,current_decider ())
+      | Some policy,Some previous,Some c when c.owner=quest && c.prior=previous ->
+          (* Validate the projected append before writing anything. *)
+          let event = Quest_map.{me_id=1+List.fold_left (fun n e -> max n e.me_id) 0 events;
+            me_edge="quest_merged";me_quest=Some quest;me_wave=Some c.wave;me_ts="";
+            me_commit_sha=Some commit_sha;me_decider=Some "bp3.replace";me_reason=reason} in
+          let* checked = wave_candidate db ~repo_id ~root ~slug ~wave:c.wave ~policy (events@[event]) in
+          if checked.source=commit_sha then Ok (c.wave,"bp3.replace")
+          else not_ready slug "Map tip changed"
+      | _ -> not_ready slug "Expected a matching correction and --supersedes current merge" in
+    Map_store.append_event_in db ~repo_id ~slug ~edge:"quest_merged" ~wave ~quest
+      ~commit_sha ~decider ~reason ();
+    Ok row)
+
+let do_merged_r args : (int, cli_err) result =
+  let* fl = parse_write_flags ~cmd:"merged" ~allowed:[ "--quest"; "--commit"; "--supersedes"; "--reason" ] args in
+  let* slug = require_opt ~msg:"bp3 map merged requires <slug>" fl.wf_slug in
+  let* quest = require_opt ~msg:"bp3 map merged requires --quest <slug>" fl.wf_quest in
+  let* raw_commit = require_opt ~msg:"bp3 map merged requires --commit <sha>" fl.wf_commit in
+  let* reason = require_non_empty_reason_r ~cmd:"merged" fl.wf_reason in
+  let root = current_root () in
+  let* lm = load_map_by_slug_r ~root slug in
+  let* () = require_quest_in_map_r lm quest in
+  let* commit_sha = resolve_commit_r raw_commit in
+  let+ row =
+    record_merge ~root ~slug ~quest ~commit_sha ~supersedes:fl.wf_supersedes ~reason in
+  let payload = `Assoc [
+    ("ok", `Bool true);
+    ("map", json_str row.mr_slug);
+    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+    ("event", json_str "quest_merged");
+    ("wave", `Int row.mr_current_wave);
+    ("quest", json_str quest);
+    ("commit", json_str commit_sha);
+  ] in
+  Render.print_verdict ~fmt:"json" payload;
+  0
 
 let wave_binding subject directory attempt =
   Blueprint.sha256 (Yojson.Safe.to_string (`List [json_str subject;json_str directory;`Int attempt]))
@@ -1405,8 +1542,11 @@ let reviewed_wave db ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha ~reason
     | Gate (id,_,_), (opening,Map_store.Opened _)::_ when opening.me_id=id ->
         opening.me_commit_sha
     | _ -> Some commit_sha in
+  let* closed,_ = Map_store.corrections slug events in
+  let corrected = List.exists (fun (c,e) -> c.Map_store.wave=wave &&
+    e.Quest_map.me_commit_sha=expected) closed in
   let replace = current=wave+1 && match previous with
-    | Some e -> e.me_wave=Some wave && e.me_commit_sha=expected
+    | Some e -> e.me_wave=Some wave && (e.me_commit_sha=expected || corrected)
     | None -> false in
   if wave<>current && not replace then not_ready slug "Wrong wave or missing prior pass"
   else

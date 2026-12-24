@@ -6,6 +6,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin="$root/_build/default/src/quest/main.exe"
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 [ -x "$bin" ] || { echo "build first: dune build src/quest/main.exe" >&2; exit 2; }
 
 work=$(mktemp -d)
@@ -82,13 +84,20 @@ cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
     HOME="$work/proof-home" BP3_DB="$work/${ledger:-proof}.sqlite" BP3_DESKS_DIR="$work/proof-desks" BP3_ROOT="$PWD" "$bin" "$@"
   }
   mkdir -p "$work/proof-home" "$work/proof/docs/maps/proof" "$work/proof/docs/quests" "$work/captures"
+  # shellcheck disable=SC2329 # fixture_grade invokes the callback by name.
+  proof_q() { proof_cmd q "$@"; }
+  ship_node() {
+    fixture_grade proof_q q2 n "$1" e grade --verdict ship --reason fixture >/dev/null
+  }
   cd "$work/proof"
+  jq '.chapters.nodes[0] += {kind:"code",notes:["correction:repair"]}' docs/quests/q2/quest.json >new
+  mv new docs/quests/q2/quest.json
   git init -q -b master
   git config user.email test@example.org
   git config user.name Tester
-  printf '%s\n' '{"version":1,"repo":"proof","lifecycle":"alpha","execution":{"gate":"./gate.sh"}}' > backpack.json
-  printf '%s\n' '#!/bin/sh' 'set -e' 'test -f source && echo assembled || exit 1' 'echo "checks: ok 1/1"' >gate.sh
-  chmod +x gate.sh
+  printf '%s\n' '{"version":1,"repo":"proof","lifecycle":"alpha","execution":{"gate":"./fixture-gate"}}' > backpack.json
+  printf '%s\n' '#!/bin/sh' 'set -e' 'test -f source && echo assembled || exit 1' 'echo "checks: ok 1/1"' >fixture-gate
+  chmod +x fixture-gate
   cat >docs/maps/proof/map.json <<'EOF'
 {"version":1,"id":"proof","title":"Wave","context":"c","status":"proposed","tldr":"t",
  "tracks":[{"id":"core","title":"Core"},{"id":"integration","title":"Last"}],
@@ -122,7 +131,7 @@ EOF
     attempt >"$cap/open"
     evidence_dir=$(jq -er .directory "$cap/open")
     mkdir -p "$evidence_dir"
-    jq -e --arg s "$sha" '.event=="wave_start" and .candidate.source==$s and .candidate.gate=="./gate.sh"' "$cap/open" >/dev/null
+    jq -e --arg s "$sha" '.event=="wave_start" and .candidate.source==$s and .candidate.gate=="./fixture-gate"' "$cap/open" >/dev/null
   }
   seal() {
     local digest
@@ -133,7 +142,7 @@ EOF
     local before output
     before=$(git rev-parse HEAD)
     test -z "$(git status --porcelain)"
-    output=$(./gate.sh)
+    output=$(./fixture-gate)
     test -z "$(git status --porcelain)"
     jq --arg before "$before" --arg after "$(git rev-parse HEAD)" --arg output "$output" \
       '{attempt,binding,command:.candidate.gate,exit:0,output:$output,head_before:$before,head_after:$after,clean_before:true,clean_after:true}' "$cap/open" >"$evidence_dir/gate.json"
@@ -168,29 +177,29 @@ EOF
   refused attempt
   opening
   capture
-  jq '.output="command: ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  jq '.output="command: ./fixture-gate"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   refused attempt
   opening
   capture
-  jq '.output="command:\n  ./gate.sh\n$ ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  jq '.output="command:\n  ./fixture-gate\n$ ./fixture-gate"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   refused attempt
   opening
   capture
-  jq '.output="command:./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  jq '.output="command:./fixture-gate"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   out=$(attempt) && fail "compact label advanced wave"
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
   opening # still at wave one
   capture
-  jq '.output="\u001b[32mcommand:./gate.sh\u001b[0m"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  jq '.output="\u001b[32mcommand:./fixture-gate\u001b[0m"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   out=$(attempt) && fail "colored label advanced wave"
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
   opening
   capture
-  jq '.output="\u009b32mcommand:./gate.sh\u009b0m"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  jq '.output="\u009b32mcommand:./fixture-gate\u009b0m"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   out=$(attempt) && fail "C1 colored label advanced wave"
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
@@ -203,7 +212,7 @@ EOF
   proof_cmd map r proof | jq -e '.map.current_wave==1 and all(.map_events[]; .edge!="wave_pass")' >/dev/null
   opening
   capture
-  jq '.output="Command: ./gate.sh\nRunning command 1 of 1"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  jq '.output="Command: ./fixture-gate\nRunning command 1 of 1"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   out=$(attempt) && fail "progress label advanced wave"
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
@@ -297,6 +306,7 @@ EOF
   echo complete >final
   git add final && git commit -qm final
   PI_SESSION_ID=terminal-author proof_cmd q q2 n n1 e handoff --commit HEAD --reason built >/dev/null
+  ship_node n1
   git switch -q map/proof
   git merge -q --no-ff -m combined quest/q2
   sha=$(git rev-parse HEAD)
@@ -352,7 +362,7 @@ EOF
       '{attempt,pending,binding:$op[0].binding,brief_digest,child_id:$child}' "$cap/pending" >"$evidence_dir/dispatch.json"
     jq --arg child "$child" --arg mode "$verdict" \
       '{child_id:$child,brief_digest,answer:{role:"red-chair",binding:.desk,verdict:"ship",
-        assumption:"terminal consumes source",probe:"trace source into gate.sh",observation:"gate checks source",
+        assumption:"terminal consumes source",probe:"trace source into fixture-gate",observation:"gate checks source",
         proof:{kind:"source",path:"source",first:1,last:1,excerpt:"yes"},uncertainty:"other inputs",
         findings:(if $mode=="block" then [{severity:"major",rule:"red-chair.interaction",
         mechanical:false,owner_class:false,detail:"terminal does not read source"}] else [] end)}}' \
@@ -421,6 +431,37 @@ EOF
   attempt | jq -e '.event=="wave_pass" and .next_wave==3 and .technical_eligibility' >/dev/null
   refused attempt
   review another ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
+  prior=$sha
+  replace() { proof_cmd map merged proof --quest q2 --commit HEAD --reason repair "$@"; }
+  refused replace
+  refused proof_cmd q q2 c other --kind code --depends-on n1
+  refused proof_cmd q q2 c repair --kind direct --depends-on n1
+  refused proof_cmd q q2 c repair --kind code
+  proof_cmd q q2 c repair --kind code --depends-on n1 >/dev/null
+  refused proof_cmd release --map proof --dry-run
+  echo '{"phase":"open"}' >"$index"
+  refused attempt
+  git switch -q quest/q2
+  git merge -q --ff-only map/proof
+  echo corrected >final
+  git commit -qam repair
+  proof_cmd q q2 n repair e handoff --commit HEAD --reason corrected >/dev/null
+  git switch -q map/proof
+  git merge -q --no-ff -m corrected quest/q2
+  refused replace --supersedes "$prior"
+  ship_node repair
+  refused replace --supersedes "$approved"
+  echo ungraded >source
+  git commit -qam tamper --amend
+  refused replace --supersedes "$prior"
+  git reset -q --hard "$prior"
+  git merge -q --no-ff -m corrected quest/q2
+  sha=$(git rev-parse HEAD)
+  replace --supersedes "$prior" >/dev/null
+  refused replace --supersedes "$prior"
+  proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="quest_merged" and .quest=="q2")]|length==2' >/dev/null
+  review refreshed ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
 ) &
 proof_pid=$!

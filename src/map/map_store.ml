@@ -116,13 +116,14 @@ let list_maps ~root =
         [ Sqlite3.Data.INT (Int64.of_int repo_id) ]
       |> List.map row_of_sql)
 
-let list_active_maps ~root =
-  with_repo_read_r ~root ~default:[] (fun db repo_id ->
+let active_in db repo_id =
       Db.query_rows db
         "SELECT slug, status, map_branch, current_wave, started_at, landed_at \
          FROM maps WHERE repo_id = ? AND status = 'active' ORDER BY slug ASC;"
         [ Sqlite3.Data.INT (Int64.of_int repo_id) ]
-      |> List.map row_of_sql)
+      |> List.map row_of_sql
+
+let list_active_maps ~root = with_repo_read_r ~root ~default:[] active_in
 
 let events_in db repo_id slug =
   Db.query_rows db
@@ -502,6 +503,39 @@ let decode_wave slug raw =
   | Ok (note,op) when wave_reason note op=raw -> Ok (note,op)
   | _ -> invalid slug "Malformed wave record"
 
+(* A correction is reserved atomically with node creation. Only a checked
+   second parent can close the reservation. No caller reason is a link. *)
+type correction = { owner:string; original:string; fix:string; prior:string; base:string; wave:int }
+
+let correction_reason c =
+  Yojson.Safe.to_string (`Assoc ["v",`Int 1;"kind",json_str "correction";
+    "original",json_str c.original;"fix",json_str c.fix;"prior",json_str c.prior])
+
+let corrections slug events =
+  let step acc (e:Quest_map.map_event) =
+    let* pinned,closed,pending = acc in
+    match pinned,e.me_edge,e.me_decider,pending with
+    | false,"wave_start",Some "bp3.policy",_ -> Ok (true,[],None)
+    | true,"wave_start",Some "bp3.correction",None ->
+        let decode =
+          let open Json_decode in
+          let+ original = req_non_empty_string "original"
+          and+ fix = req_non_empty_string "fix"
+          and+ prior = req_non_empty_string "prior" in original,fix,prior in
+        (match e.me_quest,e.me_commit_sha,e.me_wave,Json_decode.run_string decode e.me_reason with
+         | Some owner,Some base,Some wave,Ok (original,fix,prior) ->
+             let c = {owner;base;wave;original;fix;prior} in
+             if correction_reason c=e.me_reason then Ok (true,closed,Some c)
+             else invalid slug "Invalid correction record"
+         | _ -> invalid slug "Malformed correction")
+    | true,"quest_merged",Some "bp3.replace",Some c when e.me_quest=Some c.owner &&
+        e.me_wave=Some c.wave && e.me_commit_sha<>None -> Ok (true,(c,e)::closed,None)
+    | true,"quest_merged",Some "bp3.replace",_ | true,"wave_start",Some "bp3.correction",_ ->
+        invalid slug "Unmatched correction"
+    | _ -> Ok (pinned,closed,pending) in
+  let+ _,closed,pending = List.fold_left step (Ok (false,[],None)) events in
+  List.rev closed,pending
+
 let public_event slug (e:Quest_map.map_event) =
   if e.me_decider<>Some "bp3.wave" then e else
     match decode_wave slug e.me_reason with
@@ -527,6 +561,7 @@ let wave_history ~slug ~wave events =
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
         | (Unresolved (id,_) | Challenged (id,_,_) | Invalidated id), (prior,Pending (n,_,_,_))::_
         | (Unresolved (id,_) | Challenged (id,_,_)), (prior,Unresolved (n,_))::_
+        | Invalidated id, (prior,Passed (n,_))::_
         | (Passed (id,_) | Invalidated id), (prior,Challenged (n,_,_))::_ ->
             id=n && prior.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")

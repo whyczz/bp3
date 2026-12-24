@@ -1498,6 +1498,23 @@ type contribution = {
   parents : string list; tip : string option; nodes : (string * landing) list;
 }
 
+(* A reviewed Book opts a specific code node into a correction by naming it
+   in notes. The link selects the entire original contract, not a copy. *)
+let correction_scope ~fix ~deps (spec:Quest_spec.t) =
+  let named (n:Quest_spec.node_spec) = List.mem ("correction:"^fix) n.notes in
+  match List.filter named spec.chapters.ch_nodes with
+  | [n] when n.kind=Store.Code && n.lane="standard" && deps=[n.id] &&
+             Quest_spec.find_node spec fix=None -> Ok n
+  | _ -> Error "Reframe the Book: require a unique correction:<node> on the original standard code node"
+
+let supersede ~owner ~prior ~base ~first ~tip ~merge ~event_id ~fix rows =
+  match List.find_opt (fun c -> c.owner=owner) rows with
+  | Some c when c.merge=prior && base=first && first<>tip && event_id>c.event_id ->
+      let next = {c with merge;event_id;tip=Some tip;parents=[first;tip];
+                        nodes=(fix,Revision tip)::c.nodes} in
+      Ok (List.map (fun row -> if row.owner=owner then next else row) rows)
+  | _ -> Error "Correction does not supersede the current contribution"
+
 type wave_proof = {
   opened : int; completed : int; number : int; checked : string; topology : string;
 }
