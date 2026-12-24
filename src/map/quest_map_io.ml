@@ -812,27 +812,30 @@ let contributor_nodes db ~repo_id ~root ~reference quest =
           (Ok []) nodes
   | _ -> not_ready quest "Missing approved or active contributor"
 
+let stage_a_delta ~root ~owner parent sha =
+  let allowed path = path = Layout.quest_dir owner ^ "/feedback.json" ||
+    String.starts_with ~prefix:(Layout.quest_dir owner ^ "/demo/") path in
+  let* delta = Map_store.git_read root owner
+      ["diff-tree";"--no-commit-id";"-r";"--name-only";"--no-renames";
+       "--ignore-submodules=none";"-z";parent;sha;"--"] in
+  if List.for_all (fun p -> p="" || allowed p) (String.split_on_char '\000' delta)
+  then Ok () else not_ready owner "Unreviewed delta after landed revisions"
+
 let check_tip ~root ~owner ~tip commits =
   let* () = result_iter (fun sha ->
     let* present = ancestry ~root sha tip in
     if present then Ok () else not_ready owner "Landed commit missing from quest tip") commits in
   (* Walk back to the nearest landed commit, not any matching older tree.
      Each intervening commit must be a linear Stage A change. *)
-  let allowed path = path = Layout.quest_dir owner ^ "/feedback.json" ||
-    String.starts_with ~prefix:(Layout.quest_dir owner ^ "/demo/") path in
-  let refuse () = not_ready owner "Unreviewed delta after landed revisions" in
   let rec covered sha =
     if List.mem sha commits then Ok ()
     else
       let* parents = parents_at ~root sha in
       match parents with
       | [parent] ->
-          let* delta = Map_store.git_read root owner
-              ["diff-tree";"--no-commit-id";"-r";"--name-only";"--no-renames";
-               "--ignore-submodules=none";"-z";parent;sha;"--"] in
-          if List.for_all (fun p -> p="" || allowed p) (String.split_on_char '\000' delta)
-          then covered parent else refuse ()
-      | _ -> refuse () in
+          let* () = stage_a_delta ~root ~owner parent sha in
+          covered parent
+      | _ -> not_ready owner "Nonlinear Stage A change" in
   covered tip
 
 let check_approvals ~root ~owner ~tip nodes =
@@ -869,7 +872,8 @@ let approval_tip ~root ~owner ~wave ~merge ~before ~branch events =
         (match snd result with
          | first::_ ->
              let* included = ancestry ~root base first in
-             if included then Ok result else not_ready owner "Wrong approval base"
+             if not included then not_ready owner "Wrong approval base"
+             else let+ () = stage_a_delta ~root ~owner first merge in result
          | [] -> not_ready owner "Missing approval parent")
   | _ -> not_ready owner "Missing or ambiguous approval start"
 

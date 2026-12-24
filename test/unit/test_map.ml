@@ -1377,9 +1377,11 @@ let case_graded_tip ctx =
     Quest_map_io.approval_tip ~root ~owner:"a" ~wave:1 ~merge ~before:3 ~branch:(Some tip)
       [mk_ev ~id:1 ~edge:"quest_started" ~quest:"a" ~wave:1 ~sha:base ()] in
   assert_equal (Ok (None,[])) (approval a a b);
-  let merge tip = git ["-c";"user.email=test@example.org";"-c";"user.name=test";
-    "commit-tree";tip^"^{tree}";"-p";b;"-p";tip;"-m";"merge"] in
+  let merge ?tree tip = git ["-c";"user.email=test@example.org";"-c";"user.name=test";
+    "commit-tree";(Option.value tree ~default:tip)^"^{tree}";"-p";b;"-p";tip;"-m";"merge"] in
   assert_equal (Ok (Some feedback,[b;feedback])) (approval b feedback (merge feedback));
+  assert_bool "valid feedback parents cannot authorize a rollback tree"
+    (Result.is_error (approval b feedback (merge ~tree:rollback feedback)));
   assert_bool "ungraded approval work" (Result.is_error (approval b rollback (merge rollback)));
   assert_bool "missing approval despite reachable grade" (Result.is_error
     (Quest_map_io.check_approvals ~root ~owner:"a" ~tip:b
