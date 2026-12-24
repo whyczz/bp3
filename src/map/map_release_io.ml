@@ -38,6 +38,27 @@ let map_desk_dirs ~slug map_ref =
     default_desk :: wts
   else wts
 
+let stamp_files ~root ~base_tree ~promoted ~map_path ~next_ver =
+  let transform path rewrite acc =
+    let* files = acc in
+    let* blob = Map_store.blob ~root ~commit:base_tree path in
+    match rewrite blob.bytes with
+    | Ok updated -> Ok ((path,updated)::files)
+    | Error _ -> Release_io.stamp_failure path in
+  let quests = List.fold_left (fun acc q ->
+      transform (Store.quest_json_path q)
+        (Quest_spec.rewrite_quest_status_json ~new_status:"landed") acc)
+      (Ok []) promoted in
+  let* books = transform map_path
+      (Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed) quests in
+  match next_ver with
+  | None -> Ok books
+  | Some new_version when repo_mode () = "self" ->
+      transform "src/quest/gitx.ml" (Release.sync_bp3_version ~new_version) (Ok books)
+  | Some version ->
+      let+ version_file = Map_store.optional_blob root (Some base_tree) "VERSION" in
+      match version_file with None -> books | Some _ -> ("VERSION",version ^ "\n")::books
+
 let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
   let* () = check_slug_r slug in
@@ -312,44 +333,12 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       Release_io.emit_verdict ~fmt:opts.fmt v;
       Ok 0
     end else begin
-      let quest_files =
-        List.filter_map (fun (_q, qj_path, raw_opt) ->
-          match raw_opt with
-          | Some raw ->
-              (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
-               | Ok updated when updated <> raw -> Some (qj_path, updated)
-               | _ -> None)
-          | None -> None) promoted_qjs in
-      let* map_files =
-        let cur_map_raw = Option.value (git_show base_tree lm.lm_path) ~default:lm.lm_raw in
-        match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
-        | Ok updated_map ->
-            Ok (if updated_map <> cur_map_raw then [ (lm.lm_path, updated_map) ] else [])
-        | Error msg ->
-            cli_error Names.e_invalid_spec
-              (`Assoc [ ("file", json_str lm.lm_path); ("detail", json_str msg) ])
-              ("Failed to rewrite map status to landed in " ^ lm.lm_path ^ ": " ^ msg) 1 in
-      let* ver_files =
-        match next_ver with
-        | None -> Ok []
-        | Some nv ->
-            if repo_mode () = "self" then
-              match git_show base_tree "src/quest/gitx.ml" with
-              | Some gitx_txt ->
-                  (match Release.sync_bp3_version ~new_version:nv gitx_txt with
-                   | Ok updated -> Ok [ ("src/quest/gitx.ml", updated) ]
-                   | Error msg -> cli_error Names.e_stale_world (`Assoc [ ("detail", json_str msg) ]) msg 1)
-              | None -> Ok []
-            else
-              match git_show base_tree "VERSION" with
-              | Some _ -> Ok [ ("VERSION", nv ^ "\n") ]
-              | None -> Ok [] in
-      let files = quest_files @ map_files @ ver_files in
-      let* new_tip =
-        if strategy = "fast_forward" && files = [] then Ok source_tip
-        else
-          let msg = map_release_commit_msg ~slug ~tag_opt ~body_summary:notes.Release.body in
-          Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
+      let plan () = stamp_files ~root ~base_tree ~promoted ~map_path:lm.lm_path ~next_ver in
+      let* files = plan () in
+      let msg = map_release_commit_msg ~slug ~tag_opt ~body_summary:notes.Release.body in
+      let* new_tip = Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
+      let* expected = plan () in
+      let* () = Release_io.verify_stamp ~base_tree ~parents ~files:expected ~commit:new_tip in
       let* tag_obj_opt =
         match tag_opt with
         | Some t ->

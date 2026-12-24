@@ -743,4 +743,64 @@ rc=0; out_cd=$(ack_bp3 release --commit "$c_head" --no-gh --no-deploy --ack-sess
 [ "$rc" -eq 1 ] || fail "commit drift rc=$rc: $out_cd"
 echo "$out_cd" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "commit drift code: $out_cd"; ok
 
+# Observe the real proposed commit after Git constructs it, before ref mutation.
+(
+  export HOME="$work/stamp-home" BP3_DB="$work/stamp.sqlite" BP3_DESKS_DIR="$work/stamp-desks"
+  mkdir -p "$HOME" "$work/interpose"
+  host="$work/stamp"
+  make_host_repo "$host"
+  cd "$host"
+  mkdir -p docs/maps/stamp
+  printf '%s\n' '{"version":1,"id":"stamp","title":"Stamp","context":"c","tldr":"t","status":"proposed","tracks":[{"id":"base","title":"Base"}],"quests":[{"slug":"piece","track":"base","summary":"s","owns":["work-piece.txt"]}]}' > docs/maps/stamp/map.json
+  echo 0.0.0 > VERSION
+  chmod +x VERSION
+  git add . && git commit -qm frame
+  original=$(git rev-parse HEAD)
+  git switch -qc map/stamp
+  land_one_node "$host" piece n1 "feat: include piece"
+  source_sha=$(git rev-parse HEAD)
+  git switch -q master
+  REAL_GIT=$(command -v git)
+  export REAL_GIT
+  cat > "$work/interpose/git" <<'GIT'
+#!/usr/bin/env bash
+set -eu
+args=("$@")
+if [ "$1" = -C ]; then cd "$2"; shift 2; fi
+if [ "$1" = commit-tree ] && [ -n "${DAMAGE:-}" ]; then
+  export GIT_INDEX_FILE="$HOME/stamp-index"
+  "$REAL_GIT" read-tree "$2"
+  path=docs/quests/piece/quest.json
+  case $DAMAGE in
+    bytes) oid=$("$REAL_GIT" show ":$path" | jq '.title="wrong"' | "$REAL_GIT" hash-object -w --stdin)
+           "$REAL_GIT" update-index --cacheinfo "100644,$oid,$path" ;;
+    mode) "$REAL_GIT" update-index --chmod=-x VERSION ;;
+    parent) exec "$REAL_GIT" commit-tree "$2" -p master ;;
+    missing) "$REAL_GIT" read-tree map/stamp ;;
+    extra) "$REAL_GIT" update-index --force-remove README.md ;;
+  esac
+  exec "$REAL_GIT" commit-tree "$("$REAL_GIT" write-tree)" "${@:3}"
+fi
+exec "$REAL_GIT" "${args[@]}"
+GIT
+  chmod +x "$work/interpose/git"
+  release_stamp() {
+    PATH="$work/interpose:$PATH" BP3_DECIDER=human run_bp3 "$host" release --map stamp --no-gh --no-deploy
+  }
+  for damage in bytes mode parent missing extra; do
+    rc=0; out=$(DAMAGE=$damage release_stamp) || rc=$?
+    [ "$rc" = 1 ] || fail "stamp $damage: $out"
+    jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null || fail "$damage: $out"
+    [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
+    [ -z "$(git tag)" ] || fail "partial tag"
+  done
+  release_stamp | jq -e '.ok' >/dev/null
+  [ "$(git rev-parse master^)" = "$source_sha" ] || fail "wrong stamp parent"
+  [ -x VERSION ] || fail "mode"
+  grep -qx 0.1.0 VERSION || fail "version"
+  jq -e '.status=="landed"' docs/quests/piece/quest.json >/dev/null
+  jq -e '.status=="landed"' docs/maps/stamp/map.json >/dev/null
+)
+ok
+
 echo "release-door tests: ok ($checks checks)"

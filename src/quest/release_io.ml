@@ -658,6 +658,33 @@ let commits_since prev_tag source_tip =
   if code <> 0 || out = "" then []
   else String.split_on_char '\n' out |> List.map String.trim |> List.filter (fun s -> s <> "")
 
+let stamp_failure path =
+  cli_error Names.e_verify_failed (`Assoc ["stamp",json_str path])
+    "Release commit differs from the deterministic status and version stamps" 1
+
+(* Independently inspect the produced object, not the index used to build it.
+   Check all required blobs (including omitted edits) and every changed path. *)
+let verify_stamp ~base_tree ~parents ~files ~commit =
+  let root = current_root () in
+  let read = Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~cwd:root in
+  let* header = read ~path:commit ["cat-file";"commit";commit] in
+  let rec parent_lines = function
+    | [] | ""::_ -> []
+    | line::rest when String.starts_with ~prefix:"parent " line ->
+        String.sub line 7 (String.length line - 7) :: parent_lines rest
+    | _::rest -> parent_lines rest in
+  let* changed = read ~path:commit
+      ["diff-tree";"--no-commit-id";"--no-renames";"--name-only";"-r";"-z";base_tree;commit] in
+  let paths = String.split_on_char '\000' changed |> List.filter ((<>) "") in
+  if parent_lines (String.split_on_char '\n' header) <> parents then stamp_failure "parents"
+  else if not (List.for_all (fun path -> List.mem_assoc path files) paths) then stamp_failure "paths"
+  else
+    let blob = Code_lookup_io.read_blob ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~root in
+    result_iter (fun (path,expected) ->
+      match blob ~commit:base_tree path, blob ~commit path with
+      | Ok before, Ok after when before.mode = after.mode && after.bytes = expected -> Ok ()
+      | _ -> stamp_failure path) files
+
 let plumbing_commit ~base_tree ~parents ~files ~msg =
   !Gitx.write_guard ();
   let idx = tmp_path "rel-index" in
@@ -674,8 +701,15 @@ let plumbing_commit ~base_tree ~parents ~files ~msg =
       result_iter (fun (path, content) ->
         let blob, code = git_out ~input:content [ "hash-object"; "-w"; "--stdin" ] in
         if code <> 0 || blob = "" then fail ("hash-object " ^ path)
-        else if run_status ~env (git [ "update-index"; "--add"; "--cacheinfo";
-                                       "100644," ^ blob ^ "," ^ path ]) <> 0 then
+        else
+          let* mode =
+            match git_out ["ls-tree";base_tree;"--";path] with
+            | "",0 -> Ok "100644"
+            | line,0 when String.starts_with ~prefix:"100755 blob " line -> Ok "100755"
+            | line,0 when String.starts_with ~prefix:"100644 blob " line -> Ok "100644"
+            | _ -> fail ("invalid mode " ^ path) in
+          if run_status ~env (git [ "update-index"; "--add"; "--cacheinfo";
+                                       mode ^ "," ^ blob ^ "," ^ path ]) <> 0 then
           fail ("update-index " ^ path)
         else Ok ()) files in
     let tree, code = git_out ~env [ "write-tree" ] in
