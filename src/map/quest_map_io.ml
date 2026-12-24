@@ -1156,10 +1156,24 @@ let gate_output command output =
                 Option.fold ~none:false ~some:(fun n -> n>0) (int_of_string_opt total)
             | _ -> false)
        | _ -> false)
-  | [line] ->
-      let label = String.lowercase_ascii line in
-      not (String.ends_with ~suffix:(String.lowercase_ascii (String.trim command)) label)
-  | _ -> true
+  | _ ->
+      let words text = String.lowercase_ascii text
+        |> String.split_on_char ' ' |> List.filter (fun s -> s<>"") in
+      let echo = words (String.trim command) in
+      let rec result = function
+        | [] -> false
+        | ("command:"|"command"|"cmd:"|"cmd"|"running:"|"running"|"run:"|"run"|
+           "gate:"|"gate"|"$"|"+"|">"|":"|"exec:")::rest -> result rest
+        | tokens ->
+            let rec drop expected actual = match expected,actual with
+              | [],tail -> result tail
+              | x::xs,y::ys when x=y -> drop xs ys
+              | _ -> true in
+            echo<>[] && drop echo tokens in
+      let tokens = lines |> List.map (String.map (function '\t' | '\r' -> ' ' | c -> c))
+        |> List.concat_map words in
+      result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
+        (" "^String.concat " " tokens))
 
 let validate_gate ~slug ~directory ~attempt ~candidate name =
   let binding = wave_binding candidate.subject directory attempt in
@@ -1214,9 +1228,17 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
         let* target = fresh_required ~root policy.target in
         if head=c.source && target=c.target then Ok c
         else wave_error slug Names.e_stale_world "Refs moved while checking wave" in
+    let spend phase (opening:Quest_map.map_event) e =
+      let source = Option.value opening.me_commit_sha ~default:commit_sha in
+      ignore (Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source
+                ~note:reason (Map_store.Invalidated opening.me_id));
+      phase_error ~slug ~phase ~attempt:(Some opening.me_id) e in
     match phase,history with
     | Open,_ ->
-        let* c = validate () |> Result.map_error (phase_error ~slug ~phase:"open" ~attempt:None) in
+        let failed = match history with
+          | (opening,Map_store.Opened _)::_ -> spend "open" opening
+          | _ -> phase_error ~slug ~phase:"open" ~attempt:None in
+        let* c = validate () |> Result.map_error failed in
         let id = append (Map_store.Opened (c.subject,directory)) in
         let binding = wave_binding c.subject directory id in
         Ok (wave_result slug wave current commit_sha "wave_start"
@@ -1234,11 +1256,7 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
             if final.subject<>subject then wave_error slug Names.e_stale_world "Changed wave binding"
             else Ok receipt in
         (match verify () with
-         | Error e ->
-             let source = Option.value opening.me_commit_sha ~default:commit_sha in
-             ignore (Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source
-                       ~note:reason (Map_store.Invalidated attempt));
-             Error (phase_error ~slug ~phase:"gate" ~attempt:(Some attempt) e)
+         | Error e -> Error (spend "gate" opening e)
          | Ok receipt ->
              let id = append (Map_store.Passed (attempt,receipt)) in
              let next = Map_store.advance_in db ~repo_id row wave in

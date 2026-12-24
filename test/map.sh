@@ -1280,8 +1280,11 @@ EOF
   opening
   capture
   git branch -f master "$(git commit-tree 'HEAD^{tree}' -m divergent)"
+  cp "$index" "$cap/before"
+  echo '{"phase":"open"}' >"$index"
   refused attempt
   git branch -f master "$approved"
+  cp "$cap/before" "$index"
   refused attempt
   opening
   capture
@@ -1292,6 +1295,11 @@ EOF
   opening
   capture
   jq '.output="command: ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  refused attempt
+  opening
+  capture
+  jq '.output="command:\n  ./gate.sh\n$ ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   refused attempt
   opening
@@ -1316,7 +1324,8 @@ EOF
   refused attempt
   opening
   capture
-  jq '.gate="../captures/gate"' "$index" >"$cap/bad" && mv "$cap/bad" "$index"
+  test -r "$evidence_dir/../${evidence_dir##*/}/gate.json"
+  jq --arg path "../${evidence_dir##*/}/gate.json" '.gate=$path' "$index" >"$cap/bad" && mv "$cap/bad" "$index"
   refused attempt
   opening
   capture
@@ -1337,7 +1346,8 @@ EOF
   refused attempt
   opening
   capture
-  mv "$evidence_dir/gate.json" "$cap/saved" && ln -s saved "$evidence_dir/gate.json"
+  mv "$evidence_dir/gate.json" "$evidence_dir/saved" && ln -s saved "$evidence_dir/gate.json"
+  cmp "$evidence_dir/gate.json" "$evidence_dir/saved"
   refused attempt
   rm "$evidence_dir/gate.json"
   opening
