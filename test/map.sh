@@ -87,7 +87,7 @@ cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
   git config user.email test@example.org
   git config user.name Tester
   printf '%s\n' '{"version":1,"repo":"proof","lifecycle":"alpha","execution":{"gate":"./gate.sh"}}' > backpack.json
-  printf '%s\n' '#!/bin/sh' 'test -f source && echo assembled' >gate.sh
+  printf '%s\n' '#!/bin/sh' 'set -e' 'test -f source && echo assembled || exit 1' 'echo "checks: ok 1/1"' >gate.sh
   chmod +x gate.sh
   cat >docs/maps/proof/map.json <<'EOF'
 {"version":1,"id":"proof","title":"Wave","context":"c","status":"proposed","tldr":"t",
@@ -199,6 +199,13 @@ EOF
   jq '.output="command:./ga\u200bte.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
   seal
   out=$(attempt) && fail "invisible separator advanced wave"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
+  proof_cmd map r proof | jq -e '.map.current_wave==1 and all(.map_events[]; .edge!="wave_pass")' >/dev/null
+  opening
+  capture
+  jq '.output="Command: ./gate.sh\nRunning command 1 of 1"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  out=$(attempt) && fail "progress label advanced wave"
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
   proof_cmd map r proof | jq -e '.map.current_wave==1 and all(.map_events[]; .edge!="wave_pass")' >/dev/null
   opening

@@ -486,6 +486,7 @@ let help_map =
   bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
   bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"                   record quest merge commit on map/<slug>\n\
   bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 ordinary Stage B pass; reviewed maps also require --evidence FILE (open or gate)\n\
+    Reviewed gate output ends with checks: ok N/N (positive decimal N) or run-suites: ok N/N (required for make check-full; timing suffix allowed).\n\
   bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
 Exit codes:\n\
@@ -1143,45 +1144,27 @@ let retained_gate ~slug ~directory ~binding name =
   if id=binding && List.assoc_opt name hashes=Some (Blueprint.sha256 raw) then Ok raw
   else Map_store.invalid slug "Gate differs from retained coordinator observations"
 
+(* The last line is a result from the approved gate, not a description
+   of the command. Hosts report their own count; bp3 also reports timings. *)
 let gate_output command output =
-  let lines = String.split_on_char '\n' output |> List.map String.trim
-    |> List.filter (fun s -> s<>"") in
-  match List.rev lines with
-  | [] -> false
-  | summary::_ when command="make check-full" ->
-      (match String.split_on_char ' ' summary with
-       | "run-suites:"::"ok"::counts::_ ->
-           (match String.split_on_char '/' counts with
-            | [passed;total] -> passed=total &&
-                Option.fold ~none:false ~some:(fun n -> n>0) (int_of_string_opt total)
-            | _ -> false)
-       | _ -> false)
-  | summary::_ ->
-      (* A host gate must finish with a separate plain-text result. Only
-         complete ASCII words can contribute evidence; formatting cannot
-         split a command into new words. Compare across wrapped lines too. *)
-      let result_char = function
-        | 'a'..'z' | 'A'..'Z' | '0'..'9' | ' ' | '\t' -> true
-        | _ -> false in
-      let signature s =
-        String.lowercase_ascii s |> String.to_seq
-        |> Seq.filter (function 'a'..'z' | '0'..'9' -> true | _ -> false)
-        |> String.of_seq in
-      let echo = signature command in
-      let words s = String.lowercase_ascii s
-        |> String.map (function ('a'..'z'|'0'..'9') as c -> c | _ -> ' ')
-        |> String.split_on_char ' ' |> List.filter ((<>) "") in
-      let prompt = ["command";"cmd";"running";"run";"gate";"exec";"executing"] @ words command in
-      let rec printable i =
-        if i=String.length output then true else
-        let d = String.get_utf_8_uchar output i in
-        let c = Uchar.to_int (Uchar.utf_decode_uchar d) in
-        Uchar.utf_decode_is_valid d &&
-        (c=9 || c=10 || c=13 || (c>=32 && (c<127 || c>159))) &&
-        printable (i + Uchar.utf_decode_length d) in
-      printable 0 && String.for_all result_char summary &&
-      List.exists (fun word -> not (List.mem word prompt)) (words summary) &&
-      echo<>"" && not (String.ends_with ~suffix:echo (signature output))
+  let decimal s = s<>"" && String.for_all (function '0'..'9' -> true | _ -> false) s in
+  let completed counts = match String.split_on_char '/' counts with
+    | [passed;total] -> passed=total && decimal total && total.[0]<>'0'
+    | _ -> false in
+  let duration s = match String.split_on_char '.' s with
+    | [seconds;fraction] -> decimal seconds && String.length fraction=2 &&
+        decimal (String.sub fraction 0 1) && fraction.[1]='s'
+    | _ -> false in
+  let summary = String.trim output |> String.split_on_char '\n' |> List.rev |> List.hd in
+  let words = String.split_on_char ' ' summary |> List.filter ((<>) "") in
+  summary<>String.trim command &&
+  match words with
+  | ["checks:";"ok";counts] -> command<>"make check-full" && completed counts
+  | ["run-suites:";"ok";counts] -> completed counts
+  | ["run-suites:";"ok";counts;"wall";wall;"(serial";"sum";sum] ->
+      completed counts && duration wall && String.ends_with ~suffix:")" sum &&
+      duration (String.sub sum 0 (String.length sum-1))
+  | _ -> false
 
 let validate_gate ~slug ~directory ~attempt ~subject ~source name =
   let binding = wave_binding subject directory attempt in
