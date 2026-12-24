@@ -1157,34 +1157,37 @@ let gate_output command output =
             | _ -> false)
        | _ -> false)
   | _ ->
-      let words text = String.lowercase_ascii text
-        |> String.split_on_char ' ' |> List.filter (fun s -> s<>"") in
-      let echo = words (String.trim command) in
+      (* Compare words, not formatting: "command:./gate" and a prompt
+         followed by a quoted command on the next line are still echoes. *)
+      let words s =
+        String.lowercase_ascii s
+        |> String.map (function ('a'..'z'|'0'..'9'|'_') as c -> c | _ -> ' ')
+        |> String.split_on_char ' ' |> List.filter ((<>) "") in
+      let tokens = words output and echo = words command in
+      let labels = ["command";"cmd";"running";"run";"gate";"exec";"executing"] in
       let rec result = function
         | [] -> false
-        | ("command:"|"command"|"cmd:"|"cmd"|"running:"|"running"|"run:"|"run"|
-           "gate:"|"gate"|"$"|"+"|">"|":"|"exec:")::rest -> result rest
+        | label::rest when List.mem label labels -> result rest
         | tokens ->
             let rec drop expected actual = match expected,actual with
               | [],tail -> result tail
               | x::xs,y::ys when x=y -> drop xs ys
               | _ -> true in
             echo<>[] && drop echo tokens in
-      let tokens = lines |> List.map (String.map (function '\t' | '\r' -> ' ' | c -> c))
-        |> List.concat_map words in
       result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
         (" "^String.concat " " tokens))
 
-let validate_gate ~slug ~directory ~attempt ~candidate name =
-  let binding = wave_binding candidate.subject directory attempt in
+let validate_gate ~slug ~directory ~attempt ~subject ~source name =
+  let binding = wave_binding subject directory attempt in
+  let* gate = decode_evidence slug (Json_decode.req_non_empty_string "gate") subject in
   let* raw = retained_gate ~slug ~directory ~binding name in
   let* capture = decode_evidence slug gate_capture raw in
   if capture.attempt<>attempt || capture.binding<>binding then
     wave_error slug Names.e_stale_world "Gate capture belongs to a different attempt"
-  else if capture.command<>candidate.gate || capture.rc<>0 ||
-          capture.before<>candidate.source || capture.after<>candidate.source ||
+  else if capture.command<>gate || capture.rc<>0 ||
+          capture.before<>source || capture.after<>source ||
           not (capture.clean_before && capture.clean_after) ||
-          not (gate_output candidate.gate capture.output)
+          not (gate_output gate capture.output)
   then wave_error slug Names.e_verify_failed "Expected successful full gate with clean HEAD and actual output"
   else Ok (Blueprint.sha256 raw)
 
@@ -1247,11 +1250,13 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
     | Gate (attempt,name,checks), (opening,Map_store.Opened (subject,dir))::_
       when opening.me_id=attempt ->
         let verify () =
-          let* c = validate () in
-          if subject<>c.subject || directory<>dir then wave_error slug Names.e_stale_world "Changed wave binding"
+          if directory<>dir || opening.me_commit_sha<>Some commit_sha then
+            wave_error slug Names.e_stale_world "Changed wave binding"
           else if checks<>None then Map_store.invalid slug "Nonterminal checks must be null"
           else
-            let* receipt = validate_gate ~slug ~directory ~attempt ~candidate:c name in
+            (* Reject bad captures before walking Git. Validate the full candidate
+               after evidence, immediately before the conditional append. *)
+            let* receipt = validate_gate ~slug ~directory ~attempt ~subject ~source:commit_sha name in
             let* final = validate () in
             if final.subject<>subject then wave_error slug Names.e_stale_world "Changed wave binding"
             else Ok receipt in
