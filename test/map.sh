@@ -349,7 +349,9 @@ EOF
   done
   rm "$hook"
   combined
+  refused proof_cmd q q2 c other --kind code --depends-on n1
   attempt >"$cap/pending"
+  refused proof_cmd q q2 c other --kind code --depends-on n1
   jq -e '.event=="review_pending" and .next_wave==2 and (.prompt_stub|split("\n")|length)==4' "$cap/pending" >/dev/null
   desk=$(jq -er .desk "$cap/pending")
   test "$(git -C "$desk" rev-parse HEAD)" = "$sha"
@@ -437,6 +439,7 @@ EOF
   refused replace
   refused proof_cmd release --map proof --no-gh --no-deploy
   refused proof_cmd q q2 c other --kind code --depends-on n1
+  proof_cmd map r proof | jq -e '[.map_events[]|select(.decider=="bp3.reframe")]|length==1' >/dev/null
   refused proof_cmd release --map proof --dry-run
   echo '{"phase":"open"}' >"$index"
   refused attempt

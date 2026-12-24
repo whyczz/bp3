@@ -511,11 +511,19 @@ let correction_reason c =
   Yojson.Safe.to_string (`Assoc ["v",`Int 1;"kind",json_str "correction";
     "original",json_str c.original;"fix",json_str c.fix;"prior",json_str c.prior])
 
-let reframe_quests events =
+let reframe_reason original =
+  Yojson.Safe.to_string (`Assoc ["v",`Int 1;"kind",json_str "reframe";"original",json_str original])
+
+(* A mapped correction covers the entire pinned scope of one original.
+   A sibling's proof cannot release this hold. *)
+let reframe_scopes events =
   List.fold_left (fun held (e:Quest_map.map_event) ->
     match e.me_edge,e.me_decider,e.me_quest with
-    | "wave_start",Some "bp3.reframe",Some q -> q::List.filter ((<>) q) held
-    | "wave_start",Some "bp3.correction",Some q -> List.filter ((<>) q) held
+    | "wave_start",(Some "bp3.reframe" | Some "bp3.correction"),Some q ->
+        let original = Json_decode.run_string (Json_decode.req_non_empty_string "original") e.me_reason in
+        let scope = q,original in
+        if e.me_decider=Some "bp3.reframe" then scope::List.filter ((<>) scope) held
+        else List.filter ((<>) scope) held
     | _ -> held) [] events
 
 let corrections slug events =
