@@ -1327,6 +1327,35 @@ let case_combined _ =
   let none = ok (combined_contract ~members:[q] ~landed ~reference ~source [q,empty b,empty a]) in
   assert_bool "verified empty" (pass none [] && not (pass none [mixed 90]))
 
+let case_graded_tip ctx =
+  let root = bracket_tmpdir ctx in
+  let git args = match Map_store.git_read root "fixture" args with
+    | Ok s -> String.trim s | Error _ -> assert_failure "git fixture" in
+  ignore (git ["init";"-q"]);
+  let commit path bytes =
+    let file = Filename.concat root path in
+    Out_channel.with_open_bin file (fun oc -> output_string oc bytes);
+    ignore (git ["add";path]);
+    ignore (git ["-c";"user.email=test@example.org";"-c";"user.name=test";
+                 "commit";"-qm";"fixture"]);
+    git ["rev-parse";"HEAD"] in
+  let a = commit "code" "first" in
+  let b = commit "code" "second" in
+  let check tip = Quest_map_io.check_tip ~root ~owner:"a" ~tip [a;b] |> Result.is_ok in
+  assert_bool "landed" (check b);
+  List.iter (fun dir -> Unix.mkdir (Filename.concat root dir) 0o700)
+    ["docs";"docs/quests";"docs/quests/a"];
+  assert_bool "feedback" (check (commit "docs/quests/a/feedback.json" "{}"));
+  assert_bool "ungraded rollback to earlier landed tree" (not (check (commit "code" "first")));
+  let approval tip =
+    Quest_map_io.commitless ~root ~owner:"b" ~wave:1 ~merge:b ~before:3 ~branch:(Some tip)
+      [mk_ev ~id:1 ~edge:"quest_started" ~quest:"b" ~wave:1 ~sha:a ()] |> Result.is_ok in
+  assert_bool "sibling started before merge" (approval a);
+  assert_bool "unrecorded approval work" (not (approval (git ["rev-parse";"HEAD"])));
+  assert_equal (Ok false) (Quest_map_io.ancestry ~root b a);
+  assert_bool "missing object is not a negative ancestry result"
+    (Result.is_error (Quest_map_io.ancestry ~root (String.make 40 '0') b))
+
 let case_assembled _ =
   let open Quest_map in
   let spec = reviewed_spec () in
@@ -1340,9 +1369,19 @@ let case_assembled _ =
            tip=Some "tb";nodes=["run",Some "rb"]} in
   let proof = {opened=4;completed=5;number=1;checked="mb";topology=graph_digest spec} in
   let eligible ?(receipt=Some proof) ?(head="mb") ?(wave=2) rows =
-    terminal_eligibility ~spec ~terminal:"c" ~wave ~base:"base" ~head ~active:true
+    terminal_eligibility ~external_states:[] ~spec ~terminal:"c" ~wave ~base:"base" ~head ~active:true
       ~unlocked:false ~proof:receipt rows |> Result.is_ok in
   assert_bool "assembled" (eligible [a;b]);
+  let extra = {(List.hd spec.quests) with q_slug="middle";q_depends_on=[]} in
+  let extended = {spec with quests=extra::spec.quests} in
+  assert_bool "missing middle despite connected parents"
+    (Result.is_error (assembled ~external_states:[] ~spec:extended ~through:1
+       ~base:"base" ~head:"mb" [a;b]));
+  let ext = {spec with quests={extra with q_depends_on=["outside"]}::spec.quests} in
+  let valid external_states = Result.is_ok (schedule ~external_states ext) in
+  assert_bool "resolved external" (valid ["outside",Dep_ref.Resolved Landed]);
+  List.iter (fun facts -> assert_bool "external required" (not (valid facts)))
+    [[];["outside",Dep_ref.Unknown_target];["outside",Dep_ref.Resolved Canceled]];
   List.iter (fun rows -> assert_bool "invalid chain" (not (eligible rows)))
     [[b];[a;a;b];[a;{b with parents=["base";"tb"]}];[a;{b with parents=["ma";"ta"]}];
      [a;{b with wave=2}];[a;{b with event_id=6}];[a;{b with nodes=[]}]];
@@ -1358,6 +1397,7 @@ let case_assembled _ =
 
 let suite =
   "quest_map" >::: [
+    "case_graded_tip" >:: case_graded_tip;
     "case_assembled" >:: case_assembled;
     "case_combined" >:: case_combined;
     "case_policy" >:: case_policy;

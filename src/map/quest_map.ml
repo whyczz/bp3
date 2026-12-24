@@ -1498,21 +1498,22 @@ type wave_proof = {
 }
 
 (* Compute the fixed schedule from the approved DAG, not the live ready set. *)
-let schedule spec =
+let schedule ~external_states spec =
   let rec step wave assigned remaining =
     match remaining with
     | [] -> Ok assigned
     | _ ->
         let satisfied dep = List.mem_assoc dep assigned ||
-          not (List.exists (fun q -> q.q_slug = dep) spec.quests) in
+          (not (List.exists (fun q -> q.q_slug = dep) spec.quests) &&
+           Option.fold ~none:false ~some:is_ext_dep_satisfied (List.assoc_opt dep external_states)) in
         let ready, rest = List.partition (fun q -> List.for_all satisfied q.q_depends_on) remaining in
-        if ready = [] then Error "cyclic contributor graph"
+        if ready = [] then Error "cyclic contributor graph or unmet external dependency"
         else step (wave+1) (List.map (fun q -> q.q_slug,wave) ready @ assigned) rest in
   step 1 [] spec.quests
 
-let assembled ~spec ~through ~base ~head rows =
+let assembled ~external_states ~spec ~through ~base ~head rows =
   let open Syntax.Result_syntax in
-  let* waves = schedule spec in
+  let* waves = schedule ~external_states spec in
   let expected = List.filter (fun (_,w) -> w <= through) waves in
   let actual = List.map (fun c -> c.owner,c.wave) rows in
   let rec serial previous last_wave last_id = function
@@ -1532,17 +1533,17 @@ let assembled ~spec ~through ~base ~head rows =
   then Error "incomplete, duplicate or misattributed contributors"
   else serial base 0 0 rows
 
-let terminal_eligibility ~spec ~terminal ~wave ~base ~head ~active ~unlocked ~proof rows =
+let terminal_eligibility ~external_states ~spec ~terminal ~wave ~base ~head ~active ~unlocked ~proof rows =
   let open Syntax.Result_syntax in
   let* sink = integration_terminal spec in
-  let* waves = schedule spec in
+  let* waves = schedule ~external_states spec in
   let manual = List.exists (fun q -> q.q_slug=terminal && q.q_manual) spec.quests in
   if not active || sink <> Some terminal || List.assoc_opt terminal waves <> Some wave ||
      (manual && not unlocked) then Error "terminal membership, wave or unlock mismatch"
   else if wave = 1 then
     if rows = [] && head = base then Ok () else Error "unexpected initial integration base"
   else
-    let* () = assembled ~spec ~through:(wave-1) ~base ~head rows in
+    let* () = assembled ~external_states ~spec ~through:(wave-1) ~base ~head rows in
     match proof with
     | Some p when p.number = wave-1 && p.checked = head && p.topology = graph_digest spec &&
                   p.completed > p.opened && List.for_all (fun c -> c.event_id < p.opened) rows -> Ok ()
