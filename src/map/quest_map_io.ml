@@ -1319,23 +1319,31 @@ let previous_sessions db ~repo_id ~coordinator rows history =
 (* Reserve every observed identity, including an unmatched result, before
    validation can spend the attempt. Only the exact snapshots may pass. *)
 let reserve_children ~slug ~dir ~attempt ~append =
-  let capture name decoder =
-    let* bytes = retained slug dir name in
+  let launch = retained slug dir "dispatch.json" in
+  let result = retained slug dir "review.json" in
+  (* Invalid answers still disclose identities. Reserve even conflicting
+     duplicate fields; strict decoding below remains mandatory for ship. *)
+  let observed = function
+    | Error _ -> []
+    | Ok raw ->
+        match Json_decode.run_string Json_decode.value raw with
+        | Ok (`Assoc fields) -> List.filter_map (function
+            | "child_id",`String id -> Hooks.sanitize_session_id (String.trim id)
+            | _ -> None) fields
+        | _ -> [] in
+  let launched = observed launch in
+  let children = launched @ observed result |> List.filter ((<>) "not-launched")
+    |> List.sort_uniq compare in
+  let hash = function Ok bytes -> Blueprint.sha256 bytes | Error _ -> "-" in
+  let decode decoder raw =
+    let* bytes = raw in
     let+ value = decode_evidence slug decoder bytes in bytes,value in
-  let launch = capture "dispatch.json" launch_decoder in
-  let result = capture "review.json" Grade_evidence.entry in
-  let children = [
-    Result.to_option launch |> Option.map (fun (_,(_,_,_,child,_)) -> child);
-    Result.to_option result |> Option.map (fun (_,r) -> r.Grade_evidence.child_id)]
-    |> List.filter_map (fun id -> Option.bind id Hooks.sanitize_session_id)
-    |> List.filter ((<>) "not-launched") |> List.sort_uniq compare in
-  let hash = function Ok (bytes,_) -> Blueprint.sha256 bytes | Error _ -> "-" in
-  if Result.is_error launch && Result.is_error result then
+  if launched=[] then
     not_ready slug "Restore retained dispatch or record a confirmed non-launch before superseding"
   else
     let snapshot = Blueprint.sha256 (hash launch ^ hash result) in
     ignore (append (Map_store.Challenged (attempt,children,snapshot)));
-    Ok (launch,result)
+    Ok (decode launch_decoder launch,decode Grade_evidence.entry result)
 
 let rec no_early_result slug dir = function
   | [] -> Ok ()
