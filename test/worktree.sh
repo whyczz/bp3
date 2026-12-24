@@ -699,4 +699,87 @@ git commit -qam 'change'
 if out=$(book handoff --commit "$(git rev-parse HEAD)" --prepare-grades --reason test); then fail "lost declaration"; fi
 jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
 
+# Interrupt the actual wave writer at both Git boundaries. No DB edits,
+# production fault flags or test-only allocation path.
+(
+  cd "$work"
+  mkdir -p review/{docs/maps/last,docs/quests/sink,plans} review-bin review-home
+  cd review
+  export HOME="$work/review-home" BP3_ROOT="$PWD" BP3_DB="$work/review.sqlite" BP3_DESKS_DIR="$work/review-desks"
+  review_bin="$root/_build/default/src/quest/main.exe"
+  cp "$root/plans/default.yaml" plans/
+  # shellcheck source=test/grade-evidence.sh
+  source "$root/test/grade-evidence.sh"
+  git init -qb master
+  git config user.email t@t.t; git config user.name t
+  fixture_policy review
+  echo 'echo "checks: ok 1/1"' >>fixture-gate
+  cat >docs/maps/last/map.json <<'EOF'
+{"version":1,"id":"last","title":"Last","context":"c","status":"proposed","tldr":"t",
+ "tracks":[{"id":"integration","title":"Last"}],
+ "quests":[{"slug":"sink","track":"integration","summary":"b","owns":["final"]}]}
+EOF
+  cat >docs/quests/sink/quest.json <<'EOF'
+{"version":1,"quest":"sink","status":"proposed","date":"2026-11-30","title":"Sink","tldr":"t","bump":"patch",
+ "chapters":{"nodes":[{"id":"one","title":"one","kind":"code","intent":"i","output":"o",
+  "acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+  git add .; git commit -qm approved
+  git switch -qc map/last
+  "$review_bin" map start last >/dev/null
+  "$review_bin" q c --file docs/quests/sink/quest.json --base map/last >/dev/null
+  git switch -qc quest/sink
+  echo yes >final; git add final; git commit -qm final
+  "$review_bin" q sink n one e handoff --commit HEAD --reason built >/dev/null
+  # shellcheck disable=SC2329
+  review_q() { "$review_bin" q "$@"; }
+  fixture_grade review_q sink n one e grade --verdict ship --reason fixture >/dev/null
+  git switch -q map/last; git merge -q --no-ff -m assembled quest/sink
+  sha=$(git rev-parse HEAD)
+  "$review_bin" map merged last --quest sink --commit "$sha" --reason assembled >/dev/null
+  index="$work/phase"
+  wave=(map wave-pass last --wave 1 --commit "$sha" --reason fixture --evidence "$index")
+  echo '{"phase":"open"}' >"$index"
+  "$review_bin" "${wave[@]}" >"$work/open"
+  dir=$(jq -er .directory "$work/open")
+  mkdir -p "$dir"
+  jq --arg out "$(./fixture-gate)" '{attempt,binding,command:.candidate.gate,exit:0,output:$out,
+     head_before:.candidate.source,head_after:.candidate.source,clean_before:true,clean_after:true}' "$work/open" >"$dir/gate.json"
+  jq '{binding,revision:.candidate.source,baseline:.candidate.reference,series:[]}' "$work/open" >"$dir/checks.json"
+  jq --arg a "$(shasum -a 256 "$dir/gate.json"|awk '{print $1}')" --arg b "$(shasum -a 256 "$dir/checks.json"|awk '{print $1}')" \
+    '{binding,files:{"gate.json":$a,"checks.json":$b}}' "$work/open" >"$dir/retained.json"
+  jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$work/open" >"$index"
+  real=$(command -v git)
+  cat >"$work/review-bin/git" <<'EOF'
+#!/bin/sh
+if test -e "$cut"; then
+  kill -KILL "$(cat "$writer")"
+  exit 1
+fi
+exec "$real" "$@"
+EOF
+  chmod +x "$work/review-bin/git"
+  interrupt() {
+    PATH="$work/review-bin:$PATH" real="$real" cut="$dir/$1" writer="$work/writer" \
+      bash -c 'echo $$ >"$writer"; exec "$@"' _ "$review_bin" "${wave[@]}" >"$work/lost" && fail "did not interrupt $1"
+    test -e "$dir/$1" && test ! -s "$work/lost"
+  }
+  interrupt desk/.git
+  test ! -e "$dir/review.md"
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  interrupt review.md
+  cp "$dir/review.md" "$work/original"
+  "$review_bin" "${wave[@]}" | jq -e '.dispatch and .pending and .prompt_stub' >/dev/null
+  cmp "$dir/review.md" "$work/original"
+  test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  if "$review_bin" "${wave[@]}" >"$work/retry"; then fail "redispatched"; fi
+  jq -e '.ok==false and .prompt_stub==null' "$work/retry" >/dev/null
+  echo '{"phase":"open"}' >"$index"
+  if "$review_bin" "${wave[@]}" >/dev/null; then fail "unknown delivery"; fi
+  echo '{"child_id":"not-launched"}' >"$dir/dispatch.json"
+  echo dirty >>"$dir/desk/final"
+  if "$review_bin" "${wave[@]}" >/dev/null; then fail "discarded dirty desk"; fi
+  grep -q dirty "$dir/desk/final"
+)
+
 echo "worktree tests: ok"

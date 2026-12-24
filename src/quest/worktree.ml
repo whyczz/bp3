@@ -85,6 +85,22 @@ let abs_path p =
 let git_in dir args = run_capture ("git" :: "-C" :: dir :: args)
 let git_in_ok dir args = run_status ("git" :: "-C" :: dir :: args) = 0
 
+(* A reserved path and matching HEAD alone do not prove ownership. Git
+   records the lock reason during add, before control returns to the caller. *)
+let locked_checkout ~path ~owner =
+  let admin,rc = git_in path ["rev-parse";"--absolute-git-dir"] in
+  let matches name expected =
+    let file = Filename.concat admin name in
+    (Unix.lstat file).st_kind=Unix.S_REG && String.trim (read_file_or file "")=expected in
+  try
+    match git_common_dir () with
+    | Some common when rc=0 && Unix.realpath path=path &&
+        (Unix.lstat (Filename.concat path ".git")).st_kind=Unix.S_REG &&
+        Filename.dirname (Unix.realpath admin)=Filename.concat (canon common) "worktrees" ->
+        matches "gitdir" (Filename.concat path ".git") && matches "locked" owner
+    | _ -> false
+  with Unix.Unix_error _ | Sys_error _ -> false
+
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =
   let out, code = git_in (main_root ()) ["worktree"; "list"; "--porcelain"] in

@@ -455,6 +455,7 @@ let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cl
    a transition. Gate records are canonical, so unknown/duplicate keys fail. *)
 type wave_record =
   | Opened of string * string
+  | Allocating of int * string * string * string
   | Pending of int * string * string * string
   | Passed of int * string
   | Unresolved of int * string list
@@ -464,7 +465,8 @@ type wave_record =
 let wave_reason note op =
   let kind,fields = match op with
     | Opened (subject,directory) -> "open", ["subject",json_str subject;"directory",json_str directory]
-    | Pending (attempt,receipt,desk,digest) -> "review",
+    | (Allocating (attempt,receipt,desk,digest) | Pending (attempt,receipt,desk,digest)) as op ->
+        (match op with Allocating _ -> "allocate" | _ -> "review"),
         ["attempt",`Int attempt;"receipt",json_str receipt;"desk",json_str desk;"digest",json_str digest]
     | Passed (id,receipt) -> "pass", ["attempt",`Int id;"receipt",json_str receipt]
     | Unresolved (id,children) -> "unresolved",
@@ -485,10 +487,11 @@ let decode_wave slug raw =
       | "open" ->
           let+ subject = req_non_empty_string "subject" and+ dir = req_non_empty_string "directory" in
           Opened (subject,dir)
-      | "review" ->
+      | "allocate" | "review" ->
           let+ id = attempt and+ receipt = req_non_empty_string "receipt"
           and+ desk = req_non_empty_string "desk" and+ digest = req_non_empty_string "digest" in
-          Pending (id,receipt,desk,digest)
+          if kind="allocate" then Allocating (id,receipt,desk,digest)
+          else Pending (id,receipt,desk,digest)
       | "pass" -> let+ id = attempt and+ receipt = req_non_empty_string "receipt" in Passed (id,receipt)
       | "unresolved" ->
           let+ id = attempt and+ children = string_list_field ~allow_empty:true "children" in
@@ -571,7 +574,11 @@ let wave_history ~slug ~wave events =
       let* _,op = decode_wave slug e.me_reason in
       let valid = match op,rows with
         | Opened _,_ -> e.me_edge="wave_start"
-        | (Pending (id,_,_,_) | Passed (id,_) | Invalidated id), (opening,Opened _)::_ ->
+        | Pending (id,r,d,h), (prior,Allocating (n,x,y,z))::_ ->
+            (id,r,d,h)=(n,x,y,z) && prior.Quest_map.me_commit_sha=e.me_commit_sha && e.me_edge="wave_start"
+        | Invalidated id, (prior,Allocating (n,_,_,_))::_ ->
+            id=n && prior.me_commit_sha=e.me_commit_sha && e.me_edge="wave_start"
+        | (Allocating (id,_,_,_) | Passed (id,_) | Invalidated id), (opening,Opened _)::_ ->
             opening.Quest_map.me_id=id && opening.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
         | (Unresolved (id,_) | Challenged (id,_,_) | Invalidated id), (prior,Pending (n,_,_,_))::_
@@ -581,7 +588,9 @@ let wave_history ~slug ~wave events =
             id=n && prior.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
         | _ -> false in
-      if valid then Ok ((e,op)::rows) else invalid slug "Unmatched wave record" in
+      (* Dispatch replaces its matching reservation in the projection only. *)
+      let rest = match op,rows with Pending _,_::older -> older | _ -> rows in
+      if valid then Ok ((e,op)::rest) else invalid slug "Unmatched wave record" in
   List.fold_left step (Ok []) (trusted events)
 
 let member_sessions db ~repo_id quest =
