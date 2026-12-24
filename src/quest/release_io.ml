@@ -947,7 +947,9 @@ let format_table_verdict v =
             "commit"; "release_kind"; "repo"; "release_url";
             "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
             "branch_deleted"; "ready_to_release"; "preview_digest"; "approver"; "dry_run" ] in
-      List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
+      let proof_keys = if List.mem_assoc "reviewed_pass" fs then
+        ["target_ref";"target_tip";"graph_digest";"reviewed_pass";"stamp_plan"] else [] in
+      List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) (base_keys @ proof_keys);
       (match List.assoc_opt "closed_tickets" fs with
        | Some (`List cs) when cs <> [] ->
            let ids = List.map (function
@@ -1237,7 +1239,7 @@ let run_result ~guard ?on_map ?on_release_deploy argv id : (int, cli_err) result
           Ok (full, "", [], None, None, [])
       | _ -> cli_usage "invalid release arguments" in
 
-    let* () = guard ~root:(current_root ()) ~quest:opts.quest ~source:source_tip ~target in
+    let check tips = guard ~root:(current_root ()) ~quests:(Option.to_list opts.quest) ~tips ~target in
     (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
     let repo_lc = Option.map (fun (cfg : Backpack.t) -> cfg.lifecycle) manifest_opt in
     let* effective_lifecycle =
@@ -1318,6 +1320,7 @@ let run_result ~guard ?on_map ?on_release_deploy argv id : (int, cli_err) result
         match ref_tip target_ref with
         | Some s -> Ok s
         | None -> cli_not_found "branch" target in
+      let* () = check [source_tip;target_tip] in
       let target_wts = worktrees_on_branch target_ref in
       let blockers = collect_worktree_blockers (current_root () :: target_wts) in
       let prev_sv = Release.latest_semver_tag (list_v_tags ()) in
@@ -1506,7 +1509,7 @@ let run_result ~guard ?on_map ?on_release_deploy argv id : (int, cli_err) result
           if opts.quest <> None then Store.check_write_ready_r ()
           else Ok () in
 
-        let* () = guard ~root:(current_root ()) ~quest:opts.quest ~source:source_tip ~target in
+        let* () = check [new_tip] in
         let* ack_row_id = claim_release_ack_r ~scope ~id auth in
 
         match try_atomic_cas_update ~source:None ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with

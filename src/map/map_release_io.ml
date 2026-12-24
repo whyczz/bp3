@@ -70,7 +70,24 @@ let stamp_files ~self ~root ~base_tree ~promoted ~map_path ~next_ver =
 (* A different release spelling must not carry an active reviewed map's
    work into the target. Check durable merge and node evidence as well as
    live refs: a branch may already have been moved or removed. *)
-let guard_alternate ~except ~root ~quest ~source ~target =
+(* Inclusion-exclusion over Git's reachable sets catches shared intermediate
+   commits even when neither tip is an ancestor of the other. *)
+let disjoint_since ~root ~slug ~baseline protected proposed =
+  let count heads =
+    let* raw = Map_store.git_read root slug
+        (["rev-list";"--count"] @ heads @ ["--not";baseline;"--"]) in
+    match int_of_string_opt (String.trim raw) with
+    | Some n when n>=0 -> Ok n
+    | _ -> Map_store.invalid slug "Cannot count release ancestry" in
+  match protected with
+  | [] -> Ok true
+  | _ ->
+      let* left = count protected in
+      let* right = count proposed in
+      let+ union = count (protected @ proposed) in
+      union=left+right
+
+let guard_alternate ~except ~root ~quests ~tips:proposed ~target =
   let inspect db repo_id acc (row:Map_store.map_row) =
     let* () = acc in
     let slug = row.mr_slug in
@@ -89,7 +106,7 @@ let guard_alternate ~except ~root ~quest ~source ~target =
           | _ -> Map_store.invalid slug "Missing approved integration map" in
         let branches = row.mr_branch :: List.map Layout.work_branch members in
         let refuse () = Quest_map_io.not_ready slug "Release this work through its reviewed map" in
-        if List.mem target branches || List.exists (fun q -> quest=Some q) members then refuse () else
+        if List.mem target branches || List.exists (fun q -> List.mem q quests) members then refuse () else
         let* tips = List.fold_left (fun acc branch ->
           let* prior = acc in
           let+ tip = Map_store.fresh_tip ~root branch in
@@ -102,13 +119,9 @@ let guard_alternate ~except ~root ~quest ~source ~target =
             Store_db.read_node_events_in db ~repo_id ~quest ~node:n.Store_db.n_node
             |> List.filter_map (fun e ->
               if e.Store_db.ev_edge="handoff" then e.ev_commit_sha else None))) members in
-        let check acc sha =
-          let* () = acc in
-          let* carried = Quest_map_io.ancestry ~root sha source in
-          if not carried then Ok () else
-          let* baseline = Quest_map_io.ancestry ~root sha p.revision in
-          if baseline then Ok () else refuse () in
-        List.fold_left check (Ok ()) (List.sort_uniq String.compare (tips @ merges @ revisions)) in
+        let protected = List.sort_uniq String.compare (tips @ merges @ revisions) in
+        let* separate = disjoint_since ~root ~slug ~baseline:p.revision protected proposed in
+        if separate then Ok () else refuse () in
   Map_store.with_repo_read_r ~root ~default:(Ok ()) (fun db repo_id ->
     List.fold_left (inspect db repo_id) (Ok ()) (Map_store.active_in db repo_id))
   |> Result.join
@@ -172,7 +185,6 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       Release_io.check_worktree_blockers
         (Release_io.collect_worktree_blockers (current_root () :: map_wts)) in
 
-  let* () = guard_alternate ~except:(Some slug) ~root ~quest:None ~source:source_tip ~target in
   let* lm = Quest_map_io.load_map_from_ref_r ~root ~slug (Some source_tip) in
   let facts = Quest_map_io.collect_facts ~root ~spec:lm.lm_spec ~map_branch:(Some map_branch) in
   let ev = Quest_map.evaluate lm.lm_spec facts in
@@ -258,6 +270,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       match live_target with
       | Some s -> Ok s
       | None -> cli_not_found "branch" target in
+    let guard tips = guard_alternate ~except:(Some slug) ~root ~quests:promoted ~tips ~target in
+    let* () = guard [source_tip;target_tip] in
     let* reviewed = match policy with
       | None -> Ok None
       | Some p ->
@@ -381,6 +395,16 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
          else [ ("warnings", `List all_warnings) ]) in
 
     if opts.dry_run then begin
+      let* preview = match policy,reviewed with
+        | Some p,Some (proof,_,_) ->
+            let* self = self_at ~root ~base_tree in
+            let+ files = stamp_files ~self ~root ~base_tree ~promoted ~map_path:lm.lm_path ~next_ver in
+            let stamp (path,bytes) =
+              `Assoc ["path",json_str path;"sha256",json_str (Blueprint.sha256 bytes)] in
+            ["target_ref",json_str target_ref;"target_tip",json_str target_tip;
+             "graph_digest",json_str p.graph;"reviewed_pass",`Int proof;
+             "stamp_plan",`List (List.map stamp files)]
+        | _ -> Ok [] in
       let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:source_tip in
       let (ticket_fields, ticket_warnings) =
         Release_io.close_tickets_fields ~dry_run:true ~reason:treasons ~ids:map_closes_tickets in
@@ -415,8 +439,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ("installed_prefix", `Null);
         ("deploy_status", json_str "skipped");
         ("deployments", `List []);
-        ("reviewed_pass", (match reviewed with None -> `Null | Some (proof,_,_) -> `Int proof));
-        ("target_tip", json_str target_tip);
+      ] @ preview @ [
         ("ready_to_release", `Bool (blockers = [] && reviewed=None));
         ("worktree_blockers", `List (List.map Release_io.worktree_blocker_to_json blockers));
         ("preview_digest", json_str preview_digest);
@@ -445,7 +468,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         | None -> Ok None in
 
       let* () = Store.check_write_ready_r () in
-      let* () = guard_alternate ~except:(Some slug) ~root ~quest:None ~source:source_tip ~target in
+      let* () = guard [new_tip] in
       let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
       match Release_io.try_atomic_cas_update ~source:(Some (map_ref,source_tip)) ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with

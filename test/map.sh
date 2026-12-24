@@ -110,6 +110,9 @@ EOF
   proof_cmd map start proof >/dev/null
   proof_cmd q c --file docs/quests/q1/quest.json --base map/proof >/dev/null
   git switch -qc quest/q1
+  echo intermediate >source
+  git add source && git commit -qm intermediate
+  partial=$(git rev-parse HEAD)
   echo yes >source
   git add source && git commit -qm source
   proof_cmd q q1 n n1 e handoff --commit HEAD --reason built >/dev/null
@@ -441,7 +444,9 @@ EOF
   for _ in 1 2; do
     preview | jq -e --arg source "$sha" --arg base "$approved" '
       .ok and .dry_run and .strategy=="fast_forward" and .commit==$source and
-      .target_tip==$base and .reviewed_pass>0 and (.ready_to_release|not)' >/dev/null
+      .target_tip==$base and .target_ref=="refs/heads/master" and .reviewed_pass>0 and
+      (.graph_digest|length)>0 and (.stamp_plan|length)==3 and
+      all(.stamp_plan[]; (.sha256|length)==64) and (.ready_to_release|not)' >/dev/null
   done
   git branch alternate "$approved"
   refused proof_cmd release --map proof --dry-run --target alternate
@@ -451,6 +456,14 @@ EOF
   refused proof_cmd release --commit "$descendant" --dry-run
   unrelated=$(git commit-tree "$approved^{tree}" -p "$approved" -m unrelated)
   proof_cmd release --commit "$unrelated" --dry-run | jq -e '.ok' >/dev/null
+  refused proof_cmd release --commit "$partial" --dry-run
+  fork=$(git commit-tree "$partial^{tree}" -p "$partial" -m fork)
+  refused proof_cmd release --commit "$fork" --dry-run
+  git branch carried "$sha"
+  refused proof_cmd release --commit "$unrelated" --target carried --dry-run
+  BP3_DECIDER=human refused proof_cmd release --commit "$unrelated" --target carried --no-gh --no-deploy
+  test "$(git rev-parse carried)" = "$sha"
+  test -z "$(git tag)"
   git branch -f master "$unrelated"
   if preview >"$cap/diverged"; then fail "reviewed merge permitted"; fi
   jq -e '.error.code=="E_NOT_FAST_FORWARD"' "$cap/diverged" >/dev/null
@@ -513,6 +526,28 @@ EOF
   git switch -q map/proof
   git merge -q --no-ff -m outside quest/q2
   refused replace --supersedes "$sha"
+
+  # A commitless member is protected by name, even through another map.
+  ledger=shared
+  git switch -q master
+  mkdir -p docs/maps/{ordinary,reviewed}
+  for name in ordinary reviewed; do
+    track=core
+    if test "$name" = reviewed; then track=integration; fi
+    jq --arg id "$name" --arg t "$track" '
+      .id=$id | .tracks=[{id:$t,title:"Only"}] | .quests=[{slug:"q1",track:$t,summary:"shared",owns:[]}]' \
+      docs/maps/proof/map.json >"docs/maps/$name/map.json"
+  done
+  git add docs/maps && git commit -qm shared
+  git branch map/ordinary
+  git branch map/reviewed
+  proof_cmd q c q1 >/dev/null
+  proof_cmd q q1 c av --kind human-actor >/dev/null
+  BP3_DECIDER=human proof_cmd q q1 n av e approve --reason fixture >/dev/null
+  proof_cmd map start ordinary >/dev/null
+  proof_cmd release --map ordinary --dry-run | jq -e '.promoted_quests==["q1"]' >/dev/null
+  proof_cmd map start reviewed >/dev/null
+  refused proof_cmd release --map ordinary --dry-run
 ) &
 proof_pid=$!
 
