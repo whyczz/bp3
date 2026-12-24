@@ -763,6 +763,11 @@ case " $* " in
   *' --git-common-dir '*)
     if test -n "$contender"; then touch "$contender/ready"; fi ;;
   *' status '*)
+    if test -n "$late" && test -e "$late/unlocked" && test "$2" = "$late/desk"; then
+      "$real" "$@" || exit 1
+      echo preserve >"$late/desk/private.ignored"
+      exit 0
+    fi
     if test -n "$race" && test -f "$race/unlocked" && test "$2" = "$race/desk"; then
       "$real" "$@" || exit 1
       if "$real" -C "$2" switch -qc late HEAD 2>"$race/conflict"; then
@@ -775,8 +780,19 @@ case " $* " in
     fi ;;
   *' worktree unlock '*)
     if test -n "$swap"; then
-      "$real" "$@" && "$real" -C "$swap/desk" switch -qc unrelated master
+      "$real" "$@" && "$real" -C "$swap/desk" switch -qc '(detached)' HEAD
       exit $?
+    fi
+    if test -n "$late"; then
+      "$real" "$@" && touch "$late/unlocked"
+      exit $?
+    fi ;;
+  *' worktree remove '*)
+    if test -n "$replace"; then
+      if test -d "$replace/desk"; then
+        "$real" worktree move "$replace/desk" "$replace/other" || exit 1
+      fi
+      "$real" worktree add -q --detach "$replace/desk" master || exit 1
     fi ;;
 esac
 if test -n "$race"; then
@@ -843,7 +859,24 @@ EOF
     fail "discarded unrelated checkout"
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
-  test "$(git -C "$dir/desk" branch --show-current)" = unrelated
+  test "$(git -C "$dir/desk" branch --show-current)" = '(detached)'
+
+  abandon_review() {
+    review_gate
+    "$review_bin" "${wave[@]}" >/dev/null
+    echo '{"child_id":"not-launched"}' >"$dir/dispatch.json"
+    echo '{"phase":"open"}' >"$index"
+  }
+  abandon_review
+  echo '*.ignored' >>.git/info/exclude
+  if PATH="$work/review-bin:$PATH" real="$real" late="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "discarded late ignored file"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -q preserve "$dir"/.dispose-*/checkout/private.ignored
+  abandon_review
+  PATH="$work/review-bin:$PATH" real="$real" replace="$dir" "$review_bin" "${wave[@]}" >/dev/null
+  test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
 
   review_gate
   "$review_bin" "${wave[@]}" >"$work/pending"

@@ -1442,11 +1442,12 @@ let review_owner digest = "bp3.review:" ^ digest
 let checked_identity ~root ~slug ~desk ~source ~owner =
   let* common = Worktree.common_dir_at root in
   let git = Worktree.git_in desk in
+  let _,branch_rc = git ["symbolic-ref";"--quiet";"HEAD"] in
   let status,rc = git ["status";"--porcelain=v2";"--branch";"--untracked-files=all";
                        "--ignored";"--ignore-submodules=none"] in
   let expected = "# branch.oid "^source^"\n# branch.head (detached)" in
   match Worktree.checkout_identity ~common ~path:desk ~owner with
-  | Some id when rc=0 && status=expected -> Ok id
+  | Some id when branch_rc=1 && rc=0 && status=expected -> Ok id
   | _ -> wave_error slug Names.e_worktree ("Expected owned clean detached review checkout at "^desk)
 
 let review_checkout ~root ~slug ~desk ~source ~digest =
@@ -1465,8 +1466,19 @@ let dispose_review ~root ~slug ~desk ~source ~digest =
   if not (Worktree.git_in_ok root ["worktree";"unlock";desk]) then refuse () else
   Worktree.with_checkout_head_lock locked (fun () ->
     let* unlocked = checked_identity ~root ~slug ~desk ~source ~owner:None in
-    if locked=unlocked && Worktree.git_in_ok root ["worktree";"remove";desk] then Ok ()
-    else refuse ())
+    if locked<>unlocked then refuse () else
+    (* Detach the public pathname before the final cleanliness check. A
+       replacement at that path must never become the removal target. *)
+    let* private_dir =
+      try Ok (Filename.temp_dir ~temp_dir:(Filename.dirname desk) ~perms:0o700 ".dispose-" "")
+      with Sys_error _ | Unix.Unix_error _ -> refuse () in
+    let isolated = Filename.concat private_dir "checkout" in
+    Fun.protect ~finally:(fun () ->
+      try Unix.rmdir private_dir with Unix.Unix_error _ -> ()) (fun () ->
+      if not (Worktree.git_in_ok root ["worktree";"move";desk;isolated]) then refuse () else
+      let* moved = checked_identity ~root ~slug ~desk:isolated ~source ~owner:None in
+      if moved=locked && Worktree.git_in_ok root ["worktree";"remove";isolated] then Ok ()
+      else wave_error slug Names.e_worktree ("Inspect isolated review checkout at "^isolated)))
 
 let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in
