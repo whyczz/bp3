@@ -790,6 +790,9 @@ case " $* " in
     fi
     if test -n "$stage" && test "${2##*/}" = checkout; then
       "$real" "$@" || exit 1
+      if "$real" worktree move "$2" "$stage/moved" 2>"$stage/blocked"; then
+        "$real" worktree move "$stage/foreign" "$2" || exit 1
+      fi
       if "$real" -C "$2" rm --cached final >"$stage/output" 2>"$stage/conflict"; then
         touch "$stage/staged"
       fi
@@ -982,7 +985,17 @@ EOF
   test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
   git worktree remove "$dir/desk"
   abandon_review
+  git worktree add -q --detach "$dir/foreign" master
+  foreign=$(git -C "$dir/foreign" rev-parse --absolute-git-dir)
+  echo staged >"$dir/foreign/notes"
+  git -C "$dir/foreign" add notes
+  echo unstaged >"$dir/foreign/notes"
   PATH="$work/review-bin:$PATH" real="$real" replace="$dir" stage="$dir" "$review_bin" "${wave[@]}" >/dev/null
+  test ! -e "$dir/moved"
+  grep -qi locked "$dir/blocked"
+  test "$foreign" = "$(git -C "$dir/foreign" rev-parse --absolute-git-dir)"
+  test staged = "$(git -C "$dir/foreign" show :notes)"
+  grep -qx unstaged "$dir/foreign/notes"
   test ! -e "$dir/staged"
   grep -q index.lock "$dir/conflict"
   test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"

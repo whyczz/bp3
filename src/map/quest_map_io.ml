@@ -1477,9 +1477,8 @@ let dispose_review ~root ~slug ~desk ~source ~digest =
       try Unix.rmdir private_dir with Unix.Unix_error _ -> ()) (fun () ->
       if not (Worktree.git_in_ok root ["worktree";"move";desk;isolated]) then refuse () else
       let* manifest = Worktree.review_manifest isolated in
-      let* moved = checked_identity ~root ~slug ~desk:isolated ~source ~owner:None in
-      if moved=locked then Worktree.retire_review ~root ~path:isolated ~manifest
-      else wave_error slug Names.e_worktree ("Inspect isolated review checkout at "^isolated)))
+      Worktree.retire_review ~root ~path:isolated ~manifest ~identity:locked
+        ~check:(checked_identity ~root ~slug ~desk:isolated ~source)))
 
 let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in

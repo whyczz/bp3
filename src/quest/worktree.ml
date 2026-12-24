@@ -181,7 +181,7 @@ let review_manifest ?registration path =
   with Sys_error _ | Unix.Unix_error _ | End_of_file ->
     cli_error Names.e_worktree (`Assoc ["path",json_str path]) "Cannot inspect retained review files." 1
 
-let retire_review ~root ~path ~manifest =
+let retire_review ~root ~path ~manifest ~identity:((admin,_,_,_) as identity) ~check =
   let dir = Filename.dirname path in
   let archive = Filename.concat dir "files" and registration = Filename.concat dir "registration" in
   let refuse () = cli_error Names.e_worktree (`Assoc ["path",json_str dir])
@@ -190,16 +190,24 @@ let retire_review ~root ~path ~manifest =
     try ignore (Unix.lstat file); refuse ()
     with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
        | Unix.Unix_error _ -> refuse () in
-  let* () = missing registration in
-  let* () = missing archive in
-  let* () =
+  (* Fence moves on the original admin directory, not whichever worktree
+     happens to occupy the path. Git treats an empty locked file as a
+     worktree lock without a reason. Verify ownership under all three locks. *)
+  let* () = with_checkout_lock admin "locked" (fun () ->
+    let* moved = check ~owner:(Some "") in
+    if moved<>identity then refuse () else
+    let* () = missing registration in
+    let* () = missing archive in
     try
-      (* Detach first: even a crash just after Git recycles the admin
-         name must never bind the archive to an unrelated worktree. *)
-      Unix.rename (Filename.concat path ".git") registration;
-      Unix.rename path archive;
-      Ok ()
-    with Unix.Unix_error _ -> refuse () in
+      let pointer = Filename.concat path ".git" in
+      let _,dev,ino,_ = identity and current = Unix.lstat pointer in
+      if current.st_dev<>dev || current.st_ino<>ino then refuse () else begin
+        (* Detach before releasing the move lock, even on interruption. *)
+        Unix.rename pointer registration;
+        Unix.rename path archive;
+        Ok ()
+      end
+    with Unix.Unix_error _ -> refuse ()) in
   let verify () =
     let* () = missing path in
     let* retained = review_manifest ~registration archive in
