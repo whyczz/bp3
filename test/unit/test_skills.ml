@@ -616,6 +616,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
   List.iter (assert_has ~label:"induct-quest" iq) [
     "cycle cap"; "scope change autonomously"; "human attestation comes only from actual human words";
     "induct-human-in-loop"; "make check-full"; "evidence, never a gate: a `mismatched` grade";
+    "additive or"; "preserve both intents";
     "moves no edge;"; "fresh grader in the background"; "Prepare the quest desk";
     "`bp3 harness desk prepare --quest <quest>`"; "**Never attest as human**: `BP3_DECIDER=human` is never set";
     "**Park, never page**"; "## Check-in report"; "./scripts/receipt"; "Severity gate";
@@ -656,6 +657,9 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     "whole wave"; "map.shared_context"; "repo_config.execution.gate";
     "--prepare-desk --base map/<slug>"; "bp3 q approve --show"; "preview_digest";
     "human-lgtm-from-llm-session";
+    "Unattended conflict resolution"; "merge_in_progress"; "git merge --abort";
+    "not limited to line unions"; "Escalate instead of resolving";
+    "Interrupted merge recovery";
   ];
   assert_lacks ~label:"induct-map" im "--partial";
   assert_lacks_re ~label:"induct-map" im "never loop\\|--all-waves\\|one unattended wave\\|Re-invoke";
@@ -681,6 +685,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
   assert_has ~label:"induct-human-in-loop" ih "planned_gates";
   assert_has ~label:"induct-human-in-loop" ih "`human-actor`";
   assert_has ~label:"induct-human-in-loop" ih "bp3 q approve --show";
+  assert_has ~label:"induct-human-in-loop" ih "Integration merge conflicts";
   let wd = skill_text "warden" in
   List.iter (assert_has ~label:"warden" wd) [
     "feedback.json"; "<= 3"; "Deterministic first"; "Pruning check"; "docs/icebox/";

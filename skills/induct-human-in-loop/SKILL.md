@@ -35,6 +35,7 @@ bp3 q approve --show
 - **Blocked, cycle-cap, constraints-class `needs_fix`, or scope changes:** stop immediately and report the owed decision or `/teach` pitch to the owner instead of parking and continuing.
 - **No subagent tool:** stop at `handed_off` and show the owner the commit, gate output, and diff stat; the owner judges and this session casts.
 - **Map wave confirmation (`induct-map`):** pause before preparing or resuming each wave to show `launchable` (plus `manual_ready`, `in_flight`, and `needs_framing`) and wait for the owner's nod.
+- **Integration merge conflicts (`induct-map` / `induct-quest`):** pause when Git reports a merge conflict instead of resolving and continuing unattended; present the merge base, both diffs, affected contracts, and proposed resolution for the owner's nod before committing or advancing.
 - **Follow-up and Warden proposal disposal:** present concrete follow-ups and Warden proposals to the owner for explicit disposal instead of auto-applying `wave-auto` or eager follow-up commits.
 
 ## Rules

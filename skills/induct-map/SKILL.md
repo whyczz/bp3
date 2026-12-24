@@ -18,7 +18,10 @@ single quest. Only operate in a bp3 repo with `backpack.json`.
    (auto-starts the map). From that integration desk, **on entry and after every pass**,
    run `bp3 map r <slug>`, `bp3 map check <slug>`, `bp3 map wave <slug>` with
    `--format json`, plus `bp3 harness desk list`. Require success, same active map,
-   graph digest, branch and wave number. Stop on drift, conflicts or missing evidence.
+   graph digest, branch and wave number. Stop on checkpoint drift, conflicting
+   recorded SHAs or missing evidence. If `merge_in_progress` is non-null
+   (an interrupted merge in `map/<slug>`), recover it in step 6 rather than
+   halting blindly.
    Use live `members`, **not** the moving DAG's `ready`, `waves[0]` or
    `next_wave_preview`. Compare `passed_waves` and `map_events` with git history.
    Never rerun a passed wave. On restart clean up any remaining clean merged
@@ -65,14 +68,46 @@ single quest. Only operate in a bp3 repo with `backpack.json`.
 6. **Integrate serially.** Re-read the current plan after each change.
    For a completed, verified member not already recorded, check git ancestry
    against the full quest tip (including feedback). Merge only missing work:
-   `git merge --no-ff quest/<q>` inside `map/<slug>`. Never rebase. If interrupted
-   after Git but before recording, verify the existing first-parent merge and
-   all landed node commits; never merge twice. For a fully landed commitless
-   quest with no outstanding branch work, use current map HEAD. Stop on ambiguous
-   ancestry, missing proof or conflict. Record once with
-   `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
-   On a lost reply re-read events first. Respect existing matching records;
-   conflicting SHAs require reconciliation, not a blind retry.
+   `git merge --no-ff quest/<q>` inside `map/<slug>`. Never rebase graded commits.
+   - **Unattended conflict resolution:** when Git marks a merge conflict (expected
+     `overlap_files` or other compatible additive/semantic edits), **do not halt
+     or ask for LGTM just because Git marked a conflict**. Examine the merge base
+     (`git merge-base HEAD MERGE_HEAD` / `:1:<file>`), both diffs (`<base>..HEAD`,
+     `<base>..MERGE_HEAD`), both quests' contracts (`quest.json` chapters/acceptance,
+     `map.json` `shared_context`/`chapters`/`owns`/`overlap_files`), and Stage A
+     evidence (demos, test suites, `feedback.json`). Choose the additive or
+     semantic resolution (not limited to line unions) that preserves **both**
+     intents, verify zero conflict markers (`git diff --check`), stage and commit
+     the two-parent merge keeping graded history, and record resolved files and
+     rationale in the merge commit message and in
+     `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
+     Verify focused regressions covering both quests' intents, both quests' demos
+     (when present), and Stage B + the full integrated gate at the exact clean
+     SHA before `wave-pass`, then continue remaining waves automatically.
+     **Never** silently take a side (`-s ours`/`-X ours`/`-X theirs`), drop work
+     or tests, waive gates, attest human, or release.
+   - **Escalate instead of resolving:** abort any unfinished merge cleanly
+     (`git merge --abort`) and route to `required[]` (`handoff`) or `failed:true`
+     (`stop`) ONLY for genuine incompatible/contradictory contracts or
+     requirements, scope/owner decisions (`context.json#chapters.rules`,
+     governance, breaking API choices), uncertain/ambiguous git history (missing
+     landed commits, rewritten branches, conflicting SHAs), or unresolved
+     verification/gate failures.
+   - **Interrupted merge recovery (zero duplicate records):** if interrupted
+     before commit (`merge_in_progress` / `MERGE_HEAD` active), inspect
+     `MERGE_HEAD` and `unmerged_files`, then either finish resolving, verifying,
+     and committing or `git merge --abort` and re-merge cleanly — never start a
+     merge on a dirty desk. If interrupted after Git commit but before recording
+     (`unrecorded` lists `<q>`), verify the existing first-parent merge, clean
+     tree, and all landed node commits; never merge twice. For a fully landed
+     commitless quest with no outstanding branch work, use current map HEAD.
+     Record once with `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
+     On a lost reply re-read events first. Respect existing matching records
+     (`idempotent: true`); conflicting SHAs require reconciliation, not a blind
+     retry.
+   - **Interactive mode (`/induct-human-in-loop`):** pause on integration merge
+     conflicts and present the base, both diffs, contracts, and proposed
+     resolution for owner confirmation before committing or advancing.
 7. **Stage B — ONE unified E2E Wave Warden per wave.** Run `bp3 warden <slug>`,
    map reads/checks, integrated demos and applicable end-to-end checks even at
    a partial stop or a gate-only restart. Reconcile Stage A feedback and fresh
@@ -93,8 +128,10 @@ single quest. Only operate in a bp3 repo with `backpack.json`.
 
 Use this jq filter on the controller's observations, **not** on raw tool output.
 `required` is the array of unresolved decisions/actions, including manual locks in the current wave,
-owner-only gates and required Warden decisions. Optional suggestions, informational
-findings and successful checks are **not** required. `failed` covers hard failures;
+owner-only gates, escalated merge conflicts (contradictory contracts, scope/owner decisions,
+uncertain history) and required Warden decisions. Resolved, verified integration conflicts,
+optional suggestions, informational findings and successful checks are **not** required.
+`failed` covers hard failures (including unresolved verification or gate failures);
 `verified` requires green Stage B and gate at the captured SHA. Take `ready_for_gate`
 from a fresh wave read for the same members and wave. `one_wave` reflects the
 explicit flag. Set `passed:false` before recording. Only after verifying the
@@ -132,7 +169,8 @@ else "continue" end
 ## Handoff or completion
 
 Keep short progress updates, not a prompt per wave. Give one consolidated report:
-passed waves and SHAs, diligence, demos, gate outcomes, `wave-auto` fixes,
+passed waves and SHAs, resolved integration conflicts (files, rationale, merge SHA),
+diligence, demos, gate outcomes, `wave-auto` fixes,
 `yolo_approvals`, parked and starved work, and `<= 3` deduplicated optional
 proposals (never cap required actions). For approvals show `bp3 q approve --show`
 and paste-safe commands with `--expect-seq` and `--commit`, disambiguating multiple

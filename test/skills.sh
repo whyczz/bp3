@@ -73,11 +73,15 @@ assert jq -en "def decide: ($policy);"'
   def expect($v; $a): ($v | decide) == $a;
   expect(green; "pass") and
   expect(green + {advisory:["optional"]}; "pass") and
+  expect(green + {resolved_conflicts:["src/learning/dune","src/cli/dispatch.ml"]}; "pass") and
+  expect(saved + {resolved_conflicts:["src/learning/dune"]}; "continue") and
   expect(green + {required:["owner action"],ready_for_gate:false}; "handoff") and
+  expect(green + {required:["contradictory contracts: q1 vs q2"],ready_for_gate:false}; "handoff") and
   expect(saved + {required:["required Warden decision"]}; "handoff") and
   expect(green + {required:["approve","unlock"],independent:true}; "handoff") and
   expect(green + {failed:true}; "stop") and
   expect(green + {verified:false}; "stop") and
+  expect(green + {resolved_conflicts:["src/cli/dispatch.ml"],verified:false}; "stop") and
   expect(green + {ready_for_gate:false}; "stop") and
   expect({}; "stop") and
   expect(saved + {one_wave:true}; "checkpoint") and

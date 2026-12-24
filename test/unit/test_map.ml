@@ -853,6 +853,46 @@ let case_map_events_fold_unlock_and_merge_drift _ =
   assert_bool "W_MAP_MERGE_DRIFT emitted for unverified merge sha"
     (List.exists (fun (d : Quest_map.diag) -> d.d_code = "W_MAP_MERGE_DRIFT") wp1.wp_warnings)
 
+let case_desk_merge_in_progress_blocks_ready_for_gate _ =
+  let spec = must_parse {|{
+    "version": 1, "id": "m-mip", "title": "MIP", "tldr": "t", "context": "c", "status": "proposed",
+    "tracks": [{"id": "t1", "title": "T1"}],
+    "quests": [{"slug": "q1", "track": "t1", "summary": "s", "owns": ["src/**"]}]
+  }|} in
+  let events = [
+    mk_ev ~id:1 ~edge:"start" ~wave:1 ();
+    mk_ev ~id:2 ~edge:"quest_merged" ~wave:1 ~quest:"q1" ~sha:"sha1" ();
+  ] in
+  let base_facts = {
+    Quest_map.empty_facts with
+    lf_quest_states = [ ("q1", Quest_map.Landed_in_map) ];
+    lf_map_branch = Some "map/m-mip";
+    lf_runtime_status = Some Quest_map.Map_active;
+    lf_current_wave = Some 1;
+    lf_map_events = events;
+    lf_merge_verified = [ ("sha1", true) ];
+  } in
+  let dm = {
+    Quest_map.dm_desk = "/tmp/desk-m-mip";
+    dm_head = Some "aaaa11112222";
+    dm_merge_head = "bbbb333344445555";
+    dm_unmerged_files = [ "src/learning/dune"; "src/cli/dispatch.ml" ];
+  } in
+  let wp_blocked = Quest_map.wave_plan spec { base_facts with lf_desk_merge = Some dm } in
+  assert_bool "merge_in_progress blocks ready_for_gate" (not wp_blocked.wp_ready_for_gate);
+  let j_blocked = Quest_map.wave_plan_json wp_blocked in
+  let mip = Yojson.Safe.Util.(j_blocked |> member "merge_in_progress") in
+  assert_equal ~printer:Fun.id "/tmp/desk-m-mip" Yojson.Safe.Util.(mip |> member "desk" |> to_string);
+  assert_equal ~printer:Fun.id "bbbb333344445555" Yojson.Safe.Util.(mip |> member "merge_head" |> to_string);
+  assert_equal [ "src/learning/dune"; "src/cli/dispatch.ml" ]
+    Yojson.Safe.Util.(mip |> member "unmerged_files" |> to_list |> List.map to_string);
+  let tbl = Quest_map.render_table_wave wp_blocked in
+  assert_bool "table renders merge_in_progress" (contains_sub ~sub:"merge_in_progress:" tbl);
+  assert_bool "table lists unmerged file" (contains_sub ~sub:"src/learning/dune" tbl);
+  let wp_clean = Quest_map.wave_plan spec base_facts in
+  assert_bool "clean desk restores ready_for_gate" wp_clean.wp_ready_for_gate;
+  assert_equal `Null Yojson.Safe.Util.(Quest_map.wave_plan_json wp_clean |> member "merge_in_progress")
+
 let law_unlock_iff_launchable_manual =
   QCheck2.Test.make ~count:150 ~name:"law_unlock_iff_launchable_manual"
     QCheck2.Gen.(pair bool bool)
@@ -1488,11 +1528,219 @@ let case_bp3_cli_map_shared_context_lifecycle_and_xrepo _ =
       let ls = Yojson.Safe.Util.(xwv |> member "launchable" |> to_list |> List.map (fun x -> x |> member "slug" |> to_string)) in
       assert_equal [ "xq-mapdep"; "xq-ready"; "xq-wait" ] (List.sort String.compare ls))
 
+let git_cmd dir args =
+  let out, code = Gitx.run_capture ~merge_stderr:true ("git" :: "-C" :: dir :: args) in
+  (String.trim out, code)
+
+let git_ok dir args =
+  let out, code = git_cmd dir args in
+  if code <> 0 then
+    assert_failure (Printf.sprintf "git %s failed (%d): %s" (String.concat " " args) code out);
+  out
+
+let case_bp3_cli_map_conflict_resolution_and_recovery_matrix _ =
+  with_tmp_dir "bp3-map-conflict" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let desks = Filename.concat work "desks" in
+      let db = Filename.concat work "bp3.sqlite" in
+      mkdir_p repo;
+      mkdir_p desks;
+      ignore (git_ok repo [ "init"; "-q"; "-b"; "master" ]);
+      ignore (git_ok repo [ "config"; "user.email"; "t@t.t" ]);
+      ignore (git_ok repo [ "config"; "user.name"; "t" ]);
+      write_file (Filename.concat repo "backpack.json") {|{"version":1,"repo":"conflict-fx","lifecycle":"alpha"}|};
+      write_file (Filename.concat repo "plans/default.yaml")
+        "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\nland: auto\n";
+      write_file (Filename.concat repo "src/learning/dune")
+        "(library\n (name learning)\n (modules\n  core\n  review))\n";
+      write_file (Filename.concat repo "src/cli/dispatch.ml")
+        "let old_helper () = \"legacy\"\nlet dispatch = function\n  | \"overview\" -> old_helper ()\n  | _ -> \"err\"\n";
+      List.iter (fun q ->
+          write_file (Filename.concat repo (Printf.sprintf "docs/quests/%s/quest.json" q))
+            (mk_quest_json q))
+        [ "w1a"; "w1b"; "w2a"; "w2b"; "w3a"; "w3b" ];
+      write_file (Filename.concat repo "docs/maps/demo/map.json") {|{
+        "version": 1, "id": "demo", "title": "Conflict Matrix",
+        "tldr": "Tests additive, semantic, contradictory, gate-fail, and interrupted merge recovery.",
+        "context": "Ticket #155", "status": "proposed",
+        "overlap_files": ["src/learning/dune", "src/cli/dispatch.ml"],
+        "tracks": [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}],
+        "quests": [
+          {"slug": "w1a", "track": "a", "summary": "Add benchmark", "depends_on": [], "owns": ["src/learning/dune", "src/a/**"]},
+          {"slug": "w1b", "track": "b", "summary": "Add compass", "depends_on": [], "owns": ["src/learning/dune", "src/b/**"]},
+          {"slug": "w2a", "track": "a", "summary": "Add workspace_json", "depends_on": ["w1a", "w1b"], "owns": ["src/cli/dispatch.ml"]},
+          {"slug": "w2b", "track": "b", "summary": "Use Understanding.overview", "depends_on": ["w1a", "w1b"], "owns": ["src/cli/dispatch.ml"]},
+          {"slug": "w3a", "track": "a", "summary": "Contract A", "depends_on": ["w2a", "w2b"], "owns": ["src/cli/dispatch.ml"]},
+          {"slug": "w3b", "track": "b", "summary": "Contradictory B", "depends_on": ["w2a", "w2b"], "owns": ["src/cli/dispatch.ml"]}
+        ]
+      }|};
+      ignore (git_ok repo [ "add"; "-A" ]);
+      ignore (git_ok repo [ "commit"; "-qm"; "init" ]);
+      let run_in dir argv =
+        Bp3_cli.run_captured ~cwd:dir
+          ~env:[ ("BP3_ROOT", dir); ("BP3_DB", db); ("BP3_DESKS_DIR", desks) ] argv in
+      let run argv = run_in repo argv in
+      let r_md = run [ "harness"; "desk"; "prepare"; "--map"; "demo" ] in
+      assert_equal 0 r_md.exit_code;
+      let mdesk = Yojson.Safe.Util.(Yojson.Safe.from_string r_md.stdout |> member "path" |> to_string) in
+      let land_quest q edit_fn msg =
+        let rq = run [ "q"; "c"; q; "--file"; Printf.sprintf "docs/quests/%s/quest.json" q;
+                       "--prepare-desk"; "--base"; "map/demo" ] in
+        assert_equal ~msg:("init " ^ q ^ ": " ^ rq.stdout) 0 rq.exit_code;
+        let qdesk = Yojson.Safe.Util.(Yojson.Safe.from_string rq.stdout |> member "desk" |> to_string) in
+        edit_fn qdesk;
+        ignore (git_ok qdesk [ "add"; "-A" ]);
+        ignore (git_ok qdesk [ "commit"; "-qm"; msg ]);
+        let sha = git_ok qdesk [ "rev-parse"; "HEAD" ] in
+        let rh = run_in qdesk [ "q"; q; "n"; "n1"; "e"; "handoff"; "--commit"; sha; "--reason"; "done" ] in
+        assert_equal ~msg:("handoff " ^ q ^ ": " ^ rh.stdout) 0 rh.exit_code;
+        (qdesk, sha) in
+      let merged_event_count q =
+        let rr = run [ "map"; "r"; "demo" ] in
+        assert_equal 0 rr.exit_code;
+        Yojson.Safe.Util.(Yojson.Safe.from_string rr.stdout |> member "map_events" |> to_list)
+        |> List.filter (fun e ->
+             Yojson.Safe.Util.(e |> member "edge" |> to_string) = "quest_merged"
+             && Yojson.Safe.Util.(e |> member "quest" |> to_string_option) = Some q)
+        |> List.length in
+
+      (* --- Wave 1: Additive overlap conflict (benchmark vs compass in src/learning/dune) + interrupted merge recovery --- *)
+      let _, _w1a_sha = land_quest "w1a" (fun d ->
+          write_file (Filename.concat d "src/learning/dune")
+            "(library\n (name learning)\n (modules\n  core\n  review\n  benchmark))\n")
+        "feat(w1a): add benchmark module" in
+      let _, w1b_sha = land_quest "w1b" (fun d ->
+          write_file (Filename.concat d "src/learning/dune")
+            "(library\n (name learning)\n (modules\n  core\n  review\n  compass))\n")
+        "feat(w1b): add compass module" in
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w1a"; "quest/w1a" ]);
+      let m_w1a = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w1a"; "--commit"; m_w1a; "--reason"; "clean merge w1a" ]).exit_code;
+      (* Merging w1b hits a real Git conflict on src/learning/dune *)
+      let _, mc1 = git_cmd mdesk [ "merge"; "--no-ff"; "quest/w1b" ] in
+      assert_bool "expected real git conflict on w1b" (mc1 <> 0);
+      (* Interrupted BEFORE commit: map wave reports merge_in_progress + unmerged_files; merged & wave-pass refuse E_MERGE_CONFLICT *)
+      let rw_mip = run [ "map"; "wave"; "demo" ] in
+      assert_equal 0 rw_mip.exit_code;
+      let j_mip = Yojson.Safe.from_string rw_mip.stdout in
+      assert_equal false Yojson.Safe.Util.(j_mip |> member "ready_for_gate" |> to_bool);
+      assert_equal [ "src/learning/dune" ]
+        Yojson.Safe.Util.(j_mip |> member "merge_in_progress" |> member "unmerged_files" |> to_list |> List.map to_string);
+      assert_equal ~printer:Fun.id w1b_sha
+        Yojson.Safe.Util.(j_mip |> member "merge_in_progress" |> member "merge_head" |> to_string);
+      let r_mc = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1a; "--reason"; "too early" ] in
+      assert_equal 1 r_mc.exit_code;
+      assert_equal ~printer:Fun.id "E_MERGE_CONFLICT" (err_code r_mc.stdout);
+      assert_equal 0 (merged_event_count "w1b");
+      let r_wpc = run [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m_w1a; "--reason"; "too early" ] in
+      assert_equal 1 r_wpc.exit_code;
+      assert_equal ~printer:Fun.id "E_MERGE_CONFLICT" (err_code r_wpc.stdout);
+      (* Resolve additive conflict keeping BOTH modules, commit 2-parent merge preserving graded history *)
+      write_file (Filename.concat mdesk "src/learning/dune")
+        "(library\n (name learning)\n (modules\n  core\n  review\n  benchmark\n  compass))\n";
+      ignore (git_ok mdesk [ "add"; "src/learning/dune" ]);
+      ignore (git_ok mdesk [ "commit"; "-qm"; "merge w1b: keep benchmark and compass in src/learning/dune" ]);
+      let m_w1b = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      (* Interrupted AFTER git commit, BEFORE bp3 map merged: wave shows unrecorded:["w1b"], merge_in_progress:null *)
+      let j_unrec = Yojson.Safe.from_string (run [ "map"; "wave"; "demo" ]).stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_unrec |> member "merge_in_progress");
+      assert_equal [ "w1b" ] Yojson.Safe.Util.(j_unrec |> member "unrecorded" |> to_list |> List.map to_string);
+      (* Dirty map desk refuses E_DIRTY_TREE before recording quest_merged *)
+      write_file (Filename.concat mdesk "stray.tmp") "dirty\n";
+      let r_dirty = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1b; "--reason"; "dirty" ] in
+      assert_equal 1 r_dirty.exit_code;
+      assert_equal ~printer:Fun.id "E_DIRTY_TREE" (err_code r_dirty.stdout);
+      rm_rf (Filename.concat mdesk "stray.tmp");
+      (* Record once with files + rationale *)
+      let r_m1b = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1b;
+                        "--reason"; "resolved src/learning/dune: kept both benchmark and compass" ] in
+      assert_equal 0 r_m1b.exit_code;
+      assert_equal false Yojson.Safe.Util.(Yojson.Safe.from_string r_m1b.stdout |> member "idempotent" |> to_bool);
+      assert_equal 1 (merged_event_count "w1b");
+      (* Interrupted AFTER record (lost reply): exact replay is idempotent with zero duplicate records; mismatched SHA refuses E_STALE_WORLD *)
+      let r_dup = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1b; "--reason"; "retry" ] in
+      assert_equal 0 r_dup.exit_code;
+      assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string r_dup.stdout |> member "idempotent" |> to_bool);
+      assert_equal 1 (merged_event_count "w1b");
+      let r_mismatch = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1a; "--reason"; "wrong sha" ] in
+      assert_equal 1 r_mismatch.exit_code;
+      assert_equal ~printer:Fun.id "E_STALE_WORLD" (err_code r_mismatch.stdout);
+      assert_equal 1 (merged_event_count "w1b");
+      (* Wave 1 passes cleanly and unlocks Wave 2 *)
+      let r_wp1 = run [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m_w1b; "--reason"; "wave 1 verified" ] in
+      assert_equal 0 r_wp1.exit_code;
+      assert_equal 2 Yojson.Safe.Util.(Yojson.Safe.from_string r_wp1.stdout |> member "next_wave" |> to_int);
+
+      (* --- Wave 2: Semantic conflict (keep workspace_json + replace old_helper with Understanding.overview) + gate-failure fix SHA guard --- *)
+      let _, _ = land_quest "w2a" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml")
+            "let old_helper () = \"legacy\"\nlet workspace_json () = \"{}\"\nlet dispatch = function\n  | \"overview\" -> old_helper ()\n  | \"workspace\" -> workspace_json ()\n  | _ -> \"err\"\n")
+        "feat(w2a): add workspace_json" in
+      let _, _ = land_quest "w2b" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml")
+            "let dispatch = function\n  | \"overview\" -> Understanding.overview ()\n  | _ -> \"err\"\n")
+        "feat(w2b): replace old_helper with Understanding.overview" in
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w2a"; "quest/w2a" ]);
+      let m_w2a = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w2a"; "--commit"; m_w2a; "--reason"; "clean merge w2a" ]).exit_code;
+      let _, mc2 = git_cmd mdesk [ "merge"; "--no-ff"; "quest/w2b" ] in
+      assert_bool "expected semantic conflict on src/cli/dispatch.ml" (mc2 <> 0);
+      (* Semantic resolution: retain workspace_json, adopt Understanding.overview, drop obsolete old_helper *)
+      let resolved_dispatch =
+        "let workspace_json () = \"{}\"\nlet dispatch = function\n  | \"overview\" -> Understanding.overview ()\n  | \"workspace\" -> workspace_json ()\n  | _ -> \"err\"\n" in
+      write_file (Filename.concat mdesk "src/cli/dispatch.ml") resolved_dispatch;
+      ignore (git_ok mdesk [ "add"; "src/cli/dispatch.ml" ]);
+      ignore (git_ok mdesk [ "commit"; "-qm"; "merge w2b: retain workspace_json while adopting Understanding.overview" ]);
+      let m_w2b = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w2b"; "--commit"; m_w2b;
+                            "--reason"; "resolved src/cli/dispatch.ml semantically: kept workspace_json + Understanding.overview, dropped old_helper" ]).exit_code;
+      (* Simulate gate failure -> integration fix commit -> old SHA refused E_STALE_WORLD -> new clean SHA passes *)
+      write_file (Filename.concat mdesk "src/cli/dispatch.ml") (resolved_dispatch ^ "(* verified *)\n");
+      ignore (git_ok mdesk [ "add"; "src/cli/dispatch.ml" ]);
+      ignore (git_ok mdesk [ "commit"; "-qm"; "fix(wave2): integration gate fix" ]);
+      let fix_w2 = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      let r_stale = run [ "map"; "wave-pass"; "demo"; "--wave"; "2"; "--commit"; m_w2b; "--reason"; "stale sha" ] in
+      assert_equal 1 r_stale.exit_code;
+      assert_equal ~printer:Fun.id "E_STALE_WORLD" (err_code r_stale.stdout);
+      let r_wp2 = run [ "map"; "wave-pass"; "demo"; "--wave"; "2"; "--commit"; fix_w2; "--reason"; "wave 2 green at fix sha" ] in
+      assert_equal 0 r_wp2.exit_code;
+      assert_equal 3 Yojson.Safe.Util.(Yojson.Safe.from_string r_wp2.stdout |> member "next_wave" |> to_int);
+
+      (* --- Wave 3: Contradictory contracts escalation (clean git merge --abort) + history-drop refusal --- *)
+      let _, _ = land_quest "w3a" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml") "let mode = `Strict\n")
+        "feat(w3a): strict mode" in
+      let _, w3b_sha = land_quest "w3b" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml") "let mode = `Permissive\n")
+        "feat(w3b): permissive mode" in
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w3a"; "quest/w3a" ]);
+      let m_w3a = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w3a"; "--commit"; m_w3a; "--reason"; "clean merge w3a" ]).exit_code;
+      let _, mc3 = git_cmd mdesk [ "merge"; "--no-ff"; "quest/w3b" ] in
+      assert_bool "expected contradictory conflict on w3b" (mc3 <> 0);
+      (* Escalation: abort unfinished merge cleanly -> merge_in_progress clears, wave-pass refuses E_NOT_READY *)
+      ignore (git_ok mdesk [ "merge"; "--abort" ]);
+      let j_esc = Yojson.Safe.from_string (run [ "map"; "wave"; "demo" ]).stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_esc |> member "merge_in_progress");
+      assert_equal false Yojson.Safe.Util.(j_esc |> member "ready_for_gate" |> to_bool);
+      assert_equal [ "w3b" ] Yojson.Safe.Util.(j_esc |> member "waiting_promotion" |> to_list |> List.map to_string);
+      let r_esc_wp = run [ "map"; "wave-pass"; "demo"; "--wave"; "3"; "--commit"; m_w3a; "--reason"; "incomplete" ] in
+      assert_equal 1 r_esc_wp.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_READY" (err_code r_esc_wp.stdout);
+      (* History preservation guard: cherry-picking (dropping graded commit ancestry) refuses E_NOT_READY *)
+      ignore (git_ok mdesk [ "cherry-pick"; "--strategy-option=theirs"; w3b_sha ]);
+      let cp_sha = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      let r_cp = run [ "map"; "merged"; "demo"; "--quest"; "w3b"; "--commit"; cp_sha; "--reason"; "cherry-pick drops ancestry" ] in
+      assert_equal 1 r_cp.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_READY" (err_code r_cp.stdout))
+
 let suite =
   "quest_map" >::: [
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
     "case_bp3_cli_map_fsm_and_check_matrix" >:: case_bp3_cli_map_fsm_and_check_matrix;
     "case_bp3_cli_map_shared_context_lifecycle_and_xrepo" >:: case_bp3_cli_map_shared_context_lifecycle_and_xrepo;
+    "case_bp3_cli_map_conflict_resolution_and_recovery_matrix" >:: case_bp3_cli_map_conflict_resolution_and_recovery_matrix;
+    "case_desk_merge_in_progress_blocks_ready_for_gate" >:: case_desk_merge_in_progress_blocks_ready_for_gate;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;
     "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;

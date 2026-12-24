@@ -372,6 +372,44 @@ let resolve_dep_for_chapter ~root dep : Dep_ref.target_status Dep_ref.resolution
   | Dep_ref.Unknown_target -> Dep_ref.Unknown_target
   | Dep_ref.Ambiguous_target -> Dep_ref.Ambiguous_target
 
+let inspect_desk_merge_at path : Quest_map.desk_merge_state option =
+  match Git_discover.discover path with
+  | None -> None
+  | Some info ->
+      let mh_path = Filename.concat info.Git_discover.git_dir "MERGE_HEAD" in
+      if not (Git_discover.is_file mh_path) then None
+      else
+        let merge_head =
+          match Git_discover.read_first_line mh_path with
+          | Some s when s <> "" -> s
+          | _ -> "" in
+        if merge_head = "" then None
+        else
+          let head =
+            match Git_discover.read_head info with
+            | Some (Git_discover.Branch (_, sha_opt)) -> sha_opt
+            | Some (Git_discover.Detached sha) -> Some sha
+            | None -> None in
+          let out, code = Worktree.git_in path [ "diff"; "--name-only"; "--diff-filter=U" ] in
+          let unmerged =
+            if code <> 0 || out = "" then []
+            else
+              String.split_on_char '\n' out
+              |> List.map String.trim
+              |> List.filter (fun s -> s <> "")
+              |> List.sort_uniq String.compare in
+          Some {
+            Quest_map.dm_desk = path;
+            dm_head = head;
+            dm_merge_head = merge_head;
+            dm_unmerged_files = unmerged;
+          }
+
+let inspect_desk_merge ~branch =
+  match Worktree.worktrees_holding_branch branch with
+  | [ path ] -> inspect_desk_merge_at path
+  | _ -> None
+
 let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_map.live_facts, cli_err) result =
   let* repo_cfg_opt =
     match Backpack.load_opt root with
@@ -433,6 +471,12 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
              if e.me_edge = "quest_merged" || e.me_edge = "wave_pass" then e.me_commit_sha else None)
         |> List.sort_uniq String.compare
         |> List.map (fun sha -> (sha, is_ancestor sha br)) in
+  let desk_merge =
+    if fast then None
+    else
+      match map_branch with
+      | Some br -> inspect_desk_merge ~branch:br
+      | None -> None in
   {
     Quest_map.lf_quest_states = List.rev q_states;
     lf_external_states = ext_states;
@@ -447,6 +491,7 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
     lf_current_wave = Option.map (fun r -> r.Map_store.mr_current_wave) runtime_row;
     lf_map_events = map_events;
     lf_merge_verified = merge_verified;
+    lf_desk_merge = desk_merge;
   }
 
 let collect_facts_with ~fast ~root ~spec ~map_branch =
@@ -852,6 +897,30 @@ let check_integration ~quest ~commit_sha ~tip =
        | _ -> invalid ())
   | _ -> invalid ()
 
+let merge_in_progress_err ~branch (dm : Quest_map.desk_merge_state) =
+  cli_error Names.e_merge_conflict
+    (`Assoc [
+      ("branch", json_str branch);
+      ("desk", json_str dm.dm_desk);
+      ("merge_head", json_str dm.dm_merge_head);
+      ("unmerged_files", `List (List.map json_str dm.dm_unmerged_files));
+    ])
+    "Unfinished merge in map desk; finish resolving conflicts and commit, or run git merge --abort." 1
+
+let check_desk_clean_for_merge ~branch =
+  match Worktree.worktrees_holding_branch branch with
+  | [ path ] -> (
+      match inspect_desk_merge_at path with
+      | Some dm -> merge_in_progress_err ~branch dm
+      | None -> (
+          match Worktree.git_in path [ "status"; "--porcelain" ] with
+          | "", 0 -> Ok ()
+          | _ ->
+              cli_error Names.e_dirty_tree
+                (`Assoc [ ("branch", json_str branch); ("desk", json_str path) ])
+                "Clean the map desk before recording quest_merged." 1))
+  | _ -> Ok ()
+
 let check_gate_head ~branch ~tip ~commit_sha =
   let facts = `Assoc [ "branch", json_str branch; "commit", json_str commit_sha ] in
   let* () =
@@ -859,10 +928,13 @@ let check_gate_head ~branch ~tip ~commit_sha =
       cli_error Names.e_stale_world facts "Pass must name the verified map branch HEAD." 1
     else
       match Worktree.worktrees_holding_branch branch with
-      | [ path ] ->
-          (match Worktree.git_in path [ "status"; "--porcelain" ] with
-           | "", 0 -> Ok ()
-           | _ -> cli_error Names.e_dirty_tree facts "Clean the map desk and rerun the gate." 1)
+      | [ path ] -> (
+          match inspect_desk_merge_at path with
+          | Some dm -> merge_in_progress_err ~branch dm
+          | None -> (
+              match Worktree.git_in path [ "status"; "--porcelain" ] with
+              | "", 0 -> Ok ()
+              | _ -> cli_error Names.e_dirty_tree facts "Clean the map desk and rerun the gate." 1))
       | _ -> cli_error Names.e_not_ready facts "Require one checked-out integration desk." 1 in
   check_tip ~branch ~tip
 
@@ -877,6 +949,7 @@ let do_merged_r args : (int, cli_err) result =
   let* tip, events, plan = checkpoint_plan ~root ~slug in
   let proof = check_integration ~quest ~commit_sha ~tip in
   let verify branch =
+    let* () = check_desk_clean_for_merge ~branch in
     let* () = proof in
     if not (List.mem quest plan.wp_unrecorded)
        || List.exists (fun it -> it.Quest_map.wl_slug = quest) plan.wp_manual_ready then
@@ -909,11 +982,14 @@ let do_wave_pass_r args : (int, cli_err) result =
   let* commit_sha = resolve_commit_r raw_commit in
   let* tip, events, plan = checkpoint_plan ~root ~slug in
   let verify branch =
-    if not plan.wp_ready_for_gate || plan.wp_wave <> wave then
-      cli_error Names.e_not_ready
-        (`Assoc [ "wave", `Int wave; "members", `List (List.map json_str plan.wp_members) ])
-        "No complete recorded wave. Re-read map wave and finish all members before passing." 1
-    else check_gate_head ~branch ~tip ~commit_sha in
+    match plan.wp_merge_in_progress with
+    | Some dm -> merge_in_progress_err ~branch dm
+    | None ->
+        if not plan.wp_ready_for_gate || plan.wp_wave <> wave then
+          cli_error Names.e_not_ready
+            (`Assoc [ "wave", `Int wave; "members", `List (List.map json_str plan.wp_members) ])
+            "No complete recorded wave. Re-read map wave and finish all members before passing." 1
+        else check_gate_head ~branch ~tip ~commit_sha in
   let+ row, _, idempotent =
     Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~events ~verify
       ~decider:(current_decider ()) ~reason in

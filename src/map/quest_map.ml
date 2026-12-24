@@ -105,6 +105,13 @@ type event_fold = {
   ef_current_wave : int option;
 }
 
+type desk_merge_state = {
+  dm_desk : string;
+  dm_head : string option;
+  dm_merge_head : string;
+  dm_unmerged_files : string list;
+}
+
 type live_facts = {
   lf_quest_states : (string * quest_status) list;
   lf_external_states : (string * quest_status Dep_ref.resolution) list;
@@ -119,6 +126,7 @@ type live_facts = {
   lf_current_wave : int option;
   lf_map_events : map_event list;
   lf_merge_verified : (string * bool) list;
+  lf_desk_merge : desk_merge_state option;
 }
 
 let empty_facts = {
@@ -135,6 +143,7 @@ let empty_facts = {
   lf_current_wave = None;
   lf_map_events = [];
   lf_merge_verified = [];
+  lf_desk_merge = None;
 }
 
 type live_quest = {
@@ -200,6 +209,7 @@ type wave_plan_result = {
   wp_members : string list;
   wp_unrecorded : string list;
   wp_ready_for_gate : bool;
+  wp_merge_in_progress : desk_merge_state option;
   wp_launchable : wave_launch_item list;
   wp_manual_ready : wave_launch_item list;
   wp_in_flight : string list;
@@ -1246,7 +1256,7 @@ let wave_frontier ev facts =
   let recorded_now = recorded (( = ) ev.ev_current_wave) in
   let unrecorded = List.filter (fun q -> integrated q && not (recorded_now q)) members in
   let ready =
-    active && members <> [] && unrecorded = []
+    active && facts.lf_desk_merge = None && members <> [] && unrecorded = []
     && List.for_all (fun q ->
          integrated q && List.assoc_opt q facts.lf_quest_states = Some Landed_in_map) members
     && List.for_all (fun e ->
@@ -1274,6 +1284,7 @@ let wave_plan spec facts =
       wp_effective_lifecycle = ev.ev_effective_lifecycle;
       wp_wave = ev.ev_current_wave;
       wp_members = []; wp_unrecorded = []; wp_ready_for_gate = false;
+      wp_merge_in_progress = facts.lf_desk_merge;
       wp_launchable = [];
       wp_manual_ready = [];
       wp_in_flight = ev.ev_in_flight;
@@ -1329,6 +1340,7 @@ let wave_plan spec facts =
       wp_members = w1;
       wp_unrecorded = unrecorded;
       wp_ready_for_gate = ready;
+      wp_merge_in_progress = facts.lf_desk_merge;
       wp_launchable = launchable;
       wp_manual_ready = manual_ready;
       wp_in_flight = w1_in_flight;
@@ -1537,6 +1549,16 @@ let wave_item_json it =
     ("desk_cmd", `String it.wl_desk_cmd);
   ] @ eff_lc_fields it.wl_effective_lifecycle)
 
+let desk_merge_json = function
+  | None -> `Null
+  | Some dm ->
+      `Assoc [
+        ("desk", `String dm.dm_desk);
+        ("head", opt_str_json dm.dm_head);
+        ("merge_head", `String dm.dm_merge_head);
+        ("unmerged_files", `List (List.map (fun s -> `String s) dm.dm_unmerged_files));
+      ]
+
 let wave_plan_json ?source ?graph_digest wp =
   let extra =
     (match source with Some s -> [ ("source", `String s) ] | None -> [])
@@ -1550,6 +1572,7 @@ let wave_plan_json ?source ?graph_digest wp =
     ("members", `List (List.map (fun s -> `String s) wp.wp_members));
     ("unrecorded", `List (List.map (fun s -> `String s) wp.wp_unrecorded));
     ("ready_for_gate", `Bool wp.wp_ready_for_gate);
+    ("merge_in_progress", desk_merge_json wp.wp_merge_in_progress);
   ] @ eff_lc_fields wp.wp_effective_lifecycle @ [
     ("launchable", `List (List.map wave_item_json wp.wp_launchable));
     ("manual_ready", `List (List.map wave_item_json wp.wp_manual_ready));
@@ -1760,6 +1783,17 @@ let render_table_wave wp =
   end else begin
     Printf.bprintf b "members: %s; ready_for_gate: %b\n"
       (String.concat ", " wp.wp_members) wp.wp_ready_for_gate;
+    (match wp.wp_merge_in_progress with
+     | Some dm ->
+         let short_mh =
+           if String.length dm.dm_merge_head > 12 then String.sub dm.dm_merge_head 0 12
+           else dm.dm_merge_head in
+         let files_s =
+           if dm.dm_unmerged_files = [] then "(none)"
+           else String.concat ", " dm.dm_unmerged_files in
+         Printf.bprintf b "merge_in_progress: %s (MERGE_HEAD=%s, unmerged: %s)\n"
+           dm.dm_desk short_mh files_s
+     | None -> ());
     let rows =
       List.map (fun s -> [ "unrecorded"; "-"; s; "verify and record integration" ]) wp.wp_unrecorded
       @ List.map (fun it -> [ "launchable"; it.wl_track; it.wl_slug; it.wl_desk_cmd ]) wp.wp_launchable

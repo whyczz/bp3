@@ -176,7 +176,14 @@ bp3 q approve --show
    edges (or re-read `bp3 q r <quest>` after manual edges). A refusal is
    information: re-read, never retry unchanged (e.g. `E_MISSING_ANCESTOR`
    on `handoff` means rebase or merge the named landed dependency commits
-   first).
+   first). When integrating landed dependencies or parallel-node work hits
+   a Git conflict in unattended mode, examine the merge base, both diffs,
+   and node contracts, resolve to preserve both intents (additive or
+   semantic — never silently take a side or drop work), verify cleanly,
+   and hand off for fresh cold grading; escalate/park only on contradictory
+   contracts, scope/owner decisions, uncertain history, or unresolved
+   verification failures (under `/induct-human-in-loop`, pause for owner
+   confirmation on integration conflicts).
 4. Loop until no node is ready and no grader is running, or the optional
    stated budget (in grades or wall minutes) is spent; run
    `bp3 q <quest> metrics scrape` ONCE at quest completion
