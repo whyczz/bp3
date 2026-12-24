@@ -1266,7 +1266,11 @@ let prepare_review ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let* () = Pass_io.write_pass_brief ~path ~content in
   let* _ = Worktree.do_create desk None (Some source) in
   let* () = review_checkout ~slug ~desk ~source in
-  let* () = match recheck () with
+  let sealed () =
+    let* () = recheck () in
+    let* retained = read_evidence slug path in
+    if retained=content then Ok () else Map_store.invalid slug "Review brief changed during checkout" in
+  let* () = match sealed () with
     | Ok () -> Ok ()
     | Error e ->
         let* () = review_checkout ~slug ~desk ~source in
@@ -1348,8 +1352,11 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
               | None -> Ok (`Pass receipt)
               | Some _ ->
                   let recheck () =
+                    let* gate,series = validate_gate ~slug ~directory ~attempt ~subject
+                      ~source:commit_sha ~checks name in
+                    let* observed = combined_receipt slug binding gate final.contract series in
                     let* fresh = validate () in
-                    if fresh.subject=subject then Ok ()
+                    if fresh.subject=subject && observed=receipt then Ok ()
                     else wave_error slug Names.e_stale_world "Wave changed during review checkout" in
                   let+ pending = prepare_review ~recheck ~slug ~attempt ~subject ~receipt
                     ~dir:(capture_dir directory binding) ~source:commit_sha in

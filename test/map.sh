@@ -330,6 +330,13 @@ EOF
   out=$(attempt) && fail "dirty review dispatched"
   jq -e '.error.code=="E_WORKTREE" and (has("prompt_stub")|not)' <<<"$out" >/dev/null
   grep -q changed "$evidence_dir/desk/final"
+  for sibling in review.md checks.json; do
+    combined
+    printf '%s\n' '#!/bin/sh' "echo changed >>../$sibling" >"$hook"
+    out=$(attempt) && fail "changed $sibling dispatched"
+    jq -e '.error.code=="E_INVALID_SPEC" and (has("prompt_stub")|not)' <<<"$out" >/dev/null
+    test ! -e "$evidence_dir/desk"
+  done
   rm "$hook"
   combined
   attempt >"$cap/pending"
