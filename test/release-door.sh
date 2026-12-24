@@ -778,6 +778,10 @@ if [ "$1" = commit-tree ] && [ -n "${DAMAGE:-}" ]; then
     parent) exec "$REAL_GIT" commit-tree "$2" -p master ;;
     missing) "$REAL_GIT" read-tree map/stamp ;;
     extra) "$REAL_GIT" update-index --force-remove README.md ;;
+    subtree)
+      empty=$("$REAL_GIT" mktree </dev/null)
+      tree=$({ "$REAL_GIT" ls-tree "$2"; printf '040000 tree %s\tempty\n' "$empty"; } | "$REAL_GIT" mktree)
+      exec "$REAL_GIT" commit-tree "$tree" "${@:3}" ;;
   esac
   exec "$REAL_GIT" commit-tree "$("$REAL_GIT" write-tree)" "${@:3}"
 fi
@@ -787,14 +791,20 @@ GIT
   release_stamp() {
     PATH="$work/interpose:$PATH" BP3_DECIDER=human run_bp3 "$host" release --map stamp --no-gh --no-deploy
   }
-  for damage in bytes mode parent missing extra; do
+  for damage in bytes mode parent missing extra subtree; do
     rc=0; out=$(DAMAGE=$damage release_stamp) || rc=$?
     [ "$rc" = 1 ] || fail "stamp $damage: $out"
     jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null || fail "$damage: $out"
     [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
     [ -z "$(git tag)" ] || fail "partial tag"
   done
+  # The source is still a host even when the clean caller looks like self.
+  git switch -qc caller
+  mkdir -p src/quest bin
+  touch src/quest/marker bin/bp3
+  git add . && git commit -qm caller
   release_stamp | jq -e '.ok' >/dev/null
+  git switch -q master
   [ "$(git rev-parse master^)" = "$source_sha" ] || fail "wrong stamp parent"
   [ -x VERSION ] || fail "mode"
   grep -qx 0.1.0 VERSION || fail "version"

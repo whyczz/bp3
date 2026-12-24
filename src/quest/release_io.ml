@@ -662,10 +662,28 @@ let stamp_failure path =
   cli_error Names.e_verify_failed (`Assoc ["stamp",json_str path])
     "Release commit differs from the deterministic status and version stamps" 1
 
-(* Independently inspect the produced object, not the index used to build it.
-   Check all required blobs (including omitted edits) and every changed path. *)
-let verify_stamp ~base_tree ~parents ~files ~commit =
-  let root = current_root () in
+(* Rebuild from the immutable base in a separate index. A recursive path
+   diff alone cannot see an empty subtree inserted into the commit. *)
+let expected_stamp_tree ~root ~base_tree files =
+  let idx = tmp_path "expected-stamp" in
+  let env = ["GIT_INDEX_FILE=" ^ idx; "GIT_NO_REPLACE_OBJECTS=1"] in
+  let run ?input args =
+    match run_capture ~env ?input ("git" :: "-C" :: root :: args) with
+    | out,0 -> Ok out
+    | _ -> stamp_failure "expected tree" in
+  let update (path,bytes) =
+    let* before = Code_lookup_io.read_blob ~env:(Unix.environment ())
+        ~run:Code_lookup_io.run_git ~root ~commit:base_tree path in
+    let* oid = run ~input:bytes ["hash-object";"-w";"--stdin"] in
+    let input = before.mode ^ " " ^ oid ^ "\t" ^ path ^ "\000" in
+    let+ _ = run ~input ["update-index";"-z";"--index-info"] in () in
+  Fun.protect ~finally:(fun () -> try Unix.unlink idx with Unix.Unix_error (Unix.ENOENT,_,_) -> ())
+    (fun () ->
+      let* _ = run ["read-tree";base_tree] in
+      let* () = result_iter update files in
+      run ["write-tree"])
+
+let verify_stamp ~root ~base_tree ~parents ~files ~commit =
   let read = Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~cwd:root in
   let* header = read ~path:commit ["cat-file";"commit";commit] in
   let rec parent_lines = function
@@ -673,17 +691,10 @@ let verify_stamp ~base_tree ~parents ~files ~commit =
     | line::rest when String.starts_with ~prefix:"parent " line ->
         String.sub line 7 (String.length line - 7) :: parent_lines rest
     | _::rest -> parent_lines rest in
-  let* changed = read ~path:commit
-      ["diff-tree";"--no-commit-id";"--no-renames";"--name-only";"-r";"-z";base_tree;commit] in
-  let paths = String.split_on_char '\000' changed |> List.filter ((<>) "") in
-  if parent_lines (String.split_on_char '\n' header) <> parents then stamp_failure "parents"
-  else if not (List.for_all (fun path -> List.mem_assoc path files) paths) then stamp_failure "paths"
-  else
-    let blob = Code_lookup_io.read_blob ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~root in
-    result_iter (fun (path,expected) ->
-      match blob ~commit:base_tree path, blob ~commit path with
-      | Ok before, Ok after when before.mode = after.mode && after.bytes = expected -> Ok ()
-      | _ -> stamp_failure path) files
+  let* tree = expected_stamp_tree ~root ~base_tree files in
+  match String.split_on_char '\n' header with
+  | first::rest when first = "tree " ^ tree && parent_lines rest = parents -> Ok ()
+  | _ -> stamp_failure "tree or parents"
 
 let plumbing_commit ~base_tree ~parents ~files ~msg =
   !Gitx.write_guard ();

@@ -38,7 +38,14 @@ let map_desk_dirs ~slug map_ref =
     default_desk :: wts
   else wts
 
-let stamp_files ~root ~base_tree ~promoted ~map_path ~next_ver =
+let self_at ~root ~base_tree =
+  let tracked path =
+    let+ entries = Map_store.git_read root path ["ls-tree";"-r";"-z";base_tree;"--";path] in
+    entries <> "" in
+  let* engine = tracked Layout.engine_src in
+  let+ tool = tracked "bin/bp3" in engine && tool
+
+let stamp_files ~self ~root ~base_tree ~promoted ~map_path ~next_ver =
   let transform path rewrite acc =
     let* files = acc in
     let* blob = Map_store.blob ~root ~commit:base_tree path in
@@ -53,7 +60,7 @@ let stamp_files ~root ~base_tree ~promoted ~map_path ~next_ver =
       (Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed) quests in
   match next_ver with
   | None -> Ok books
-  | Some new_version when repo_mode () = "self" ->
+  | Some new_version when self ->
       transform "src/quest/gitx.ml" (Release.sync_bp3_version ~new_version) (Ok books)
   | Some version ->
       let+ version_file = Map_store.optional_blob root (Some base_tree) "VERSION" in
@@ -255,8 +262,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
         ~promoted:promoted_summaries ~commit_subjects:commits in
 
-    (* Read each promoted quest's quest.json at base_tree once per try_release pass
-       for both pre-CAS closes_tickets validation/rollup and status rewriting. *)
+    (* Ticket validation only. Stamps use exact blobs from the base tree. *)
     let promoted_qjs =
       List.map (fun q ->
         let path = Store.quest_json_path q in
@@ -333,12 +339,13 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       Release_io.emit_verdict ~fmt:opts.fmt v;
       Ok 0
     end else begin
-      let plan () = stamp_files ~root ~base_tree ~promoted ~map_path:lm.lm_path ~next_ver in
+      let* self = self_at ~root ~base_tree in
+      let plan () = stamp_files ~self ~root ~base_tree ~promoted ~map_path:lm.lm_path ~next_ver in
       let* files = plan () in
       let msg = map_release_commit_msg ~slug ~tag_opt ~body_summary:notes.Release.body in
       let* new_tip = Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
       let* expected = plan () in
-      let* () = Release_io.verify_stamp ~base_tree ~parents ~files:expected ~commit:new_tip in
+      let* () = Release_io.verify_stamp ~root ~base_tree ~parents ~files:expected ~commit:new_tip in
       let* tag_obj_opt =
         match tag_opt with
         | Some t ->
