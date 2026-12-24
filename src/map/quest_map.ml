@@ -1554,6 +1554,16 @@ let terminal_eligibility ~external_states ~spec ~terminal ~wave ~base ~head ~act
                   p.completed > p.opened && List.for_all (fun c -> c.event_id < p.opened) rows -> Ok ()
     | _ -> Error "missing or stale preceding wave evidence"
 
+(* Final challenge shares the specialist answer and committed source proof.
+   Unlike a node grade, it never requests a correctness run. *)
+let final_challenge ~desk ~blob (a:Grade_evidence.challenge) =
+  let open Grade_evidence in
+  let anchored = match a.proof with Source s -> matches_source ~blob s | Run _ -> false in
+  if a.role<>Backpack.Red_chair || a.binding<>desk || not anchored ||
+     not (List.for_all (valid_rule a.role) a.findings)
+  then Error "Expected red-chair challenge with a committed anchor on the reviewed desk"
+  else Ok (a.verdict="ship" && List.for_all (fun f -> f.severity="minor") a.findings)
+
 let rollup_json ?source ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   let src = Option.value source ~default:("checkout:" ^ path) in

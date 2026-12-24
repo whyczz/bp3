@@ -456,6 +456,7 @@ type wave_record =
   | Opened of string * string
   | Pending of int * string * string * string
   | Passed of int * string
+  | Challenged of int * string * string
   | Invalidated of int
 
 let wave_reason note op =
@@ -464,6 +465,8 @@ let wave_reason note op =
     | Pending (attempt,receipt,desk,digest) -> "review",
         ["attempt",`Int attempt;"receipt",json_str receipt;"desk",json_str desk;"digest",json_str digest]
     | Passed (id,receipt) -> "pass", ["attempt",`Int id;"receipt",json_str receipt]
+    | Challenged (id,child,result) -> "challenge",
+        ["attempt",`Int id;"child",json_str child;"result",json_str result]
     | Invalidated id -> "spent", ["attempt",`Int id] in
   `Assoc (["v",`Int 1;"kind",json_str kind;"reason",json_str note] @ fields)
   |> Yojson.Safe.to_string
@@ -483,6 +486,9 @@ let decode_wave slug raw =
           and+ desk = req_non_empty_string "desk" and+ digest = req_non_empty_string "digest" in
           Pending (id,receipt,desk,digest)
       | "pass" -> let+ id = attempt and+ receipt = req_non_empty_string "receipt" in Passed (id,receipt)
+      | "challenge" ->
+          let+ id = attempt and+ child = req_non_empty_string "child"
+          and+ result = req_non_empty_string "result" in Challenged (id,child,result)
       | "spent" -> let+ id = attempt in Invalidated id
       | _ -> fun _ -> Error ["unknown wave operation"]) in
     note,op in
@@ -513,9 +519,18 @@ let wave_history ~slug ~wave events =
         | (Pending (id,_,_,_) | Passed (id,_) | Invalidated id), (opening,Opened _)::_ ->
             opening.Quest_map.me_id=id && opening.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
+        | (Challenged (id,_,_) | Invalidated id), (prior,Pending (n,_,_,_))::_
+        | (Passed (id,_) | Invalidated id), (prior,Challenged (n,_,_))::_ ->
+            id=n && prior.me_commit_sha=e.me_commit_sha &&
+            e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
         | _ -> false in
       if valid then Ok ((e,op)::rows) else invalid slug "Unmatched wave record" in
   List.fold_left step (Ok []) (trusted events)
+
+let member_sessions db ~repo_id quest =
+  Db.query_rows db "SELECT session_id FROM quest_sessions WHERE repo_id=? AND quest=?;"
+    [Sqlite3.Data.INT (Int64.of_int repo_id);Sqlite3.Data.TEXT quest]
+  |> List.filter_map (fun row -> match row.(0) with Sqlite3.Data.TEXT s -> Some s | _ -> None)
 
 let advance_in db ~repo_id row wave =
   let next = max row.mr_current_wave (wave+1) in

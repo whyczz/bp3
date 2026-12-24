@@ -296,7 +296,7 @@ EOF
   git switch -qc quest/q2
   echo complete >final
   git add final && git commit -qm final
-  proof_cmd q q2 n n1 e handoff --commit HEAD --reason built >/dev/null
+  PI_SESSION_ID=terminal-author proof_cmd q q2 n n1 e handoff --commit HEAD --reason built >/dev/null
   git switch -q map/proof
   git merge -q --no-ff -m combined quest/q2
   sha=$(git rev-parse HEAD)
@@ -346,6 +346,53 @@ EOF
   ! git -C "$desk" symbolic-ref -q HEAD || fail "review not detached"
   test "$(openssl dgst -md5 <"$(jq -r .brief_path "$cap/pending")" | awk '{print $NF}')" = "$(jq -r .brief_digest "$cap/pending")"
   refused attempt
+  challenge() {
+    local child=$1 verdict=$2
+    jq --arg child "$child" --slurpfile op "$cap/open" \
+      '{attempt,pending,binding:$op[0].binding,brief_digest,child_id:$child}' "$cap/pending" >"$evidence_dir/dispatch.json"
+    jq --arg child "$child" --arg mode "$verdict" \
+      '{child_id:$child,brief_digest,answer:{role:"red-chair",binding:.desk,verdict:"ship",
+        assumption:"terminal consumes source",probe:"trace source into gate.sh",observation:"gate checks source",
+        proof:{kind:"source",path:"source",first:1,last:1,excerpt:"yes"},uncertainty:"other inputs",
+        findings:(if $mode=="block" then [{severity:"major",rule:"red-chair.interaction",
+        mechanical:false,owner_class:false,detail:"terminal does not read source"}] else [] end)}}' \
+      "$cap/pending" >"$evidence_dir/review.json"
+    jq --arg a "$(shasum -a 256 "$evidence_dir/dispatch.json" | awk '{print $1}')" \
+       --arg b "$(shasum -a 256 "$evidence_dir/review.json" | awk '{print $1}')" \
+       '{binding,files:{"dispatch.json":$a,"review.json":$b}}' "$cap/open" >"$evidence_dir/review-retained.json"
+    jq '{attempt,phase:"review",review:"review.json"}' "$cap/open" >"$index"
+  }
+  review() {
+    combined
+    attempt >"$cap/pending"
+    challenge "$@"
+  }
+  challenge first block
+  out=$(attempt) && fail "major with ship passed"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
+  refused attempt
+  review first ship
+  refused attempt
+  review terminal-author ship
+  refused attempt
+  review not-launched ship
+  refused attempt
+  review drift ship
+  git branch -f master "$sha"
+  refused attempt
+  git branch -f master "$approved"
+  refused attempt
+  review drift ship
+  refused attempt
+  review independent ship
+  cp "$index" "$cap/valid"
+  jq '.attempt+=1' "$cap/valid" >"$index"
+  refused attempt
+  cp "$cap/valid" "$index"
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3 and .technical_eligibility' >/dev/null
+  refused attempt
+  review another ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
 ) &
 proof_pid=$!
 

@@ -982,7 +982,7 @@ let do_merged_r args : (int, cli_err) result =
   Render.print_verdict ~fmt:"json" payload;
   0
 
-type phase = Open | Gate of int * string * string option
+type phase = Open | Gate of int * string * string option | Review of int * string
 
 let evidence_phase =
   let open Json_decode in
@@ -998,6 +998,9 @@ let evidence_phase =
         (let+ attempt = field "attempt" (int ~field:"attempt")
          and+ gate = req_non_empty_string "gate"
          and+ series = field "checks" checks in Gate (attempt,gate,series))
+  | "review" -> obj ["attempt";"review"]
+      (let+ id = field "attempt" (int ~field:"attempt")
+       and+ file = req_non_empty_string "review" in Review (id,file))
   | _ -> fail "unknown phase"
 
 type capture = { attempt:int; binding:string; command:string; rc:int; output:string;
@@ -1241,7 +1244,11 @@ let review_brief ~attempt ~subject ~receipt ~dir =
     "Challenge an interaction across contributors on target..source. Independently choose";
     "a static caller trace, retained observation or counterexample. Report assumption,";
     "probe, inspectable observation with source anchor, residual uncertainty, findings";
-    "and verdict. Missing evidence or major/critical defects block ship."] in
+    "and verdict. Missing evidence or major/critical defects block ship.";
+    "Return only JSON: role=red-chair, binding=absolute desk path, assumption, probe,";
+    "observation, proof={kind:source,path,first,last,excerpt} (1-based exact lines),";
+    "uncertainty, verdict=ship|needs_fix, findings=[{severity:critical|major|minor,";
+    "rule:red-chair.*,mechanical:false,owner_class:false,detail}]."] in
   let brief_path = Filename.concat dir "review.md" in
   let digest,stub = Pass.prompt_stub_of ~header ~brief_path ~rendered in
   brief_path,rendered,digest,stub
@@ -1279,6 +1286,81 @@ let prepare_review ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   Ok (Map_store.Pending (attempt,receipt,desk,digest),
   ["desk",json_str desk;"brief_path",json_str path;"brief_digest",json_str digest;
    "prompt_stub",json_str stub;"attempt",`Int attempt;"receipt",json_str receipt])
+
+let launch_decoder =
+  let open Json_decode in
+  strict_object ~scope:"review launch"
+    ~allowed:["attempt";"pending";"binding";"child_id";"brief_digest"]
+    (let+ attempt = Grade_evidence.number "attempt"
+     and+ pending = Grade_evidence.number "pending"
+     and+ binding = Grade_evidence.exact "binding"
+     and+ child = Grade_evidence.exact "child_id"
+     and+ digest = Grade_evidence.exact "brief_digest" in
+     attempt,pending,binding,child,digest)
+
+let previous_sessions db ~repo_id rows history =
+  let rec ids = function
+    | `Assoc entries -> List.concat_map (function
+        | ("session_id"|"child_id"),`String id -> [id]
+        | "previous",`List xs -> List.filter_map (function `String s -> Some s | _ -> None) xs
+        | _,v -> ids v) entries
+    | `List xs -> List.concat_map ids xs
+    | _ -> [] in
+  let node quest (node,_) =
+    Store_db.read_node_events_in db ~repo_id ~quest ~node
+    |> List.concat_map (fun (e:Store_db.ledger_event) -> ids (Yojson.Safe.from_string e.ev_extra_json)) in
+  let authors = List.concat_map (fun (c:Quest_map.contribution) ->
+    Map_store.member_sessions db ~repo_id c.owner @ List.concat_map (node c.owner) c.nodes) rows in
+  let reviewers = List.filter_map (function
+    | _,Map_store.Challenged (_,child,_) -> Some child
+    | _ -> None) history in
+  Option.to_list (Sys.getenv_opt "PI_SESSION_ID") @ authors @ reviewers
+
+let reserve_child ~slug ~dir ~attempt ~append =
+  match retained slug dir "dispatch.json" with
+  | Error _ -> ()
+  | Ok raw ->
+      match decode_evidence slug launch_decoder raw with
+      | Ok (_,_,_,child,_) when child<>"not-launched" ->
+          ignore (append (Map_store.Challenged (attempt,child,Blueprint.sha256 raw)))
+      | _ -> ()
+
+let rec no_early_result slug dir = function
+  | [] -> Ok ()
+  | name::rest ->
+      try ignore (Unix.lstat (Filename.concat dir name));
+          Map_store.invalid slug "Review result predates dispatch"
+      with Unix.Unix_error (Unix.ENOENT,_,_) -> no_early_result slug dir rest
+         | Unix.Unix_error _ -> Map_store.invalid slug "Cannot inspect review artifacts"
+
+let verify_challenge ~root ~slug ~attempt ~pending ~binding ~dir ~desk ~digest ~source
+    ~previous name =
+  let* dispatch = retained slug dir "dispatch.json" in
+  let* id,event,token,child,brief = decode_evidence slug launch_decoder dispatch in
+  if name<>"review.json" || id<>attempt || event<>pending || token<>binding || brief<>digest ||
+     child="not-launched" || Hooks.sanitize_session_id child=None || List.mem child previous
+  then Map_store.invalid slug "Expected fresh child from the retained review dispatch" else
+  let* raw = retained slug dir name in
+  let* seal = retained slug dir "review-retained.json" in
+  let* key,hashes = decode_evidence slug
+    (Grade_evidence.Observations.retained ["dispatch.json";"review.json"]) seal in
+  let matches file bytes = List.assoc_opt file hashes=Some (Blueprint.sha256 bytes) in
+  if key<>binding || not (matches "dispatch.json" dispatch && matches name raw) then
+    Map_store.invalid slug "Changed review capture" else
+  let* entry = decode_evidence slug Grade_evidence.entry raw in
+  if entry.child_id<>child || entry.brief_digest<>digest then
+    Map_store.invalid slug "Review does not match dispatch" else
+  let blob path =
+    if not (Filename.is_relative path) || String.contains path '\000' ||
+       List.exists (fun p -> List.mem p ["";".";".."]) (String.split_on_char '/' path)
+    then None else
+    match Map_store.blob ~root ~commit:source path with
+    | Ok b when List.mem b.mode ["100644";"100755"] -> Some b.bytes
+    | _ -> None in
+  match Quest_map.final_challenge ~desk ~blob entry.answer with
+  | Error message -> Map_store.invalid slug message
+  | Ok false -> wave_error slug Names.e_verify_failed "Blocking final interaction challenge"
+  | Ok true -> Ok (Blueprint.sha256 (dispatch^raw))
 
 let phase_error ~slug ~phase ~attempt e =
   let details = ["map",json_str slug;"phase",json_str phase;"mismatch",json_str e.ce_guidance] in
@@ -1323,9 +1405,16 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
       ignore (Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source
                 ~note:reason (Map_store.Invalidated opening.me_id));
       phase_error ~slug ~phase ~attempt:(Some opening.me_id) e in
+    let reserve opening attempt desk =
+      let source = Option.value opening.Quest_map.me_commit_sha ~default:commit_sha in
+      let append = Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source ~note:reason in
+      reserve_child ~slug ~dir:(Filename.dirname desk) ~attempt ~append in
     match phase,history with
     | Open,_ ->
         let failed = match history with
+          | (_,Map_store.Pending (id,_,desk,_))::(opening,Map_store.Opened _)::_ ->
+              reserve opening id desk;
+              spend "open" opening
           | (opening,Map_store.Opened _)::_ -> spend "open" opening
           | _ -> phase_error ~slug ~phase:"open" ~attempt:None in
         let* c = validate () |> Result.map_error failed in
@@ -1352,6 +1441,8 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
               | None -> Ok (`Pass receipt)
               | Some _ ->
                   let recheck () =
+                    let* () = no_early_result slug (capture_dir directory binding)
+                      ["dispatch.json";"review.json";"review-retained.json"] in
                     let* gate,series = validate_gate ~slug ~directory ~attempt ~subject
                       ~source:commit_sha ~checks name in
                     let* observed = combined_receipt slug binding gate final.contract series in
@@ -1364,13 +1455,49 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
         (match verify () with
          | Error e -> Error (spend "gate" opening e)
          | Ok (`Review (op,fields)) ->
-             ignore (append op);
-             Ok (wave_result slug wave current commit_sha "review_pending" fields)
+             let pending = append op in
+             Ok (wave_result slug wave current commit_sha "review_pending" (("pending",`Int pending)::fields))
          | Ok (`Pass receipt) ->
              let id = append (Map_store.Passed (attempt,receipt)) in
              let next = Map_store.advance_in db ~repo_id row wave in
              Ok (wave_result slug wave next commit_sha "wave_pass"
                ["attempt",`Int attempt;"proof",`Int id;"receipt",json_str receipt]))
+    | Review (attempt,name),
+      (pending,Map_store.Pending (id,receipt,desk,digest))::
+      (opening,Map_store.Opened (subject,base))::_ when id=attempt ->
+        let binding = wave_binding subject base attempt in
+        let dir = capture_dir base binding in
+        reserve opening attempt desk;
+        let verify () =
+          if base<>directory || opening.me_commit_sha<>Some commit_sha ||
+             desk<>Filename.concat dir "desk" then
+            wave_error slug Names.e_stale_world "Changed review binding" else
+          let* () = review_checkout ~slug ~desk ~source:commit_sha in
+          let* gate,series = validate_gate ~slug ~directory ~attempt ~subject
+            ~source:commit_sha ~checks:(Some "checks.json") "gate.json" in
+          let* current = validate () in
+          let* observed = combined_receipt slug binding gate current.contract series in
+          let path,content,expected,_ = review_brief ~attempt ~subject ~receipt ~dir in
+          let* bytes = read_evidence slug path in
+          if current.subject<>subject || observed<>receipt || expected<>digest || bytes<>content then
+            wave_error slug Names.e_stale_world "Review inputs changed" else
+          let previous = previous_sessions db ~repo_id current.rows history in
+          let* proof = verify_challenge ~root ~slug ~attempt ~pending:pending.me_id ~binding ~dir
+            ~desk ~digest ~source:commit_sha ~previous name in
+          let* fresh = validate () in
+          if fresh.subject<>subject then wave_error slug Names.e_stale_world "Review drift"
+          else Ok (Blueprint.sha256 (receipt^proof)) in
+        (match verify () with
+         | Error e -> Error (spend "review" opening e)
+         | Ok receipt ->
+             let proof = append (Map_store.Passed (attempt,receipt)) in
+             let next = Map_store.advance_in db ~repo_id row wave in
+             Ok (wave_result slug wave next commit_sha "wave_pass"
+               ["attempt",`Int attempt;"proof",`Int proof;"receipt",json_str receipt;
+                "technical_eligibility",`Bool true]))
+    | Review (attempt,_),_ ->
+        wave_error slug Names.e_stale_world "Expected the current pending review"
+        |> Result.map_error (phase_error ~slug ~phase:"review" ~attempt:(Some attempt))
     | Gate (attempt,_,_),_ ->
         wave_error slug Names.e_stale_world "Open a fresh wave attempt"
         |> Result.map_error (phase_error ~slug ~phase:"gate" ~attempt:(Some attempt))
