@@ -526,7 +526,7 @@ let wave_history ~slug ~wave events =
             opening.Quest_map.me_id=id && opening.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
         | (Unresolved (id,_) | Challenged (id,_,_) | Invalidated id), (prior,Pending (n,_,_,_))::_
-        | Challenged (id,_,_), (prior,Unresolved (n,_))::_
+        | (Unresolved (id,_) | Challenged (id,_,_)), (prior,Unresolved (n,_))::_
         | (Passed (id,_) | Invalidated id), (prior,Challenged (n,_,_))::_ ->
             id=n && prior.me_commit_sha=e.me_commit_sha &&
             e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")

@@ -394,6 +394,17 @@ EOF
   refused attempt
   review lostlaunch ship
   refused attempt
+  review restored-A ship
+  mv "$evidence_dir/dispatch.json" "$cap/launch"
+  rm "$evidence_dir/review.json"
+  refused attempt
+  echo '{"phase":"open"}' >"$index"
+  echo '{"child_id":"late-B"}' >"$evidence_dir/review.json"
+  refused attempt
+  mv "$cap/launch" "$evidence_dir/dispatch.json"
+  challenge restored-A ship
+  review late-B ship
+  refused attempt
   review result-B ship
   jq 'del(.brief_digest) | .child_id="dispatch-A"' "$evidence_dir/dispatch.json" >"$cap/partial"
   mv "$cap/partial" "$evidence_dir/dispatch.json"

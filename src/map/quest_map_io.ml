@@ -1319,7 +1319,7 @@ let previous_sessions db ~repo_id ~coordinator rows history =
 
 (* Reserve every observed identity, including an unmatched result, before
    validation can spend the attempt. Only the exact snapshots may pass. *)
-let reserve_children ~reconciling ~slug ~dir ~attempt ~append =
+let reserve_children ~unresolved ~slug ~dir ~attempt ~append =
   let launch = retained slug dir "dispatch.json" in
   let result = retained slug dir "review.json" in
   (* Invalid answers still disclose identities. Reserve even conflicting
@@ -1340,7 +1340,8 @@ let reserve_children ~reconciling ~slug ~dir ~attempt ~append =
     let* bytes = raw in
     let+ value = decode_evidence slug decoder bytes in bytes,value in
   if launched=[] then (
-    if not reconciling then ignore (append (Map_store.Unresolved (attempt,children)));
+    let seen = List.sort_uniq compare (children @ Option.value unresolved ~default:[]) in
+    if unresolved<>Some seen then ignore (append (Map_store.Unresolved (attempt,seen)));
     not_ready slug "Review spent. Restore dispatch or record a confirmed non-launch before superseding")
   else
     let snapshot = Blueprint.sha256 (hash launch ^ hash result) in
@@ -1425,18 +1426,22 @@ let reviewed_wave db ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha ~reason
       ignore (Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source
                 ~note:reason (Map_store.Invalidated opening.me_id));
       phase_error ~slug ~phase ~attempt:(Some opening.me_id) e in
-    let reserve ~reconciling opening attempt desk =
+    let reserve ~unresolved opening attempt desk =
       let source = Option.value opening.Quest_map.me_commit_sha ~default:commit_sha in
       let append = Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source ~note:reason in
-      reserve_children ~reconciling ~slug ~dir:(Filename.dirname desk) ~attempt ~append in
+      reserve_children ~unresolved ~slug ~dir:(Filename.dirname desk) ~attempt ~append in
     match phase,history with
     | Open,_ ->
         let* failed = match history with
           | (_,Map_store.Pending (id,_,desk,_))::(opening,Map_store.Opened _)::_ ->
-              let+ _ = reserve ~reconciling:false opening id desk in spend "open" opening
-          | (_,Map_store.Unresolved (id,_))::(_,Map_store.Pending (_,_,desk,_))::
-            (opening,Map_store.Opened _)::_ ->
-              let+ _ = reserve ~reconciling:true opening id desk in spend "open" opening
+              let+ _ = reserve ~unresolved:None opening id desk in spend "open" opening
+          | (_,Map_store.Unresolved (id,seen))::rest ->
+              let rec recover = function
+                | (_,Map_store.Unresolved _)::older -> recover older
+                | (_,Map_store.Pending (_,_,desk,_))::(opening,Map_store.Opened _)::_ ->
+                    let+ _ = reserve ~unresolved:(Some seen) opening id desk in spend "open" opening
+                | _ -> Map_store.invalid slug "Unmatched dispatch recovery" in
+              recover rest
           | (opening,Map_store.Opened _)::_ -> Ok (spend "open" opening)
           | _ -> Ok (phase_error ~slug ~phase:"open" ~attempt:None) in
         let* c = validate () |> Result.map_error failed in
@@ -1489,7 +1494,7 @@ let reviewed_wave db ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha ~reason
       (opening,Map_store.Opened (subject,base))::_ when id=attempt ->
         let binding = wave_binding subject base attempt in
         let dir = capture_dir base binding in
-        let* snapshots = reserve ~reconciling:false opening attempt desk in
+        let* snapshots = reserve ~unresolved:None opening attempt desk in
         let verify () =
           if base<>directory || opening.me_commit_sha<>Some commit_sha ||
              desk<>Filename.concat dir "desk" then
