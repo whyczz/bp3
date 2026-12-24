@@ -1136,7 +1136,8 @@ let correction_parent db ~repo_id ~root ~spec (c:Map_store.correction) merge =
   let* tree = Map_store.git_read root quest ["rev-parse";merge^"^{tree}";tip^"^{tree}"] in
   let* delta = Map_store.git_read root quest ["diff-tree";"--no-commit-id";"-r";"--name-only";
     "--no-renames";"--ignore-submodules=none";"-z";c.base;tip;"--"] in
-  let owned path = List.exists (fun (q:Quest_map.map_quest_spec) ->
+  let owned path = path=Quest_map.normalize_glob_str path &&
+    List.exists (fun (q:Quest_map.map_quest_spec) ->
     q.q_slug=quest && List.exists (fun pattern -> Quest_map.glob_matches ~pattern path) q.q_owns)
     spec.Quest_map.quests in
   let paths = List.filter ((<>) "") (String.split_on_char '\000' delta) in
@@ -1208,21 +1209,50 @@ let reviewed_memberships db ~repo_id ~root ~quest =
         | None -> Map_store.invalid slug "Missing pinned map" in
   List.fold_left inspect (Ok []) (Map_store.active_in db repo_id)
 
+(* Compare immutable producer inputs with the actual landed handoff, not
+   merely the lane name. A later approved resume may have strengthened it. *)
+let correction_declaration db ~repo_id ~root ~slug ~reference ~quest ~node ~deps =
+  let* book = Map_store.blob ~root ~commit:reference (Store.quest_json_path quest) in
+  let* declaration = Quest_spec.parse_string book.bytes |> checked_spec slug in
+  let* original = Quest_map.correction_scope ~fix:node ~deps declaration |> checked_map slug in
+  let* plan = Map_store.blob ~root ~commit:reference
+      (Store.plan_path ~quest_type:declaration.goal_type ~node_type:"default") in
+  let* knobs = Store.approved_knobs plan.bytes |> checked_spec slug in
+  let* () = match Store_db.get_quest_in db ~repo_id ~slug:quest with
+    | Some q when q.q_goal_type=declaration.goal_type && knobs.grade_required -> Ok ()
+    | _ -> not_ready slug "Correction requires the original graded plan" in
+  let history = Store_db.read_node_events_in db ~repo_id ~quest ~node:original.id in
+  let* revision = match List.rev history |> List.find_opt (fun e -> e.Store_db.ev_edge="handoff") with
+    | None -> not_ready slug "Missing original handoff"
+    | Some e ->
+        let basis = Util.member "review_basis" (Store_db.event_to_json e) in
+        match Util.get_str_opt basis "revision" with
+        | Some revision when Code_lookup_io.object_id revision -> Ok revision
+        | _ -> not_ready slug "No trusted original basis" in
+  let inputs = [book.repo_path;plan.repo_path;Layout.manifest_file;Layout.repo_context_file] @
+    (match Quest_spec.quest_pin declaration.chapters with
+     | None -> [] | Some pin -> [Layout.quest_dir quest ^ "/" ^ pin.path]) in
+  let* changed = Map_store.git_read root slug
+    (["diff-tree";"--no-commit-id";"--name-only";"--no-renames";"-r";"-z";
+      reference;revision;"--"] @ inputs) in
+  if changed="" then Ok original
+  else not_ready slug "Reframe: original approval differs from the pinned review contract"
+
 let reserve_correction db ~repo_id ~root ~quest ~node ~deps ~code =
   let* matches = reviewed_memberships db ~repo_id ~root ~quest in
   match matches with
   | [] -> Ok ([],Fun.id)
   | [(row,policy,spec,events)] when code ->
       let slug = row.mr_slug and reference = policy.revision in
-      let* book = Map_store.blob ~root ~commit:reference (Store.quest_json_path quest) in
-      let* declaration = Quest_spec.parse_string book.bytes |> checked_spec slug in
-      let* original = Quest_map.correction_scope ~fix:node ~deps declaration |> checked_map slug in
-      let* plan = Map_store.blob ~root ~commit:reference
-          (Store.plan_path ~quest_type:declaration.goal_type ~node_type:"default") in
-      let* knobs = Store.approved_knobs plan.bytes |> checked_spec slug in
-      let* () = match Store_db.get_quest_in db ~repo_id ~slug:quest with
-        | Some q when q.q_goal_type=declaration.goal_type && knobs.grade_required -> Ok ()
-        | _ -> not_ready slug "Correction requires the original graded plan" in
+      let* original = match correction_declaration db ~repo_id ~root ~slug ~reference ~quest ~node ~deps with
+        | Ok original -> Ok original
+        | Error e ->
+            (* A refused scope deliberately commits a hold, never a node. *)
+            if not (List.mem quest (Map_store.reframe_quests events)) then
+              Map_store.append_event_in db ~repo_id ~slug ~quest ~wave:row.mr_current_wave
+                ~edge:"wave_start" ~decider:"bp3.reframe"
+                ~reason:"Reviewed correction scope required" ();
+            Error e in
       let external_states = wave_dependencies db ~repo_id ~root spec in
       let* schedule = Quest_map.schedule ~external_states spec |> checked_map slug in
       let wave = List.assoc policy.terminal schedule in
@@ -1245,7 +1275,8 @@ let reserve_correction db ~repo_id ~root ~quest ~node ~deps ~code =
       Ok (["correction_of",json_str original.id;"review_revision",json_str reference],record)
   | _ -> not_ready quest "Require one reviewed map and a standard graded correction"
 
-let record_merge ~root ~slug ~quest ~commit_sha ~supersedes ~reason =
+let record_merge ~root ~slug ~quest ~commit_sha ~supersedes ~reason ~caller =
+  let identity = Store.decider_to_string caller in
   Map_store.with_repo_write_r ~root (fun db repo_id ->
     let* row = Map_store.require_active_in ~root db ~repo_id ~slug ~edge:"merged" in
     let events = Map_store.events_in db repo_id slug in
@@ -1254,8 +1285,8 @@ let record_merge ~root ~slug ~quest ~commit_sha ~supersedes ~reason =
     let duplicate = List.exists (fun (e:Quest_map.map_event) ->
       e.me_edge="quest_merged" && e.me_quest=Some quest) events in
     let* wave,decider = match policy,supersedes,pending with
-      | None,None,_ -> Ok (row.mr_current_wave,current_decider ())
-      | Some _,None,None when not duplicate -> Ok (row.mr_current_wave,current_decider ())
+      | None,None,_ -> Ok (row.mr_current_wave,identity)
+      | Some _,None,None when not duplicate -> Ok (row.mr_current_wave,identity)
       | Some policy,Some previous,Some c when c.owner=quest && c.prior=previous ->
           (* Validate the projected append before writing anything. *)
           let event = Quest_map.{me_id=1+List.fold_left (fun n e -> max n e.me_id) 0 events;
@@ -1280,7 +1311,8 @@ let do_merged_r args : (int, cli_err) result =
   let* () = require_quest_in_map_r lm quest in
   let* commit_sha = resolve_commit_r raw_commit in
   let+ row =
-    record_merge ~root ~slug ~quest ~commit_sha ~supersedes:fl.wf_supersedes ~reason in
+    record_merge ~root ~slug ~quest ~commit_sha ~supersedes:fl.wf_supersedes ~reason
+      ~caller:(Store.decider_of_string (Sys.getenv_opt "BP3_DECIDER")) in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
@@ -1535,6 +1567,8 @@ let reviewed_wave db ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha ~reason
   let* raw = read_evidence slug path in
   let* phase = decode_evidence slug evidence_phase raw in
   let* history = Map_store.wave_history ~slug ~wave events in
+  let* () = if Map_store.reframe_quests events=[] then Ok ()
+    else not_ready slug "Awaiting reviewed correction scope" in
   let current = row.mr_current_wave in
   let previous = List.find_opt (fun (e:Quest_map.map_event) -> e.me_edge="wave_pass")
     (List.rev events) in

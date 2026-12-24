@@ -90,7 +90,7 @@ cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
     fixture_grade proof_q q2 n "$1" e grade --verdict ship --reason fixture >/dev/null
   }
   cd "$work/proof"
-  jq '.chapters.nodes[0] += {kind:"code",notes:["correction:repair"]}' docs/quests/q2/quest.json >new
+  jq '.chapters.nodes[0] += {kind:"code",notes:["correction:repair","correction:outside"]}' docs/quests/q2/quest.json >new
   mv new docs/quests/q2/quest.json
   git init -q -b master
   git config user.email test@example.org
@@ -310,7 +310,7 @@ EOF
   git switch -q map/proof
   git merge -q --no-ff -m combined quest/q2
   sha=$(git rev-parse HEAD)
-  proof_cmd map merged proof --quest q2 --commit "$sha" --reason combined >/dev/null
+  BP3_DECIDER=bp3.replace proof_cmd map merged proof --quest q2 --commit "$sha" --reason combined >/dev/null
   combined() {
     opening
     capture
@@ -435,7 +435,11 @@ EOF
   prior=$sha
   replace() { proof_cmd map merged proof --quest q2 --commit HEAD --reason repair "$@"; }
   refused replace
+  refused proof_cmd release --map proof --no-gh --no-deploy
   refused proof_cmd q q2 c other --kind code --depends-on n1
+  refused proof_cmd release --map proof --dry-run
+  echo '{"phase":"open"}' >"$index"
+  refused attempt
   refused proof_cmd q q2 c repair --kind direct --depends-on n1
   refused proof_cmd q q2 c repair --kind code
   proof_cmd q q2 c repair --kind code --depends-on n1 >/dev/null
@@ -450,7 +454,12 @@ EOF
   git switch -q map/proof
   git merge -q --no-ff -m corrected quest/q2
   refused replace --supersedes "$prior"
-  ship_node repair
+  prep=$(proof_cmd q q2 n repair prepare-grades --attempt 1)
+  brief=$(jq -er '.grade_prep.roles[]|select(.role=="correctness").brief_path' <<<"$prep")
+  grep -Fq '**prove by:** true' "$brief"
+  if grep -q 'not found in quest.json' "$brief"; then fail "lost correction scope"; fi
+  fixture_grade proof_q q2 n repair e grade --verdict ship --reason fixture \
+    --release-desk "$(jq -er .grade_prep.run_id <<<"$prep")" >/dev/null
   refused replace --supersedes "$approved"
   echo ungraded >source
   git commit -qam tamper --amend
@@ -463,6 +472,16 @@ EOF
   proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="quest_merged" and .quest=="q2")]|length==2' >/dev/null
   review refreshed ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
+  proof_cmd q q2 c outside --kind code --depends-on n1 >/dev/null
+  git switch -q quest/q2
+  git merge -q --ff-only map/proof
+  echo unrelated >" final"
+  git add " final" && git commit -qm outside
+  proof_cmd q q2 n outside e handoff --commit HEAD --reason outside >/dev/null
+  ship_node outside
+  git switch -q map/proof
+  git merge -q --no-ff -m outside quest/q2
+  refused replace --supersedes "$sha"
 ) &
 proof_pid=$!
 

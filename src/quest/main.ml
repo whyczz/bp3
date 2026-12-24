@@ -322,6 +322,7 @@ let do_node_create quest node fl id =
       (match explore_max with Some m -> [("max_iterations", `Int m)] | None -> [])
     else [] in
   let root = current_root () and node = canon_node_id node in
+  !Gitx.write_guard ();
   let row = unwrap_cli_result (Map_store.with_repo_write_r ~root (fun db repo_id ->
     let open Syntax.Result_syntax in
     let* link,record = Quest_map_io.reserve_correction db ~repo_id ~root ~quest ~node ~deps
@@ -618,7 +619,9 @@ module Review = struct
     match policy, latest "handoff" history with
     | Review (knobs,r), Some h ->
         let* command = gate_command r |> trust in
-        if Util.member "review_basis" h = basis r command then Ok (knobs,r,command)
+        if Util.member "review_basis" h = basis r command then
+          let original = Option.bind (latest "create" history) (fun j -> get_opt j "correction_of") in
+          Ok (knobs,r,command,original)
         else untrusted ["changed basis"]
     | _ -> untrusted ["missing or changed basis"]
 
@@ -702,7 +705,7 @@ module Review = struct
     bump_statusline ~quest:row.n_quest ~seq:row.n_seq;
     Ok row
 
-  let render (r:review) ~desk ~attempt ~gate_command =
+  let render (r:review) ~desk ~attempt ~gate_command ~original =
     let q = r.request in
     let inputs = Brief.inputs ~quest:q.quest ~node:q.node ~cycle:q.cycle ~commit:q.commit ~upto:None in
     let* book = read q.revision (quest_json_path q.quest) in
@@ -710,18 +713,14 @@ module Review = struct
     let inputs = {inputs with quest_json=bytes book; context_json=bytes context; gate=Some r.gate} in
     let prepared = {Brief.basis_commit=q.revision; trusted_bp3=executable ();
       mandatory=r.acceptance @ List.map Yojson.Safe.to_string (checks r); gate_command} in
-    let* scope = match Option.bind (latest "create" (events q.quest q.node))
-        (fun j -> get_opt j "correction_of") with
-      | None -> Ok ""
-      | Some original ->
-          let* raw = require "correction Book" (bytes book) in
-          let* spec = Quest_spec.parse_string raw in
-          let+ n = require original (Quest_spec.find_node spec original) in
-          "\nCorrection of "^original^": "^Quest_spec.render_acceptance n^"\n" in
+    let scope = match original with
+      | None -> inputs
+      | Some node -> {inputs with node} in
     let role (role,tier) =
       let name = Backpack.grade_role_to_string role in
       let brief_path = Layout.brief_file_path (Worktree.repo_desks_dir ()) q.quest q.node q.cycle attempt name in
-      let rendered = Brief.render ~prepared ~role ~desk inputs ^ scope in
+      let rendered = Brief.render_body ~prepared ~role ~desk
+          ~join_line:(Brief.join_line_for ~role inputs) scope in
       let digest,stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path ~rendered inputs in
       let fields = ["role",json_str name; "model",json_str (Backpack.model_tier_to_string tier);
         "brief_path",json_str brief_path; "brief_digest",json_str digest;
@@ -928,7 +927,7 @@ module Review = struct
     Ok (decision,evidence)
 
   let verify_observations ~row ~s ~history ~path binding =
-    let* knobs,r,command = approved row s history in
+    let* knobs,r,command,_ = approved row s history in
     let* index = read_index binding path in
     let state = review_state history in
     let* prior = match state.bindings with
@@ -991,14 +990,14 @@ module Review = struct
     bump_statusline ~quest:saved.n_quest ~seq:saved.n_seq;
     Ok ()
 
-  let publish row id attempt (r:review) previous gate_command producers =
+  let publish row id attempt (r:review) previous gate_command producers ~original =
     let q = r.request in
     let run_id = grade_run_id ~node:q.node ~cycle:q.cycle ~attempt in
     let* record,identity = Worktree.fresh_grade ~quest:q.quest ~node:q.node ~run_id ~commit:q.commit in
     let desk = record.Worktree.r_path in
     let* () = verify_producers desk producers in
 
-    let* rendered = render r ~desk ~attempt ~gate_command
+    let* rendered = render r ~desk ~attempt ~gate_command ~original
       |> trust in
     let root = Filename.dirname (Layout.brief_file_path (Worktree.repo_desks_dir ())
       q.quest q.node q.cycle attempt "correctness") in
@@ -1032,11 +1031,11 @@ module Review = struct
       | Some seq when seq <> row.n_seq ->
           Store_db.stale_world_err ~quest ~node ~expected_seq:seq ~actual_seq:row.n_seq
       | _ -> Ok () in
-    let* _,r,command = approved row s history in
+    let* _,r,command,original = approved row s history in
     let* files = producers r command |> trust in
     let* previous = previous (review_state history) in
     let* reserved = append row id attempt Reserve in
-    Worktree.with_desk_lock (fun () -> publish reserved id attempt r previous command files)
+    Worktree.with_desk_lock (fun () -> publish reserved id attempt r previous command files ~original)
 
   let run ~quest ~node ~attempt ~id ~expect_seq =
     let result =
@@ -2797,8 +2796,8 @@ let run argv =
           let open Syntax.Result_syntax in
           let root = current_root () and slug = Option.value opts.Release_io.map ~default:"" in
           let* events = Map_store.list_events ~root slug in
-          let* closed,pending = Map_store.corrections slug events in
-          if closed<>[] || pending<>None then Quest_map_io.not_ready slug "Require renewed promotion proof"
+          let* policy = Map_store.policy_of_events slug events in
+          if policy<>None then Quest_map_io.not_ready slug "Require reviewed promotion claim"
           else Map_release_io.run ~on_release_deploy opts id)
         ~on_release_deploy rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0

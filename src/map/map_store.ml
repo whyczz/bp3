@@ -511,6 +511,13 @@ let correction_reason c =
   Yojson.Safe.to_string (`Assoc ["v",`Int 1;"kind",json_str "correction";
     "original",json_str c.original;"fix",json_str c.fix;"prior",json_str c.prior])
 
+let reframe_quests events =
+  List.fold_left (fun held (e:Quest_map.map_event) ->
+    match e.me_edge,e.me_decider,e.me_quest with
+    | "wave_start",Some "bp3.reframe",Some q -> q::List.filter ((<>) q) held
+    | "wave_start",Some "bp3.correction",Some q -> List.filter ((<>) q) held
+    | _ -> held) [] events
+
 let corrections slug events =
   let step acc (e:Quest_map.map_event) =
     let* pinned,closed,pending = acc in
