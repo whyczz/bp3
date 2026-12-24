@@ -115,15 +115,14 @@ let checkout_identity ~common ~path ~owner =
     else None
   with Unix.Unix_error _ | Sys_error _ -> None
 
-(* Git's worktree lock protects against pruning, not a branch switch.
-   Fence the files backend's per-worktree HEAD across the last observation
-   and removal. Never reclaim an existing lock or unlink its replacement. *)
-let with_checkout_head_lock (admin,_,_,_) f =
-  let path = Filename.concat admin "HEAD.lock" in
+(* Git's worktree lock protects against pruning, not branch or index writes.
+   Never reclaim an existing lock or unlink its replacement. *)
+let with_checkout_lock admin name f =
+  let path = Filename.concat admin name in
   let* fd =
     try Ok (Unix.openfile path [Unix.O_WRONLY;Unix.O_CREAT;Unix.O_EXCL;Unix.O_CLOEXEC] 0o600)
     with Unix.Unix_error _ -> cli_error Names.e_worktree (`Assoc ["path",json_str path])
-      "Review HEAD is busy. Inspect the checkout before cleanup." 1 in
+      ("Review "^name^" is busy. Inspect the checkout before cleanup.") 1 in
   let release () =
     try
       let ours = Unix.fstat fd and live = Unix.lstat path in
@@ -132,9 +131,13 @@ let with_checkout_head_lock (admin,_,_,_) f =
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
     Fun.protect ~finally:release f)
 
+let with_checkout_locks (admin,_,_,_) f =
+  with_checkout_lock admin "HEAD.lock" (fun () ->
+    with_checkout_lock admin "index.lock" f)
+
 (* A process may keep its cwd or an open descriptor across a rename.
    Never ask Git to recursively unlink review files. Retain the snapshot
-   alongside the coordinator's captures, removing only the registration.
+   alongside the coordinator's captures and leave the registration prunable.
    Compare across the scan and retirement to surface late writers. *)
 let review_manifest ?registration path =
   let changed file = raise (Sys_error file) in
@@ -202,7 +205,18 @@ let retire_review ~root ~path ~manifest =
     let* retained = review_manifest ~registration archive in
     if retained=manifest then Ok () else refuse () in
   let* () = verify () in
-  if git_in_ok root ["worktree";"remove";path] then verify () else refuse ()
+  (* Removal by pathname can delete a replacement between the last
+     observation and Git's lookup. Only inspect the retired registration;
+     Git's normal maintenance owns reclamation of prunable metadata. *)
+  let listing,rc = git_in root ["worktree";"list";"--porcelain";"-z"] in
+  let rec prunable = function
+    | [] | ""::_ -> false
+    | field::rest -> String.starts_with ~prefix:"prunable" field || prunable rest in
+  let rec retired = function
+    | [] -> true
+    | field::rest when field="worktree "^path -> prunable rest
+    | _::rest -> retired rest in
+  if rc=0 && retired (String.split_on_char '\000' listing) then verify () else refuse ()
 
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =

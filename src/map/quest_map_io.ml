@@ -1464,7 +1464,7 @@ let dispose_review ~root ~slug ~desk ~source ~digest =
   let refuse () = wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk) in
   let* locked = checked_identity ~root ~slug ~desk ~source ~owner:(Some (review_owner digest)) in
   if not (Worktree.git_in_ok root ["worktree";"unlock";desk]) then refuse () else
-  Worktree.with_checkout_head_lock locked (fun () ->
+  Worktree.with_checkout_locks locked (fun () ->
     let* unlocked = checked_identity ~root ~slug ~desk ~source ~owner:None in
     if locked<>unlocked then refuse () else
     (* Detach the public pathname before the final cleanliness check. A

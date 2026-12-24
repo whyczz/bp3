@@ -780,8 +780,18 @@ case " $* " in
     fi
     if test -n "$race" && test -f "$race/unlocked" && test "$2" = "$race/desk"; then
       "$real" "$@" || exit 1
-      if "$real" -C "$2" switch -qc late HEAD 2>"$race/conflict"; then
+      if "$real" -C "$2" switch -qc late HEAD 2>"$race/switch"; then
         touch "$race/switched"
+      fi
+      if "$real" -C "$2" update-ref --no-deref HEAD master 2>"$race/conflict"; then
+        touch "$race/switched"
+      fi
+      exit 0
+    fi
+    if test -n "$stage" && test "${2##*/}" = checkout; then
+      "$real" "$@" || exit 1
+      if "$real" -C "$2" rm --cached final >"$stage/output" 2>"$stage/conflict"; then
+        touch "$stage/staged"
       fi
       exit 0
     fi
@@ -797,18 +807,26 @@ case " $* " in
       "$real" "$@" && touch "$late/unlocked"
       exit $?
     fi ;;
-  *' worktree remove '*)
+  *' worktree list --porcelain -z '*)
     if test -n "$held"; then
       touch "$held/write"
       await_file "$held/written"
     fi
     if test -n "$edit"; then
-      file=$(dirname "$5")/files/final
+      for file in "$edit"/.dispose-*/files/final; do test -f "$file" || exit 1; done
       touch -r "$file" "$edit/time" || exit 1
       echo new >"$file" && touch -r "$edit/time" "$file" || exit 1
     fi
+    if test -n "$reuse"; then
+      "$real" worktree prune --expire now || exit 1
+      for archive in "$reuse"/.dispose-*/files; do
+        other=$(dirname "$archive")/checkout
+        "$real" worktree add -q --detach "$other" master || exit 1
+        echo retain >"$other/private.ignored"
+      done
+    fi
     if test -n "$retiring"; then
-      "$real" "$@" || exit 1
+      "$real" worktree prune --expire now || exit 1
       touch "$retiring/removed"
       kill -KILL "$(cat "$writer")"
       exit 1
@@ -827,7 +845,7 @@ if test -n "$race"; then
       touch "$race/unlocked"
       await_file "$race/go"
       exit 0 ;;
-    *' worktree remove '*)
+    *' worktree list --porcelain -z '*)
       "$real" "$@" || exit 1
       "$real" update-ref refs/heads/master HEAD
       exit $? ;;
@@ -933,6 +951,19 @@ EOF
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
   grep -qx new "$dir"/.dispose-*/files/final
   abandon_review
+  if PATH="$work/review-bin:$PATH" real="$real" reuse="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "accepted reused retirement path"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -qx retain "$dir"/.dispose-*/checkout/private.ignored
+  abandon_review
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  echo busy >"$admin/index.lock"
+  if "$review_bin" "${wave[@]}" >"$work/refused"; then fail "ignored busy index"; fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -qx busy "$admin/index.lock"
+  test -f "$dir/desk/final"
+  abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
   if PATH="$work/review-bin:$PATH" real="$real" retiring="$dir" writer="$work/writer" \
       bash -c 'echo $$ >"$writer"; exec "$@"' _ "$review_bin" "${wave[@]}" >"$work/lost"; then
@@ -951,7 +982,9 @@ EOF
   test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
   git worktree remove "$dir/desk"
   abandon_review
-  PATH="$work/review-bin:$PATH" real="$real" replace="$dir" "$review_bin" "${wave[@]}" >/dev/null
+  PATH="$work/review-bin:$PATH" real="$real" replace="$dir" stage="$dir" "$review_bin" "${wave[@]}" >/dev/null
+  test ! -e "$dir/staged"
+  grep -q index.lock "$dir/conflict"
   test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
 
   review_gate
