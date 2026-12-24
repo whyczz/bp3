@@ -593,6 +593,17 @@ let wave_history ~slug ~wave events =
       if valid then Ok ((e,op)::rest) else invalid slug "Unmatched wave record" in
   List.fold_left step (Ok []) (trusted events)
 
+(* A gate-only pass is not a terminal challenge. Only the latest operation
+   may authorize release; never search back past a spent or newer attempt. *)
+let reviewed_pass ~slug ~wave events =
+  let* history = wave_history ~slug ~wave events in
+  match history with
+  | (pass,Passed (attempt,receipt))::(_,Challenged _)::rest ->
+      (match List.find_opt (fun (e,_) -> e.Quest_map.me_id=attempt) rest with
+       | Some (_,Opened (subject,_)) -> Ok (Some (pass,attempt,receipt,subject))
+       | _ -> invalid slug "Missing terminal review opening")
+  | _ -> Ok None
+
 let member_sessions db ~repo_id quest =
   Db.query_rows db "SELECT session_id FROM quest_sessions WHERE repo_id=? AND quest=?;"
     [Sqlite3.Data.INT (Int64.of_int repo_id);Sqlite3.Data.TEXT quest]

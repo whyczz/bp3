@@ -311,6 +311,8 @@ EOF
   git merge -q --no-ff -m combined quest/q2
   sha=$(git rev-parse HEAD)
   BP3_DECIDER=bp3.replace proof_cmd map merged proof --quest q2 --commit "$sha" --reason combined >/dev/null
+  preview() { proof_cmd release --map proof --dry-run --no-gh --no-deploy; }
+  refused preview
   combined() {
     opening
     capture
@@ -434,6 +436,31 @@ EOF
   refused attempt
   review another ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
+  # Preview is repeatable and cannot claim or confer release authority.
+  proof_cmd map r proof | jq '.map_events' >"$cap/events"
+  for _ in 1 2; do
+    preview | jq -e --arg source "$sha" --arg base "$approved" '
+      .ok and .dry_run and .strategy=="fast_forward" and .commit==$source and
+      .target_tip==$base and .reviewed_pass>0 and (.ready_to_release|not)' >/dev/null
+  done
+  git branch alternate "$approved"
+  refused proof_cmd release --map proof --dry-run --target alternate
+  refused proof_cmd release q2 --dry-run
+  refused proof_cmd release --commit "$sha" --dry-run
+  descendant=$(git commit-tree "$sha^{tree}" -p "$sha" -m descendant)
+  refused proof_cmd release --commit "$descendant" --dry-run
+  unrelated=$(git commit-tree "$approved^{tree}" -p "$approved" -m unrelated)
+  proof_cmd release --commit "$unrelated" --dry-run | jq -e '.ok' >/dev/null
+  git branch -f master "$unrelated"
+  if preview >"$cap/diverged"; then fail "reviewed merge permitted"; fi
+  jq -e '.error.code=="E_NOT_FAST_FORWARD"' "$cap/diverged" >/dev/null
+  git branch -f master "$approved"
+  proof_cmd map r proof | jq '.map_events' | cmp "$cap/events" -
+  if BP3_DECIDER=human proof_cmd release --map proof --no-gh --no-deploy >"$cap/closed"; then
+    fail "reviewed write without claim fence"
+  fi
+  jq -e '.error.code=="E_NOT_READY"' "$cap/closed" >/dev/null
+  test "$(git rev-parse master)" = "$approved"
   prior=$sha
   replace() { proof_cmd map merged proof --quest q2 --commit HEAD --reason repair "$@"; }
   refused replace

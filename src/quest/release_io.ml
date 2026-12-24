@@ -1113,7 +1113,7 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
     | None, None -> "chore(release): " ^ subject in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
+let run_result ~guard ?on_map ?on_release_deploy argv id : (int, cli_err) result =
   let* opts = parse_args argv in
   if opts.help then (print_string help_release; Ok 0)
   else if opts.map <> None then
@@ -1237,6 +1237,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           Ok (full, "", [], None, None, [])
       | _ -> cli_usage "invalid release arguments" in
 
+    let* () = guard ~root:(current_root ()) ~quest:opts.quest ~source:source_tip ~target in
     (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
     let repo_lc = Option.map (fun (cfg : Backpack.t) -> cfg.lifecycle) manifest_opt in
     let* effective_lifecycle =
@@ -1505,6 +1506,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           if opts.quest <> None then Store.check_write_ready_r ()
           else Ok () in
 
+        let* () = guard ~root:(current_root ()) ~quest:opts.quest ~source:source_tip ~target in
         let* ack_row_id = claim_release_ack_r ~scope ~id auth in
 
         match try_atomic_cas_update ~source:None ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
@@ -1598,5 +1600,5 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
       end in
     try_release 1
 
-let run ?on_map ?on_release_deploy argv id =
-  unwrap_cli_result (run_result ?on_map ?on_release_deploy argv id)
+let run ~guard ?on_map ?on_release_deploy argv id =
+  unwrap_cli_result (run_result ~guard ?on_map ?on_release_deploy argv id)

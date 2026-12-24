@@ -2792,13 +2792,8 @@ let run argv =
           pd_detail = s.rds_detail;
         } in
       Release_io.run
-        ~on_map:(fun opts id ->
-          let open Syntax.Result_syntax in
-          let root = current_root () and slug = Option.value opts.Release_io.map ~default:"" in
-          let* events = Map_store.list_events ~root slug in
-          let* policy = Map_store.policy_of_events slug events in
-          if policy<>None then Quest_map_io.not_ready slug "Require reviewed promotion claim"
-          else Map_release_io.run ~on_release_deploy opts id)
+        ~guard:(Map_release_io.guard_alternate ~except:None)
+        ~on_map:(Map_release_io.run ~on_release_deploy)
         ~on_release_deploy rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
