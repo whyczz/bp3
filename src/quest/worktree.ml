@@ -92,17 +92,25 @@ let common_dir_at root =
 
 (* A reserved path and matching HEAD alone do not prove ownership. Git
    records the lock reason during add, before control returns to the caller. *)
-let locked_checkout ~common ~path ~owner =
+let checkout_identity ~common ~path ~owner =
   let admin,rc = git_in path ["rev-parse";"--absolute-git-dir"] in
   let matches name expected =
     let file = Filename.concat admin name in
     (Unix.lstat file).st_kind=Unix.S_REG && String.trim (read_file_or file "")=expected in
+  let lock_matches () = match owner with
+    | Some reason -> matches "locked" reason
+    | None ->
+        try ignore (Unix.lstat (Filename.concat admin "locked")); false
+        with Unix.Unix_error (Unix.ENOENT,_,_) -> true in
   try
-    rc=0 && Unix.realpath path=path &&
-    (Unix.lstat (Filename.concat path ".git")).st_kind=Unix.S_REG &&
-    Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
-    matches "gitdir" (Filename.concat path ".git") && matches "locked" owner
-  with Unix.Unix_error _ | Sys_error _ -> false
+    let dotgit = Filename.concat path ".git" in
+    let registration = Unix.lstat dotgit in
+    if rc=0 && Unix.realpath path=path && registration.st_kind=Unix.S_REG &&
+       Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
+       matches "gitdir" dotgit && lock_matches ()
+    then Some (admin,registration.st_dev,registration.st_ino,(Unix.stat admin).st_ino)
+    else None
+  with Unix.Unix_error _ | Sys_error _ -> None
 
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =

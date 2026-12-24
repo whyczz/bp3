@@ -1439,16 +1439,19 @@ let review_brief ~attempt ~subject ~receipt ~dir =
 
 let review_owner digest = "bp3.review:" ^ digest
 
-let review_checkout ~root ~slug ~desk ~source ~digest =
+let checked_identity ~root ~slug ~desk ~source ~owner =
   let* common = Worktree.common_dir_at root in
   let git = Worktree.git_in desk in
   let _,branch_rc = git ["symbolic-ref";"--quiet";"HEAD"] in
   let head,head_rc = git ["rev-parse";"--verify";"HEAD"] in
   let status,status_rc = git ["status";"--porcelain=v1";"--untracked-files=all";
                               "--ignored";"--ignore-submodules=none"] in
-  if Worktree.locked_checkout ~common ~path:desk ~owner:(review_owner digest) &&
-     branch_rc=1 && head_rc=0 && head=source && status_rc=0 && status="" then Ok ()
-  else wave_error slug Names.e_worktree ("Expected owned clean detached review checkout at "^desk)
+  match Worktree.checkout_identity ~common ~path:desk ~owner with
+  | Some id when branch_rc=1 && head_rc=0 && head=source && status_rc=0 && status="" -> Ok id
+  | _ -> wave_error slug Names.e_worktree ("Expected owned clean detached review checkout at "^desk)
+
+let review_checkout ~root ~slug ~desk ~source ~digest =
+  let+ _ = checked_identity ~root ~slug ~desk ~source ~owner:(Some (review_owner digest)) in ()
 
 let review_exists slug path =
   try ignore (Unix.lstat path); Ok true
@@ -1458,10 +1461,12 @@ let review_exists slug path =
 let dispose_review ~root ~slug ~desk ~source ~digest =
   let* exists = review_exists slug desk in
   if not exists then Ok () else
-  let* () = review_checkout ~root ~slug ~desk ~source ~digest in
-  if Worktree.git_in_ok root ["worktree";"unlock";desk] &&
-     Worktree.git_in_ok root ["worktree";"remove";desk] then Ok ()
-  else wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk)
+  let refuse () = wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk) in
+  let* locked = checked_identity ~root ~slug ~desk ~source ~owner:(Some (review_owner digest)) in
+  if not (Worktree.git_in_ok root ["worktree";"unlock";desk]) then refuse () else
+  let* unlocked = checked_identity ~root ~slug ~desk ~source ~owner:None in
+  if locked=unlocked && Worktree.git_in_ok root ["worktree";"remove";desk] then Ok ()
+  else refuse ()
 
 let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in
@@ -1629,16 +1634,18 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
   if wave<>current && not replace then not_ready slug "Wrong wave or missing prior pass"
   else
     let append = Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha ~note:reason in
+    let check_refs source target =
+      let* head = Map_store.fresh_tip ~root row.mr_branch in
+      let* tip = Map_store.fresh_tip ~root policy.target in
+      if head=Some source && tip=Some target then Ok ()
+      else wave_error slug Names.e_stale_world "Refs moved while checking wave" in
     let validate () =
       let* () = Map_store.ensure_policy db ~repo_id ~root ~slug row in
       let* c = wave_candidate db ~repo_id ~root ~slug ~wave ~policy events in
       if c.source<>commit_sha then wave_error slug Names.e_commit_mismatch "Expected assembled map tip"
       else
         let* () = clean_wave ~root ~slug c.source in
-        let* head = fresh_required ~root row.mr_branch in
-        let* target = fresh_required ~root policy.target in
-        if head=c.source && target=c.target then Ok c
-        else wave_error slug Names.e_stale_world "Refs moved while checking wave" in
+        let+ () = check_refs c.source c.target in c in
     let spend phase (opening:Quest_map.map_event) e =
       let source = Option.value opening.me_commit_sha ~default:commit_sha in
       ignore (Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source
@@ -1705,8 +1712,9 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
                     let* fresh = validate () in
                     if fresh.subject=subject && observed=receipt then Ok ()
                     else wave_error slug Names.e_stale_world "Wave changed during review checkout" in
-                  prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt
+                  let* action = prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt
                     ~dir:(capture_dir directory binding) ~source:commit_sha in
+                  let+ () = check_refs final.source final.target in action in
         (match verify () with
          | Error e ->
              let* () = abandon opening |> Result.map_error (spend "gate" opening) in

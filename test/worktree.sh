@@ -759,6 +759,19 @@ if test -n "$dirty" && test -e "$dirty/review.md" && test ! -e "$dirty/changed";
   echo changed >>"$dirty/desk/final"
   touch "$dirty/changed"
 fi
+case " $* " in
+  *' --git-common-dir '*)
+    if test -n "$contender"; then touch "$contender/ready"; fi ;;
+  *' status '*)
+    if test -n "$drift" && test -f "$drift/review.md" && test "$2" = "$drift/desk"; then
+      "$real" update-ref refs/heads/master "$tip" || exit 1
+    fi ;;
+  *' worktree unlock '*)
+    if test -n "$swap"; then
+      "$real" "$@" && "$real" -C "$swap/desk" switch -qc unrelated master
+      exit $?
+    fi ;;
+esac
 if test -n "$race"; then
   case " $* " in
     *' worktree unlock '*)
@@ -790,6 +803,14 @@ EOF
   grep -q changed "$dir/desk/final"
   jq -e '.error.code=="E_WORKTREE" and .prompt_stub==null' "$work/refused" >/dev/null
   review_gate
+  approved=$(git rev-parse master)
+  if PATH="$work/review-bin:$PATH" real="$real" drift="$dir" tip="$sha" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "dispatched after ref drift"
+  fi
+  test "$(git rev-parse master)" = "$sha"
+  jq -e '.error.code=="E_STALE_WORLD" and .prompt_stub==null' "$work/refused" >/dev/null
+  git branch -f master "$approved"
+  review_gate
   interrupt desk/.git
   test ! -e "$dir/review.md"
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
@@ -806,6 +827,16 @@ EOF
   echo dirty >>"$dir/desk/final"
   if "$review_bin" "${wave[@]}" >/dev/null; then fail "discarded dirty desk"; fi
   grep -q dirty "$dir/desk/final"
+
+  review_gate
+  "$review_bin" "${wave[@]}" >/dev/null
+  echo '{"child_id":"not-launched"}' >"$dir/dispatch.json"
+  echo '{"phase":"open"}' >"$index"
+  if PATH="$work/review-bin:$PATH" real="$real" swap="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "discarded unrelated checkout"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  test "$(git -C "$dir/desk" branch --show-current)" = unrelated
 
   review_gate
   "$review_bin" "${wave[@]}" >"$work/pending"
@@ -827,13 +858,17 @@ EOF
   done
   test -e "$dir/unlocked" || { touch "$dir/go"; fail "did not reach cleanup"; }
   (
-    "$review_bin" worktree remove "$dir/desk" >/dev/null || :
+    PATH="$work/review-bin:$PATH" real="$real" contender="$dir" "$review_bin" worktree remove "$dir/desk" >/dev/null || :
     "$review_bin" worktree create "$dir/desk" --commit "$sha" >"$work/new"
     touch "$dir/replaced"
   ) &
   replacer=$!
-  sleep .3
+  for _ in {1..250}; do
+    test ! -e "$dir/ready" || break
+    sleep .02
+  done
   touch "$dir/go"
+  test -e "$dir/ready"
   if wait "$reviewer"; then fail "passed after target drift"; fi
   wait "$replacer"
   test -f "$dir/replaced"
