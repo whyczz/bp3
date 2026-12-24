@@ -1734,12 +1734,236 @@ let case_bp3_cli_map_conflict_resolution_and_recovery_matrix _ =
       assert_equal 1 r_cp.exit_code;
       assert_equal ~printer:Fun.id "E_NOT_READY" (err_code r_cp.stdout))
 
+let case_bp3_cli_skip_verify_waiver_matrix _ =
+  with_tmp_dir "bp3-skip-verify" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let desks = Filename.concat work "desks" in
+      let db = Filename.concat work "bp3.sqlite" in
+      mkdir_p repo;
+      mkdir_p desks;
+      ignore (git_ok repo [ "init"; "-q"; "-b"; "master" ]);
+      ignore (git_ok repo [ "config"; "user.email"; "t@t.t" ]);
+      ignore (git_ok repo [ "config"; "user.name"; "t" ]);
+      write_file (Filename.concat repo "backpack.json")
+        {|{"version":1,"repo":"sv-fx","lifecycle":"alpha","execution":{"gate":"make check-full"}}|};
+      write_file (Filename.concat repo "VERSION") "0.1.0\n";
+      write_file (Filename.concat repo "plans/default.yaml")
+        "goal_type: default\nmax_cycles: 3\ngrade:\n  required: true\nland: auto\n";
+      let mk_code_q slug =
+        Printf.sprintf
+          {|{"version":1,"quest":"%s","status":"proposed","date":"2026-12-23","title":"%s","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"code","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+          slug slug in
+      List.iter (fun q ->
+          write_file (Filename.concat repo (Printf.sprintf "docs/quests/%s/quest.json" q)) (mk_code_q q))
+        [ "w1a"; "w2"; "other-q" ];
+      write_file (Filename.concat repo "docs/maps/demo/map.json") {|{
+        "version": 1, "id": "demo", "title": "Skip-Verify Matrix",
+        "tldr": "Tests Ticket #159 owner-authorized full-suite waiver.",
+        "context": "Ticket #159", "status": "proposed",
+        "tracks": [{"id": "a", "title": "A"}],
+        "quests": [
+          {"slug": "w1a", "track": "a", "summary": "Wave 1", "depends_on": [], "owns": ["src/w1/**"]},
+          {"slug": "w2", "track": "a", "summary": "Wave 2", "depends_on": ["w1a"], "owns": ["src/w2/**"]}
+        ]
+      }|};
+      write_file (Filename.concat repo "docs/maps/other-map/map.json") {|{
+        "version": 1, "id": "other-map", "title": "Other",
+        "tldr": "Other map.", "context": "c", "status": "proposed",
+        "tracks": [{"id": "a", "title": "A"}],
+        "quests": [{"slug": "other-q", "track": "a", "summary": "O", "depends_on": [], "owns": ["src/o/**"]}]
+      }|};
+      ignore (git_ok repo [ "add"; "-A" ]);
+      ignore (git_ok repo [ "commit"; "-qm"; "init" ]);
+      ignore (git_ok repo [ "tag"; "-a"; "v0.1.0"; "-m"; "v0.1.0" ]);
+      let run_in ?(extra = []) dir argv =
+        Bp3_cli.run_captured ~cwd:dir
+          ~env:(extra @ [ ("BP3_ROOT", dir); ("BP3_DB", db); ("BP3_DESKS_DIR", desks) ]) argv in
+      let run ?(extra = []) argv = run_in ~extra repo argv in
+      let r_md = run [ "harness"; "desk"; "prepare"; "--map"; "demo" ] in
+      assert_equal 0 r_md.exit_code;
+      let mdesk = Yojson.Safe.Util.(Yojson.Safe.from_string r_md.stdout |> member "path" |> to_string) in
+      (* Prepare Wave 1 quest w1a *)
+      let r_q1 = run [ "q"; "c"; "w1a"; "--file"; "docs/quests/w1a/quest.json"; "--prepare-desk"; "--base"; "map/demo" ] in
+      assert_equal 0 r_q1.exit_code;
+      let q1desk = Yojson.Safe.Util.(Yojson.Safe.from_string r_q1.stdout |> member "desk" |> to_string) in
+      write_file (Filename.concat q1desk "src/w1/a.txt") "c1\n";
+      ignore (git_ok q1desk [ "add"; "-A" ]);
+      ignore (git_ok q1desk [ "commit"; "-qm"; "feat(w1a): c1" ]);
+      let c1 = git_ok q1desk [ "rev-parse"; "HEAD" ] in
+      (* 1. Unauthorized refusals on handoff --skip-verify: unset decider & yolo *)
+      let r_unauth = run_in q1desk [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                                     "--skip-verify"; "--skip-verify-map"; "demo";
+                                     "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 1 r_unauth.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_unauth.stdout);
+      let r_yolo = run_in ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ] q1desk
+                     [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                       "--skip-verify"; "--skip-verify-map"; "demo";
+                       "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 1 r_yolo.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_yolo.stdout);
+      (* 2. Blank reason / missing map / wrong map / orphan flags refusals *)
+      let auth_env = [ ("BP3_DECIDER", "human-lgtm-from-llm-session") ] in
+      let r_blank = run_in ~extra:auth_env q1desk
+                      [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                        "--skip-verify"; "--skip-verify-map"; "demo";
+                        "--skip-verify-reason"; "   "; "--reason"; "ready" ] in
+      assert_equal 2 r_blank.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_blank.stdout);
+      let r_nomap = run_in ~extra:auth_env q1desk
+                      [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                        "--skip-verify"; "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 2 r_nomap.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_nomap.stdout);
+      let r_orphan = run_in ~extra:auth_env q1desk
+                       [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                         "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 2 r_orphan.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_orphan.stdout);
+      let r_ghost = run_in ~extra:auth_env q1desk
+                      [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                        "--skip-verify"; "--skip-verify-map"; "ghost-map";
+                        "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 2 r_ghost.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_FOUND" (err_code r_ghost.stdout);
+      let r_wrong_map = run_in ~extra:auth_env q1desk
+                          [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                            "--skip-verify"; "--skip-verify-map"; "other-map";
+                            "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 1 r_wrong_map.exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (err_code r_wrong_map.stdout);
+      (* 3. Authorized waived handoff -> brief carries waiver ONLY for correctness; focused failure still returns needs_fix *)
+      let r_h1 = run_in ~extra:auth_env q1desk
+                   [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1; "--prepare-grades";
+                     "--skip-verify"; "--skip-verify-map"; "demo";
+                     "--skip-verify-reason"; "Known subprocess contention"; "--reason"; "c1 ready" ] in
+      assert_equal ~msg:r_h1.stdout 0 r_h1.exit_code;
+      let j_h1 = Yojson.Safe.from_string r_h1.stdout in
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_h1 |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "demo" Yojson.Safe.Util.(j_h1 |> member "skip_verify_map" |> to_string);
+      assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" Yojson.Safe.Util.(j_h1 |> member "skip_verify_auth" |> to_string);
+      let run_id1 = Yojson.Safe.Util.(j_h1 |> member "grade_prep" |> member "run_id" |> to_string) in
+      let roles1 = Yojson.Safe.Util.(j_h1 |> member "grade_prep" |> member "roles" |> to_list) in
+      let brief_of role_name =
+        let r = List.find (fun x -> Yojson.Safe.Util.(x |> member "role" |> to_string) = role_name) roles1 in
+        Gitx.read_file_or Yojson.Safe.Util.(r |> member "brief_path" |> to_string) "" in
+      let corr_brief = brief_of "correctness" in
+      let craft_brief = brief_of "craft" in
+      assert_bool "correctness brief carries waiver" (contains_sub ~sub:"Full-suite verification waiver" corr_brief);
+      assert_bool "correctness brief names reason" (contains_sub ~sub:"Known subprocess contention" corr_brief);
+      assert_bool "craft brief omits waiver" (not (contains_sub ~sub:"Full-suite verification waiver" craft_brief));
+      (* Reject --skip-verify on grade edge *)
+      let r_bad_edge = run_in ~extra:auth_env q1desk
+                         [ "q"; "w1a"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship";
+                           "--skip-verify"; "--reason"; "bad" ] in
+      assert_equal 2 r_bad_edge.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_bad_edge.stdout);
+      (* Focused failure: needs_fix returns to todo (cycle 2) and records waiver audit without overriding failure *)
+      let r_g1 = run_in q1desk [ "q"; "w1a"; "n"; "n1"; "e"; "grade"; "--verdict"; "needs_fix";
+                                 "--release-desk"; run_id1; "--reason"; "focused acceptance test failed" ] in
+      assert_equal ~msg:r_g1.stdout 0 r_g1.exit_code;
+      let j_g1 = Yojson.Safe.from_string r_g1.stdout in
+      assert_equal ~printer:Fun.id "todo" Yojson.Safe.Util.(j_g1 |> member "state" |> to_string);
+      assert_equal 2 Yojson.Safe.Util.(j_g1 |> member "cycle" |> to_int);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_g1 |> member "full_suite_verify" |> to_string);
+      (* Cycle 2 fix + waived ship -> lands node while preserving prior c1 needs_fix grade immutably *)
+      write_file (Filename.concat q1desk "src/w1/a.txt") "c2\n";
+      ignore (git_ok q1desk [ "add"; "-A" ]);
+      ignore (git_ok q1desk [ "commit"; "-qm"; "fix(w1a): c2" ]);
+      let c2 = git_ok q1desk [ "rev-parse"; "HEAD" ] in
+      let r_h2 = run_in ~extra:auth_env q1desk
+                   [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c2;
+                     "--skip-verify"; "--skip-verify-map"; "demo";
+                     "--skip-verify-reason"; "Known subprocess contention"; "--reason"; "c2 ready" ] in
+      assert_equal 0 r_h2.exit_code;
+      let r_g2 = run_in q1desk [ "q"; "w1a"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "focused green" ] in
+      assert_equal 0 r_g2.exit_code;
+      let j_g2 = Yojson.Safe.from_string r_g2.stdout in
+      assert_equal ~printer:Fun.id "landed" Yojson.Safe.Util.(j_g2 |> member "state" |> to_string);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_g2 |> member "full_suite_verify" |> to_string);
+      (* Audit trail on q n r: both revisions and both grades preserved, c1 needs_fix untouched, full_suite_verify=skipped *)
+      let j_nr = Yojson.Safe.from_string (run_in q1desk [ "q"; "w1a"; "n"; "n1"; "r" ]).stdout in
+      let grades = Yojson.Safe.Util.(j_nr |> member "grades" |> to_list) in
+      assert_equal 2 (List.length grades);
+      assert_equal ~printer:Fun.id "needs_fix" Yojson.Safe.Util.(List.nth grades 0 |> member "verdict" |> to_string);
+      assert_equal ~printer:Fun.id c1 Yojson.Safe.Util.(List.nth grades 0 |> member "commit" |> to_string);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(List.nth grades 0 |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "ship" Yojson.Safe.Util.(List.nth grades 1 |> member "verdict" |> to_string);
+      assert_equal ~printer:Fun.id c2 Yojson.Safe.Util.(List.nth grades 1 |> member "commit" |> to_string);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(List.nth grades 1 |> member "full_suite_verify" |> to_string);
+      (* 4. Wave 1 merge + wave-pass --skip-verify refusals and authorized audit record *)
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w1a"; "quest/w1a" ]);
+      let m1 = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w1a"; "--commit"; m1; "--reason"; "merged w1a" ]).exit_code;
+      let r_wp_unauth = run [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                              "--skip-verify"; "--reason"; "contention" ] in
+      assert_equal 1 r_wp_unauth.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_wp_unauth.stdout);
+      let r_wp_yolo = run ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ]
+                        [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                          "--skip-verify"; "--reason"; "contention" ] in
+      assert_equal 1 r_wp_yolo.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_wp_yolo.stdout);
+      let r_wp_blank = run ~extra:auth_env
+                         [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                           "--skip-verify"; "--reason"; "   " ] in
+      assert_equal 2 r_wp_blank.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_wp_blank.stdout);
+      let r_wp1 = run ~extra:auth_env
+                    [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                      "--skip-verify"; "--reason"; "Known subprocess contention" ] in
+      assert_equal ~msg:r_wp1.stdout 0 r_wp1.exit_code;
+      let j_wp1 = Yojson.Safe.from_string r_wp1.stdout in
+      assert_equal true Yojson.Safe.Util.(j_wp1 |> member "skip_verify" |> to_bool);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_wp1 |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" Yojson.Safe.Util.(j_wp1 |> member "skip_verify_auth" |> to_string);
+      assert_equal 2 Yojson.Safe.Util.(j_wp1 |> member "next_wave" |> to_int);
+      let j_mr = Yojson.Safe.from_string (run [ "map"; "r"; "demo" ]).stdout in
+      let wp1_ev =
+        Yojson.Safe.Util.(j_mr |> member "map_events" |> to_list)
+        |> List.find (fun e ->
+             Yojson.Safe.Util.(e |> member "edge" |> to_string) = "wave_pass"
+             && Yojson.Safe.Util.(e |> member "wave" |> to_int_option) = Some 1) in
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(wp1_ev |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "Known subprocess contention" Yojson.Safe.Util.(wp1_ev |> member "skip_verify_reason" |> to_string);
+      assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" Yojson.Safe.Util.(wp1_ev |> member "skip_verify_auth" |> to_string);
+      (* 5. Restart / Wave 2 without --skip-verify: ZERO inherited waiver at node grading, wave-pass, or release preview *)
+      let r_q2 = run [ "q"; "c"; "w2"; "--file"; "docs/quests/w2/quest.json"; "--prepare-desk"; "--base"; "map/demo" ] in
+      assert_equal 0 r_q2.exit_code;
+      let q2desk = Yojson.Safe.Util.(Yojson.Safe.from_string r_q2.stdout |> member "desk" |> to_string) in
+      write_file (Filename.concat q2desk "src/w2/b.txt") "w2\n";
+      ignore (git_ok q2desk [ "add"; "-A" ]);
+      ignore (git_ok q2desk [ "commit"; "-qm"; "feat(w2): normal" ]);
+      let c_w2 = git_ok q2desk [ "rev-parse"; "HEAD" ] in
+      let r_h_w2 = run_in q2desk [ "q"; "w2"; "n"; "n1"; "e"; "handoff"; "--commit"; c_w2; "--reason"; "normal ready" ] in
+      assert_equal 0 r_h_w2.exit_code;
+      assert_equal `Null Yojson.Safe.Util.(Yojson.Safe.from_string r_h_w2.stdout |> member "full_suite_verify");
+      let b_w2 = Yojson.Safe.Util.(Yojson.Safe.from_string (run_in q2desk [ "q"; "w2"; "n"; "n1"; "brief"; "--role"; "correctness" ]).stdout |> member "brief" |> to_string) in
+      assert_bool "restart wave 2 brief does not inherit waiver" (not (contains_sub ~sub:"Full-suite verification waiver" b_w2));
+      assert_equal 0 (run_in q2desk [ "q"; "w2"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "full green" ]).exit_code;
+      let j_nr2 = Yojson.Safe.from_string (run_in q2desk [ "q"; "w2"; "n"; "n1"; "r" ]).stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_nr2 |> member "grades" |> to_list |> List.hd |> member "full_suite_verify");
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w2"; "quest/w2" ]);
+      let m2 = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w2"; "--commit"; m2; "--reason"; "merged w2" ]).exit_code;
+      let r_wp2 = run [ "map"; "wave-pass"; "demo"; "--wave"; "2"; "--commit"; m2; "--reason"; "normal wave 2 green" ] in
+      assert_equal 0 r_wp2.exit_code;
+      assert_equal `Null Yojson.Safe.Util.(Yojson.Safe.from_string r_wp2.stdout |> member "full_suite_verify");
+      (* Release preview never inherits --skip-verify *)
+      let r_rel = run [ "release"; "--map"; "demo"; "--dry-run"; "--no-gh"; "--no-deploy" ] in
+      assert_equal ~msg:r_rel.stdout 0 r_rel.exit_code;
+      let j_rel = Yojson.Safe.from_string r_rel.stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_rel |> member "skip_verify");
+      assert_bool "release preview never inherits skipped verification"
+        (Yojson.Safe.Util.(j_rel |> member "verified_merged" |> to_string) <> "skipped"))
+
 let suite =
   "quest_map" >::: [
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
     "case_bp3_cli_map_fsm_and_check_matrix" >:: case_bp3_cli_map_fsm_and_check_matrix;
     "case_bp3_cli_map_shared_context_lifecycle_and_xrepo" >:: case_bp3_cli_map_shared_context_lifecycle_and_xrepo;
     "case_bp3_cli_map_conflict_resolution_and_recovery_matrix" >:: case_bp3_cli_map_conflict_resolution_and_recovery_matrix;
+    "case_bp3_cli_skip_verify_waiver_matrix" >:: case_bp3_cli_skip_verify_waiver_matrix;
     "case_desk_merge_in_progress_blocks_ready_for_gate" >:: case_desk_merge_in_progress_blocks_ready_for_gate;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;

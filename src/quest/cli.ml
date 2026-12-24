@@ -15,6 +15,7 @@ type flags = {
   prepare_desk : bool; base : string option;
   prepare_grades : bool; attempt : int option; release_desk : string option;
   show : bool; expect_seq : int option;
+  skip_verify : bool; skip_verify_map : string option; skip_verify_reason : string option;
 }
 
 let parse_flags args =
@@ -43,6 +44,11 @@ let parse_flags args =
         | "--attempt" :: v :: rest -> add acc "attempt" v rest
         | "--release-desk" :: v :: rest -> add acc "release-desk" v rest
         | "--expect-seq" :: v :: rest -> add acc "expect-seq" v rest
+        | "--skip-verify-map" :: v :: rest -> add acc "skip-verify-map" v rest
+        | "--skip-verify-reason" :: v :: rest -> add acc "skip-verify-reason" v rest
+        | "--skip-verify" :: rest ->
+            if acc.skip_verify then usage "duplicate flag --skip-verify"
+            else loop { acc with skip_verify = true } rest
         | "--mechanical" :: rest ->
             if acc.mechanical then usage "duplicate flag --mechanical"
             else loop { acc with mechanical = true } rest
@@ -65,7 +71,8 @@ let parse_flags args =
         | "--type" :: [] | "--kind" :: [] | "--depends-on" :: []
         | "--verify-verdict" :: [] | "--max-iterations" :: [] | "--outcome" :: []
         | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: []
-        | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] | "--expect-seq" :: [] ->
+        | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] | "--expect-seq" :: []
+        | "--skip-verify-map" :: [] | "--skip-verify-reason" :: [] ->
             usage "flag needs a value"
         | "--mode" :: _ -> usage mode_flag_usage
         | f :: _ when String.length f >= 7 && String.sub f 0 7 = "--mode=" ->
@@ -128,6 +135,14 @@ let parse_flags args =
           (match int_of_string_opt v with
            | Some n when n >= 0 -> loop { acc with expect_seq = Some n } rest
            | _ -> usage "--expect-seq must be a non-negative integer")
+    | "skip-verify-map" ->
+        if acc.skip_verify_map <> None then usage "duplicate flag --skip-verify-map"
+        else if String.trim v = "" then usage "--skip-verify-map must be non-empty"
+        else loop { acc with skip_verify_map = Some (String.trim v) } rest
+    | "skip-verify-reason" ->
+        if acc.skip_verify_reason <> None then usage "duplicate flag --skip-verify-reason"
+        else if String.trim v = "" then usage "--skip-verify-reason must be non-empty"
+        else loop { acc with skip_verify_reason = Some (String.trim v) } rest
     | "format" ->
         if acc.fmt <> None then usage "duplicate flag --format"
         else
@@ -147,7 +162,8 @@ let parse_flags args =
          chapter = None; rule_ids = [];
          prepare_desk = false; base = None;
          prepare_grades = false; attempt = None; release_desk = None;
-         show = false; expect_seq = None } args
+         show = false; expect_seq = None;
+         skip_verify = false; skip_verify_map = None; skip_verify_reason = None } args
 
 let split_flags args =
   (* separate positionals (before first --flag) from flags; any positional
@@ -182,6 +198,10 @@ let is_help = function "-h" | "--help" -> true | _ -> false
 let reject_approve_flags fl =
   if fl.show then usage "--show is only valid on bp3 q approve";
   if fl.expect_seq <> None then usage "--expect-seq is only valid on approve"
+
+let reject_skip_verify_flags fl =
+  if fl.skip_verify || fl.skip_verify_map <> None || fl.skip_verify_reason <> None then
+    usage "--skip-verify, --skip-verify-map, and --skip-verify-reason are only valid on handoff"
 
 type pending_approval = {
   pa_quest : string;

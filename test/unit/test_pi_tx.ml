@@ -348,7 +348,7 @@ let case_stored_helper_handoff _ =
   let sha = "820c14ab7b401727254ed3b5c3931d2acaf60fe1" in
   let at time = "2026-12-15T19:14:" ^ time ^ "Z" in
   let edge time e c =
-    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None }) in
+    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None }) in
   let edges = [ edge "00" "create" None; edge "04" "handoff" (Some sha) ] in
   let run = "grade-nd-c1-a1" in
   let child ?(quest = "q") ?(commit = sha) () =
@@ -736,7 +736,7 @@ let case_session_bound_codemode_handoffs _ =
     Metrics_io.Pi_s ("pi-desk-b.jsonl", Pi_tx.parse (Gen.text [ header "pi-desk-b"; user ~ts:(at "01") "work"; call; res ])) in
   let mk_edge ?sid node time e c =
     (node, { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = "";
-             e_decider = ""; e_mechanical = false; e_session_id = sid }) in
+             e_decider = ""; e_mechanical = false; e_session_id = sid; e_skip_verify = None }) in
   let par_edges = [
     mk_edge "n1" "00" "create" None;
     mk_edge "n2" "00" "create" None;

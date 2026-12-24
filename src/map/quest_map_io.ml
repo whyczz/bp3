@@ -528,7 +528,7 @@ let help_map =
   bp3 map start <slug> [--branch <ref>]                                             activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
   bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
   bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"                   record quest merge commit on map/<slug>\n\
-  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 pass a complete wave at clean verified map HEAD (exact retries are no-ops)\n\
+  bp3 map wave-pass <slug> --wave <N> --commit <sha> [--skip-verify] --reason \"...\" pass a complete wave at clean verified map HEAD (exact retries are no-ops; --skip-verify requires owner auth)\n\
   bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
 Exit codes:\n\
@@ -711,6 +711,11 @@ let decider_is_human () =
   | Some "human" -> true
   | _ -> false
 
+let decider_can_skip_verify () =
+  match Db.getenv_opt "BP3_DECIDER" with
+  | Some ("human" | "human-lgtm-from-llm-session") -> true
+  | _ -> false
+
 let current_decider () =
   match Db.getenv_opt "BP3_DECIDER" with
   | Some s when String.trim s <> "" -> String.trim s
@@ -723,16 +728,21 @@ type write_flags = {
   wf_commit : string option;
   wf_wave : int option;
   wf_reason : string option;
+  wf_skip_verify : bool;
 }
 
 let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
   let init = {
     wf_slug = None; wf_branch = None; wf_quest = None;
     wf_commit = None; wf_wave = None; wf_reason = None;
+    wf_skip_verify = false;
   } in
   let allow flag = List.mem flag allowed in
   let rec loop acc = function
     | [] -> Ok acc
+    | ("--skip-verify" as f) :: rest when allow f ->
+        if acc.wf_skip_verify then cli_usage "duplicate flag --skip-verify"
+        else loop { acc with wf_skip_verify = true } rest
     | ("--branch" as f) :: v :: rest when allow f ->
         if acc.wf_branch <> None then cli_usage "duplicate flag --branch"
         else loop { acc with wf_branch = Some v } rest
@@ -973,11 +983,22 @@ let do_merged_r args : (int, cli_err) result =
   0
 
 let do_wave_pass_r args : (int, cli_err) result =
-  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason" ] args in
+  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason"; "--skip-verify" ] args in
   let* slug = require_opt ~msg:"bp3 map wave-pass requires <slug>" fl.wf_slug in
   let* wave = require_opt ~msg:"bp3 map wave-pass requires --wave <N>" fl.wf_wave in
   let* raw_commit = require_opt ~msg:"bp3 map wave-pass requires --commit <sha>" fl.wf_commit in
   let* reason = require_non_empty_reason_r ~cmd:"wave-pass" fl.wf_reason in
+  let* () =
+    if fl.wf_skip_verify && not (decider_can_skip_verify ()) then
+      cli_error Names.e_human_required
+        (`Assoc [ ("map", json_str slug); ("wave", `Int wave); ("edge", json_str "wave_pass") ])
+        "Bypassing full-suite wave verification requires explicit owner authorization (BP3_DECIDER=human or BP3_DECIDER=human-lgtm-from-llm-session)." 1
+    else Ok () in
+  let decider = current_decider () in
+  let stored_reason =
+    if not fl.wf_skip_verify then reason
+    else if String.starts_with ~prefix:Quest_map.skip_verify_prefix reason then reason
+    else Quest_map.skip_verify_prefix ^ reason in
   let root = current_root () in
   let* commit_sha = resolve_commit_r raw_commit in
   let* tip, events, plan = checkpoint_plan ~root ~slug in
@@ -992,8 +1013,17 @@ let do_wave_pass_r args : (int, cli_err) result =
         else check_gate_head ~branch ~tip ~commit_sha in
   let+ row, _, idempotent =
     Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~events ~verify
-      ~decider:(current_decider ()) ~reason in
-  let payload = `Assoc [
+      ~decider ~reason:stored_reason in
+  let sv_fields =
+    if fl.wf_skip_verify then
+      [
+        ("skip_verify", `Bool true);
+        ("full_suite_verify", json_str "skipped");
+        ("skip_verify_auth", json_str decider);
+        ("skip_verify_reason", json_str reason);
+      ]
+    else [] in
+  let payload = `Assoc ([
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
     ("status", json_str (Quest_map.map_status_to_string row.mr_status));
@@ -1002,7 +1032,7 @@ let do_wave_pass_r args : (int, cli_err) result =
     ("wave", `Int wave);
     ("next_wave", `Int row.mr_current_wave);
     ("commit", json_str commit_sha);
-  ] in
+  ] @ sv_fields) in
   Render.print_verdict ~fmt:"json" payload;
   0
 

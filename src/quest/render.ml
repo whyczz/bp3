@@ -158,16 +158,20 @@ let node_json ?(include_changes = true) ?tldr ?quest_type _q e s deps (t : timin
 let opt_str = function Some s -> json_str s | None -> `Null
 
 let revision_json (r : revision_entry) =
-  `Assoc [
+  let sv_fields =
+    match r.rev_skip_verify with Some sv -> skip_verify_json_fields sv | None -> [] in
+  `Assoc ([
     ("cycle", `Int r.rev_cycle);
     ("commit", json_str r.rev_commit);
     ("ts", json_str r.rev_ts);
     ("reason", json_str r.rev_reason);
     ("outcome", opt_str r.rev_outcome);
-  ]
+  ] @ sv_fields)
 
 let grade_json (g : grade_entry) =
-  `Assoc [
+  let sv_fields =
+    match g.gr_skip_verify with Some sv -> skip_verify_json_fields sv | None -> [] in
+  `Assoc ([
     ("cycle", `Int g.gr_cycle);
     ("commit", opt_str g.gr_commit);
     ("verdict", json_str g.gr_verdict);
@@ -176,7 +180,7 @@ let grade_json (g : grade_entry) =
     ("ts", json_str g.gr_ts);
     ("reason", json_str g.gr_reason);
     ("run_id", opt_str g.gr_run_id);
-  ]
+  ] @ sv_fields)
 
 let history_fields (h : node_history) =
   [

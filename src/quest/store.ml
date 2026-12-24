@@ -912,12 +912,50 @@ let ts_epoch s =
 
 let deps_of_text text = let (_, _, deps) = fold_ledger text in deps
 
+type skip_verify_audit = {
+  sva_map : string;
+  sva_reason : string;
+  sva_auth : string;
+}
+
+let skip_verify_audit_of_json j : skip_verify_audit option =
+  if get_opt j "full_suite_verify" = Some "skipped" then
+    match get_opt j "skip_verify_map", get_opt j "skip_verify_reason", get_opt j "skip_verify_auth" with
+    | Some m, Some r, Some a when String.trim m <> "" && String.trim r <> "" && String.trim a <> "" ->
+        Some { sva_map = String.trim m; sva_reason = String.trim r; sva_auth = String.trim a }
+    | _ -> None
+  else None
+
+let skip_verify_json_fields (sv : skip_verify_audit) =
+  [
+    ("full_suite_verify", json_str "skipped");
+    ("skip_verify_map", json_str sv.sva_map);
+    ("skip_verify_reason", json_str sv.sva_reason);
+    ("skip_verify_auth", json_str sv.sva_auth);
+  ]
+
+let pending_handoff_skip_verify ~commit text : skip_verify_audit option =
+  String.split_on_char '\n' text
+  |> List.fold_left (fun acc raw_ln ->
+         let ln = String.trim raw_ln in
+         if ln = "" then acc
+         else
+           try
+             let j = Yojson.Safe.from_string ln in
+             let edge = fold_edge (get_str j "edge" "") in
+             if edge = "handoff" && get_opt j "commit" = Some commit then
+               skip_verify_audit_of_json j
+             else acc
+           with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> acc)
+       None
+
 type revision_entry = {
   rev_cycle : int;
   rev_commit : string;
   rev_ts : string;
   rev_reason : string;
   rev_outcome : string option;
+  rev_skip_verify : skip_verify_audit option;
 }
 
 type grade_entry = {
@@ -929,6 +967,7 @@ type grade_entry = {
   gr_ts : string;
   gr_reason : string;
   gr_run_id : string option;
+  gr_skip_verify : skip_verify_audit option;
 }
 
 type node_history = {
@@ -958,6 +997,7 @@ let history_of_text text =
                 rev_ts = get_str j "ts" "";
                 rev_reason = get_str j "reason" "";
                 rev_outcome = get_opt j "outcome";
+                rev_skip_verify = skip_verify_audit_of_json j;
               } in
               (line_cycle, entry :: rev_revs, rev_grades)
           | None -> (line_cycle, rev_revs, rev_grades)
@@ -973,6 +1013,7 @@ let history_of_text text =
                 gr_ts = get_str j "ts" "";
                 gr_reason = get_str j "reason" "";
                 gr_run_id = get_opt j "run_id";
+                gr_skip_verify = skip_verify_audit_of_json j;
               } in
               (line_cycle, rev_revs, entry :: rev_grades)
           | None -> (line_cycle, rev_revs, rev_grades)

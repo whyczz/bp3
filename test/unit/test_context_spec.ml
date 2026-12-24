@@ -282,7 +282,7 @@ let case_bp3_real_context_json_matches_backpack _ =
              quest_json = None; context_json = Some ctx_raw;
              gate = None; has_receipt = true; has_red_first = true;
              lifecycle = None; lifecycle_note = None; blast_radius = None;
-             docs = [ "context.json" ]; prev = None; resume_baseline = None; others = [] } in
+             docs = [ "context.json" ]; prev = None; resume_baseline = None; others = []; skip_verify = None } in
        assert_bool "Brief.render ~role:Craft includes craft.in-process-unit-tests"
          (has craft_brief "craft.in-process-unit-tests"));
   (match doc.claims with

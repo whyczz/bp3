@@ -186,6 +186,7 @@ type edge = {
   e_decider : string;
   e_mechanical : bool;
   e_session_id : string option;
+  e_skip_verify : Store.skip_verify_audit option;
 }
 
 (* Edge and state names fold as the engine folds them (Store), so the
@@ -213,7 +214,8 @@ let edges_of_text text =
                     e_to = (match member "to" j with `String s -> Store.fold_state_name s | _ -> "");
                     e_decider = (match member "decider" j with `String s -> s | _ -> "");
                     e_mechanical;
-                    e_session_id }
+                    e_session_id;
+                    e_skip_verify = Store.skip_verify_audit_of_json j }
            with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None)
 
 let role_rank = function

@@ -67,7 +67,12 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        until green, commit clean, run `./scripts/red-first HEAD` when touching
        `test/` on a fix commit, and cast the 1-shot
        `bp3 q <quest> n <node> e handoff --commit <sha> --prepare-grades --reason "..."`
-       (pass `--allow-protected` only when the node intentionally
+       (when running as a map worker under an active owner-authorized
+       `/induct <map> --skip-verify --reason "<text>"`, pass
+       `BP3_DECIDER=human-lgtm-from-llm-session` with
+       `--skip-verify --skip-verify-map <map> --skip-verify-reason "<text>"`
+       on `code` node handoff; never self-invoke or inherit across restarts;
+       pass `--allow-protected` only when the node intentionally
        updates a protected governance path; otherwise `E_PROTECTED_FILE`
        refuses it), with the quest and node spelled out (or set as
        variables in the same command), so the scrape finds the author's

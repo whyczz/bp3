@@ -1427,8 +1427,21 @@ let shared_diagrams_json spec =
   | None -> `List []
   | Some sc -> `List (List.map map_diagram_json sc.sc_diagrams)
 
+let skip_verify_prefix = "[skip-verify] "
+
 let map_event_json (e : map_event) =
-  `Assoc [
+  let sv_fields =
+    if e.me_edge = "wave_pass" then
+      match Util.strip_prefix ~prefix:skip_verify_prefix e.me_reason with
+      | Some raw_reason ->
+          [
+            ("full_suite_verify", `String "skipped");
+            ("skip_verify_reason", `String (String.trim raw_reason));
+            ("skip_verify_auth", opt_str_json e.me_decider);
+          ]
+      | None -> []
+    else [] in
+  `Assoc ([
     ("id", `Int e.me_id);
     ("ts", `String e.me_ts);
     ("edge", `String e.me_edge);
@@ -1437,7 +1450,7 @@ let map_event_json (e : map_event) =
     ("commit_sha", opt_str_json e.me_commit_sha);
     ("decider", opt_str_json e.me_decider);
     ("reason", `String e.me_reason);
-  ]
+  ] @ sv_fields)
 
 let graph_digest (spec : t) : string =
   let sorted_strs xs = List.sort String.compare xs |> List.map (fun s -> `String s) in

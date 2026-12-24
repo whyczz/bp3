@@ -86,6 +86,7 @@ let resolve_create_base_sha ~quest fl =
 let do_quest_create quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
+  reject_skip_verify_flags fl;
   check_creatable quest;
   let qtype = (match fl.typ with Some t -> t | None -> "default") in
   let _ = quest_knobs qtype in
@@ -114,6 +115,7 @@ let prepare_map_start ~quest base =
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
   reject_approve_flags fl;
+  reject_skip_verify_flags fl;
   if not (Sys.file_exists file_path) then
     err Names.e_not_found (`Assoc [("file", json_str file_path)])
       ("Spec file not found: " ^ file_path) 1;
@@ -245,6 +247,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
 let do_quest_delete quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
+  reject_skip_verify_flags fl;
   check_slug quest;
   let reason = require_reason fl in
   let (qrow, qs, _, _, _) =
@@ -287,6 +290,7 @@ let validate_deps quest self deps =
 let do_node_create quest node fl id =
   reject_fast fl;
   reject_approve_flags fl;
+  reject_skip_verify_flags fl;
   check_slug quest; check_creatable node;
   let qt = match fold_quest quest with
     | Some (_, _, qt, _, _) -> qt
@@ -337,6 +341,7 @@ let do_node_create quest node fl id =
 let do_node_dep quest node fl id =
   reject_fast fl;
   reject_approve_flags fl;
+  reject_skip_verify_flags fl;
   check_slug quest; check_slug node;
   let reason = require_reason fl in
   let deps = match fl.depends_on with
@@ -363,6 +368,7 @@ let do_node_dep quest node fl id =
 let do_node_delete quest node fl id =
   reject_fast fl;
   reject_approve_flags fl;
+  reject_skip_verify_flags fl;
   check_slug quest; check_slug node;
   let reason = require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
@@ -662,6 +668,7 @@ let do_update quest node edge fl id =
   reject_fast fl;
   if edge <> "approve" then reject_approve_flags fl
   else if fl.show then usage "--show is only valid on bp3 q approve";
+  if edge <> "handoff" then reject_skip_verify_flags fl;
   check_slug quest; check_slug node;
   if not (List.mem edge ["handoff"; "grade"; "land"; "approve"; "iterate"; "block"; "resume"]) then
     usage ("unknown edge: " ^ edge);
@@ -824,6 +831,61 @@ let do_update quest node edge fl id =
                         | None -> ())
                    | Error _ -> ())
               | None -> ()));
+      let skip_verify_audit_opt =
+        if not fl.skip_verify then begin
+          if fl.skip_verify_map <> None || fl.skip_verify_reason <> None then
+            usage "--skip-verify-map and --skip-verify-reason require --skip-verify";
+          None
+        end else begin
+          if s.node_kind <> Code then
+            usage "--skip-verify is only valid on code node handoff";
+          let auth_ok =
+            match id.decider with
+            | Human | Human_lgtm_from_llm_session -> true
+            | Agent | Human_approved_llm_yolo -> false in
+          if not auth_ok then
+            err Names.e_human_required
+              (`Assoc [ ("quest", json_str quest); ("node", json_str node); ("edge", json_str "handoff") ])
+              "Bypassing full-suite grading requires explicit owner authorization (BP3_DECIDER=human or BP3_DECIDER=human-lgtm-from-llm-session)." 1;
+          let sv_reason =
+            match fl.skip_verify_reason with
+            | Some r when String.trim r <> "" -> String.trim r
+            | _ -> usage "--skip-verify requires non-empty --skip-verify-reason" in
+          let sv_map =
+            match fl.skip_verify_map with
+            | Some m when String.trim m <> "" ->
+                let m = String.trim m in
+                check_slug m;
+                m
+            | _ -> usage "--skip-verify requires --skip-verify-map <slug>" in
+          let map_rel = Filename.concat (Filename.concat Layout.maps_dir sv_map) Layout.map_file in
+          let map_raw_opt =
+            match git_show full map_rel with
+            | Some _ as hit -> hit
+            | None ->
+                let p1 = Filename.concat (current_root ()) map_rel in
+                if Sys.file_exists p1 && not (Sys.is_directory p1) then Some (read_file_or p1 "")
+                else
+                  let p2 = Filename.concat (Worktree.main_root ()) map_rel in
+                  if Sys.file_exists p2 && not (Sys.is_directory p2) then Some (read_file_or p2 "")
+                  else None in
+          let map_raw =
+            match map_raw_opt with
+            | Some raw -> raw
+            | None -> not_found "map" sv_map in
+          (match Quest_spec.enclosing_map_entry_of_json ~quest map_raw with
+           | Some _ -> ()
+           | None ->
+               err Names.e_illegal_edge
+                 (`Assoc [ ("quest", json_str quest); ("map", json_str sv_map); ("node", json_str node) ])
+                 ("Quest " ^ quest ^ " is not a member of map " ^ sv_map
+                  ^ "; --skip-verify is strictly scoped to the named map.") 1);
+          Some { Store.sva_map = sv_map; sva_reason = sv_reason; sva_auth = decider_to_string id.decider }
+        end in
+      let sv_extra =
+        match skip_verify_audit_opt with
+        | Some sv -> skip_verify_json_fields sv
+        | None -> [] in
       let outcome_opt =
         if s.node_kind = Explore then
           (match fl.outcome with
@@ -842,8 +904,11 @@ let do_update quest node edge fl id =
         | None -> [] in
       let handoff_extra =
         (match outcome_opt with Some o -> [("outcome", json_str o)] | None -> [])
-        @ handoff_session_extra in
-      let handoff_res_extra = if s.node_kind = Explore then [("explore", explore_json ns_base)] else [] in
+        @ handoff_session_extra
+        @ sv_extra in
+      let handoff_res_extra =
+        (if s.node_kind = Explore then [("explore", explore_json ns_base)] else [])
+        @ sv_extra in
       let skip_grade =
         (not knobs.grade_required) ||
         (match s.node_kind with Direct | Research | Explore -> true | Code | Human_gate | Human_actor -> false) in
@@ -871,7 +936,10 @@ let do_update quest node edge fl id =
         let ns = { ns_base with st = "handed_off" } in
         let event = mk_event ~edge ~from:s.st ~to_:"handed_off" ~cycle:s.cycle
           ~commit:(Some full) ~verdict:None ~reason ~id ~extra:handoff_extra () in
-        let base_json = finish ~extra_warnings ns event in
+        let base_json =
+          match finish ~extra_warnings ns event with
+          | `Assoc fs when sv_extra <> [] -> `Assoc (fs @ sv_extra)
+          | other -> other in
         if not fl.prepare_grades then base_json
         else
           let attempt = Option.value fl.attempt ~default:1 in
@@ -993,10 +1061,14 @@ let do_update quest node edge fl id =
       let verify_negative =
         match fl.verify_verdict with Some "fail" -> true | _ -> false in
       let positive = (v = "ship") && not verify_negative in
+      let handoff_sv = Store.pending_handoff_skip_verify ~commit:bound node_text in
+      let sv_extra =
+        match handoff_sv with Some sv -> skip_verify_json_fields sv | None -> [] in
       let cast_extra =
         (match fl.verify_verdict with Some vv -> [("verify_verdict", json_str vv)] | None -> []) @
         (if fl.mechanical then [("fix_class", json_str "mechanical")] else []) @
-        (if fl.rule_ids <> [] then [("rule_ids", `List (List.map json_str fl.rule_ids))] else []) in
+        (if fl.rule_ids <> [] then [("rule_ids", `List (List.map json_str fl.rule_ids))] else []) @
+        sv_extra in
       let eff_cap = effective_cycle_cap ~base_cap:knobs.max_cycles ~cap_resumes:s.cycle_cap_resumes in
       let grade_result =
         if not positive then begin
@@ -1020,7 +1092,7 @@ let do_update quest node edge fl id =
             ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:(cast_extra @ cap_event_extra) () in
           let base = finish ns event in
           let (_, _, next_esc) = cap_info_of_base ~base_cap:knobs.max_cycles ns in
-          let cap_out = [ ("cycle_cap", `Int eff_cap); ("next_escalation_cycle", opt_int next_esc) ] in
+          let cap_out = [ ("cycle_cap", `Int eff_cap); ("next_escalation_cycle", opt_int next_esc) ] @ sv_extra in
           if nst = "blocked" then
             (match base with
              | `Assoc fs ->
@@ -1030,14 +1102,17 @@ let do_update quest node edge fl id =
           else
             (match base with `Assoc fs -> `Assoc (fs @ cap_out) | o -> o)
         end else begin
-          let ns = { s with grade_ok = true; verify_ok = true } in
+          let ns = { s with grade_ok = true; verify_ok = (handoff_sv = None) } in
           if knobs.auto_land then
-            land_and_advance ~from_state:s.st ~ns ~edge ~verdict:(Some v) ~extra:cast_extra ()
+            land_and_advance ~from_state:s.st ~ns ~edge ~verdict:(Some v)
+              ~extra:cast_extra ~result_extra:sv_extra ()
           else begin
             let ns = { ns with st = "approved" } in
             let event = mk_event ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
               ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
-            finish ns event
+            (match finish ns event with
+             | `Assoc fs when sv_extra <> [] -> `Assoc (fs @ sv_extra)
+             | other -> other)
           end
         end in
       (match verified_desk with
@@ -1447,7 +1522,7 @@ let do_scratchpad quest tail id =
 
 let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   edges: handoff grade land approve iterate block resume\n\
-  handoff --commit <sha> [--allow-protected] [--prepare-grades [--attempt N]] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit\n\
+  handoff --commit <sha> [--allow-protected] [--prepare-grades [--attempt N]] [--skip-verify --skip-verify-map <slug> --skip-verify-reason <why>] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit\n\
   grade   --verdict ship|needs_fix [--verify-verdict pass|fail] [--mechanical] [--rule-ids a,b] [--release-desk <run_id>] --reason <why>   auto-lands on ship\n\
   land    --reason <why>                   land an approved node (land: manual plans)\n\
   approve --reason <why>                   approve a human-gate (human, human-lgtm-from-llm-session, or yolo) or human-actor (human or human-lgtm-from-llm-session); short alias: bp3 q <quest> approve <node> --reason <why>\n\

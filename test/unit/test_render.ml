@@ -131,14 +131,14 @@ let case_node_verdict_emits_history_while_node_json_stays_slim _ =
   let s = { (Store.fresh_state ()) with Store.st = "landed"; cycle = 2; last_commit = Some "bbbb222" } in
   let h : Store.node_history = {
     revisions = [
-      { rev_cycle = 1; rev_commit = "aaaa111"; rev_ts = "2026-12-03T01:00:00Z"; rev_reason = "c1"; rev_outcome = None };
-      { rev_cycle = 2; rev_commit = "bbbb222"; rev_ts = "2026-12-03T01:10:00Z"; rev_reason = "c2"; rev_outcome = None };
+      { rev_cycle = 1; rev_commit = "aaaa111"; rev_ts = "2026-12-03T01:00:00Z"; rev_reason = "c1"; rev_outcome = None; rev_skip_verify = None };
+      { rev_cycle = 2; rev_commit = "bbbb222"; rev_ts = "2026-12-03T01:10:00Z"; rev_reason = "c2"; rev_outcome = None; rev_skip_verify = None };
     ];
     grades = [
       { gr_cycle = 1; gr_commit = Some "aaaa111"; gr_verdict = "needs_fix"; gr_mechanical = true;
-        gr_rule_ids = [ "craft.railway" ]; gr_ts = "2026-12-03T01:05:00Z"; gr_reason = "fix"; gr_run_id = Some "r1" };
+        gr_rule_ids = [ "craft.railway" ]; gr_ts = "2026-12-03T01:05:00Z"; gr_reason = "fix"; gr_run_id = Some "r1"; gr_skip_verify = None };
       { gr_cycle = 2; gr_commit = Some "bbbb222"; gr_verdict = "ship"; gr_mechanical = false;
-        gr_rule_ids = []; gr_ts = "2026-12-03T01:12:00Z"; gr_reason = "ok"; gr_run_id = None };
+        gr_rule_ids = []; gr_ts = "2026-12-03T01:12:00Z"; gr_reason = "ok"; gr_run_id = None; gr_skip_verify = None };
     ];
   } in
   let slim = Render.node_json ~include_changes:false "q1" "node-a" s [] (Store.timing_of_text "") in

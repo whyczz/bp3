@@ -23,6 +23,7 @@ type inputs = {
   prev : string option;               (* commit the last needs_fix judged *)
   resume_baseline : string option;    (* owner-bound human resume --commit baseline after prev *)
   others : (string * string) list;    (* (commit, node): other nodes' bound commits in (resume_baseline or prev)..commit *)
+  skip_verify : Store.skip_verify_audit option; (* owner-authorized full-suite waiver bound to this handoff *)
 }
 
 let short c = if String.length c > 7 then String.sub c 0 7 else c
@@ -265,7 +266,12 @@ let render_body ~join_line ?preamble ~role ?desk i =
                 ~has_receipt:i.has_receipt
                 ~has_red_first:i.has_red_first
                 gc)) in
-        let gate_step = delta_gate_phrase ~gate:i.gate ~grading_cmd in
+        let gate_step =
+          match i.skip_verify with
+          | Some sv ->
+              Printf.sprintf "run the focused Acceptance checks (full-suite gate waived via --skip-verify for map %s)"
+                sv.Store.sva_map
+          | None -> delta_gate_phrase ~gate:i.gate ~grading_cmd in
         [ "Previous round: " ^ p7 ^ " was graded needs_fix; owner resumed at baseline " ^ rb7 ^ ". \
            Delta re-grade: " ^ gate_step ^ ", audit owner-signed scope changes separately via \
            Signed scope delta: `git diff " ^ p7 ^ ".." ^ rb7 ^ "`, and apply full owner-class scrutiny \
@@ -282,7 +288,12 @@ let render_body ~join_line ?preamble ~role ?desk i =
                 ~has_receipt:i.has_receipt
                 ~has_red_first:i.has_red_first
                 gc)) in
-        let gate_step = delta_gate_phrase ~gate:i.gate ~grading_cmd in
+        let gate_step =
+          match i.skip_verify with
+          | Some sv ->
+              Printf.sprintf "run the focused Acceptance checks (full-suite gate waived via --skip-verify for map %s)"
+                sv.Store.sva_map
+          | None -> delta_gate_phrase ~gate:i.gate ~grading_cmd in
         [ "Previous round: " ^ p7 ^ " was graded needs_fix. Delta re-grade: " ^ gate_step ^ ", \
            review `git diff " ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below), \
            and re-verify only the Acceptance gates touched by that diff plus any test deletions.\n"
@@ -302,6 +313,23 @@ let render_body ~join_line ?preamble ~role ?desk i =
           ^ others_line ] in
   let gate_para = match role, i.gate with
     | Backpack.Correctness, Some g when String.trim g <> "" -> [ "Repo gate (" ^ Layout.manifest_file ^ "): " ^ g ]
+    | _ -> [] in
+  let skip_verify_para = match role, i.skip_verify with
+    | Backpack.Correctness, Some sv ->
+        let gate_desc =
+          match i.gate with
+          | Some g when String.trim g <> "" -> "`" ^ String.trim g ^ "`"
+          | _ -> "the repo's full-suite gate" in
+        [ String.concat "\n" [
+            Printf.sprintf "Full-suite verification waiver (owner-authorized, scoped to map `%s`):" sv.Store.sva_map;
+            "- Authorization: " ^ sv.sva_auth;
+            "- Reason: " ^ sv.sva_reason;
+            "- Bound commit: " ^ i.commit;
+            "- Scope: full-suite repo gate (" ^ gate_desc ^ ") is SKIPPED for this attempt only (never inherited by future attempts, restarts, or release).";
+            "- Mandatory checks still required: run every focused Acceptance gate (`prove_by` and targeted unit/regression checks), audit diff correctness, verify `context.json#chapters.rules` and test quality (no vacuous or weakened tests), and cast `needs_fix` for any focused failure or substantive [critical]/[major] finding.";
+            Printf.sprintf "- Never report the full-suite gate as passed: in your final message write `GATE: skipped (--skip-verify, map=%s, reason=%s)`, list exact focused checks run under `CHECKED:`, and list the waived full-suite gate under `NOT CHECKED:`."
+              sv.sva_map sv.sva_reason;
+          ] ]
     | _ -> [] in
   let lifecycle_para = match i.lifecycle with
     | Some (lc, src) ->
@@ -358,6 +386,7 @@ let render_body ~join_line ?preamble ~role ?desk i =
      @ decisions_para
      @ previous
      @ gate_para
+     @ skip_verify_para
      @ lifecycle_para
      @ br_para
      @ [ role_rules_section; verdict_shape_for role ])
@@ -564,6 +593,10 @@ let bound_at ~commit ~upto edges =
   List.fold_left (fun acc (e : Metrics.edge) ->
       if e.e_edge = "handoff" && e.e_commit = Some commit && by upto e then Some e.e_ts else acc) None edges
 
+let skip_verify_for_handoff ~commit ~upto edges =
+  List.fold_left (fun acc (e : Metrics.edge) ->
+      if e.e_edge = "handoff" && e.e_commit = Some commit && by upto e then e.e_skip_verify else acc) None edges
+
 (* Pure: the previous round, optional owner resume baseline, and the
    other nodes' commits a brief shows. Both are cut at the handoff that
    bound this commit, so the verb (run any time after it) and the scrape
@@ -596,9 +629,11 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     let r = match Hashtbl.find_opt range p with
       | Some r -> r | None -> let r = rev_range p commit in Hashtbl.replace range p r; r in
     List.mem c r in
+  let own_edges = node_edges quest node in
   let prev, resume_baseline, others =
-    pick ~is_ancestor:Gitx.is_ancestor ~node ~commit ~upto ~own:(node_edges quest node)
+    pick ~is_ancestor:Gitx.is_ancestor ~node ~commit ~upto ~own:own_edges
       ~others:(List.map (fun n -> (n, node_edges quest n)) (Store.list_nodes quest)) ~in_range in
+  let skip_verify = skip_verify_for_handoff ~commit ~upto own_edges in
   let show path = Gitx.git_show commit path in
   let backpack_opt =
     match show Layout.manifest_file with
@@ -634,4 +669,4 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     lifecycle_note;
     blast_radius;
     docs;
-    prev; resume_baseline; others }
+    prev; resume_baseline; others; skip_verify }

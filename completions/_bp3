@@ -3,7 +3,7 @@
 # Candidates come from _bp3_candidates (words after bp3, last word is the
 # current one); completion fails silently on any error.
 
-_bp3_flags=(--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --fast --depends-on --mode --chapter --rule-ids --prepare-desk --base --prepare-grades --attempt --release-desk --show --expect-seq)
+_bp3_flags=(--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --fast --depends-on --mode --chapter --rule-ids --prepare-desk --base --prepare-grades --attempt --release-desk --show --expect-seq --skip-verify --skip-verify-map --skip-verify-reason)
 _bp3_edges=(handoff grade land approve iterate block resume)
 _bp3_quest_verbs=(c r d create read delete check)
 _bp3_chapter_values=(shape scope contract design decisions red_chair nodes)
@@ -121,7 +121,7 @@ _bp3_has_positional_after() {
     tok="${ws[$i]}"
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     case "$tok" in
-      --format|--reason|--commit|--verdict|--verify-verdict|--target|--type|--kind|--max-iterations|--outcome|--note|--file|--depends-on|--mode|--chapter|--rule-ids|--base|--attempt|--release-desk|--expect-seq|--branch|--quest|--to|--from|--repo|--limit|--keep|--provides|--last)
+      --format|--reason|--commit|--verdict|--verify-verdict|--target|--type|--kind|--max-iterations|--outcome|--note|--file|--depends-on|--mode|--chapter|--rule-ids|--base|--attempt|--release-desk|--expect-seq|--skip-verify-map|--skip-verify-reason|--branch|--quest|--to|--from|--repo|--limit|--keep|--provides|--last)
         skip=1 ;;
       -*|'') ;;
       *) return 0 ;;
@@ -236,7 +236,7 @@ _bp3_candidates() {
     --role) _bp3_words "${_bp3_role_values[@]}" | _bp3_filter "$cur"; return 0 ;;
     --stage) _bp3_words "${_bp3_stage_values[@]}" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--expect-seq|--ack-session|--ack-step|--preview-digest|--to|--from|--repo|--limit|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
+    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--expect-seq|--skip-verify-map|--skip-verify-reason|--ack-session|--ack-step|--preview-digest|--to|--from|--repo|--limit|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
   esac
 
   case "$cur" in
@@ -399,7 +399,7 @@ _bp3_candidates() {
         start) { _bp3_maps; printf '%s\n' --branch --reason -h --help; } | _bp3_filter "$cur" ;;
         unlock) { _bp3_maps; printf '%s\n' --quest --reason -h --help; } | _bp3_filter "$cur" ;;
         merged) { _bp3_maps; printf '%s\n' --quest --commit --reason -h --help; } | _bp3_filter "$cur" ;;
-        wave-pass) { _bp3_maps; printf '%s\n' --wave --commit --reason -h --help; } | _bp3_filter "$cur" ;;
+        wave-pass) { _bp3_maps; printf '%s\n' --wave --commit --skip-verify --reason -h --help; } | _bp3_filter "$cur" ;;
         cancel) { _bp3_maps; printf '%s\n' --reason -h --help; } | _bp3_filter "$cur" ;;
       esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[1]}" = 'warden' ]; then

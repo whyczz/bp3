@@ -5,8 +5,9 @@ description: "Run all remaining waves of a bp3 map unattended by default. Checkp
 
 # Induct Map
 
-`/induct <map> [budget]` and `/induct-map [<slug>] [budget]` run **all remaining waves**.
-Resolve an omitted slug to the sole active map once, then pin it. No opt-in flag or
+`/induct <map> [budget] [--skip-verify --reason "<text>"]` and `/induct-map [<slug>] [budget]` run **all remaining waves**.
+Resolve an omitted slug to the sole active map once, then pin it (except
+`--skip-verify`, which requires an explicit named map). No opt-in flag or
 repeat prompt. `--one-wave` limits this invocation to the current wave, including
 recovery. Carry one budget across the run. `/induct-human-in-loop` stays interactive:
 confirm each wave and defer follow-ups to the owner. Use `induct-quest` alone for a
@@ -118,11 +119,15 @@ single quest. Only operate in a bp3 repo with `backpack.json`.
    fixes as in Stage A and repeat affected checks. Never apply shared or governance proposals automatically.
    Resolve the gate from `bp3 config` (`repo_config.execution.gate`, sourced from
    `backpack.json` `execution.gate`, falling back to `make check-full` only when
-   unset). Run on clean map HEAD after integration and fixes; capture the SHA
+   unset). Under an active owner-authorized `--skip-verify --reason "<text>"`,
+   skip only that full-suite gate command while still running focused
+   regressions, integrated demos, and Stage B Warden at the exact clean map HEAD
+   SHA, and record `full_suite_verify: skipped` (never `passed`). Otherwise run
+   the full gate on clean map HEAD after integration and fixes; capture the SHA
    before the gate, check clean and unchanged afterward. Any change invalidates
-   success. Bind Stage B and the gate to the same SHA. On any change,
-   repeat both at the new SHA.
-   A red gate or missing mandatory evidence is never advisory.
+   success. Bind Stage B and the gate (or focused checks under `--skip-verify`)
+   to the same SHA. On any change, repeat both at the new SHA.
+   A red gate, red focused check, or missing mandatory evidence is never advisory.
 
 ## Boundary decision
 
@@ -156,8 +161,10 @@ else "continue" end
   action or decision, evidence, failed command and safe resume point. Stop on no
   safe progress or exhausted budget; do not spin. Resume with `/induct <slug>` at step 1 after resolution.
 - **pass:** only now issue
-  `bp3 map wave-pass <slug> --wave <n> --commit <head_sha> --reason "..."`.
-  Include gate and Warden evidence. Require success, re-read step 1 from the map
+  `bp3 map wave-pass <slug> --wave <n> --commit <head_sha> --reason "..."`
+  (or, strictly under an active owner-authorized `--skip-verify --reason "<text>"`,
+  `BP3_DECIDER=human-lgtm-from-llm-session bp3 map wave-pass <slug> --wave <n> --commit <head_sha> --skip-verify --reason "<text>"`).
+  Include gate (or `full_suite_verify: skipped` + focused check) and Warden evidence. Require success, re-read step 1 from the map
   desk and confirm the matching pass and increment. Release clean merged desks
   (`bp3 harness desk release --quest <q>`). Re-evaluate the filter with the
   verified pass; never advance on a failed or ambiguous write.
@@ -170,6 +177,7 @@ else "continue" end
 
 Keep short progress updates, not a prompt per wave. Give one consolidated report:
 passed waves and SHAs, resolved integration conflicts (files, rationale, merge SHA),
+full-suite verification waivers when active (`skipped`, reason, authorization, bound node/wave SHAs),
 diligence, demos, gate outcomes, `wave-auto` fixes,
 `yolo_approvals`, parked and starved work, and `<= 3` deduplicated optional
 proposals (never cap required actions). For approvals show `bp3 q approve --show`
@@ -182,8 +190,9 @@ nodes explicitly. Only the owner may run `bp3 map unlock <slug>`:
   --reason "ready to launch"
 ```
 
-On completion run `bp3 release --map <slug> --dry-run` once and report
-`ready_to_release`, `worktree_blockers[]` and `preview_digest`. **Stop here.**
+On completion run `bp3 release --map <slug> --dry-run` once (never inheriting
+`--skip-verify`) and report `ready_to_release`, `worktree_blockers[]` and
+`preview_digest`. **Stop here.**
 Only after explicit owner LGTM for that preview may a separate release use
 `bp3 release --map <slug> --ack-session <id> --ack-step <n> --preview-digest <digest>`.
 Alternatively the owner runs:
@@ -192,6 +201,29 @@ Alternatively the owner runs:
 ! BP3_DECIDER=human bp3 release \
   --map "$SLUG"
 ```
+
+## Owner-authorized full-suite waiver (`--skip-verify --reason "<text>"`)
+
+Only active when the **owner explicitly invokes** `/induct <map> --skip-verify --reason "<text>"`
+with a named map and a nonblank reason (refuse blank reasons, unnamed maps, or
+agent self-invocation). Strictly scoped to **this invocation and named map** —
+never persisted, never inherited on restart, and **never** inherited by
+`bp3 release --map`.
+
+- **Node grading:** workers pass `BP3_DECIDER=human-lgtm-from-llm-session` with
+  `--skip-verify --skip-verify-map <slug> --skip-verify-reason "<reason>"` on
+  `code` node `e handoff --prepare-grades`; `bp3` binds `full_suite_verify: "skipped"`,
+  reason, authorization, and commit SHA into the ledger and cold `correctness` brief.
+- **Wave Stage B:** skip only the full-suite `execution.gate` command and pass
+  `BP3_DECIDER=human-lgtm-from-llm-session` with `--skip-verify --reason "<reason>"`
+  on `bp3 map wave-pass <slug> --wave <n> --commit <head_sha>`.
+- **Mandatory checks never waived:** focused acceptance checks (`prove_by` and
+  targeted regressions), independent review (`craft`, `red-chair`, and
+  substantive `correctness`), Stage A & Stage B Warden, integrated demos,
+  dependencies, manual locks, human gates, and exact clean bound SHAs stay
+  mandatory. Never override substantive `needs_fix` findings or rewrite prior
+  grades. Always record `skipped` (never `passed`), reason, authorization, and
+  bound SHAs in the audit trail and consolidated report.
 
 ## Rules
 

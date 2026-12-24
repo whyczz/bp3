@@ -616,7 +616,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
   List.iter (assert_has ~label:"induct-quest" iq) [
     "cycle cap"; "scope change autonomously"; "human attestation comes only from actual human words";
     "induct-human-in-loop"; "make check-full"; "evidence, never a gate: a `mismatched` grade";
-    "additive or"; "preserve both intents";
+    "additive or"; "preserve both intents"; "--skip-verify-map";
     "moves no edge;"; "fresh grader in the background"; "Prepare the quest desk";
     "`bp3 harness desk prepare --quest <quest>`"; "**Never attest as human**: `BP3_DECIDER=human` is never set";
     "**Park, never page**"; "## Check-in report"; "./scripts/receipt"; "Severity gate";
@@ -660,6 +660,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     "Unattended conflict resolution"; "merge_in_progress"; "git merge --abort";
     "not limited to line unions"; "Escalate instead of resolving";
     "Interrupted merge recovery";
+    "--skip-verify --reason"; "never inherited on restart"; "full_suite_verify: skipped";
   ];
   assert_lacks ~label:"induct-map" im "--partial";
   assert_lacks_re ~label:"induct-map" im "never loop\\|--all-waves\\|one unattended wave\\|Re-invoke";
@@ -679,6 +680,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
   assert_has ~label:"induct" ir "induct-map";
   assert_has ~label:"induct" ir "induct-quest";
   assert_has ~label:"induct" ir "induct-human-in-loop";
+  assert_has ~label:"induct" ir "--skip-verify --reason";
   assert_lacks_re ~label:"induct" ir "^[0-9]+\\. ";
   let ih = skill_text "induct-human-in-loop" in
   assert_lacks_re ~label:"induct-human-in-loop" ih "^[0-9]+\\. ";

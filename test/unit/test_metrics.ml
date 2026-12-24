@@ -483,7 +483,7 @@ let case_blocked_dwell_subtracted_from_author_wall_s _ =
   (* Ticket #133: needs_fix -> block (11884s) -> owner resume -> handoff -> ship:
      author.wall_s excludes the 11884s blocked dwell while timing.blocked_s records 11884. *)
   let edge ts e c to_ commit =
-    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None } in
+    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let sha1 = "1111111111111111111111111111111111111111" in
   let sha2 = "2222222222222222222222222222222222222222" in
   let edges = [
@@ -659,7 +659,7 @@ let case_author_pass_writes_the_window_times _ =
   let s = Claude_tx.parse_session (String.concat "\n" [
       a_line ~id:"w1" ~tools:[ "t1"; "t2" ] "10:00:05"; r_line ~tool:"t2" "10:00:20"; r_line ~tool:"t1" "10:00:35";
       a_line ~id:"w2" ~stop:"end_turn" "10:02:00"; a_line ~id:"w3" "10:07:00"; cast "10:07:10"; r_line ~tool:"t3" "10:07:40" ]) in
-  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let all = [ ("nd", edge "10:00:00" "create" None); ("nd", edge "10:07:40" "handoff" (Some "abc1234def5678abc1234def5678abc1234def56")) ] in
   let out = Metrics_io.author_pass "q1" all [ Metrics_io.Claude_s ("", s) ] in
   let samples, _, (t : Metrics.tally) = Hashtbl.find out "nd" in
@@ -854,12 +854,12 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
 
 let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -956,7 +956,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
 
 let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let sp : Metrics.grade_span = {
     g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
@@ -964,7 +964,7 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -1497,7 +1497,7 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
   let sha1 = "abcdef1234567890abcdef1234567890abcdef11" in
   let sha2 = "abcdef1234567890abcdef1234567890abcdef22" in
   let mk_e ?(mech = false) ts e c com =
-    { Metrics.e_ts = at ts; e_edge = e; e_cycle = c; e_commit = com; e_to = ""; e_decider = ""; e_mechanical = mech; e_session_id = None } in
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = c; e_commit = com; e_to = ""; e_decider = ""; e_mechanical = mech; e_session_id = None; e_skip_verify = None } in
   let edges = [
     mk_e "10:00:00" "handoff" 1 (Some sha1);
     mk_e ~mech:true "10:05:00" "grade" 2 None;
@@ -1507,7 +1507,7 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
   let bi sp : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = sp.Metrics.g_cycle; commit = sp.Metrics.g_commit;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -1558,12 +1558,12 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
   let other_sha = "9999999234567890abcdef1234567890abcdef99" in
   let edge ts e c =
-    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:10:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in

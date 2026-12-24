@@ -36,7 +36,7 @@ let base = { Brief.quest = "q1"; node = "nd"; cycle = 1; commit = sha;
              has_receipt = true; has_red_first = true;
              lifecycle = None; lifecycle_note = None; blast_radius = None;
              docs = [ "CLAUDE.md"; "AGENTS.md"; "context.json" ];
-             prev = None; resume_baseline = None; others = [] }
+             prev = None; resume_baseline = None; others = []; skip_verify = None }
 
 let has s sub = Claude_tx.contains s sub
 let lines s = String.split_on_char '\n' s
@@ -128,7 +128,7 @@ let case_is_verbatim_takes_the_render_and_nothing_else _ =
 
 let case_previous_round_is_cut_at_the_bound_handoff _ =
   let e ts edge commit to_ = { Metrics.e_ts = "2026-11-22T10:00:" ^ ts ^ "Z"; e_edge = edge; e_cycle = 1;
-                               e_commit = Some commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None } in
+                               e_commit = Some commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let own = [ e "00" "create" "" "todo"; e "05" "handoff" "c1" "handed_off"; e "05" "grade" "c1" "todo";
               e "09" "handoff" "c2" "handed_off" ] in
   let others = [ ("nd", own); ("nx", [ e "07" "handoff" "x" "handed_off" ]); ("ny", [ e "11" "handoff" "x2" "handed_off" ]) ] in
@@ -146,7 +146,7 @@ let case_resume_baseline_splits_deltas_and_preserves_verbatim _ =
   let c2_sha   = sha in
   let mk ?(decider = "agent") ts edge commit to_ =
     { Metrics.e_ts = "2026-12-18T10:00:" ^ ts ^ "Z"; e_edge = edge; e_cycle = 1;
-      e_commit = commit; e_to = to_; e_decider = decider; e_mechanical = false; e_session_id = None } in
+      e_commit = commit; e_to = to_; e_decider = decider; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   (* Same-second needs_fix -> human resume --commit rb -> handoff c2 *)
   let same_sec = [
     mk "00" "create" None "todo";
@@ -585,6 +585,48 @@ let case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none _ =
       ("prod", Some (Backpack.Prod, Quest_spec.Repo_src));
       ("none", None) ]
 
+let case_skip_verify_waiver_renders_only_for_correctness_and_verbatim _ =
+  let sv = {
+    Store.sva_map = "engineering-blueprints";
+    sva_reason = "Known subprocess contention; tracked by zero-fork-cli-and-tests";
+    sva_auth = "human-lgtm-from-llm-session";
+  } in
+  let base_norm = { base with gate = Some "make check-full"; skip_verify = None } in
+  let b_norm = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" base_norm in
+  assert_bool "default correctness omits waiver" (not (has b_norm "Full-suite verification waiver"));
+  assert_bool "default correctness is_verbatim" (Brief.is_verbatim b_norm base_norm);
+  let waived = { base_norm with skip_verify = Some sv } in
+  let b_corr = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" waived in
+  assert_bool "waived correctness names waiver" (has b_corr "Full-suite verification waiver");
+  assert_bool "waived correctness names map" (has b_corr "engineering-blueprints");
+  assert_bool "waived correctness names auth" (has b_corr "human-lgtm-from-llm-session");
+  assert_bool "waived correctness names reason" (has b_corr "Known subprocess contention");
+  assert_bool "waived correctness marks skipped" (has b_corr "GATE: skipped (--skip-verify, map=engineering-blueprints");
+  assert_bool "waived correctness keeps mandatory focused checks" (has b_corr "Mandatory checks still required");
+  assert_bool "waived correctness is_verbatim" (Brief.is_verbatim b_corr waived);
+  let _, stub = Brief.render_prompt_stub ~role:Backpack.Correctness ~desk:"/d/g" ~brief_path:"/d/b.md" waived in
+  assert_bool "waived correctness prompt_stub is_verbatim" (Brief.is_verbatim stub waived);
+  let b_craft = Brief.render ~role:Backpack.Craft ~desk:"/d/g" waived in
+  assert_bool "craft omits full-suite waiver" (not (has b_craft "Full-suite verification waiver"));
+  assert_bool "craft is_verbatim" (Brief.is_verbatim b_craft waived);
+  let b_rc = Brief.render ~role:Backpack.Red_chair ~desk:"/d/g" waived in
+  assert_bool "red-chair omits full-suite waiver" (not (has b_rc "Full-suite verification waiver"));
+  assert_bool "red-chair is_verbatim" (Brief.is_verbatim b_rc waived);
+  let c2_waived = { waived with cycle = 2; prev = Some "1111111222222233333334444444555555566666" } in
+  let b_c2 = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" c2_waived in
+  assert_bool "c2 delta uses focused acceptance checks phrase" (has b_c2 "full-suite gate waived via --skip-verify");
+  assert_bool "c2 waived is_verbatim" (Brief.is_verbatim b_c2 c2_waived);
+  (* skip_verify_for_handoff binds strictly to the waived handoff commit, never inherited by a later normal handoff *)
+  let mk ts edge commit e_sv = {
+    Metrics.e_ts = ts; e_edge = edge; e_cycle = 1; e_commit = Some commit;
+    e_to = "handed_off"; e_decider = "human-lgtm-from-llm-session";
+    e_mechanical = false; e_session_id = None; e_skip_verify = e_sv;
+  } in
+  let edges = [ mk "2026-12-23T01:00:00Z" "handoff" "aaa" (Some sv);
+                mk "2026-12-23T02:00:00Z" "handoff" "bbb" None ] in
+  assert_equal (Some sv) (Brief.skip_verify_for_handoff ~commit:"aaa" ~upto:None edges);
+  assert_equal None (Brief.skip_verify_for_handoff ~commit:"bbb" ~upto:None edges)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -606,4 +648,5 @@ let () =
        QCheck_ounit.to_ounit2_test law_is_verbatim_exact;
        "case_previous_round_is_cut_at_the_bound_handoff" >:: case_previous_round_is_cut_at_the_bound_handoff;
        "case_resume_baseline_splits_deltas_and_preserves_verbatim" >:: case_resume_baseline_splits_deltas_and_preserves_verbatim;
+       "case_skip_verify_waiver_renders_only_for_correctness_and_verbatim" >:: case_skip_verify_waiver_renders_only_for_correctness_and_verbatim;
      ])
