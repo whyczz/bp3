@@ -1298,7 +1298,7 @@ let launch_decoder =
      and+ digest = Grade_evidence.exact "brief_digest" in
      attempt,pending,binding,child,digest)
 
-let previous_sessions db ~repo_id rows history =
+let previous_sessions db ~repo_id ~coordinator rows history =
   let rec ids = function
     | `Assoc entries -> List.concat_map (function
         | ("session_id"|"child_id"),`String id -> [id]
@@ -1311,19 +1311,31 @@ let previous_sessions db ~repo_id rows history =
     |> List.concat_map (fun (e:Store_db.ledger_event) -> ids (Yojson.Safe.from_string e.ev_extra_json)) in
   let authors = List.concat_map (fun (c:Quest_map.contribution) ->
     Map_store.member_sessions db ~repo_id c.owner @ List.concat_map (node c.owner) c.nodes) rows in
-  let reviewers = List.filter_map (function
-    | _,Map_store.Challenged (_,child,_) -> Some child
-    | _ -> None) history in
-  Option.to_list (Sys.getenv_opt "PI_SESSION_ID") @ authors @ reviewers
+  let reviewers = List.concat_map (function
+    | _,Map_store.Challenged (_,children,_) -> children
+    | _ -> []) history in
+  Option.to_list coordinator @ authors @ reviewers
 
-let reserve_child ~slug ~dir ~attempt ~append =
-  match retained slug dir "dispatch.json" with
-  | Error _ -> ()
-  | Ok raw ->
-      match decode_evidence slug launch_decoder raw with
-      | Ok (_,_,_,child,_) when child<>"not-launched" ->
-          ignore (append (Map_store.Challenged (attempt,child,Blueprint.sha256 raw)))
-      | _ -> ()
+(* Reserve every observed identity, including an unmatched result, before
+   validation can spend the attempt. Only the exact snapshots may pass. *)
+let reserve_children ~slug ~dir ~attempt ~append =
+  let capture name decoder =
+    let* bytes = retained slug dir name in
+    let+ value = decode_evidence slug decoder bytes in bytes,value in
+  let launch = capture "dispatch.json" launch_decoder in
+  let result = capture "review.json" Grade_evidence.entry in
+  let children = [
+    Result.to_option launch |> Option.map (fun (_,(_,_,_,child,_)) -> child);
+    Result.to_option result |> Option.map (fun (_,r) -> r.Grade_evidence.child_id)]
+    |> List.filter_map (fun id -> Option.bind id Hooks.sanitize_session_id)
+    |> List.filter ((<>) "not-launched") |> List.sort_uniq compare in
+  let hash = function Ok (bytes,_) -> Blueprint.sha256 bytes | Error _ -> "-" in
+  if Result.is_error launch && Result.is_error result then
+    not_ready slug "Restore retained dispatch or record a confirmed non-launch before superseding"
+  else
+    let snapshot = Blueprint.sha256 (hash launch ^ hash result) in
+    ignore (append (Map_store.Challenged (attempt,children,snapshot)));
+    Ok (launch,result)
 
 let rec no_early_result slug dir = function
   | [] -> Ok ()
@@ -1334,21 +1346,19 @@ let rec no_early_result slug dir = function
          | Unix.Unix_error _ -> Map_store.invalid slug "Cannot inspect review artifacts"
 
 let verify_challenge ~root ~slug ~attempt ~pending ~binding ~dir ~desk ~digest ~source
-    ~previous name =
-  let* dispatch = retained slug dir "dispatch.json" in
-  let* id,event,token,child,brief = decode_evidence slug launch_decoder dispatch in
+    ~previous ~snapshots:(launch,result) name =
+  let* dispatch,(id,event,token,child,brief) = launch in
   if name<>"review.json" || id<>attempt || event<>pending || token<>binding || brief<>digest ||
      child="not-launched" || Hooks.sanitize_session_id child=None || List.mem child previous
   then Map_store.invalid slug "Expected fresh child from the retained review dispatch" else
-  let* raw = retained slug dir name in
+  let* raw,entry = result in
   let* seal = retained slug dir "review-retained.json" in
   let* key,hashes = decode_evidence slug
     (Grade_evidence.Observations.retained ["dispatch.json";"review.json"]) seal in
   let matches file bytes = List.assoc_opt file hashes=Some (Blueprint.sha256 bytes) in
   if key<>binding || not (matches "dispatch.json" dispatch && matches name raw) then
     Map_store.invalid slug "Changed review capture" else
-  let* entry = decode_evidence slug Grade_evidence.entry raw in
-  if entry.child_id<>child || entry.brief_digest<>digest then
+  if entry.Grade_evidence.child_id<>child || entry.brief_digest<>digest then
     Map_store.invalid slug "Review does not match dispatch" else
   let blob path =
     if not (Filename.is_relative path) || String.contains path '\000' ||
@@ -1372,7 +1382,7 @@ let wave_result slug wave next commit_sha event fields =
            "event",json_str event;"wave",`Int wave;"next_wave",`Int next;
            "commit",json_str commit_sha] @ fields)
 
-let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~directory
+let reviewed_wave db ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~directory
     ~(row:Map_store.map_row) ~events ~(policy:Map_store.policy) =
   let* raw = read_evidence slug path in
   let* phase = decode_evidence slug evidence_phase raw in
@@ -1408,15 +1418,14 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
     let reserve opening attempt desk =
       let source = Option.value opening.Quest_map.me_commit_sha ~default:commit_sha in
       let append = Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source ~note:reason in
-      reserve_child ~slug ~dir:(Filename.dirname desk) ~attempt ~append in
+      reserve_children ~slug ~dir:(Filename.dirname desk) ~attempt ~append in
     match phase,history with
     | Open,_ ->
-        let failed = match history with
+        let* failed = match history with
           | (_,Map_store.Pending (id,_,desk,_))::(opening,Map_store.Opened _)::_ ->
-              reserve opening id desk;
-              spend "open" opening
-          | (opening,Map_store.Opened _)::_ -> spend "open" opening
-          | _ -> phase_error ~slug ~phase:"open" ~attempt:None in
+              let+ _ = reserve opening id desk in spend "open" opening
+          | (opening,Map_store.Opened _)::_ -> Ok (spend "open" opening)
+          | _ -> Ok (phase_error ~slug ~phase:"open" ~attempt:None) in
         let* c = validate () |> Result.map_error failed in
         let id = append (Map_store.Opened (c.subject,directory)) in
         let binding = wave_binding c.subject directory id in
@@ -1467,7 +1476,7 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
       (opening,Map_store.Opened (subject,base))::_ when id=attempt ->
         let binding = wave_binding subject base attempt in
         let dir = capture_dir base binding in
-        reserve opening attempt desk;
+        let* snapshots = reserve opening attempt desk in
         let verify () =
           if base<>directory || opening.me_commit_sha<>Some commit_sha ||
              desk<>Filename.concat dir "desk" then
@@ -1481,9 +1490,9 @@ let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~direc
           let* bytes = read_evidence slug path in
           if current.subject<>subject || observed<>receipt || expected<>digest || bytes<>content then
             wave_error slug Names.e_stale_world "Review inputs changed" else
-          let previous = previous_sessions db ~repo_id current.rows history in
+          let previous = previous_sessions db ~repo_id ~coordinator current.rows history in
           let* proof = verify_challenge ~root ~slug ~attempt ~pending:pending.me_id ~binding ~dir
-            ~desk ~digest ~source:commit_sha ~previous name in
+            ~desk ~digest ~source:commit_sha ~previous ~snapshots name in
           let* fresh = validate () in
           if fresh.subject<>subject then wave_error slug Names.e_stale_world "Review drift"
           else Ok (Blueprint.sha256 (receipt^proof)) in
@@ -1523,7 +1532,9 @@ let do_wave_pass_r args : (int, cli_err) result =
     | Some policy,Some path ->
         if not (Code_lookup_io.object_id raw_commit) then
           wave_error slug Names.e_commit_mismatch "Reviewed waves require the full source SHA"
-        else reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha:raw_commit ~reason
+        else
+          let coordinator = Option.bind (Sys.getenv_opt "PI_SESSION_ID") Hooks.sanitize_session_id in
+          reviewed_wave db ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha:raw_commit ~reason
           ~path ~directory ~row ~events ~policy) in
   Render.print_verdict ~fmt:"json" payload;
   0

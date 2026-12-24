@@ -456,7 +456,7 @@ type wave_record =
   | Opened of string * string
   | Pending of int * string * string * string
   | Passed of int * string
-  | Challenged of int * string * string
+  | Challenged of int * string list * string
   | Invalidated of int
 
 let wave_reason note op =
@@ -466,7 +466,7 @@ let wave_reason note op =
         ["attempt",`Int attempt;"receipt",json_str receipt;"desk",json_str desk;"digest",json_str digest]
     | Passed (id,receipt) -> "pass", ["attempt",`Int id;"receipt",json_str receipt]
     | Challenged (id,child,result) -> "challenge",
-        ["attempt",`Int id;"child",json_str child;"result",json_str result]
+        ["attempt",`Int id;"children",`List (List.map json_str child);"result",json_str result]
     | Invalidated id -> "spent", ["attempt",`Int id] in
   `Assoc (["v",`Int 1;"kind",json_str kind;"reason",json_str note] @ fields)
   |> Yojson.Safe.to_string
@@ -487,7 +487,7 @@ let decode_wave slug raw =
           Pending (id,receipt,desk,digest)
       | "pass" -> let+ id = attempt and+ receipt = req_non_empty_string "receipt" in Passed (id,receipt)
       | "challenge" ->
-          let+ id = attempt and+ child = req_non_empty_string "child"
+          let+ id = attempt and+ child = string_list_field ~allow_empty:true "children"
           and+ result = req_non_empty_string "result" in Challenged (id,child,result)
       | "spent" -> let+ id = attempt in Invalidated id
       | _ -> fun _ -> Error ["unknown wave operation"]) in

@@ -384,6 +384,13 @@ EOF
   refused attempt
   review drift ship
   refused attempt
+  review lostlaunch ship
+  rm "$evidence_dir/dispatch.json"
+  refused attempt
+  review lostlaunch ship
+  refused attempt
+  review " padded " ship
+  refused attempt
   review independent ship
   cp "$index" "$cap/valid"
   jq '.attempt+=1' "$cap/valid" >"$index"
