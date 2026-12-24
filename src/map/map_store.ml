@@ -184,9 +184,13 @@ let optional_blob root revision path =
   match revision with
   | None -> Ok None
   | Some commit ->
-      let* entry = git_read root path ["ls-tree"; "-z"; commit; "--"; path] in
+      let* entry = git_read root path ["ls-tree"; "-z"; "-l"; commit; "--"; path] in
       if entry = "" then Ok None
-      else let+ file = blob ~root ~commit path in Some file.bytes
+      else
+        let* _,oid,size = Code_lookup_io.tree_entry path entry in
+        let* bytes = git_read root path ["cat-file";"blob";oid] in
+        if String.length bytes = size then Ok (Some bytes)
+        else invalid path "Incomplete blob"
 
 (* Read configuration from the committed default branch, never from the
    candidate. A checkout override is not a change to the approval root. *)
@@ -232,9 +236,9 @@ let custom_default root =
 
 let approval_root root =
   let* master = fresh_tip ~root "master" in
+  if master <> None then Ok (Default "master") else
   let* main = fresh_tip ~root "main" in
-  if master <> None then Ok (Default "master") else if main <> None then Ok (Default "main")
-  else custom_default root
+  if main <> None then Ok (Default "main") else custom_default root
 
 let target_branch root default =
   let* head = fresh_tip ~root default in

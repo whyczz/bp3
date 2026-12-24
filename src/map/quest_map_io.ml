@@ -1174,7 +1174,10 @@ let gate_output command output =
               | x::xs,y::ys when x=y -> drop xs ys
               | _ -> true in
             echo<>[] && drop echo tokens in
-      result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
+      let printable = function
+        | '\n' | '\r' | '\t' -> true
+        | c -> Char.code c >= 32 && Char.code c <> 127 in
+      String.for_all printable output && result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
         (" "^String.concat " " tokens))
 
 let validate_gate ~slug ~directory ~attempt ~subject ~source name =

@@ -9,7 +9,11 @@ bin="$root/_build/default/src/quest/main.exe"
 [ -x "$bin" ] || { echo "build first: dune build src/quest/main.exe" >&2; exit 2; }
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  if [[ -n ${proof_pid:-} ]]; then wait "$proof_pid" 2>/dev/null || :; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -65,6 +69,209 @@ cat > "$repo/docs/maps/demo/map.json" <<'EOF'
 EOF
 
 git -C "$repo" add -A && git -C "$repo" commit -qm "init fixture"
+
+# Run the isolated proof repo alongside the legacy cases. Copy its inputs
+# before any legacy mutations; join and require success before reporting OK.
+# Reviewed waves bind an actual coordinator capture to one opening.
+mkdir -p "$work/proof/docs/quests"
+cp -R "$repo/plans" "$work/proof/"
+cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
+(
+  set -euo pipefail
+  proof_cmd() {
+    HOME="$work/proof-home" BP3_DB="$work/${ledger:-proof}.sqlite" BP3_DESKS_DIR="$work/proof-desks" BP3_ROOT="$PWD" "$bin" "$@"
+  }
+  mkdir -p "$work/proof-home" "$work/proof/docs/maps/proof" "$work/proof/docs/quests" "$work/captures"
+  cd "$work/proof"
+  git init -q -b master
+  git config user.email test@example.org
+  git config user.name Tester
+  printf '%s\n' '{"version":1,"repo":"proof","lifecycle":"alpha","execution":{"gate":"./gate.sh"}}' > backpack.json
+  printf '%s\n' '#!/bin/sh' 'test -f source && echo assembled' >gate.sh
+  chmod +x gate.sh
+  cat >docs/maps/proof/map.json <<'EOF'
+{"version":1,"id":"proof","title":"Wave","context":"c","status":"proposed","tldr":"t",
+ "tracks":[{"id":"core","title":"Core"},{"id":"integration","title":"Last"}],
+ "quests":[{"slug":"q1","track":"core","summary":"a","owns":["source"]},
+           {"slug":"q2","track":"integration","summary":"b","depends_on":["q1"],"owns":["final"]}]}
+EOF
+  git add . && git commit -qm approved
+  approved=$(git rev-parse HEAD)
+  git switch -qc map/proof
+  proof_cmd map start proof >/dev/null
+  proof_cmd q c --file docs/quests/q1/quest.json --base map/proof >/dev/null
+  git switch -qc quest/q1
+  echo yes >source
+  git add source && git commit -qm source
+  proof_cmd q q1 n n1 e handoff --commit HEAD --reason built >/dev/null
+  git switch -q map/proof
+  git merge -q --no-ff -m assembled quest/q1
+  sha=$(git rev-parse HEAD)
+  proof_cmd map merged proof --quest q1 --commit "$sha" --reason assembled >/dev/null
+  cap="$work/captures"
+  index="$cap/evidence.json"
+  pass() { proof_cmd map wave-pass proof --wave "${W:-1}" --commit "${S:-$sha}" --reason green "$@"; }
+  attempt() { pass --evidence "$index"; }
+  refused() {
+    local out
+    if out=$("$@"); then fail "accepted: $out"; fi
+    jq -e '.ok==false and .error.code!=null' <<<"$out" >/dev/null || fail "bad refusal: $out"
+  }
+  opening() {
+    echo '{"phase":"open"}' >"$index"
+    attempt >"$cap/open"
+    evidence_dir=$(jq -er .directory "$cap/open")
+    mkdir -p "$evidence_dir"
+    jq -e --arg s "$sha" '.event=="wave_start" and .candidate.source==$s and .candidate.gate=="./gate.sh"' "$cap/open" >/dev/null
+  }
+  seal() {
+    local digest
+    digest=$(shasum -a 256 "$evidence_dir/gate.json" | awk '{print $1}')
+    jq --arg hash "$digest" '{binding,files:{"gate.json":$hash}}' "$cap/open" >"$evidence_dir/retained.json"
+  }
+  capture() {
+    local before output
+    before=$(git rev-parse HEAD)
+    test -z "$(git status --porcelain)"
+    output=$(./gate.sh)
+    test -z "$(git status --porcelain)"
+    jq --arg before "$before" --arg after "$(git rev-parse HEAD)" --arg output "$output" \
+      '{attempt,binding,command:.candidate.gate,exit:0,output:$output,head_before:$before,head_after:$after,clean_before:true,clean_after:true}' "$cap/open" >"$evidence_dir/gate.json"
+    seal
+    jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
+  }
+  refused pass
+  opening
+  capture
+  S=$approved refused attempt
+  refused attempt
+  opening
+  capture
+  git branch -f master "$sha"
+  refused attempt
+  git branch -f master "$approved"
+  refused attempt
+  opening
+  capture
+  git branch -f master "$(git commit-tree 'HEAD^{tree}' -m divergent)"
+  cp "$index" "$cap/before"
+  echo '{"phase":"open"}' >"$index"
+  refused attempt
+  git branch -f master "$approved"
+  cp "$cap/before" "$index"
+  refused attempt
+  opening
+  capture
+  git branch -f master "$(git commit-tree "$(git mktree </dev/null)" -m missing)"
+  refused attempt
+  git branch -f master "$approved"
+  refused attempt
+  opening
+  capture
+  jq '.output="command: ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  refused attempt
+  opening
+  capture
+  jq '.output="command:\n  ./gate.sh\n$ ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  refused attempt
+  opening
+  capture
+  jq '.output="command:./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  out=$(attempt) && fail "compact label advanced wave"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
+  opening # still at wave one
+  capture
+  jq '.output="\u001b[32mcommand:./gate.sh\u001b[0m"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  out=$(attempt) && fail "colored label advanced wave"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
+  opening
+  capture
+  cp "$evidence_dir/gate.json" "$cap/old.json"
+  opening
+  jq --slurpfile fresh "$cap/open" '.attempt=$fresh[0].attempt | .binding=$fresh[0].binding' "$cap/old.json" >"$evidence_dir/gate.json"
+  jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
+  refused attempt
+  echo '{"phase":"open","phase":"open"}' >"$index"
+  refused attempt
+  echo '{"phase":"open"}' >"$index"
+  W=2 refused attempt
+  S=$(git rev-parse master) refused attempt
+  touch dirty
+  refused attempt
+  rm dirty
+  opening
+  capture
+  jq '.exit=1' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  refused attempt
+  opening
+  capture
+  test -r "$evidence_dir/../${evidence_dir##*/}/gate.json"
+  jq --arg path "../${evidence_dir##*/}/gate.json" '.gate=$path' "$index" >"$cap/bad" && mv "$cap/bad" "$index"
+  refused attempt
+  opening
+  capture
+  cp "$evidence_dir/gate.json" "$cap/stale"
+  cp "$index" "$cap/old"
+  opening
+  cp "$cap/old" "$index"
+  refused attempt
+  capture
+  cp "$cap/stale" "$evidence_dir/gate.json"
+  refused attempt
+  capture
+  refused attempt
+  opening
+  capture
+  jq '.output=.command' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  refused attempt
+  opening
+  capture
+  mv "$evidence_dir/gate.json" "$evidence_dir/saved" && ln -s saved "$evidence_dir/gate.json"
+  cmp "$evidence_dir/gate.json" "$evidence_dir/saved"
+  refused attempt
+  rm "$evidence_dir/gate.json"
+  opening
+  capture
+  attempt | jq -e '.event=="wave_pass" and .next_wave==2 and .proof>.attempt' >/dev/null
+  refused attempt
+  opening
+  capture
+  attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
+  proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="wave_pass" and .reason=="green")]|length==2' >/dev/null
+
+  # Rehearse a legacy activation without importing a pre-pin reason as proof.
+  (
+    ledger=legacy
+    git switch -q master
+    jq '(.tracks[1].id,.quests[1].track)="last"' docs/maps/proof/map.json >new
+    mv new docs/maps/proof/map.json
+    git commit -qam legacy
+    git branch -f map/proof HEAD
+    proof_cmd map start proof >/dev/null
+    proof_cmd q c --file docs/quests/q1/quest.json >/dev/null
+    git switch -q quest/q1
+    proof_cmd q q1 n n1 e handoff --commit HEAD --reason built >/dev/null
+    git switch -q master
+    proof_cmd map merged proof --quest q1 --commit "$sha" --reason merged >/dev/null
+    pass | jq -e '.next_wave==2' >/dev/null
+    git switch -q --detach "$approved"
+    git branch -f master "$approved"
+    git branch -f map/proof "$sha"
+    git switch -q map/proof
+    refused pass
+    proof_cmd map start proof >/dev/null
+    opening
+    capture
+    attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
+  )
+) &
+proof_pid=$!
 
 # 0. Clean-slate SQLite active map: before start, zero-arg `bp3 map r` refuses E_NOT_FOUND; `bp3 map start demo` activates in SQLite keeping map.json untouched (proposed), and is idempotent
 rc=0; out=$(bp3_cmd map r 2>&1) || rc=$?
@@ -1200,195 +1407,5 @@ done
   [ "$(git worktree list --porcelain | grep -c '^worktree ')" = 1 ] || fail "residual desk"
   "$bin" harness desk list | jq -e '.worktrees==[]' >/dev/null
 )
-# Reviewed waves bind an actual coordinator capture to one opening.
-(
-  proof_cmd() {
-    HOME="$work/proof-home" BP3_DB="$work/${ledger:-proof}.sqlite" BP3_DESKS_DIR="$work/proof-desks" BP3_ROOT="$PWD" "$bin" "$@"
-  }
-  mkdir -p "$work/proof-home" "$work/proof/docs/maps/proof" "$work/proof/docs/quests" "$work/captures"
-  cp -R "$repo/plans" "$work/proof/"
-  cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
-  cd "$work/proof"
-  git init -q -b master
-  git config user.email test@example.org
-  git config user.name Tester
-  printf '%s\n' '{"version":1,"repo":"proof","lifecycle":"alpha","execution":{"gate":"./gate.sh"}}' > backpack.json
-  printf '%s\n' '#!/bin/sh' 'test -f source && echo assembled' >gate.sh
-  chmod +x gate.sh
-  cat >docs/maps/proof/map.json <<'EOF'
-{"version":1,"id":"proof","title":"Wave","context":"c","status":"proposed","tldr":"t",
- "tracks":[{"id":"core","title":"Core"},{"id":"integration","title":"Last"}],
- "quests":[{"slug":"q1","track":"core","summary":"a","owns":["source"]},
-           {"slug":"q2","track":"integration","summary":"b","depends_on":["q1"],"owns":["final"]}]}
-EOF
-  git add . && git commit -qm approved
-  approved=$(git rev-parse HEAD)
-  git switch -qc map/proof
-  proof_cmd map start proof >/dev/null
-  proof_cmd q c --file docs/quests/q1/quest.json --base map/proof >/dev/null
-  git switch -qc quest/q1
-  echo yes >source
-  git add source && git commit -qm source
-  proof_cmd q q1 n n1 e handoff --commit HEAD --reason built >/dev/null
-  git switch -q map/proof
-  git merge -q --no-ff -m assembled quest/q1
-  sha=$(git rev-parse HEAD)
-  proof_cmd map merged proof --quest q1 --commit "$sha" --reason assembled >/dev/null
-  cap="$work/captures"
-  index="$cap/evidence.json"
-  pass() { proof_cmd map wave-pass proof --wave "${W:-1}" --commit "${S:-$sha}" --reason green "$@"; }
-  attempt() { pass --evidence "$index"; }
-  refused() {
-    local out
-    if out=$("$@"); then fail "accepted: $out"; fi
-    jq -e '.ok==false and .error.code!=null' <<<"$out" >/dev/null || fail "bad refusal: $out"
-  }
-  opening() {
-    echo '{"phase":"open"}' >"$index"
-    attempt >"$cap/open"
-    evidence_dir=$(jq -er .directory "$cap/open")
-    mkdir -p "$evidence_dir"
-    jq -e --arg s "$sha" '.event=="wave_start" and .candidate.source==$s and .candidate.gate=="./gate.sh"' "$cap/open" >/dev/null
-  }
-  seal() {
-    local digest
-    digest=$(shasum -a 256 "$evidence_dir/gate.json" | awk '{print $1}')
-    jq --arg hash "$digest" '{binding,files:{"gate.json":$hash}}' "$cap/open" >"$evidence_dir/retained.json"
-  }
-  capture() {
-    local before output
-    before=$(git rev-parse HEAD)
-    test -z "$(git status --porcelain)"
-    output=$(./gate.sh)
-    test -z "$(git status --porcelain)"
-    jq --arg before "$before" --arg after "$(git rev-parse HEAD)" --arg output "$output" \
-      '{attempt,binding,command:.candidate.gate,exit:0,output:$output,head_before:$before,head_after:$after,clean_before:true,clean_after:true}' "$cap/open" >"$evidence_dir/gate.json"
-    seal
-    jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
-  }
-  refused pass
-  opening
-  capture
-  S=$approved refused attempt
-  refused attempt
-  opening
-  capture
-  git branch -f master "$sha"
-  refused attempt
-  git branch -f master "$approved"
-  refused attempt
-  opening
-  capture
-  git branch -f master "$(git commit-tree 'HEAD^{tree}' -m divergent)"
-  cp "$index" "$cap/before"
-  echo '{"phase":"open"}' >"$index"
-  refused attempt
-  git branch -f master "$approved"
-  cp "$cap/before" "$index"
-  refused attempt
-  opening
-  capture
-  git branch -f master "$(git commit-tree "$(git mktree </dev/null)" -m missing)"
-  refused attempt
-  git branch -f master "$approved"
-  refused attempt
-  opening
-  capture
-  jq '.output="command: ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
-  seal
-  refused attempt
-  opening
-  capture
-  jq '.output="command:\n  ./gate.sh\n$ ./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
-  seal
-  refused attempt
-  opening
-  capture
-  jq '.output="command:./gate.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
-  seal
-  out=$(attempt) && fail "compact label advanced wave"
-  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
-  opening # still at wave one
-  capture
-  cp "$evidence_dir/gate.json" "$cap/old.json"
-  opening
-  jq --slurpfile fresh "$cap/open" '.attempt=$fresh[0].attempt | .binding=$fresh[0].binding' "$cap/old.json" >"$evidence_dir/gate.json"
-  jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
-  refused attempt
-  echo '{"phase":"open","phase":"open"}' >"$index"
-  refused attempt
-  echo '{"phase":"open"}' >"$index"
-  W=2 refused attempt
-  S=$(git rev-parse master) refused attempt
-  touch dirty
-  refused attempt
-  rm dirty
-  opening
-  capture
-  jq '.exit=1' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
-  seal
-  refused attempt
-  opening
-  capture
-  test -r "$evidence_dir/../${evidence_dir##*/}/gate.json"
-  jq --arg path "../${evidence_dir##*/}/gate.json" '.gate=$path' "$index" >"$cap/bad" && mv "$cap/bad" "$index"
-  refused attempt
-  opening
-  capture
-  cp "$evidence_dir/gate.json" "$cap/stale"
-  cp "$index" "$cap/old"
-  opening
-  cp "$cap/old" "$index"
-  refused attempt
-  capture
-  cp "$cap/stale" "$evidence_dir/gate.json"
-  refused attempt
-  capture
-  refused attempt
-  opening
-  capture
-  jq '.output=.command' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
-  seal
-  refused attempt
-  opening
-  capture
-  mv "$evidence_dir/gate.json" "$evidence_dir/saved" && ln -s saved "$evidence_dir/gate.json"
-  cmp "$evidence_dir/gate.json" "$evidence_dir/saved"
-  refused attempt
-  rm "$evidence_dir/gate.json"
-  opening
-  capture
-  attempt | jq -e '.event=="wave_pass" and .next_wave==2 and .proof>.attempt' >/dev/null
-  refused attempt
-  opening
-  capture
-  attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
-  proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="wave_pass" and .reason=="green")]|length==2' >/dev/null
-
-  # Rehearse a legacy activation without importing a pre-pin reason as proof.
-  (
-    ledger=legacy
-    git switch -q master
-    jq '(.tracks[1].id,.quests[1].track)="last"' docs/maps/proof/map.json >new
-    mv new docs/maps/proof/map.json
-    git commit -qam legacy
-    git branch -f map/proof HEAD
-    proof_cmd map start proof >/dev/null
-    proof_cmd q c --file docs/quests/q1/quest.json >/dev/null
-    git switch -q quest/q1
-    proof_cmd q q1 n n1 e handoff --commit HEAD --reason built >/dev/null
-    git switch -q master
-    proof_cmd map merged proof --quest q1 --commit "$sha" --reason merged >/dev/null
-    pass | jq -e '.next_wave==2' >/dev/null
-    git switch -q --detach "$approved"
-    git branch -f master "$approved"
-    git branch -f map/proof "$sha"
-    git switch -q map/proof
-    refused pass
-    proof_cmd map start proof >/dev/null
-    opening
-    capture
-    attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
-  )
-)
+wait "$proof_pid"
 echo "map suite: ok"
