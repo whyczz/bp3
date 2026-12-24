@@ -1,0 +1,808 @@
+{
+  "version": 1,
+  "quest": "2026-12-24-bring-yap-home",
+  "status": "proposed",
+  "date": "2026-12-24",
+  "title": "Bring Yap home",
+  "tldr": "Ship all 23 portable skills from bp3 without changing ordinary installs, losing voice settings or overwriting local edits.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Two publishers own complementary planning skills. A change to /red-ink and /auto-red-ink currently needs two releases, and copying the files into core would silently change installation behavior.",
+      "goal": "One authored tree, one bp3 release, explicit portable delivery. A person can install just the portable set and use it without an initialized project, live bp3 process or hooks.",
+      "demo": [
+        "In a temporary checkout without the old repo, list the portable set from source and from an isolated installed bp3. Both yield 23 distinct IDs including auto-red-ink.",
+        "Preview and then apply an upgrade to a disposable Pi home with an existing Yap lock, both guides and personal notes. Rerun: no changes. Ordinary init still installs no portable skills or voice.",
+        "Package all five harnesses from the same staged release. Resolve one Pi auto-red-ink skill with its slash prompt, separate from core red-ink. Repeat with a modified destination: refusal, user bytes intact."
+      ],
+      "success_picture": [
+        "One command family replaces check, list, new, render, plugin and install. No source lookup, second release version or dependency on the old checkout after importing.",
+        "All 23 static contracts remain available. No unrequested voice changes. No removal by name alone. Parity and tested recovery precede a separately authorized retirement."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Alpha bp3 at c1b6b4b0, no repo domains or uses_tools. Codebase-spirit, external-sota and simplifier inspected the signed stack and beta bp3-yap-skills v0.3.0 at ea8eacf0c8f7e98bedb627b6d6920e3f3b9ef358 (skills tree aeccd4669528165af4001029a1f1780b94dc031e). Current 11 core + 3 dev IDs do not intersect 23 portable IDs. External evidence: README.md, scripts/{yap,common.sh,install.sh}, harnesses.json, retired-skills.json, templates/skill.md, test/{test_yap.sh,pi-discovery.mjs}, Makefile. No external repo edits.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/skills/dune",
+          "src/skills/skills.ml",
+          "src/skills/skills_io.ml",
+          "src/cli/bp3_cli.ml",
+          "scripts/install-bp3.sh",
+          "test/unit/test_cli_control.ml",
+          "test/unit/test_skills.ml",
+          "test/suites.tsv",
+          "skills/add-yap-skill/SKILL.md",
+          "skills/warden/SKILL.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://agentskills.io/specification",
+            "takeaway": "Keep SKILL.md and relative resource semantics; consuming a static skill need not run its publisher."
+          },
+          {
+            "source": "https://code.claude.com/docs/en/skills",
+            "takeaway": "Installed bytes alone do not prove discovery; check scope and shadowing."
+          },
+          {
+            "source": "https://docs.github.com/en/repositories/archiving-a-github-repository/archiving-repositories",
+            "takeaway": "Verify the successor and leave redirection before considering a reversible read-only archive."
+          }
+        ],
+        "constraints_challenged": [
+          "A single source tree does not imply a single install policy. The existing two-way partition in test/unit/test_cli_control.ml:453 cannot express portable opt-in.",
+          "The old retirement list includes red-ink because it moved to bp3. Its active owner wins. Do not union removal sets.",
+          "Retire a distribution, not the historical repository. Release docs and prior Quest Books stay at their original revision."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Hold the entire quest before /induct until an owner-authorized engineering-blueprints release including integrated-review is landed on the intended master. Verify reachability, installed and built versions, skill rosters, checks, protected paths, current rules and any required blueprint pins/ratings. Revise the book and re-review material drift before activation. No active map desk as a dependency.",
+        "At import require an independently available read-only pinned Git object; compare upstream tip, tag and exact regular blobs. Stop for review on any drift; no silent omissions. Thereafter builds and tests use only bp3.",
+        "Migrate user-facing skills, authoring template and guides, fixtures, native target metadata, lock and retirement behavior, plugin generation and release documentation. Treat source as data; port behavior rather than running upstream scripts in builds.",
+        "Owner choice: one bp3 skills command with explicit portable installations. The standalone distributor is superseded after parity. Use the dated approval for the skill policy in the signed Repo Book before exposing it."
+      ],
+      "out": [
+        "Do not touch another checkout, historical ledgers, tags, remotes, CI credentials or real user homes. No external publication, archive or deletion via quest nodes. No shim, global default enrollment, new top-level command, hook framework, package dependency or skill Marketplace.",
+        "No Auto-Warden or taste review changes here. Transfer auto-red-ink intact first. No adoption of third-party or generated tool skills."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 skills list --portable [--format json|table|list]; bp3 skills check --portable; bp3 skills new ID --portable --description TEXT (self checkout only). Keep existing core and dev forms and their outputs. New scaffolds are not implicitly in the roster.",
+        "bp3 skills render|package --portable --harness H --out DIR. H = pi|claude|codex|muse|gemini|all. Require one selector, no lists or repeated flags. all is for render and package only. Empty/new output only, never in the source tree.",
+        "bp3 skills install --portable --harness H (--global [--target BASE] | --project --target DIR) [--dry-run] [--no-voice]. Install exactly one named harness at a time. Repeat explicitly for another. Reject reuse of the same physical project skills root by another harness, even on later calls. Reject --force: no automatic replacement of edited files. Plain install, init, prune-local, tool and registry behavior remain separate."
+      ],
+      "outputs": [
+        "List stable IDs in byte order; table on TTY, one JSON value on pipes. New machine operations return one object {ok,operation,version,items:[{harness,path,action,reason}]} with only relevant fields, no user content. Dry-run uses identical planning and validations with no destination writes. Existing check --frontmatter stays unchanged.",
+        "Actions: create, replace, keep, remove, preserve, refuse. Preview names concrete paths and reasons. Package writes a fresh static tree per harness, not user settings. No ordinary project mutation when listing or packaging."
+      ],
+      "error_codes": [
+        "Exit 0 success; 2 E_USAGE malformed arguments or E_NOT_FOUND missing explicit source; 1 E_INVALID_CONFIG bad metadata, E_PROTECTED_FILE foreign/edited destination or unsafe path, E_CONFLICT overlapping roots/stale inputs, E_IO read/write or recovery failure. Refusal gives safe facts, remediation and affected paths. No raw lock contents."
+      ]
+    },
+    "design": {
+      "summary": "Keep the existing bp3_skills feature library. Extend its pure planning and thin I/O split with a portable payload and a separate destination policy. One catalog, one plan per set of physical destinations, one version.",
+      "data_models": [
+        "family = Core | Dev | Portable. Portable IDs are an explicit opt-in policy, not every directory outside the first two sets. Every tracked source has exactly one family. List, packaging and installation all consume this roster. A temporary missing import during the preparatory node is not a public partial release.",
+        "Pinned portable set: add-skill, anon-writer, ask, auto-red-ink, code-reviewer, code-writer, commit, debug, design, diff, dossier, expert-cli, expert-ui, iiuc, python-pseudocode-writer, red-chair, red-chair-design, red-ink-diff, search, swipe, teach, tldr, verify. Track provenance and source fingerprints at cutover; fixtures pin the baseline, not an eternal count for future additions.",
+        "Portable target = {harness; scope; skills_root; prompts_root option; settings option; instructions}. Default global bases: Pi PI_CODING_AGENT_DIR or ~/.pi/agent; Claude ~/.claude; Codex ~/.agents with instructions at CODEX_HOME or ~/.codex; Muse XDG_CONFIG_HOME/muse or ~/.config/muse; Gemini ~/.gemini/config. Project directories: .pi/skills, .claude/skills, or .agents/skills for the other three. Use the upstream instruction filenames and explicit base override rules. Never add gemini as a global alias for agy.",
+        "Each change has an expected pre-image (absent or checked bytes), intended bytes or explicit retirement, owner and reason. Preserve yap-skills.lock.json under its original skills root, prior file keys, compatible fingerprints and append-only removals. Decode as untrusted data; derive legal paths from typed destinations, never from lock keys. No new ownership DB."
+      ],
+      "state_machine": [
+        "Discover → validate all inputs → derive payload → group physical paths → preflight all destinations → preview or apply → verify. Preflight refusal changes nothing. Re-read pre-images before each replacement. Stage siblings privately, rename per file, publish ownership last. No claim of atomic multi-directory replacement.",
+        "Retain a private recovery inventory with pre/post bytes and absence for an interrupted apply until verification; refuse overlapping unfinished work. On ordinary error restore only still-matching writes. On interruption require explicit operator recovery from the inventory before retry; never auto-replay uncertain writes. Refuse concurrent operations on the same destination, including shared instruction paths. On interruption return the private 0700 inventory directory path, never the contents. Document how to compare expected before/after and current bytes for each legal path, restore matching post-images only, preserve and explicitly reconcile intervening personal edits, and move the recovery marker aside only after confirming a consistent lock and files. No new restore verb.",
+        "Release rehearsal in private HOME/PREFIX first. After normal owner release, separately verify tag, payload version/inventory and PATH command, then opt-in dogfood, redirect old users and request owner disposition of the old publisher. No archive during implementation."
+      ],
+      "functions": [
+        "Skills.family_of_id validates membership. Portable_skill.payload emits static bytes and prompt wrappers; Portable_skill.targets resolves explicitly supplied home and scope facts. Reuse Skills validation and settings helpers where semantics match.",
+        "Portable_install.plan checks ownership; merge_voice and merge_settings produce at most one edit per physical file. Portable_install_io.apply owns locks, pre-image checks, recovery and effects. The CLI only parses, invokes and renders. Use .mli at effect boundaries, applicative Json_decode for independent fields and Syntax.Result_syntax for dependent checks."
+      ],
+      "layout": [
+        "Keep src/skills/dune unwrapped for existing callers. Portable_skill, Portable_install and Portable_install_io describe distinct responsibilities in that shared namespace. No new library or global Store. Use one skills/<id>/SKILL.md tree, not nested copies of another repo.",
+        "test/unit owns semantic cases. test/skills.sh and test/install.sh own installed binary and process behavior. Sequence shared registration files. One grade gate at a time in each desk. Dedicated skill-only changes include their fixture updates, no src/ or scripts/.",
+        "Shared test/unit/dune, test/unit/test_skills.ml and installer registrations must be serialized even when branches are ready. Separate pure target resolution from payload generation because native scope collisions and manifest validity have independent counterexamples."
+      ],
+      "names": [
+        "portable = static, human-invoked, explicitly delivered. Core and dev retain existing meanings. package creates a harness-native plugin directory. render creates the unpackaged resource layout.",
+        "Keep user-facing skill IDs, Pi slash prompts and existing lock/voice marker strings as compatibility data, not a second command."
+      ],
+      "concepts": [
+        "Publishing a skill does not install it. Installing the two guides does not grant permission to overwrite surrounding instructions. A local fingerprint proves unchanged content only in conjunction with verified scope, known path and prior managed provenance."
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Two project targets share .agents/skills or one path traverses a symlink.",
+          "mitigation": "Reject overlap and unsafe ancestors before any write. Merge only intentional shared configuration with identical output."
+        },
+        {
+          "scenario": "Old release binary looks at a newer skills tree.",
+          "mitigation": "Bind binary and payload to one source commit and release version. Refuse mismatches before replacing an existing installation."
+        }
+      ],
+      "diagrams": [
+        {
+          "title": "One source, distinct delivery",
+          "format": "ascii",
+          "lines": [
+            "skills/ -> family -> core / dev -> existing install",
+            "                  -> portable -> render / package",
+            "                              -> plan -> preview | apply -> verify"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Copy every imported skill into core or keep a second Yap executable.",
+          "why_rejected": "The first changes defaults in every user home. The second preserves the split distribution that caused the handoff."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Ownership",
+        "before": "Two repos publish related reviewers.",
+        "after": "One source, release and command. Keep the old repo readable. No distribution from a second tree.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Authoring",
+        "before": "Two gatekeepers point to different repos.",
+        "after": "Use portable add-skill for proposals and examples. Local dev add-yap-skill owns only bp3-specific family registration, collision, packaging and release checks: useful without portable enrollment, not a forwarding alias or separate scaffolder. Keep add-bp3-skill for core/dev.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Cutover safety",
+        "before": "A preflight was mistaken for transactionality.",
+        "after": "Test both before-write refusal and partial-apply recovery with changed user files. Retain working release until verified.",
+        "date": "2026-12-24"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Two active inventories would drift.",
+          "evidence": "src/skills/skills.ml:5; upstream scripts/common.sh:39",
+          "disposition": "settled",
+          "resolution": "One source and one family decision. No second CLI or release."
+        },
+        {
+          "id": "simplifier.simplify",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Installation ownership differs from source ownership.",
+          "evidence": "src/skills/skills_io.ml:202; upstream scripts/install.sh",
+          "disposition": "settled",
+          "resolution": "Require pre-image and owner checks. Keep packaging pure."
+        },
+        {
+          "id": "constraints.stack",
+          "rule_id": "constraints.stack",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Changing delivery policy silently would bypass the signed stack.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Keep existing skills command family; record only the approved portable scope before implementation. No external tooling imported."
+        },
+        {
+          "id": "common-sense.packaging",
+          "rule_id": "common-sense.packaging",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A package may render yet be undiscoverable.",
+          "evidence": "test/pi-e2e.sh; upstream test/test_yap.sh",
+          "disposition": "settled",
+          "resolution": "Use discovery and manifest fixtures and label the evidence honestly."
+        },
+        {
+          "id": "source.retirement",
+          "rule_id": "source.retirement",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Retiring the project immediately risks losing the only working installer.",
+          "evidence": "scripts/install-bp3.sh:45; upstream retired-skills.json",
+          "disposition": "settled",
+          "resolution": "Release and prove delivery first. Archive only after an owner decision; keep history."
+        },
+        {
+          "id": "red-chair.intermediate",
+          "rule_id": "red-chair.intermediate",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Changing a linked assertion before its guide breaks the intermediate gate.",
+          "evidence": "test/unit/test_skills.ml:493",
+          "disposition": "settled",
+          "resolution": "guide.1 owns both mirrored instructions and test. cli.1 owns template and scaffold fixture."
+        },
+        {
+          "id": "red-chair.recovery",
+          "rule_id": "red-chair.recovery",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An interrupted install could block indefinitely.",
+          "evidence": "apply.1; scripts/install-bp3.sh",
+          "disposition": "settled",
+          "resolution": "Name the guarded recovery inventory and completion condition. Test edited-file preservation and retry under isolated roots."
+        },
+        {
+          "id": "ocaml-taste.preflight-isolation",
+          "rule_id": "ocaml-taste.preflight-isolation",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Default install validates unselected portable files.",
+          "evidence": "src/skills/skills_io.ml:273",
+          "disposition": "settled",
+          "resolution": "Separate full catalog checks from install preflight in source.1."
+        },
+        {
+          "id": "ocaml-taste.ambiguous-settings",
+          "rule_id": "ocaml-taste.ambiguous-settings",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Duplicate settings keys lose data under replace-all.",
+          "evidence": "src/skills/skills.ml:121,202",
+          "disposition": "settled",
+          "resolution": "Check duplicates before merge; add no-write sentinel regression."
+        },
+        {
+          "id": "ocaml-taste.payload-identity",
+          "rule_id": "ocaml-taste.payload-identity",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An override can separate payload from release metadata.",
+          "evidence": "src/skills/skills_io.ml:113,151",
+          "disposition": "settled",
+          "resolution": "Bind exact bytes and selected metadata at runtime, not just in the release script."
+        },
+        {
+          "id": "simplifier.delete",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A forwarding dev skill adds a second route for no benefit.",
+          "evidence": "src/skills/skills.ml; skills/add-yap-skill/SKILL.md",
+          "disposition": "settled",
+          "resolution": "Delete duplicated authoring steps. Retain only local registration duties because contributors need that checklist without opt-in."
+        },
+        {
+          "id": "simplifier.cut",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Repeated selectors introduce avoidable multi-root coordination.",
+          "evidence": "contract.inputs",
+          "disposition": "settled",
+          "resolution": "One install per named harness. Batch only render/package via all. No installed scaffold template."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-source-1-partition-skill-sources",
+        "node": "source.1",
+        "title": "partition-skill-sources",
+        "tldr": "Give core, dev and portable skills distinct installation policies before the first import.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Give core, dev and portable skills distinct installation policies before the first import.",
+        "output": "src/skills/skills.ml, test/unit/test_cli_control.ml, test/unit/test_skills.ml, context.json, src/skills/skills_io.ml",
+        "acceptance": {
+          "objective": "Give core, dev and portable skills distinct installation policies before the first import.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_cli_control.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "An isolated fixture with a portable source passes exclusive classification but is absent from default installs. Unknown and doubly classified sources fail. Existing self and host matrix passes before import. A malformed portable fixture fails explicit validation without blocking ordinary init. Invalid core or dev files still refuse before writes.",
+          "trace": [
+            "src/skills/skills.ml",
+            "test/unit/test_cli_control.ml",
+            "test/unit/test_skills.ml",
+            "context.json",
+            "src/skills/skills_io.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Existing core/dev rosters, pinned import list and the reviewed portable scope."
+            ],
+            "outputs": [
+              "Give core, dev and portable skills distinct installation policies before the first import."
+            ]
+          },
+          "design": {
+            "summary": "Give core, dev and portable skills distinct installation policies before the first import.",
+            "functions": [
+              "Teach the scoped policy before changing the protected Repo Book. Use a dated actual owner signoff, not an inferred quote. No added language, library or top-level command.",
+              "Skills.family_of_id and the three-way partition check reject unknowns, duplicates and overlapping owners. Reserve the 23 IDs for the upcoming import; no new public command yet.",
+              "Split full source validation from default-install preflight in Skills_io. Ordinary install validates core and dev as before but excludes portable sources. Retain full validation in lint, release and explicit checks; update both partition fixtures. Ignore no unknown families."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-source-2-import-portable-skills",
+        "node": "source.2",
+        "title": "import-portable-skills",
+        "tldr": "Import 23 verified Markdown sources without activating any portable destination.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-source-1-partition-skill-sources"
+        ],
+        "intent": "Import 23 verified Markdown sources without activating any portable destination.",
+        "output": "skills/<portable-id>/SKILL.md, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Import 23 verified Markdown sources without activating any portable destination.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_skills.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Compare the full set and original bytes at import, require all IDs and valid frontmatter, and prove the default install skips them. Later reviewed edits change only the named instructions; keep import equality as commit evidence, not a perpetual body freeze.",
+          "trace": [
+            "skills/<portable-id>/SKILL.md",
+            "test/unit/test_skills.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The exact ID set in design.data_models and regular Git blobs at the pinned source."
+            ],
+            "outputs": [
+              "Import 23 verified Markdown sources without activating any portable destination."
+            ]
+          },
+          "design": {
+            "summary": "Import 23 verified Markdown sources without activating any portable destination.",
+            "functions": [
+              "For each enumerated ID copy only skills/<id>/SKILL.md verbatim. Check bp3 frontmatter first; stop and review any nonportable source. Snapshot source provenance in the test fixture. Do not copy generated output, hooks or archives."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-target-1-resolve-portable-destinations",
+        "node": "target.1",
+        "title": "resolve-portable-destinations",
+        "tldr": "Resolve native roots without changing core harness behavior or sharing a writable skill directory.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-source-1-partition-skill-sources"
+        ],
+        "intent": "Resolve native roots without changing core harness behavior or sharing a writable skill directory.",
+        "output": "src/skills/portable_skill.ml, test/unit/test_portable_skill.ml, test/unit/dune",
+        "acceptance": {
+          "objective": "Resolve native roots without changing core harness behavior or sharing a writable skill directory.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_portable_skill.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Table-test all ten harness/scope pairs, Pi, Codex and XDG overrides and the Codex/Muse shared project refusal. Existing core agy and registry paths do not change.",
+          "trace": [
+            "src/skills/portable_skill.ml",
+            "test/unit/test_portable_skill.ml",
+            "test/unit/dune"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Harness, global or project scope and injected home overrides."
+            ],
+            "outputs": [
+              "Resolve native roots without changing core harness behavior or sharing a writable skill directory."
+            ]
+          },
+          "design": {
+            "summary": "Resolve native roots without changing core harness behavior or sharing a writable skill directory.",
+            "functions": [
+              "Define a portable harness type and targets, including Pi prompts and separate Codex instructions. Group physical destination aliases after safe path resolution at the I/O edge."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-payload-1-build-static-packages",
+        "node": "payload.1",
+        "title": "build-static-packages",
+        "tldr": "Generate prompts, static render trees and native plugin manifests from the same validated inputs.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-source-2-import-portable-skills",
+          "node-target-1-resolve-portable-destinations"
+        ],
+        "intent": "Generate prompts, static render trees and native plugin manifests from the same validated inputs.",
+        "output": "src/skills/portable_skill.ml, test/unit/test_portable_skill.ml",
+        "acceptance": {
+          "objective": "Generate prompts, static render trees and native plugin manifests from the same validated inputs.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_portable_skill.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Verify exact path sets and semantic manifests for five harnesses, both guides, Pi prompt contents and no core/dev IDs. A stale output directory cannot inject a retired skill.",
+          "trace": [
+            "src/skills/portable_skill.ml",
+            "test/unit/test_portable_skill.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Classified sources, destinations, release version and pinned v0.3.0 manifest shapes."
+            ],
+            "outputs": [
+              "Generate prompts, static render trees and native plugin manifests from the same validated inputs."
+            ]
+          },
+          "design": {
+            "summary": "Generate prompts, static render trees and native plugin manifests from the same validated inputs.",
+            "functions": [
+              "Emit source bytes, Pi prompt wrappers, package instructions and the native package.json or hidden harness plugin.json per target. Preserve discoverable package identifiers; versions come from bp3. No hooks, voice writes, extension or bp3 init.",
+              "Port positive and negative YAML/frontmatter cases. Reject unsupported syntax explicitly rather than accepting a broken scaffold."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-plan-1-protect-managed-skill-files",
+        "node": "plan.1",
+        "title": "protect-managed-skill-files",
+        "tldr": "Reject unsafe upgrades and retire only unchanged managed portable files.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-target-1-resolve-portable-destinations"
+        ],
+        "intent": "Reject unsafe upgrades and retire only unchanged managed portable files.",
+        "output": "src/skills/portable_install.ml, test/unit/test_portable_install.ml, test/unit/dune",
+        "acceptance": {
+          "objective": "Reject unsafe upgrades and retire only unchanged managed portable files.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_portable_install.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Competing owners, traversal keys, mismatched locks, changed active files and symlinked parents never authorize overwrites. A provably retired file disappears at most once. Legacy unknown ownership refuses with guidance.",
+          "trace": [
+            "src/skills/portable_install.ml",
+            "test/unit/test_portable_install.ml",
+            "test/unit/dune"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Existing lock, explicit retirement rules, destination observations and intended payload bytes."
+            ],
+            "outputs": [
+              "Reject unsafe upgrades and retire only unchanged managed portable files."
+            ]
+          },
+          "design": {
+            "summary": "Reject unsafe upgrades and retire only unchanged managed portable files.",
+            "functions": [
+              "Use typed decisions for absent, unchanged, modified, foreign, malformed and symlinked destinations. Check harness, scope, legal key and content match. No guessing ownership from a generated notice or a matching filename.",
+              "Port commit-fmt retirement and protect active core red-ink, including project locations. Preserve modified and foreign retired files with reasons. Never delete arbitrary directories, unrelated resources or lock history."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-plan-2-merge-voice-and-discovery",
+        "node": "plan.2",
+        "title": "merge-voice-and-discovery",
+        "tldr": "Preserve personal instructions and Pi discovery settings while installing both portable guides.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-plan-1-protect-managed-skill-files",
+          "node-payload-1-build-static-packages"
+        ],
+        "intent": "Preserve personal instructions and Pi discovery settings while installing both portable guides.",
+        "output": "src/skills/portable_install.ml, src/skills/skills.ml, test/unit/test_portable_install.ml",
+        "acceptance": {
+          "objective": "Preserve personal instructions and Pi discovery settings while installing both portable guides.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_portable_install.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "No duplicated voice, prompt or exclusion across two installs. Invalid settings and duplicate markers abort the whole selection. Validate legacy block, no-voice and unrelated overrides; packaging never writes settings. A settings object containing two skills arrays, one with a personal sentinel, refuses before any write and retains both original byte sequences.",
+          "trace": [
+            "src/skills/portable_install.ml",
+            "src/skills/skills.ml",
+            "test/unit/test_portable_install.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Native instructions, settings JSON, existing voice boundaries and canonical bodies."
+            ],
+            "outputs": [
+              "Preserve personal instructions and Pi discovery settings while installing both portable guides."
+            ]
+          },
+          "design": {
+            "summary": "Preserve personal instructions and Pi discovery settings while installing both portable guides.",
+            "functions": [
+              "Plan one edit for the bp3-yap:voice block containing anon-writer then python-pseudocode-writer, stripping frontmatter. Preserve all other bytes. Refuse ambiguous markers and unrecognized edits inside the managed block. --no-voice leaves instructions untouched.",
+              "Share the Pi exclusion planner: add only missing scope-specific exclusions, keep explicit overrides and user entries. Detect shared instructions before effects.",
+              "Before any Pi merge reject duplicate object keys via Json_decode.check_no_dup_keys at the relevant levels. Preserve unrelated unique entries. Never use assoc-first followed by replace-all on a duplicate."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-apply-1-apply-portable-install-plan",
+        "node": "apply.1",
+        "title": "apply-portable-install-plan",
+        "tldr": "Preflight all selected destinations and prove interrupted installs can be recovered safely.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-plan-2-merge-voice-and-discovery"
+        ],
+        "intent": "Preflight all selected destinations and prove interrupted installs can be recovered safely.",
+        "output": "src/skills/portable_install_io.ml, src/skills/portable_install_io.mli, test/unit/test_portable_install.ml",
+        "acceptance": {
+          "objective": "Preflight all selected destinations and prove interrupted installs can be recovered safely.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_portable_install.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Failure in the last preflight leaves all roots unchanged. Injected mid-apply failure restores matching writes only. Simulated interruption leaves precise recovery evidence. Changed user bytes survive; second install is a no-op. Locate the interrupted inventory from the refusal, rehearse documented recovery including a later edit, then successfully retry without discarding the edit.",
+          "trace": [
+            "src/skills/portable_install_io.ml",
+            "src/skills/portable_install_io.mli",
+            "test/unit/test_portable_install.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "A complete plan, observed file identities and private staging area."
+            ],
+            "outputs": [
+              "Preflight all selected destinations and prove interrupted installs can be recovered safely."
+            ]
+          },
+          "design": {
+            "summary": "Preflight all selected destinations and prove interrupted installs can be recovered safely.",
+            "functions": [
+              "Validate roots and regular files without following symlinks; reject duplicate physical targets. Lock mutating selections and revalidate before apply. Refuse ambiguous inputs rather than writing through aliases.",
+              "Inject a write failure per resource class. Bound and protect recovery files; never print personal bytes. Verify results before cleanup."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-cli-1-expose-portable-operations",
+        "node": "cli.1",
+        "title": "expose-portable-operations",
+        "tldr": "Expose the portable operations through bp3 skills, including a no-write preview.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-apply-1-apply-portable-install-plan"
+        ],
+        "intent": "Expose the portable operations through bp3 skills, including a no-write preview.",
+        "output": "src/cli/bp3_cli.ml, src/skills/skills_io.ml, test/unit/test_cli_control.ml, completions/bp3.bash, completions/_bp3, test/completion.sh, templates/skill.md",
+        "acceptance": {
+          "objective": "Expose the portable operations through bp3 skills, including a no-write preview.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_cli_control.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Run captured calls for all operations and invalid scope, duplicate and unsafe flag cases. Preview and actual apply agree. Global reads and installs need no DB creation. Both completion surfaces offer only valid forms.",
+          "trace": [
+            "src/cli/bp3_cli.ml",
+            "src/skills/skills_io.ml",
+            "test/unit/test_cli_control.ml",
+            "completions/bp3.bash",
+            "completions/_bp3",
+            "test/completion.sh",
+            "templates/skill.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The contract argv matrix; no root lookup requiring an initialized downstream repo for reads or global install."
+            ],
+            "outputs": [
+              "Expose the portable operations through bp3 skills, including a no-write preview."
+            ]
+          },
+          "design": {
+            "summary": "Expose the portable operations through bp3 skills, including a no-write preview.",
+            "functions": [
+              "Route by portable selection before legacy parsing. Parse and render once. New scaffolds use the migrated template, never overwrite, and require explicit classification and test completion. Print how to finish.",
+              "Cover help and completion for every flag. Keep existing core CLI output intact.",
+              "Own templates/skill.md from the upstream template. Test creation, existing ID refusal and classification instructions. New is restricted to the author checkout; do not ship a runtime template."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-release-1-bind-skill-payload-to-release",
+        "node": "release.1",
+        "title": "bind-skill-payload-to-release",
+        "tldr": "Ship a verified portable source payload and version with the existing bp3 release.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-cli-1-expose-portable-operations"
+        ],
+        "intent": "Ship a verified portable source payload and version with the existing bp3 release.",
+        "output": "scripts/install-bp3.sh, Makefile, test/install.sh, test/suites.tsv, src/skills/skills_io.ml, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Ship a verified portable source payload and version with the existing bp3 release.",
+          "prove_by": [
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Old binary/new payload mismatch refuses before replacement. A tagged fixture verifies version and complete inventory from the installed command away from both checkouts; restore the prior binary/share pair after injected failure. Swap the payload after installation or point BP3_SKILLS_DIR elsewhere while keeping RELEASE; all affected reads and writes refuse before any destination effect.",
+          "trace": [
+            "scripts/install-bp3.sh",
+            "Makefile",
+            "test/install.sh",
+            "test/suites.tsv",
+            "src/skills/skills_io.ml",
+            "test/unit/test_skills.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Staged bp3 executable, matching skill tree and release metadata."
+            ],
+            "outputs": [
+              "Ship a verified portable source payload and version with the existing bp3 release."
+            ]
+          },
+          "design": {
+            "summary": "Ship a verified portable source payload and version with the existing bp3 release.",
+            "functions": [
+              "Check tag/source/binary provenance and stage matched assets before replacing a previous share tree. Include portable inventory and release metadata, not the self-only template. Keep portable delivery opt-in even on upgrade.",
+              "Use temporary prefixes and an isolated HOME; do not claim the installed binary matches merely because the source CLI works.",
+              "Skills_io.resolve_portable_payload returns one checked source with family, bytes, origin and version. In installed mode require matching executable version, RELEASE revision, inventory and content fingerprints for those exact bytes; reject an override selecting different bytes. Keep local self mode explicit. Use this resolver before portable list, check, render, package and install.",
+              "Every process fixture redirects HOME, BP3_GLOBAL_HOME, BP3_COMPLETIONS_DIR, PREFIX, ZDOTDIR, BP3_DB and every native harness root into private scratch. No inherited real homes."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-guide-1-unify-skill-authoring",
+        "node": "guide.1",
+        "title": "unify-skill-authoring",
+        "tldr": "Route skill authors to the single tree and retire external-checkout instructions.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-cli-1-expose-portable-operations"
+        ],
+        "intent": "Route skill authors to the single tree and retire external-checkout instructions.",
+        "output": "skills/add-skill/SKILL.md, skills/add-yap-skill/SKILL.md, skills/add-bp3-skill/SKILL.md, skills/using-bp3/SKILL.md, skills/warden/SKILL.md, test/unit/test_skills.ml, AGENTS.md, CLAUDE.md",
+        "acceptance": {
+          "objective": "Route skill authors to the single tree and retire external-checkout instructions.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_skills.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Static tests reject stale source paths in live instructions, verify the correct new routes and preserve both authoring gates. The original auto-red-ink contract is unchanged.",
+          "trace": [
+            "skills/add-skill/SKILL.md",
+            "skills/add-yap-skill/SKILL.md",
+            "skills/add-bp3-skill/SKILL.md",
+            "skills/using-bp3/SKILL.md",
+            "skills/warden/SKILL.md",
+            "test/unit/test_skills.ml",
+            "AGENTS.md",
+            "CLAUDE.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The new authoring command and canonical roster."
+            ],
+            "outputs": [
+              "Route skill authors to the single tree and retire external-checkout instructions."
+            ]
+          },
+          "design": {
+            "summary": "Route skill authors to the single tree and retire external-checkout instructions.",
+            "functions": [
+              "Replace old script and cross-repo handoffs. Maintain independent portable authoring checks and ordering. Refresh only tracked managed mirrors through the installer using temporary homes.",
+              "Replace the external expert-cli path assertion and both instruction mirrors atomically (test/unit/test_skills.ml:493). Test distinct portable design and local registration responsibilities. Regenerate the tracked dev copies under .pi, .agents and .claude, with no real home writes."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-demo-1-prove-portable-cutover",
+        "node": "demo.1",
+        "title": "prove-portable-cutover",
+        "tldr": "Prove a standalone upgrade, rollback and five-harness delivery before retiring the old publisher.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-guide-1-unify-skill-authoring",
+          "node-release-1-bind-skill-payload-to-release"
+        ],
+        "intent": "Prove a standalone upgrade, rollback and five-harness delivery before retiring the old publisher.",
+        "output": "test/skills.sh, test/pi-e2e.sh, test/suites.tsv, readme.md, RELEASING.md",
+        "acceptance": {
+          "objective": "Prove a standalone upgrade, rollback and five-harness delivery before retiring the old publisher.",
+          "prove_by": [
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "No network or live home. All 23 IDs, five package trees, both guide bodies and one Pi discovery each pass. A modified file and injected interrupted replacement leave no silent loss. Run the registered gates; actual post-tag activation and retirement require separate permission.",
+          "trace": [
+            "test/skills.sh",
+            "test/pi-e2e.sh",
+            "test/suites.tsv",
+            "readme.md",
+            "RELEASING.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Isolated fixture homes, prior Yap user files and matching staged bp3 release."
+            ],
+            "outputs": [
+              "Prove a standalone upgrade, rollback and five-harness delivery before retiring the old publisher."
+            ]
+          },
+          "design": {
+            "summary": "Prove a standalone upgrade, rollback and five-harness delivery before retiring the old publisher.",
+            "functions": [
+              "Rehearse exact demo with no source checkout at runtime. Use the existing Pi discovery test surface, distinguish native smoke from manifest verification. Keep the release guide and paired repo instructions coherent.",
+              "Map every upstream test group and live capability to its replacement or the deliberate removal (old entrypoint, force overwrite and secondary release). Document operator recovery, successor notice and post-tag verification."
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "blast_radius": {
+    "surfaces": [
+      "bp3 skills",
+      "installed portable skills, prompts, instructions and settings",
+      "release payload and authoring guides"
+    ],
+    "backwards_compat": "Keep invocation IDs, static plugin discovery, user bytes and lock history. Deliberately replace standalone tooling; no parallel publisher.",
+    "rollback": "Before cutover retain prior tagged artifact, matched share tree and affected files including absence. On failed parity stop distribution. Restore only verified unchanged post-images with owner authorization, otherwise reconcile by hand; never discard new edits."
+  }
+}
