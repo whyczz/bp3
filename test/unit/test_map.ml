@@ -1327,6 +1327,30 @@ let case_combined _ =
   let none = ok (combined_contract ~members:[q] ~landed ~reference ~source [q,empty b,empty a]) in
   assert_bool "verified empty" (pass none [] && not (pass none [mixed 90]))
 
+let case_landing _ =
+  let open Store_db in
+  let sha = String.make 40 'a' in
+  let event ev_seq ev_edge ev_to_st ev_commit_sha =
+    { ev_id=ev_seq;ev_repo_id=1;ev_quest="q";ev_node="n";ev_seq;ev_ts="";ev_edge;
+      ev_from_st="";ev_to_st;ev_cycle=1;ev_commit_sha;ev_verdict=None;ev_reason="";
+      ev_harness="";ev_model="";ev_decider="human";ev_bp3_version="";ev_run_id="";
+      ev_checkpoint=None;ev_extra_json="{}" } in
+  let check kind n_last_commit events =
+    let row = { n_repo_id=1;n_quest="q";n_node="n";n_kind=Store.node_kind_to_string kind;
+      n_lane="standard";n_depends_on=[];n_state="landed";n_cycle=1;
+      n_seq=List.length events;n_last_commit;n_created_at="" } in
+    Quest_map_io.landing ~kind row events in
+  let approval = event 1 "approve" "landed" None in
+  let bound = {approval with ev_extra_json=Printf.sprintf {|{"approved_commit":"%s"}|} sha} in
+  let settle n = event n "run_settled" "" None in
+  let handoff = event 1 "handoff" "handed_off" (Some sha) in
+  let grade = {(event 2 "grade" "landed" (Some sha)) with ev_verdict=Some "ship"} in
+  assert_equal (Some (Quest_map.Approval None)) (check Human_gate None [approval;settle 2]);
+  assert_equal (Some (Quest_map.Approval (Some sha))) (check Human_actor None [bound;settle 2]);
+  assert_equal None (check Human_actor (Some (String.make 40 'b')) [bound]);
+  assert_equal (Some (Quest_map.Revision sha)) (check Code (Some sha) [handoff;grade;settle 3]);
+  assert_equal None (check Code (Some sha) [handoff;settle 2])
+
 let case_graded_tip ctx =
   let root = bracket_tmpdir ctx in
   let git args = match Map_store.git_read root "fixture" args with
@@ -1345,13 +1369,21 @@ let case_graded_tip ctx =
   assert_bool "landed" (check b);
   List.iter (fun dir -> Unix.mkdir (Filename.concat root dir) 0o700)
     ["docs";"docs/quests";"docs/quests/a"];
-  assert_bool "feedback" (check (commit "docs/quests/a/feedback.json" "{}"));
-  assert_bool "ungraded rollback to earlier landed tree" (not (check (commit "code" "first")));
-  let approval tip =
-    Quest_map_io.commitless ~root ~owner:"b" ~wave:1 ~merge:b ~before:3 ~branch:(Some tip)
-      [mk_ev ~id:1 ~edge:"quest_started" ~quest:"b" ~wave:1 ~sha:a ()] |> Result.is_ok in
-  assert_bool "sibling started before merge" (approval a);
-  assert_bool "unrecorded approval work" (not (approval (git ["rev-parse";"HEAD"])));
+  let feedback = commit "docs/quests/a/feedback.json" "{}" in
+  assert_bool "feedback" (check feedback);
+  let rollback = commit "code" "first" in
+  assert_bool "ungraded rollback to earlier landed tree" (not (check rollback));
+  let approval base tip merge =
+    Quest_map_io.approval_tip ~root ~owner:"a" ~wave:1 ~merge ~before:3 ~branch:(Some tip)
+      [mk_ev ~id:1 ~edge:"quest_started" ~quest:"a" ~wave:1 ~sha:base ()] in
+  assert_equal (Ok (None,[])) (approval a a b);
+  let merge tip = git ["-c";"user.email=test@example.org";"-c";"user.name=test";
+    "commit-tree";tip^"^{tree}";"-p";b;"-p";tip;"-m";"merge"] in
+  assert_equal (Ok (Some feedback,[b;feedback])) (approval b feedback (merge feedback));
+  assert_bool "ungraded approval work" (Result.is_error (approval b rollback (merge rollback)));
+  assert_bool "missing approval despite reachable grade" (Result.is_error
+    (Quest_map_io.check_approvals ~root ~owner:"a" ~tip:b
+      ["code",Quest_map.Revision b;"gate",Quest_map.Approval (Some feedback)]));
   assert_equal (Ok false) (Quest_map_io.ancestry ~root b a);
   assert_bool "missing object is not a negative ancestry result"
     (Result.is_error (Quest_map_io.ancestry ~root (String.make 40 '0') b))
@@ -1364,9 +1396,9 @@ let case_assembled _ =
     | "c" -> {q with q_depends_on=["a";"b"]}
     | _ -> q) spec.quests} in
   let a = {owner="a";wave=1;event_id=2;merge="ma";parents=["base";"ta"];
-           tip=Some "ta";nodes=["build",Some "ra"]} in
+           tip=Some "ta";nodes=["build",Revision "ra"]} in
   let b = {a with owner="b";event_id=3;merge="mb";parents=["ma";"tb"];
-           tip=Some "tb";nodes=["run",Some "rb"]} in
+           tip=Some "tb";nodes=["run",Revision "rb"]} in
   let proof = {opened=4;completed=5;number=1;checked="mb";topology=graph_digest spec} in
   let eligible ?(receipt=Some proof) ?(head="mb") ?(wave=2) rows =
     terminal_eligibility ~external_states:[] ~spec ~terminal:"c" ~wave ~base:"base" ~head ~active:true
@@ -1391,12 +1423,15 @@ let case_assembled _ =
   List.iter (fun receipt -> assert_bool "bad proof" (not (eligible ~receipt:(Some receipt) [a;b])))
     [{proof with checked="old"};{proof with number=2};{proof with topology="old"};
      {proof with completed=3}];
-  let approval = {b with merge="ma";tip=None;parents=[];nodes=["approve",None]} in
+  let feedback = {b with nodes=["approve",Approval None]} in
+  assert_bool "feedback merge" (eligible [a;feedback]);
+  let approval = {feedback with merge="ma";tip=None;parents=[]} in
   assert_bool "commitless approval" (eligible ~head:"ma"
     ~receipt:(Some {proof with checked="ma"}) [a;approval])
 
 let suite =
   "quest_map" >::: [
+    "case_landing" >:: case_landing;
     "case_graded_tip" >:: case_graded_tip;
     "case_assembled" >:: case_assembled;
     "case_combined" >:: case_combined;

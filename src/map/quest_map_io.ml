@@ -754,28 +754,46 @@ let parents_at ~root commit =
     | _::rest -> loop rest in
   Ok (loop (String.split_on_char '\n' header))
 
-let landed_node db ~repo_id ~quest (node:Quest_spec.node_spec) (row:Store_db.node_row) =
-  let reject () = not_ready quest ("Missing landed evidence: " ^ node.id) in
-  let events = Store_db.read_node_events_in db ~repo_id ~quest ~node:node.id in
-  match List.rev events with
-  | last::_ when last.ev_to_st="landed" && row.n_state="landed" &&
-                 last.ev_seq=row.n_seq && last.ev_cycle=row.n_cycle &&
-                 row.n_kind=Store.node_kind_to_string node.kind ->
-      (match node.kind, row.n_last_commit with
+(* approved_commit is the observed HEAD, not authority to introduce code. *)
+let approval_binding (last:Store_db.ledger_event) recorded =
+  let decode = Json_decode.(opt_field "approved_commit" (non_empty_string ~field:"approved_commit")) in
+  match Json_decode.run_string decode last.ev_extra_json with
+  | Error _ -> None
+  | Ok approved ->
+      match List.filter_map Fun.id [approved; last.ev_commit_sha; recorded] |> List.sort_uniq compare with
+      | [] -> Some (Quest_map.Approval None)
+      | [sha] when Code_lookup_io.object_id sha -> Some (Quest_map.Approval (Some sha))
+      | _ -> None
+
+let landing ~kind (row:Store_db.node_row) (events:Store_db.ledger_event list) =
+  let rev = List.rev events in
+  (* Usage and settlement append to the sequence without moving the FSM. *)
+  match rev, List.find_opt (fun e -> e.Store_db.ev_to_st<>"") rev with
+  | newest::_, Some last when last.ev_to_st="landed" && row.n_state="landed" &&
+                 newest.ev_seq=row.n_seq && last.ev_cycle=row.n_cycle &&
+                 row.n_kind=Store.node_kind_to_string kind ->
+      (match kind, row.n_last_commit with
        | (Human_gate | Human_actor), _ ->
-           if last.ev_edge="approve" && last.ev_decider<>"" then Ok (node.id,None) else reject ()
-       | _,Some sha when Code_lookup_io.object_id sha ->
+           if last.ev_edge="approve" && last.ev_decider<>""
+           then approval_binding last row.n_last_commit else None
+       | _,Some sha when Code_lookup_io.object_id sha && last.ev_commit_sha=Some sha ->
            let matches (e:Store_db.ledger_event) =
              e.ev_commit_sha=Some sha && e.ev_cycle=row.n_cycle in
            let history = List.filter matches events in
            let handoff = List.find_opt (fun e -> e.Store_db.ev_edge="handoff") history in
            (match handoff with
-            | Some h when node.kind<>Code || List.exists (fun (e:Store_db.ledger_event) ->
+            | Some h when kind<>Code || List.exists (fun (e:Store_db.ledger_event) ->
                 e.ev_seq>h.ev_seq && e.ev_edge="grade" && e.ev_verdict=Some "ship" &&
-                List.mem e.ev_to_st ["approved";"landed"]) history -> Ok (node.id,Some sha)
-            | _ -> reject ())
-       | _ -> reject ())
-  | _ -> reject ()
+                List.mem e.ev_to_st ["approved";"landed"]) history -> Some (Quest_map.Revision sha)
+            | _ -> None)
+       | _ -> None)
+  | _ -> None
+
+let landed_node db ~repo_id ~quest (node:Quest_spec.node_spec) row =
+  let events = Store_db.read_node_events_in db ~repo_id ~quest ~node:node.id in
+  match landing ~kind:node.kind row events with
+  | None -> not_ready quest ("Missing landed evidence: " ^ node.id)
+  | Some proof -> Ok (node.id, proof)
 
 let contributor_nodes db ~repo_id ~root ~reference quest =
   let* book = Map_store.blob ~root ~commit:reference (Store.quest_json_path quest) in
@@ -817,42 +835,57 @@ let check_tip ~root ~owner ~tip commits =
       | _ -> refuse () in
   covered tip
 
-let commitless ~root ~owner ~wave ~merge ~before ~branch events =
-  let started (s:Quest_map.map_event) =
-    s.me_id < before && s.me_edge="quest_started" && s.me_quest=Some owner &&
-    s.me_wave=Some wave && s.me_commit_sha=branch in
-  match branch with
-  | None -> Ok ()
-  | Some tip when tip=merge -> Ok ()
-  | Some tip when List.exists started events ->
-      let* included = ancestry ~root tip merge in
-      if included then Ok () else not_ready owner "Unmerged approval branch"
-  | Some _ -> not_ready owner "Outstanding commitless branch"
+let check_approvals ~root ~owner ~tip nodes =
+  result_iter (function
+    | _,Quest_map.Approval (Some sha) ->
+        let* included = ancestry ~root sha tip in
+        if included then Ok () else not_ready owner "Approved HEAD missing from quest tip"
+    | _ -> Ok ()) nodes
+
+let merged_tip ~root ~owner ~merge ~tip commits =
+  let* parents = parents_at ~root merge in
+  match parents with
+  | [first;second] when second=tip ->
+      let+ () = result_iter (fun commit ->
+        let* included = ancestry ~root commit first in
+        if included then not_ready owner "Misattributed contribution" else Ok ()) (tip::commits) in
+      Some tip,parents
+  | _ -> not_ready owner "Wrong contributor parent"
+
+let approval_tip ~root ~owner ~wave ~merge ~before ~branch events =
+  let starts = List.filter_map (fun (s:Quest_map.map_event) ->
+    if s.me_id < before && s.me_edge="quest_started" && s.me_quest=Some owner &&
+       s.me_wave=Some wave then s.me_commit_sha else None) events |> List.sort_uniq compare in
+  match branch, starts with
+  | None, _ -> Ok (None,[])
+  | Some tip, _ when tip=merge -> Ok (None,[])
+  | Some tip, [base] ->
+      let* () = check_tip ~root ~owner ~tip [base] in
+      if tip=base then
+        let* included = ancestry ~root base merge in
+        if included then Ok (None,[]) else not_ready owner "Unmerged approval branch"
+      else
+        let* result = merged_tip ~root ~owner ~merge ~tip [] in
+        (match snd result with
+         | first::_ ->
+             let* included = ancestry ~root base first in
+             if included then Ok result else not_ready owner "Wrong approval base"
+         | [] -> not_ready owner "Missing approval parent")
+  | _ -> not_ready owner "Missing or ambiguous approval start"
 
 let contribution db ~repo_id ~root ~reference events (e:Quest_map.map_event) =
   match e.me_quest,e.me_wave,e.me_commit_sha with
   | Some owner, Some wave, Some merge ->
       let* nodes = contributor_nodes db ~repo_id ~root ~reference owner in
-      let commits = List.filter_map snd nodes in
+      let commits = Quest_map.revisions nodes in
       let* branch = Map_store.fresh_tip ~root (Layout.work_branch owner) in
+      let* () = check_approvals ~root ~owner ~tip:(Option.value branch ~default:merge) nodes in
       let* tip, parents = match commits, branch with
-        | [], _ ->
-            let+ () = commitless ~root ~owner ~wave ~merge ~before:e.me_id ~branch events in
-            None,[]
+        | [], _ -> approval_tip ~root ~owner ~wave ~merge ~before:e.me_id ~branch events
         | _,None -> not_ready owner "Missing quest branch"
         | _,Some tip ->
             let* () = check_tip ~root ~owner ~tip commits in
-            let* parents = parents_at ~root merge in
-            (match parents with
-             | [first;second] when second = tip ->
-                 let* previous = ancestry ~root tip first in
-                 if previous then not_ready owner "Contributor already included"
-                 else
-                   let* () = result_iter (fun commit ->
-                     let* included = ancestry ~root commit first in
-                     if included then not_ready owner "Misattributed landed commit" else Ok ()) commits in
-                   Ok (Some tip,parents)
-             | _ -> not_ready owner "Wrong contributor parent") in
+            merged_tip ~root ~owner ~merge ~tip commits in
       Ok Quest_map.{owner;wave;event_id=e.me_id;merge;parents;tip;nodes}
   | _ -> Map_store.invalid "merge" "Incomplete contributor event"
 

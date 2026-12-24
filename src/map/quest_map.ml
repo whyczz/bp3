@@ -1488,9 +1488,14 @@ let combined_checks contract ~binding raw =
   let+ report = Workload_evidence.evaluate ~approved:contract.bindings ~expected (Some raw) in
   Workload_evidence.satisfied report
 
+type landing = Revision of string | Approval of string option
+
+let revisions nodes = List.filter_map (function
+  | _,Revision sha -> Some sha | _,Approval _ -> None) nodes
+
 type contribution = {
   owner : string; wave : int; event_id : int; merge : string;
-  parents : string list; tip : string option; nodes : (string * string option) list;
+  parents : string list; tip : string option; nodes : (string * landing) list;
 }
 
 type wave_proof = {
@@ -1519,11 +1524,11 @@ let assembled ~external_states ~spec ~through ~base ~head rows =
   let rec serial previous last_wave last_id = function
     | [] -> if previous = head then Ok () else Error "assembled tip changed"
     | c::rest ->
-        let commits = List.filter_map snd c.nodes in
+        let commits = revisions c.nodes in
         let valid = match c.tip, c.parents with
           | None, [] -> commits = [] && c.merge = previous
           | Some tip, [first;second] ->
-              commits <> [] && first = previous && second = tip && first <> second
+              first = previous && second = tip && first <> second
           | _ -> false in
         if not valid || c.nodes = [] || c.event_id <= last_id || c.wave < last_wave
         then Error ("invalid serial contribution: " ^ c.owner)
