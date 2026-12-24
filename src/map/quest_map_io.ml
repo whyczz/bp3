@@ -1156,24 +1156,22 @@ let gate_output command output =
                 Option.fold ~none:false ~some:(fun n -> n>0) (int_of_string_opt total)
             | _ -> false)
        | _ -> false)
-  | _ ->
-      (* Compare words, not formatting: "command:./gate" and a prompt
-         followed by a quoted command on the next line are still echoes. *)
-      let words s =
-        String.lowercase_ascii s
-        |> String.map (function ('a'..'z'|'0'..'9'|'_') as c -> c | _ -> ' ')
+  | summary::_ ->
+      (* A host gate must finish with a separate plain-text result. Only
+         complete ASCII words can contribute evidence; formatting cannot
+         split a command into new words. Compare across wrapped lines too. *)
+      let result_char = function
+        | 'a'..'z' | 'A'..'Z' | '0'..'9' | ' ' | '\t' -> true
+        | _ -> false in
+      let signature s =
+        String.lowercase_ascii s |> String.to_seq
+        |> Seq.filter (function 'a'..'z' | '0'..'9' -> true | _ -> false)
+        |> String.of_seq in
+      let echo = signature command in
+      let words s = String.lowercase_ascii s
+        |> String.map (function ('a'..'z'|'0'..'9') as c -> c | _ -> ' ')
         |> String.split_on_char ' ' |> List.filter ((<>) "") in
-      let tokens = words output and echo = words command in
-      let labels = ["command";"cmd";"running";"run";"gate";"exec";"executing"] in
-      let rec result = function
-        | [] -> false
-        | label::rest when List.mem label labels -> result rest
-        | tokens ->
-            let rec drop expected actual = match expected,actual with
-              | [],tail -> result tail
-              | x::xs,y::ys when x=y -> drop xs ys
-              | _ -> true in
-            echo<>[] && drop echo tokens in
+      let prompt = ["command";"cmd";"running";"run";"gate";"exec";"executing"] @ words command in
       let rec printable i =
         if i=String.length output then true else
         let d = String.get_utf_8_uchar output i in
@@ -1181,8 +1179,9 @@ let gate_output command output =
         Uchar.utf_decode_is_valid d &&
         (c=9 || c=10 || c=13 || (c>=32 && (c<127 || c>159))) &&
         printable (i + Uchar.utf_decode_length d) in
-      printable 0 && result tokens && not (String.ends_with ~suffix:(" "^String.concat " " echo)
-        (" "^String.concat " " tokens))
+      printable 0 && String.for_all result_char summary &&
+      List.exists (fun word -> not (List.mem word prompt)) (words summary) &&
+      echo<>"" && not (String.ends_with ~suffix:echo (signature output))
 
 let validate_gate ~slug ~directory ~attempt ~subject ~source name =
   let binding = wave_binding subject directory attempt in

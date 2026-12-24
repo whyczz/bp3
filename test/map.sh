@@ -196,6 +196,13 @@ EOF
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
   opening
   capture
+  jq '.output="command:./ga\u200bte.sh"' "$evidence_dir/gate.json" >"$cap/bad" && mv "$cap/bad" "$evidence_dir/gate.json"
+  seal
+  out=$(attempt) && fail "invisible separator advanced wave"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
+  proof_cmd map r proof | jq -e '.map.current_wave==1 and all(.map_events[]; .edge!="wave_pass")' >/dev/null
+  opening
+  capture
   cp "$evidence_dir/gate.json" "$cap/old.json"
   opening
   jq --slurpfile fresh "$cap/open" '.attempt=$fresh[0].attempt | .binding=$fresh[0].binding' "$cap/old.json" >"$evidence_dir/gate.json"
