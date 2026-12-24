@@ -90,7 +90,7 @@ cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
     fixture_grade proof_q q2 n "$1" e grade --verdict ship --reason fixture >/dev/null
   }
   cd "$work/proof"
-  jq '.chapters.nodes[0] += {kind:"code",notes:["correction:repair","correction:outside"]}' docs/quests/q2/quest.json >new
+  jq '.chapters.nodes[0] += {id:"node-terminal",kind:"code",notes:["correction:repair","correction:outside"]}' docs/quests/q2/quest.json >new
   mv new docs/quests/q2/quest.json
   git init -q -b master
   git config user.email test@example.org
@@ -305,8 +305,8 @@ EOF
   git switch -qc quest/q2
   echo complete >final
   git add final && git commit -qm final
-  PI_SESSION_ID=terminal-author proof_cmd q q2 n n1 e handoff --commit HEAD --reason built >/dev/null
-  ship_node n1
+  PI_SESSION_ID=terminal-author proof_cmd q q2 n node-terminal e handoff --commit HEAD --reason built >/dev/null
+  ship_node node-terminal
   git switch -q map/proof
   git merge -q --no-ff -m combined quest/q2
   sha=$(git rev-parse HEAD)
@@ -349,9 +349,9 @@ EOF
   done
   rm "$hook"
   combined
-  refused proof_cmd q q2 c other --kind code --depends-on n1
+  refused proof_cmd q q2 c other --kind code --depends-on node-terminal
   attempt >"$cap/pending"
-  refused proof_cmd q q2 c other --kind code --depends-on n1
+  refused proof_cmd q q2 c other --kind code --depends-on node-terminal
   jq -e '.event=="review_pending" and .next_wave==2 and (.prompt_stub|split("\n")|length)==4' "$cap/pending" >/dev/null
   desk=$(jq -er .desk "$cap/pending")
   test "$(git -C "$desk" rev-parse HEAD)" = "$sha"
@@ -438,14 +438,14 @@ EOF
   replace() { proof_cmd map merged proof --quest q2 --commit HEAD --reason repair "$@"; }
   refused replace
   refused proof_cmd release --map proof --no-gh --no-deploy
-  refused proof_cmd q q2 c other --kind code --depends-on n1
+  refused proof_cmd q q2 c other --kind code --depends-on exp-terminal
   proof_cmd map r proof | jq -e '[.map_events[]|select(.decider=="bp3.reframe")]|length==1' >/dev/null
   refused proof_cmd release --map proof --dry-run
   echo '{"phase":"open"}' >"$index"
   refused attempt
-  refused proof_cmd q q2 c repair --kind direct --depends-on n1
+  refused proof_cmd q q2 c repair --kind direct --depends-on node-terminal
   refused proof_cmd q q2 c repair --kind code
-  proof_cmd q q2 c repair --kind code --depends-on n1 >/dev/null
+  proof_cmd q q2 c repair --kind code --depends-on node-terminal >/dev/null
   refused proof_cmd release --map proof --dry-run
   echo '{"phase":"open"}' >"$index"
   refused attempt
@@ -475,7 +475,7 @@ EOF
   proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="quest_merged" and .quest=="q2")]|length==2' >/dev/null
   review refreshed ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
-  proof_cmd q q2 c outside --kind code --depends-on n1 >/dev/null
+  proof_cmd q q2 c outside --kind code --depends-on node-terminal >/dev/null
   git switch -q quest/q2
   git merge -q --ff-only map/proof
   echo unrelated >" final"
