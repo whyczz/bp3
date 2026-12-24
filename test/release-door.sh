@@ -767,6 +767,14 @@ echo "$out_cd" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "comm
 set -eu
 args=("$@")
 if [ "$1" = -C ]; then cd "$2"; shift 2; fi
+if [ "$1" = update-ref ] && [ "$2" = --stdin ] && [ -n "${COMPETE:-}" ]; then
+  # Make one real competing write immediately before the transaction.
+  case $COMPETE in
+    source) "$REAL_GIT" update-ref refs/heads/map/stamp master ;;
+    target) "$REAL_GIT" update-ref refs/heads/master map/stamp ;;
+    tag) "$REAL_GIT" tag v0.1.0 master ;;
+  esac
+fi
 if [ "$1" = commit-tree ] && [ -n "${DAMAGE:-}" ]; then
   export GIT_INDEX_FILE="$HOME/stamp-index"
   "$REAL_GIT" read-tree "$2"
@@ -809,6 +817,25 @@ GIT
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null || fail "$out"
   [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
   git update-ref refs/heads/map/stamp "$source_sha" "$with_empty"
+  for race in source target tag; do
+    rc=0; out=$(COMPETE=$race release_stamp) || rc=$?
+    [ "$rc" = 1 ] || fail "race $race: $out"
+    jq -e '.error.code=="E_STALE_WORLD" and .error.facts.attempts==1' <<<"$out" >/dev/null || fail "$out"
+    case $race in
+      source)
+        [ "$(git rev-parse map/stamp)" = "$original" ] || fail "missing source race"
+        git update-ref refs/heads/map/stamp "$source_sha" "$original" ;;
+      target)
+        [ "$(git rev-parse master)" = "$source_sha" ] || fail "target overwritten"
+        git update-ref refs/heads/master "$original" "$source_sha" ;;
+      tag)
+        [ "$(git rev-parse v0.1.0)" = "$original" ] || fail "tag overwritten"
+        git tag -d v0.1.0 >/dev/null ;;
+    esac
+    [ "$(git rev-parse master)" = "$original" ] || fail "unexpected target"
+    [ "$(git rev-parse map/stamp)" = "$source_sha" ] || fail "unexpected source"
+    [ -z "$(git tag)" ] || fail "unexpected tag"
+  done
   # The source is still a host even when the clean caller looks like self.
   git switch -qc caller
   mkdir -p src/quest bin

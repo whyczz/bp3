@@ -844,10 +844,12 @@ let plumbing_mktag ~commit ~tag ~message =
       "Failed to create annotated tag object via git mktag." 1
   else Ok out
 
-let try_atomic_cas_update ~target ~new_tip ~old_target_tip ~tag_opt ~tag_obj_opt =
+let try_atomic_cas_update ~source ~target ~new_tip ~old_target_tip ~tag_opt ~tag_obj_opt =
   !Gitx.write_guard ();
   let buf = Buffer.create 256 in
   Buffer.add_string buf "start\n";
+  Option.iter (fun (refname, sha) ->
+    Printf.bprintf buf "verify %s %s\n" refname sha) source;
   Printf.bprintf buf "update refs/heads/%s %s %s\n" target new_tip old_target_tip;
   (match tag_opt, tag_obj_opt with
    | Some t, Some obj -> Printf.bprintf buf "create refs/tags/%s %s\n" t obj
@@ -1505,7 +1507,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
 
         let* ack_row_id = claim_release_ack_r ~scope ~id auth in
 
-        match try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
+        match try_atomic_cas_update ~source:None ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
         | Error err_s ->
             rollback_release_ack_opt ack_row_id;
             if attempt >= max_attempts then

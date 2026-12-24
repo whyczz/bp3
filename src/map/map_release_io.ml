@@ -177,8 +177,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let repo_name = Release_io.repo_slug_of manifest_opt in
   let source_commit_ts = Release_io.commit_epoch source_tip in
 
-  let max_attempts = 3 in
-  let rec try_release attempt =
+  let try_release attempt =
     let* target_tip =
       match ref_tip target_ref with
       | Some s -> Ok s
@@ -356,15 +355,13 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       let* () = Store.check_write_ready_r () in
       let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
-      match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
+      match Release_io.try_atomic_cas_update ~source:(Some (map_ref,source_tip)) ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
       | Error err_s ->
           Release_io.rollback_release_ack_opt ack_row_id;
-          if attempt >= max_attempts then
-            cli_error Names.e_stale_world
+          cli_error Names.e_stale_world
               (`Assoc [ ("target", json_str target); ("tag", Release_io.opt_json tag_opt);
                         ("attempts", `Int attempt); ("detail", json_str err_s) ])
-              "Target branch moved or release tag already exists; re-read and retry." 1
-          else try_release (attempt + 1)
+              "Source or target moved, or tag creation failed. Recheck both refs before retrying." 1
       | Ok () ->
           Release_io.sync_clean_worktrees target_wts;
           let reason = match opts.reason with
