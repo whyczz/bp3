@@ -905,9 +905,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_mis_only.mismatched;
   assert_equal 0 t_mis_only.self_checked;
   assert_bool "mismatched buckets add up" (Metrics.buckets_add_up t_mis_only);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
-                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None;
-                   rj_session = Some "c_bad"; rj_step = None; rj_tool_call_id = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"mismatched" ~claimants:1
+                   ~claimant_status:"mismatched" ~reason:"bad_usage" ~session:"c_bad" () ]
     t_mis_only.role_joins;
   (* Partial verification: correctness verifies while craft fails verify -> correctness written + craft mismatched role_join *)
   let s_part_mis, _, t_part_mis =
@@ -916,20 +915,23 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_part_mis.self_checked;
   assert_equal 0 t_part_mis.mismatched;
   assert_bool "partial mismatch buckets add up" (Metrics.buckets_add_up t_part_mis);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
-                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None;
-                   rj_session = Some "c_bad"; rj_step = None; rj_tool_call_id = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"mismatched" ~claimants:1
+                   ~claimant_status:"mismatched" ~reason:"bad_usage" ~session:"c_bad" () ]
     t_part_mis.role_joins;
   (* Duplicate same-role claimant alone -> whole span ambiguous; with verified correctness -> partial recovery + role_join *)
   let g_craft_dup = mk_agy_grader ~conv_id:"c2_dup" ~prompt:p_craft ~first_ts:(at "10:00:16") ~last_ts:(at "10:01:10") () in
+  let mk_rc sid =
+    { Metrics.rc_session = Some sid; rc_attempt = None; rc_status = "verified";
+      rc_reason = None; rc_digest = None; rc_expected_digest = None;
+      rc_expected_digest_source = None; rc_observed_digest = None;
+      rc_observed_digest_source = None; rc_step = None; rc_tool_call_id = None } in
   let s_amb_only, _, t_amb_only =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_craft; g_craft_dup ]) in
   assert_equal 0 (List.length s_amb_only);
   assert_equal 1 t_amb_only.ambiguous;
   assert_bool "ambiguous-only buckets add up" (Metrics.buckets_add_up t_amb_only);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
-                   rj_reason = None; rj_attempt = None; rj_digest = None;
-                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"ambiguous" ~claimants:2
+                   ~claimant_details:[ mk_rc "c2"; mk_rc "c2_dup" ] () ]
     t_amb_only.role_joins;
   let s_part_amb, _, t_part_amb =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
@@ -937,9 +939,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_part_amb.self_checked;
   assert_equal 0 t_part_amb.ambiguous;
   assert_bool "partial ambiguous buckets add up" (Metrics.buckets_add_up t_part_amb);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
-                   rj_reason = None; rj_attempt = None; rj_digest = None;
-                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"ambiguous" ~claimants:2
+                   ~claimant_details:[ mk_rc "c2"; mk_rc "c2_dup" ] () ]
     t_part_amb.role_joins;
   (* Mixed harness: unchecked Claude + self_checked Agy -> unchecked; edited brief counted *)
   let claude_tx = Claude_tx.parse (String.concat "\n" [
@@ -992,9 +993,8 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   assert_equal 13 (List.length samples_part);
   assert_equal 1 t_part.self_checked;
   assert_bool "partial unmeasured buckets add up" (Metrics.buckets_add_up t_part);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
-                   rj_reason = Some "missing_transcript"; rj_attempt = None; rj_digest = None;
-                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"unmeasured" ~claimants:0
+                   ~reason:"missing_transcript" () ]
     t_part.role_joins;
   (match Metrics.tally_json t_part with
    | `Assoc fs ->
@@ -1524,9 +1524,8 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
       (lazy [ g_c1_corr; g_c2_corr ]) in
   (* c1 expects [correctness; craft] -> craft unmeasured; c2 is mechanical_delta -> 0 spurious craft unmeasured *)
   assert_equal 2 tally.self_checked;
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
-                   rj_reason = Some "missing_transcript"; rj_attempt = None; rj_digest = None;
-                   rj_session = None; rj_step = None; rj_tool_call_id = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"unmeasured" ~claimants:0
+                   ~reason:"missing_transcript" () ]
     tally.role_joins;
   (* node_view filters grade.role.* out of cycles[c].grade and surfaces coverage on all cycles including 0-grade cycle 3 *)
   let cov_by_cycle = [
@@ -1734,8 +1733,150 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
   let s_dup, _, t_dup = run_with [ g_valid_a1; g_valid_a2 ] in
   assert_equal 0 (List.length s_dup);
   assert_equal 1 t_dup.ambiguous;
-  assert_equal "ambiguous" (List.hd t_dup.role_joins).rj_status;
-  assert_equal 2 (List.hd t_dup.role_joins).rj_claimants
+  let rj_dup = List.hd t_dup.role_joins in
+  assert_equal "ambiguous" rj_dup.rj_status;
+  assert_equal 2 rj_dup.rj_claimants;
+  assert_equal 2 (List.length rj_dup.rj_claimant_details);
+  assert_equal [ (Some "p-v1", Some 1, "verified"); (Some "p-v2", Some 2, "verified") ]
+    (List.map (fun (rc : Metrics.role_claimant) -> (rc.rc_session, rc.rc_attempt, rc.rc_status)) rj_dup.rj_claimant_details)
+
+let case_ticket_163_transport_retry_claimants_and_digest_sources _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let edge ts e c =
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "";
+      e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
+  let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:10:00" "grade" None ] in
+  let bi : Brief.inputs = {
+    quest = "q1"; node = "node-bench-1"; cycle = 1; commit = sha;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; resume_baseline = None; others = []; skip_verify = None;
+    gate = Some "make check-full"; has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let mk_stub ~role ~desk ~attempt =
+    let rstr = Backpack.grade_role_to_string role in
+    let bp = Printf.sprintf "/tmp/bp3-desks/r/briefs/q1/node-bench-1/c1-a%d-%s.md" attempt rstr in
+    Brief.prompt_stub_of_rendered ~role ~desk ~brief_path:bp
+      ~rendered:(Brief.render ~role ~desk bi) bi in
+  let _, corr_a1 = mk_stub ~role:Backpack.Correctness ~desk:"/tmp/d1" ~attempt:1 in
+  let _, corr_a2 = mk_stub ~role:Backpack.Correctness ~desk:"/tmp/d2" ~attempt:2 in
+  let craft_dig, craft_a1 = mk_stub ~role:Backpack.Craft ~desk:"/tmp/d1" ~attempt:1 in
+  let bad_dig = "7c5c70ab142f861ab46a0d889885eef4" in
+  let bad_craft_a1 = Str.global_replace (Str.regexp_string craft_dig) bad_dig craft_a1 in
+  let u_ok = `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                      ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ] in
+  let mk_pi ~sid ~prompt ~ts0 msgs =
+    let hdr = jline [ ("type", `String "session"); ("version", `Int 3); ("id", `String sid);
+                      ("timestamp", `String (at ts0)); ("cwd", `String "/tmp/d") ] in
+    let usr = jline [ ("type", `String "message"); ("id", `String "u1"); ("timestamp", `String (at ts0));
+                      ("message", `Assoc [ ("role", `String "user"); ("content", `String prompt) ]) ] in
+    Metrics_io.Pi ("/tmp/" ^ sid ^ ".jsonl", Pi_tx.parse (Gen.text (hdr :: usr :: msgs))) in
+  (* 1. Transport drop on a1 (narration turn + stopReason:error without VERDICT:) + verified retry a2 -> joins a2 cleanly *)
+  let g_drop_a1 = mk_pi ~sid:"7b896a87" ~prompt:corr_a1 ~ts0:"10:00:10" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:00:20"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "Reading brief...") ] ]);
+                                 ("stopReason", `String "toolUse"); ("usage", u_ok) ]) ];
+    jline [ ("type", `String "message"); ("id", `String "a2"); ("timestamp", `String (at "10:00:35"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List []); ("stopReason", `String "error");
+                                 ("errorMessage", `String "503 Service Unavailable"); ("usage", u_ok) ]) ];
+  ] in
+  let g_ok_a2 = mk_pi ~sid:"9dbf75e2" ~prompt:corr_a2 ~ts0:"10:01:00" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:02:00"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: needs_fix\nFINDINGS:\n1. [major] bug") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let run_with ~expected gs =
+    Metrics_io.grade_pass_with ~expected_roles:expected ~brief_inputs:(fun _ -> bi) "q1" "node-bench-1" edges (lazy gs) in
+  let s_rec, _, t_rec = run_with ~expected:[ "correctness" ] [ g_drop_a1; g_ok_a2 ] in
+  assert_equal 13 (List.length s_rec);
+  assert_equal 1 t_rec.self_checked;
+  assert_equal 0 t_rec.ambiguous;
+  assert_equal 0 t_rec.mismatched;
+  assert_equal 1 (List.length t_rec.role_joins);
+  let rj_tf = List.hd t_rec.role_joins in
+  assert_equal "transport_failed" rj_tf.rj_status;
+  assert_equal (Some "transport_failed") rj_tf.rj_claimant_status;
+  assert_equal (Some "transport_error") rj_tf.rj_reason;
+  assert_equal (Some 1) rj_tf.rj_attempt;
+  assert_equal (Some "7b896a87") rj_tf.rj_session;
+  assert_equal (Some 4) rj_tf.rj_step;
+  (* 2. Mid-tool disconnect (unpaired toolCall without VERDICT:) + verified retry a2 -> joins a2 cleanly *)
+  let g_unpaired_a1 = mk_pi ~sid:"mid-drop" ~prompt:corr_a1 ~ts0:"10:00:10" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:00:25"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "toolCall"); ("id", `String "tc-drop");
+                                                              ("name", `String "bash"); ("arguments", `Assoc []) ] ]);
+                                 ("usage", u_ok) ]) ];
+  ] in
+  let s_mt, _, t_mt = run_with ~expected:[ "correctness" ] [ g_unpaired_a1; g_ok_a2 ] in
+  assert_equal 13 (List.length s_mt);
+  assert_equal 1 t_mt.self_checked;
+  assert_equal 0 t_mt.ambiguous;
+  assert_equal 0 t_mt.mismatched;
+  let rj_mt = List.hd t_mt.role_joins in
+  assert_equal "transport_failed" rj_mt.rj_status;
+  assert_equal (Some "missing_tool_result") rj_mt.rj_reason;
+  assert_equal (Some "tc-drop") rj_mt.rj_tool_call_id;
+  (* 3. Solo transport failure (no verified retry) -> fails closed as mismatched *)
+  let s_solo, _, t_solo = run_with ~expected:[ "correctness" ] [ g_drop_a1 ] in
+  assert_equal 0 (List.length s_solo);
+  assert_equal 1 t_solo.mismatched;
+  assert_equal "mismatched" (List.hd t_solo.role_joins).rj_status;
+  assert_equal (Some "transport_failed") (List.hd t_solo.role_joins).rj_claimant_status;
+  assert_equal (Some "transport_error") (List.hd t_solo.role_joins).rj_reason;
+  (* 4. Transport failure + mismatched retry -> fails closed *)
+  let g_bad_corr_a2 = mk_pi ~sid:"bad-a2" ~prompt:(Str.global_replace (Str.regexp "Digest: [0-9a-f]+") ("Digest: " ^ bad_dig) corr_a2) ~ts0:"10:01:00" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:02:00"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let s_fm, _, t_fm = run_with ~expected:[ "correctness" ] [ g_drop_a1; g_bad_corr_a2 ] in
+  assert_equal 0 (List.length s_fm);
+  assert_equal 1 t_fm.mismatched;
+  assert_equal [ "transport_failed"; "mismatched" ] (List.map (fun (r : Metrics.role_join) -> r.rj_status) t_fm.role_joins);
+  (* 5. Digest mismatch on craft -> fails closed with expected vs observed digest and sources *)
+  let g_bad_craft = mk_pi ~sid:"29a9772b" ~prompt:bad_craft_a1 ~ts0:"10:00:15" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:01:15"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let s_dm, _, t_dm = run_with ~expected:[ "craft" ] [ g_bad_craft ] in
+  assert_equal 0 (List.length s_dm);
+  assert_equal 1 t_dm.mismatched;
+  let rj_dm = List.hd t_dm.role_joins in
+  assert_equal "mismatched" rj_dm.rj_status;
+  assert_equal (Some "mismatched") rj_dm.rj_claimant_status;
+  assert_equal (Some "digest_mismatch") rj_dm.rj_reason;
+  assert_equal (Some 1) rj_dm.rj_attempt;
+  assert_equal (Some bad_dig) rj_dm.rj_observed_digest;
+  assert_equal (Some "prompt_stub:c1-a1-craft.md") rj_dm.rj_observed_digest_source;
+  assert_equal (Some craft_dig) rj_dm.rj_expected_digest;
+  assert_equal (Some "recomputed_brief(commit=abcdef1,role=craft,desk=/tmp/d1)") rj_dm.rj_expected_digest_source;
+  let open Yojson.Safe.Util in
+  let j_dm = Metrics.role_join_to_json rj_dm in
+  assert_equal "mismatched" (j_dm |> member "claimant_status" |> to_string);
+  assert_equal bad_dig (j_dm |> member "observed_digest" |> to_string);
+  assert_equal "prompt_stub:c1-a1-craft.md" (j_dm |> member "observed_digest_source" |> to_string);
+  assert_equal craft_dig (j_dm |> member "expected_digest" |> to_string);
+  assert_equal "recomputed_brief(commit=abcdef1,role=craft,desk=/tmp/d1)" (j_dm |> member "expected_digest_source" |> to_string);
+  (* 6. Wrapped/CRLF prompt stub still recovers Desk: cleanly without spurious digest_mismatch *)
+  let crlf_craft = "\r\n" ^ Str.global_replace (Str.regexp_string "\n") "\r\n" craft_a1 in
+  let g_crlf = mk_pi ~sid:"crlf-ok" ~prompt:crlf_craft ~ts0:"10:00:15" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:01:15"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let s_crlf, _, t_crlf = run_with ~expected:[ "craft" ] [ g_crlf ] in
+  assert_equal 13 (List.length s_crlf);
+  assert_equal 1 t_crlf.self_checked;
+  assert_equal 0 t_crlf.mismatched;
+  assert_equal [] t_crlf.role_joins
 
 (* ---------- In-process Bp3_cli metrics scrape / read matrices (0 forks) ---------- *)
 
@@ -2211,6 +2352,7 @@ let () =
        "case_cli_metrics_claude_guard_usage_and_default_dirs" >:: case_cli_metrics_claude_guard_usage_and_default_dirs;
        "case_cli_metrics_pi_agy_roles_stalls_and_partial" >:: case_cli_metrics_pi_agy_roles_stalls_and_partial;
        "case_mismatch_reasons_delayed_wait_and_empty_verdict_retry" >:: case_mismatch_reasons_delayed_wait_and_empty_verdict_retry;
+       "case_ticket_163_transport_retry_claimants_and_digest_sources" >:: case_ticket_163_transport_retry_claimants_and_digest_sources;
        "case_grade_pass_cycle_roster_and_node_view_coverage" >:: case_grade_pass_cycle_roster_and_node_view_coverage;
        "case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill" >:: case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill;
        "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;

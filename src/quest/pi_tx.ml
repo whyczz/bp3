@@ -42,6 +42,10 @@ type tx = {
   tool_result_texts : (string * string * bool) list;   (* (toolCallId, text, is_err) *)
   tool_errors : int;
   has_assistant_text : bool;
+  has_verdict_line : bool;
+  last_stop_reason : string;
+  last_error_message : string;
+  last_assistant_step : int option;
   skipped_lines : int;     (* not JSON, or JSON that is not an object *)
   bad_usage : int;         (* usage lacking a count, or whose totalTokens is not their sum *)
   bad_usages : (int * float option) list;   (* (1-based line step, epoch seconds) of rejected usage entries *)
@@ -94,6 +98,12 @@ let helper_output cmd text =
         Some line
     | _ -> None
 
+let text_has_verdict_line s =
+  String.split_on_char '\n' s
+  |> List.exists (fun raw ->
+         let t = String.lowercase_ascii (String.trim raw) in
+         String.starts_with ~prefix:"verdict:" t)
+
 let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
@@ -103,7 +113,8 @@ let parse text =
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 and result_end_at = Hashtbl.create 64 in
   let turn_seq = ref 0 in
   let uses = ref [] and results_at = ref [] and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
-  let has_assistant_text = ref false in
+  let has_assistant_text = ref false and has_verdict_line = ref false in
+  let last_stop_reason = ref "" and last_error_message = ref "" and last_assistant_step = ref None in
   let add_usage ~step ~assistant ~model j u_json =
     match usage_of u_json with
     | Some u -> entries := { e_id = str "id" j; e_ts = str "timestamp" j; e_step = step;
@@ -135,8 +146,14 @@ let parse text =
                   | "assistant" ->
                       incr turn_seq;
                       let turn = !turn_seq in
-                      if String.trim (text_of (member "content" m)) <> "" then
+                      let atxt = text_of (member "content" m) in
+                      if String.trim atxt <> "" then
                         has_assistant_text := true;
+                      if text_has_verdict_line atxt then
+                        has_verdict_line := true;
+                      last_stop_reason := String.lowercase_ascii (String.trim (str "stopReason" m));
+                      last_error_message := String.trim (str "errorMessage" m);
+                      last_assistant_step := Some step;
                       (* an assistant message always carries usage: none is a bad read *)
                       add_usage ~step ~assistant:true ~model:(str "model" m) j (member "usage" m);
                       (match member "content" m with
@@ -207,6 +224,10 @@ let parse text =
     shell_calls; tool_result_texts = List.rev !result_texts;
     tool_errors = !tool_errors;
     has_assistant_text = !has_assistant_text;
+    has_verdict_line = !has_verdict_line;
+    last_stop_reason = !last_stop_reason;
+    last_error_message = !last_error_message;
+    last_assistant_step = !last_assistant_step;
     skipped_lines = !skipped; bad_usage = !bad; bad_usages = List.rev !bad_usages }
 
 (* The read agrees with itself: every usage line added up, and every
@@ -236,6 +257,21 @@ let check_integrity tx =
 let self_checks tx = Result.is_ok (check_integrity tx)
 
 let has_verdict_output tx = tx.has_assistant_text
+
+(* Transport failure without a verdict (Ticket #163): explicit Pi error/abort
+   stopReason or errorMessage without a VERDICT: line, or a mid-tool disconnect
+   leaving an unpaired toolCall without a VERDICT: line. Corrupt usage without
+   transport failure is never treated as a transport drop. *)
+let transport_failure_detail tx =
+  if tx.has_verdict_line then None
+  else if tx.last_stop_reason = "error" || tx.last_stop_reason = "aborted" || tx.last_error_message <> "" then
+    Some ("transport_error", tx.last_assistant_step, None)
+  else
+    match integrity_detail tx with
+    | Error (Missing_tool_result { tool_call_id; step }) ->
+        let step_opt = if step > 0 then Some step else None in
+        Some ("missing_tool_result", step_opt, Some tool_call_id)
+    | Ok () | Error (Bad_usage _) -> None
 
 (* Tx.cost's meaning, field by field: wall is the span from the
    first user message to the last entry; context_end and model come from

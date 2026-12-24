@@ -348,10 +348,24 @@ let author_spans ~node all =
    samples; skipped_lines counts transcript lines the reader could not
    use (never read as 0). author_bad_usage is the author side of
    mismatched: a window holding a usage-less line writes nothing. *)
+type role_claimant = {
+  rc_session : string option;
+  rc_attempt : int option;
+  rc_status : string;    (* "verified" | "empty_verdict" | "transport_failed" | "mismatched" *)
+  rc_reason : string option;
+  rc_digest : string option;
+  rc_expected_digest : string option;
+  rc_expected_digest_source : string option;
+  rc_observed_digest : string option;
+  rc_observed_digest_source : string option;
+  rc_step : int option;
+  rc_tool_call_id : string option;
+}
+
 type role_join = {
   rj_cycle : int;
   rj_role : string;
-  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" | "empty_verdict" *)
+  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" | "empty_verdict" | "transport_failed" *)
   rj_claimants : int;
   rj_reason : string option;
   rj_attempt : int option;
@@ -359,7 +373,36 @@ type role_join = {
   rj_session : string option;
   rj_step : int option;
   rj_tool_call_id : string option;
+  rj_claimant_status : string option;
+  rj_expected_digest : string option;
+  rj_expected_digest_source : string option;
+  rj_observed_digest : string option;
+  rj_observed_digest_source : string option;
+  rj_claimant_details : role_claimant list;
 }
+
+let mk_role_join ~cycle ~role ~status ~claimants
+    ?reason ?attempt ?digest ?session ?step ?tool_call_id
+    ?claimant_status ?expected_digest ?expected_digest_source
+    ?observed_digest ?observed_digest_source ?(claimant_details = []) () =
+  {
+    rj_cycle = cycle;
+    rj_role = role;
+    rj_status = status;
+    rj_claimants = claimants;
+    rj_reason = reason;
+    rj_attempt = attempt;
+    rj_digest = digest;
+    rj_session = session;
+    rj_step = step;
+    rj_tool_call_id = tool_call_id;
+    rj_claimant_status = claimant_status;
+    rj_expected_digest = expected_digest;
+    rj_expected_digest_source = expected_digest_source;
+    rj_observed_digest = observed_digest;
+    rj_observed_digest_source = observed_digest_source;
+    rj_claimant_details = claimant_details;
+  }
 
 type author_join = {
   aj_cycle : int;
@@ -393,18 +436,41 @@ let buckets_add_up t =
 let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> []
 let opt_int k = function Some n -> [ (k, `Int n) ] | None -> []
 
+let role_claimant_to_json rc =
+  `Assoc (
+    [ ("status", `String rc.rc_status) ]
+    @ opt_str "session_id" rc.rc_session
+    @ opt_int "attempt" rc.rc_attempt
+    @ opt_str "reason" rc.rc_reason
+    @ opt_str "digest" rc.rc_digest
+    @ opt_str "expected_digest" rc.rc_expected_digest
+    @ opt_str "expected_digest_source" rc.rc_expected_digest_source
+    @ opt_str "observed_digest" rc.rc_observed_digest
+    @ opt_str "observed_digest_source" rc.rc_observed_digest_source
+    @ opt_int "step" rc.rc_step
+    @ opt_str "tool_call_id" rc.rc_tool_call_id)
+
 let role_join_to_json rj =
+  let details_field =
+    if rj.rj_claimant_details = [] then []
+    else [ ("claimant_details", `List (List.map role_claimant_to_json rj.rj_claimant_details)) ] in
   `Assoc (
     [ ("cycle", `Int rj.rj_cycle);
       ("role", `String rj.rj_role);
       ("status", `String rj.rj_status);
       ("claimants", `Int rj.rj_claimants) ]
+    @ opt_str "claimant_status" rj.rj_claimant_status
     @ opt_str "reason" rj.rj_reason
     @ opt_int "attempt" rj.rj_attempt
     @ opt_str "digest" rj.rj_digest
+    @ opt_str "expected_digest" rj.rj_expected_digest
+    @ opt_str "expected_digest_source" rj.rj_expected_digest_source
+    @ opt_str "observed_digest" rj.rj_observed_digest
+    @ opt_str "observed_digest_source" rj.rj_observed_digest_source
     @ opt_str "session_id" rj.rj_session
     @ opt_int "step" rj.rj_step
-    @ opt_str "tool_call_id" rj.rj_tool_call_id)
+    @ opt_str "tool_call_id" rj.rj_tool_call_id
+    @ details_field)
 
 let author_join_to_json aj =
   `Assoc (

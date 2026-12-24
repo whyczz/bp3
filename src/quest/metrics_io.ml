@@ -531,12 +531,36 @@ let extract_attempt_and_digest prompt =
     with Not_found -> None in
   (attempt, digest)
 
-let extract_stub_desk prompt =
-  match String.split_on_char '\n' prompt with
-  | _ :: l2 :: _ ->
-      Str.split (Str.regexp_string " | ") l2
-      |> List.find_map (Util.strip_prefix ~prefix:"Desk: ")
-  | _ -> None
+let extract_stub_meta prompt =
+  let lines = String.split_on_char '\n' prompt |> List.map String.trim in
+  match List.find_opt (fun l -> Tx.contains l "Digest: ") lines with
+  | None -> (None, None)
+  | Some l ->
+      let parts = Str.split (Str.regexp_string " | ") l in
+      let brief_file =
+        List.find_map (fun p ->
+          match Util.strip_prefix ~prefix:"Brief file: " p with
+          | Some s ->
+              let t = String.trim s in
+              if t <> "" then Some t else None
+          | None -> None) parts in
+      let desk =
+        List.find_map (fun p ->
+          match Util.strip_prefix ~prefix:"Desk: " p with
+          | Some s ->
+              let t = String.trim s in
+              if t <> "" then Some t else None
+          | None -> None) parts in
+      (brief_file, desk)
+
+let extract_stub_desk prompt = snd (extract_stub_meta prompt)
+
+type digest_detail = {
+  dd_expected : string;
+  dd_expected_source : string;
+  dd_observed : string;
+  dd_observed_source : string;
+}
 
 let check_stub_digest ~role ~brief_i prompt =
   match brief_i with
@@ -545,9 +569,24 @@ let check_stub_digest ~role ~brief_i prompt =
       let _, digest_opt = extract_attempt_and_digest prompt in
       (match digest_opt, Backpack.grade_role_of_string role with
        | Some hex, Some gr ->
-           let desk = extract_stub_desk prompt in
+           let brief_file_opt, desk = extract_stub_meta prompt in
            let expected = Brief.digest_of (Brief.render ~role:gr ?desk bi) in
-           if hex = expected then Ok () else Error "digest_mismatch"
+           if hex = expected then Ok ()
+           else
+             let observed_source =
+               match brief_file_opt with
+               | Some p -> "prompt_stub:" ^ Filename.basename p
+               | None -> "prompt_stub" in
+             let expected_source =
+               Printf.sprintf "recomputed_brief(commit=%s,role=%s,desk=%s)"
+                 (Brief.short bi.Brief.commit) role
+                 (match desk with Some d -> d | None -> "none") in
+             Error {
+               dd_expected = expected;
+               dd_expected_source = expected_source;
+               dd_observed = hex;
+               dd_observed_source = observed_source;
+             }
        | _ -> Ok ())
 
 let grader_timestamps = function
@@ -564,8 +603,15 @@ let grader_session_id = function
       let sid = claude_session_id path tx in
       if sid <> "" && sid <> "." && sid <> "/" then Some sid else None
 
+let transport_failure_of = function
+  | Pi (_, tx) -> Pi_tx.transport_failure_detail tx
+  | Claude _ | Agy _ -> None
+
 let is_clean_empty_verdict = function
-  | Pi (_, tx) -> Result.is_ok (Pi_tx.check_integrity tx) && not (Pi_tx.has_verdict_output tx)
+  | Pi (_, tx) ->
+      Result.is_ok (Pi_tx.check_integrity tx)
+      && not (Pi_tx.has_verdict_output tx)
+      && Pi_tx.transport_failure_detail tx = None
   | Claude _ | Agy _ -> false
 
 type verify_err = {
@@ -573,16 +619,18 @@ type verify_err = {
   ve_reason : string;
   ve_step : int option;
   ve_tool_call_id : string option;
+  ve_digest_detail : digest_detail option;
 }
 
 let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
-  let err ?step ?tool_call_id skipped reason =
+  let err ?step ?tool_call_id ?digest_detail skipped reason =
     Error { ve_skipped = skipped; ve_reason = reason;
-            ve_step = step; ve_tool_call_id = tool_call_id } in
+            ve_step = step; ve_tool_call_id = tool_call_id;
+            ve_digest_detail = digest_detail } in
   let verify_digest skipped_lines prompt v =
     match check_stub_digest ~role ~brief_i prompt with
     | Ok () -> Ok v
-    | Error reason -> err skipped_lines reason in
+    | Error dd -> err ~digest_detail:dd skipped_lines "digest_mismatch" in
   match g with
   | Claude (path, tx) ->
       let cost = Claude_tx.cost tx and run = run_of_path path tx in
@@ -693,15 +741,13 @@ let expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle ~commit =
 
 let diagnose_near_miss ~node ~role ~expected_roles (sp : Metrics.grade_span) all_graders =
   let mk ~reason ?g () =
-    let (rj_attempt, rj_digest) =
+    let (attempt, digest) =
       match g with
       | Some g -> extract_attempt_and_digest (grader_prompt g)
       | None -> (None, None) in
-    { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-      rj_status = "unmeasured"; rj_claimants = 0;
-      rj_reason = Some reason; rj_attempt; rj_digest;
-      rj_session = Option.bind g grader_session_id;
-      rj_step = None; rj_tool_call_id = None } in
+    Metrics.mk_role_join ~cycle:sp.g_cycle ~role
+      ~status:"unmeasured" ~claimants:0 ~reason ?attempt ?digest
+      ?session:(Option.bind g grader_session_id) () in
   let same_role =
     List.filter (fun g -> grader_role ~node ~cycle:sp.g_cycle g = role) all_graders in
   let time_miss =
@@ -755,46 +801,98 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
         List.fold_left
           (fun (v_acc, i_acc, sl_acc, mis_acc, amb_acc) role ->
             let raw_claimants = Option.value (List.assoc_opt role by_role) ~default:[] in
-            let clean_empty, substantive_or_bad =
+            let clean_empty, non_empty =
               List.partition is_clean_empty_verdict raw_claimants in
+            let transport_failed, remaining =
+              List.fold_left (fun (tf_acc, rem_acc) g ->
+                  match transport_failure_of g with
+                  | Some tf -> ((g, tf) :: tf_acc, rem_acc)
+                  | None -> (tf_acc, g :: rem_acc))
+                ([], []) non_empty in
+            let transport_failed = List.rev transport_failed in
+            let remaining = List.rev remaining in
             let i_acc =
               List.fold_left (fun acc g ->
-                  let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
-                  { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                    rj_status = "empty_verdict"; rj_claimants = 1;
-                    rj_reason = None; rj_attempt; rj_digest;
-                    rj_session = grader_session_id g;
-                    rj_step = None; rj_tool_call_id = None } :: acc)
+                  let (attempt, digest) = extract_attempt_and_digest (grader_prompt g) in
+                  Metrics.mk_role_join ~cycle:sp.g_cycle ~role
+                    ~status:"empty_verdict" ~claimants:1
+                    ~claimant_status:"empty_verdict"
+                    ?attempt ?digest ?session:(grader_session_id g) () :: acc)
                 i_acc clean_empty in
-            match substantive_or_bad with
+            let mk_tf_rj ~status (g, (tf_reason, tf_step, tf_tcid)) =
+              let (attempt, digest) = extract_attempt_and_digest (grader_prompt g) in
+              Metrics.mk_role_join ~cycle:sp.g_cycle ~role
+                ~status ~claimants:1
+                ~claimant_status:"transport_failed"
+                ~reason:tf_reason ?attempt ?digest
+                ?session:(grader_session_id g)
+                ?step:tf_step ?tool_call_id:tf_tcid () in
+            let mk_mismatched_rj g (ve : verify_err) =
+              let (attempt, digest) = extract_attempt_and_digest (grader_prompt g) in
+              let expected_digest = Option.map (fun d -> d.dd_expected) ve.ve_digest_detail in
+              let expected_digest_source = Option.map (fun d -> d.dd_expected_source) ve.ve_digest_detail in
+              let observed_digest = Option.map (fun d -> d.dd_observed) ve.ve_digest_detail in
+              let observed_digest_source = Option.map (fun d -> d.dd_observed_source) ve.ve_digest_detail in
+              Metrics.mk_role_join ~cycle:sp.g_cycle ~role
+                ~status:"mismatched" ~claimants:1
+                ~claimant_status:"mismatched"
+                ~reason:ve.ve_reason ?attempt ?digest
+                ?session:(grader_session_id g)
+                ?step:ve.ve_step ?tool_call_id:ve.ve_tool_call_id
+                ?expected_digest ?expected_digest_source
+                ?observed_digest ?observed_digest_source () in
+            let inspect_claimant brief_i g : Metrics.role_claimant =
+              let (rc_attempt, rc_digest) = extract_attempt_and_digest (grader_prompt g) in
+              let rc_session = grader_session_id g in
+              match verify_one_grader ~role ~brief_i node sp g with
+              | Ok _ ->
+                  { Metrics.rc_session; rc_attempt; rc_status = "verified";
+                    rc_reason = None; rc_digest;
+                    rc_expected_digest = None; rc_expected_digest_source = None;
+                    rc_observed_digest = None; rc_observed_digest_source = None;
+                    rc_step = None; rc_tool_call_id = None }
+              | Error ve ->
+                  { Metrics.rc_session; rc_attempt; rc_status = "mismatched";
+                    rc_reason = Some ve.ve_reason; rc_digest;
+                    rc_expected_digest = Option.map (fun d -> d.dd_expected) ve.ve_digest_detail;
+                    rc_expected_digest_source = Option.map (fun d -> d.dd_expected_source) ve.ve_digest_detail;
+                    rc_observed_digest = Option.map (fun d -> d.dd_observed) ve.ve_digest_detail;
+                    rc_observed_digest_source = Option.map (fun d -> d.dd_observed_source) ve.ve_digest_detail;
+                    rc_step = ve.ve_step; rc_tool_call_id = ve.ve_tool_call_id } in
+            match remaining with
             | [] ->
-                let rj =
-                  if clean_empty <> [] then
-                    { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                      rj_status = "unmeasured"; rj_claimants = 0;
-                      rj_reason = None; rj_attempt = None; rj_digest = None;
-                      rj_session = None; rj_step = None; rj_tool_call_id = None }
-                  else
-                    diagnose_near_miss ~node ~role ~expected_roles:span_expected sp all_graders in
-                (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
+                if transport_failed <> [] then
+                  let i_acc =
+                    List.fold_left (fun acc item -> mk_tf_rj ~status:"mismatched" item :: acc)
+                      i_acc transport_failed in
+                  (v_acc, i_acc, sl_acc, true, amb_acc)
+                else
+                  let rj =
+                    if clean_empty <> [] then
+                      Metrics.mk_role_join ~cycle:sp.g_cycle ~role
+                        ~status:"unmeasured" ~claimants:0 ()
+                    else
+                      diagnose_near_miss ~node ~role ~expected_roles:span_expected sp all_graders in
+                  (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
             | [ g ] -> (
+                let i_acc =
+                  List.fold_left (fun acc item -> mk_tf_rj ~status:"transport_failed" item :: acc)
+                    i_acc transport_failed in
                 let brief_i = Lazy.force brief_i_lazy in
                 match verify_one_grader ~role ~brief_i node sp g with
                 | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
                 | Error ve ->
-                    let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
-                    let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                               rj_status = "mismatched"; rj_claimants = 1;
-                               rj_reason = Some ve.ve_reason; rj_attempt; rj_digest;
-                               rj_session = grader_session_id g;
-                               rj_step = ve.ve_step;
-                               rj_tool_call_id = ve.ve_tool_call_id } in
-                    (v_acc, rj :: i_acc, sl_acc + ve.ve_skipped, true, amb_acc))
+                    (v_acc, mk_mismatched_rj g ve :: i_acc, sl_acc + ve.ve_skipped, true, amb_acc))
             | gs ->
-                let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "ambiguous"; rj_claimants = List.length gs;
-                           rj_reason = None; rj_attempt = None; rj_digest = None;
-                           rj_session = None; rj_step = None; rj_tool_call_id = None } in
+                let i_acc =
+                  List.fold_left (fun acc item -> mk_tf_rj ~status:"transport_failed" item :: acc)
+                    i_acc transport_failed in
+                let brief_i = Lazy.force brief_i_lazy in
+                let details = List.map (inspect_claimant brief_i) gs in
+                let rj =
+                  Metrics.mk_role_join ~cycle:sp.g_cycle ~role
+                    ~status:"ambiguous" ~claimants:(List.length gs)
+                    ~claimant_details:details () in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
           ([], [], 0, false, false) roles_to_check in
       let vrs = List.rev vrs_rev in
