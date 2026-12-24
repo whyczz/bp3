@@ -384,12 +384,14 @@ EOF
   refused attempt
   review drift ship
   refused attempt
-  review lostlaunch ship
+  review lostlaunch block
   mv "$evidence_dir/dispatch.json" "$cap/lost"
   refused attempt
   echo '{"phase":"open"}' >"$index"
   refused attempt
   mv "$cap/lost" "$evidence_dir/dispatch.json"
+  challenge lostlaunch ship
+  refused attempt
   review lostlaunch ship
   refused attempt
   review result-B ship
