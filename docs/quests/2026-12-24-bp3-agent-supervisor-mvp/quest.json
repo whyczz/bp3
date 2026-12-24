@@ -11,10 +11,11 @@
       "problem": "SubagentRegistry.start returns immediately but launchBatch joins results, wait consumes the handle and session shutdown kills children. A second harness cannot see a partial finding or establish safe ownership. A maximum of per-role durations cannot explain a delayed start or a costly retry.",
       "goal": "One optional local supervisor per tree, multiple readers. Keep Pi conversational while a finite bp3 process owns execution. Compile the team before launch. React in durable arrival order, surface only consequential signals and preserve drill-down after exit.",
       "demo": [
-        "From the installed Pi extension browse profiles, inspect scout@1 and preview a three-job fixture. Enable visible capture explicitly for the session-tail walkthrough. Start it and immediately ask what the scout found. Hold two siblings open with controllable barriers, not sleeps. Verify a normal chat answer cites the first report while both are still running.",
+        "From the installed Pi extension browse profiles, inspect scout@1 and preview a three managed reader jobs in the fixture. Enable visible capture explicitly for the session-tail walkthrough. Start it and immediately ask what the scout found. Hold two siblings open with controllable barriers, not sleeps. Verify a normal chat answer cites the first report while both are still running.",
         "Have the coordinator relay one finding to the investigator before the slow job finishes. From another terminal read the same revision with bp3 harness agent read TREE --view tree --format json. In Pi open the prefiltered tree, jump to that launch with z, scroll up, resume following with G and return with Esc.",
         "Detach Pi. Simulate network loss and recovery while the supervisor lives. Reopen, inspect offline history, manually retry one eligible stopped launch twice with the same key. Count one replacement, zero repeated writes, zero lost completed packets. Simulate an uncertain writer exit: show blocked with next action, not a second writer.",
-        "Compare first validated report time to verified end-to-end time, including resource wait and coordinator overhead. A missing required grade or unknown usage must stay visible, not become a pass or zero."
+        "Compare first validated report time to verified end-to-end time, including resource wait and coordinator overhead. A missing required grade or unknown usage must stay visible, not become a pass or zero.",
+        "Spec writer walkthrough before starting Pi: use the committed fixture policy and a small jobs request to preview a scoped reader. Show exactly which profile won, which obligations came from the reviewed node, why a second writer is not authorized, and the digest to pass to run. Repeat with reversed object keys and with changed approved input. Observe one identical preview and one stale admission refusal."
       ],
       "success_picture": [
         "Both Pi and the CLI use the same repo-scoped, versioned JSON with stable job, launch and sequence identity. A reader can disconnect without owning execution.",
@@ -23,7 +24,7 @@
       ],
       "preflight_research": {
         "mode": "full",
-        "summary": "At df2efb91: alpha bp3, no downstream domains or uses_tools. Entry passes codebase-spirit, external-sota and simplifier agree on pure controller + one finite owner, short SQLite transactions, RPC settlement, cold independence and additive bp3 harness integration. Past review latency motivates measurement, not a speed claim. Engineering-blueprints is active: node-reader, scoped-writers and grader-diligence landed in that map, not this base. Do not fork or guess their APIs. Require their released integration before execution. CLI and terminal UI lenses used. No tickets closed. Pi 1.11.0 docs/rpc.md:52-69 and docs/json.md:45-68: Continuously drain stdout. Acknowledgement is not delivery and agent_end can precede retries; observe agent_settled separately. Pi 1.11.0 docs/cli.md:67-72,198-203 and docs/rpc-commands.md:155-321: Pi can clamp thinking and match fuzzy IDs; read back the effective pair before prompting. Only explicitly load trusted extensions.",
+        "summary": "Shadow pass on c1b6b4b0 (v0.74.0 base). This is a proposed Quest Book, not an execution permit. bp3 map r engineering-blueprints reports integrated-review in flight. Observations from map/engineering-blueprints@4300d985 are integration hypotheses, not dependencies on an unreleased branch. Rebind after release. At initial framing: alpha bp3, no downstream domains or uses_tools. Entry passes codebase-spirit, external-sota and simplifier agree on pure controller + one finite owner, short SQLite transactions, RPC settlement, cold independence and additive bp3 harness integration. Past review latency motivates measurement, not a speed claim. Engineering-blueprints is active: node-reader, scoped-writers and grader-diligence landed in that map, not this base. Do not fork or guess their APIs. Require their released integration before execution. CLI and terminal UI lenses used. No tickets closed. Pi 1.11.0 docs/rpc.md:52-69 and docs/json.md:45-68: Continuously drain stdout. Acknowledgement is not delivery and agent_end can precede retries; observe agent_settled separately. Pi 1.11.0 docs/cli.md:67-72,198-203 and docs/rpc-commands.md:155-321: Pi can clamp thinking and match fuzzy IDs; read back the effective pair before prompting. Only explicitly load trusted extensions. Original planning snapshot c1b6b4b0. This pass is automatically adopted on the isolated review desk only; no new owner approval or release implied.",
         "files_read": [
           "context.json",
           "backpack.json",
@@ -39,7 +40,16 @@
           "test/pi-ext.sh",
           "docs/maps/engineering-blueprints/map.json",
           "docs/icebox/2026-12-24-model-router.json",
-          "docs/icebox/2026-12-24-agent-hill-climber.json"
+          "docs/icebox/2026-12-24-agent-hill-climber.json",
+          "src/quest/syntax.ml",
+          "src/quest/json_decode.ml",
+          "src/quest/metrics.ml",
+          "src/quest/clock.ml",
+          "src/quest/gitx.ml",
+          "src/cli/dune",
+          "src/map/dune",
+          "test/unit/dune",
+          "test/suites.tsv"
         ],
         "sota_refs": [
           {
@@ -58,38 +68,43 @@
         "constraints_challenged": [
           "A background job handle is not a durable controller. Start a finite per-tree owner, not a service or a second Pi scheduler.",
           "Reuse signed bp3 harness, OCaml Unix/Yojson/SQLite and the existing Pi extension. No additional language, library or top-level surface. Keep removed supervisor aliases invalid.",
-          "One spec vocabulary and one archive suffice. Neither the old scout-only recovery boundary nor a blanket resume policy works: all roles have lifecycles, continuation depends on verified effects."
+          "One spec vocabulary and one archive suffice. Neither the old scout-only recovery boundary nor a blanket resume policy works: all roles have lifecycles, continuation depends on verified effects.",
+          "Conditional owner decision after release: if the final release lacks a read-only specialist evidence boundary, stop and ask whether to extend that owner or explicitly narrow the proof. Never scrape a transcript or create another writer. No approval to expand writer or grader control in this MVP."
         ]
       }
     },
     "scope": {
       "in": [
         "One opt-in local execution path for approved Pi profiles; human CLI, other harness callers, Warden-compatible read results and Pi UI share the same OCaml commands.",
-        "Immutable supervisor and worker profile composition, typed reports, ordered mailbox, finite coordinator judgment, slot and resource claims, scoped specialist bindings, offline recovery and session inspection.",
-        "Before /induct require released engineering-blueprints surfaces on the execution base: engineering_catalog, node_reading, scoped writer enforcement, grade_evidence and integrated-review. Re-read the integrated gate, API bindings and DB version. If absent or incompatible stop and reframe, never run against a live map desk. Drafting does not depend on that release."
+        "Immutable supervisor and worker profile composition, typed reports, ordered mailbox, finite coordinator judgment, slot and resource claims, read-only bindings to externally owned writer and grade evidence, offline recovery and session inspection.",
+        "Whole-quest hold BEFORE /induct: no q c, activation, implementation desk, archive migration or parallel roots while engineering-blueprints is proposed, active, canceled or merely landed_in_map. Review and edit this book only. No live desk paths, cherry-picks or compile-time stubs. This is a conductor precondition, not a fictitious quest-node dependency or a command that checks a feature we have not built.",
+        "After owner-authorized map release, require docs/maps/engineering-blueprints/map.json status landed on the intended master base, integrated-review included, and the corresponding released source revision reachable there. Confirm with bp3 map r engineering-blueprints --format json and Git; a ready wave, tag alone or an unrelated newer bp3 version is insufficient. Compare release tag, built artifact and installed bp3 independently. Stop if the evidence disagrees.",
+        "Before activation on that base: record exact revision; inspect catalog, node reading, scoped writer, grade evidence and CLI dispatch; compare actual schema, gates, roster, Pi delivery list, test registrations and usage semantics to the references below. In a clean checkout of the actual release, use its help and run bp3 code list --quest 2026-12-24-bp3-agent-supervisor-mvp --node node-plan-1-compile-team-spec (or the released equivalent) on the proposed book at the execution base and bp3 q check 2026-12-24-bp3-agent-supervisor-mvp --format json. For incompatible APIs or authority changes, revise and re-review affected sections first. Only then, on explicit /induct, prepare one quest desk from released master. Never use this plan as signoff for release."
       ],
       "out": [
         "Do not replace bp3_subagent, planning fan-out, quest ledger, desk ownership, grade casting, Warden scoring or existing manual flows. No automatic quests, decomposition, commits, releases or human approvals.",
         "No general OS sandbox, remote provider backend, plugins framework, web UI, resident service, arbitrary historical import or second copy of native sessions. Local trusted-user boundary, not multi-tenant isolation.",
-        "Exactly one approved model/thinking pair per role. Automatic routing, quota pools and fallbacks stay in docs/icebox/2026-12-24-model-router.json. Replay, paid experiments, search and profile rewriting stay in docs/icebox/2026-12-24-agent-hill-climber.json. Neither entry is promoted."
+        "Exactly one approved model/thinking pair per role. Automatic routing, quota pools and fallbacks stay in docs/icebox/2026-12-24-model-router.json. Replay, paid experiments, search and profile rewriting stay in docs/icebox/2026-12-24-agent-hill-climber.json. Neither entry is promoted.",
+        "The supervisor is not a new license to write files or grade. It drives RPC roles it owns and represents externally owned work with explicit boundaries. No emulation of an active map in a standalone quest, no grade producer from display packets. No project-wide config rewrite, generated-spec commit, new global skill, background optimizer or new bp3 top-level entry."
       ]
     },
     "contract": {
       "inputs": [
-        "Every spelling below lives under bp3 harness agent. Resolve current registered repo from the physical checkout. Reads and planning never register repos, initialize a DB or start Pi. Reject unknown/duplicate flags and JSON keys. Version 1 UTF-8 JSON; reject documents above 1 MiB. No shell or executable profile fields.",
-        "profiles --catalog FILE [--id ID@V] lists metadata or reads one exact contract. spec --catalog FILE --project FILE --jobs FILE compiles approved selections and job descriptions, without network, mutable settings or execution. Files are explicit regular inputs, no implicit user defaults. Project declares version, selected supervisor, target→allowed worker pins, trusted catalog digest, named resource capacities, mandatory proof roster, permitted optional scouts and scope. Checked catalog and policy come from the trusted owner-selected base, not a worker-modified checkout.",
-        "run --catalog FILE --project FILE --jobs FILE --expect-spec DIGEST --request KEY [--capture visible|metadata] returns a tree ID after durable admission, not completion. Default metadata (still retains sanitized typed operational evidence). On run admission freeze an immutable input reference, not unredacted input bytes. Retry requires the same still-readable trusted inputs and pins, otherwise refuse. Recompile and compare; bind repo, base revision, pins, exact spec, jobs and capture mode. No arbitrary working directories or commands from profiles. Example jobs in the installed demonstration use isolated temporary fixtures, not a paid provider.",
-        "list [--active] [--after CURSOR] [--limit N] [--format json|table|list]. read JOB [--launch N] [--view summary|tree|events|packet|session|usage] [--query TEXT] [--after CURSOR] [--limit N] [--format json|table]. TREE is the root job ID. Default latest summary, no fallback for an explicit launch. Query is a local fuzzy filter of tree labels with ancestor context. Re-read from the last seen sequence for new tail entries; a history page never slides.",
+        "Every spelling below lives under bp3 harness agent. Resolve current registered repo from the physical checkout. Reads and planning never register repos, initialize a DB or start Pi. Planning resolves immutable repo inputs without requiring a local archive. Only execution requires registration. Reject unknown/duplicate flags and JSON keys. Version 1 UTF-8 JSON; reject documents above 1 MiB. No shell or executable profile fields.",
+        "profiles --catalog FILE [--id ID@V] [--format json|table] browses summaries or the exact expanded contract, never jobs. spec --catalog FILE --project FILE --jobs FILE [--format json|table] emits the team spec and binding. Files are explicit. Catalog and project policy are paths resolved from the invoking directory to repo-contained regular tracked blobs at the same trusted base, not arbitrary overrides from an active worker. A jobs file may be local and untracked but must be regular, readable, bounded and outside worker write scope; read once for each request. Resolve symlinks or ambiguous traversal by refusal. No implicit settings or dynamic commands.",
+        "run --catalog FILE --project FILE --jobs FILE --expect-spec DIGEST --request KEY [--capture visible|metadata] returns a tree ID after durable admission, not completion. Default metadata (still retains sanitized typed operational evidence). On run admission freeze an immutable input reference, not unredacted input bytes. Retry requires the same still-readable trusted inputs and pins, otherwise refuse. Resolve the existing receipt first for an identical normalized request and input fingerprint. For a new key recompile and compare; bind repo, base revision, pins, exact spec, jobs and capture mode. No arbitrary working directories or commands from profiles. Example jobs in the installed demonstration use isolated temporary fixtures, not a paid provider.",
+        "list [--active] [--after CURSOR] [--limit N] [--format json|table|list]. read JOB [--launch N] [--view summary|tree|events|packet|session|usage] [--query TEXT] [--after CURSOR | --since SEQ] [--limit N] [--format json|table]. TREE is the root job ID. Default latest summary, no fallback for an explicit launch. Query is a local fuzzy filter of tree labels with ancestor context. For events/session, --since SEQ starts a fresh bounded window exclusive of SEQ in ascending sequence; exhaust that window with --after before advancing to its through_seq. Default session page shows the newest entries in display order with a cursor for older pages. Never silently miss an intermediate burst. --query applies only to tree.",
         "steer JOB --launch N --rev R --request KEY --file FILE; cancel JOB --launch N --rev R --request KEY; retry JOB [--launch N] --rev R --request KEY. Retry is a fenced reconciliation request, not force: require N on every allocated launch, omit only on the unstarted root with null launch. A live offline owner alone handles connectivity; return its current wait and deadline without a competing retry. Retry a stopped job only after safety checks. Reissuing run returns its original receipt, never a second tree.",
         "report is a typed worker operation via the launch-bound Pi adapter, not an unrestricted CLI write accepting an asserted sender. The adapter emits validated tool results on the supervised RPC channel. No recipient argument. Only trusted local callers initiate control via the CLI; the Pi tool offers read, start and explicit control, never a public report-for-anyone verb.",
         "Pi UI: /agents [query] opens a read-only tree; the bp3_agent tool accepts the same bounded operation fields as CLI verbs, returns after acceptance and never implicitly waits. Hide cancel behind explicit confirmation; reject mutation from passive rendering. Search never selects a control target by guess. ? lists keys, Esc unwinds one level, z tails selected launch, scroll pauses and G resumes. Narrow panes stack detail; wide panes show tree beside detail. Clear timers and listeners on detach, never signal the owner."
       ],
       "outputs": [
-        "Mutations return a single JSON acceptance or refusal: {ok,version:1,tree_id,job_id,launch,rev,seq,request_id,disposition}. Null launch before allocation. Return the original receipt on identical retry even after revision advances. Pending, dispatched, acknowledged, observed and unresolved are distinct; a receipt is not proof of execution. Fixed-format machine output on pipes; existing TTY table rules for reads. Diagnostics on stderr.",
-        "spec returns {version,repo,base,supervisor,workers,jobs,limits,proofs,digest,preview}. For every assignment show eligibility, dependencies, resource demand, write overlaps, required verification, selected model, profile ID/version, effective contract and reason. Invalid plans return field errors with enough preview to fix, never a runnable digest. A logical preview promises no current capacity.",
+        "Mutations return a single JSON acceptance or refusal: {ok,version:1,tree_id,job_id,launch_no,rev,seq,request_id,disposition}. Null launch before allocation. Return the original receipt on identical retry even after revision advances. Pending, dispatched, acknowledged, observed and unresolved are distinct; a receipt is not proof of execution. Fixed-format machine output on pipes; existing TTY table rules for reads. Diagnostics on stderr.",
+        "spec returns {ok,version,repo,base,digest,spec,preview}. spec contains just the resolved supervisor, workers, contract versions, jobs, limits, proof references and source bindings. preview explains selection, waits, demand, eligibility, ignored advisory suggestions, conflicts and gate per job, not live reservations. Human view shows READY, WAIT, BLOCK with concrete reasons. Static error: no runnable digest, include safe field paths and reasons. run recompiles; never trusts client-supplied resolved JSON.",
         "Read pages carry stable IDs, parent, launch, role, status, rev, through_seq, next_cursor, gaps, truncation and selected detail. 20 rows default, 1..100, <=256 KiB serialized page; bounded items with explicit omission. Cursor pins repo, filter, view, launch, last key and repo-wide snapshot ceiling; keyset order by accepted sequence then stable ID. Reconstruct all membership, active filter and status as of that ceiling, not from the current mutable row. A new read can advance, a pinned read never mixes snapshots. No foreign-repo leaks.",
         "Implementer packet: summary, highlights, changes, commit reference when observed, bounded diff or reference, proof and unknowns. Grader packet: exact binding, role, assumption, probe, observation, proof, findings, uncertainty, verdict and optional surprises. Use a display envelope around the existing exact grade payload; never add fields to that payload or fabricate absent evidence. Include clean reviews. Session tail and usage are projections, not independent state.",
-        "Pi presents status, tree/grid, packets, evidence and read-only tail. A requested inspection can be prefiltered to a stable launch. One fixed alert rule for both clients: emit once per source event for a validated coordinator escalation, blocker or required decision. No configurable notification rules or routine progress interruptions. Headless users get IDs, reason and next legal command, not UI-dependent actions."
+        "Pi presents status, tree/grid, packets, evidence and read-only tail. A requested inspection can be prefiltered to a stable launch. One fixed alert rule for both clients: emit once per source event for a validated coordinator escalation, blocker or required decision. No configurable notification rules or routine progress interruptions. Headless users get IDs, reason and next legal command, not UI-dependent actions.",
+        "Keep one wire version. Metadata and timeline fields use snake_case in JSON and OCaml; convert only at the TypeScript reader. Match existing bp3 error facts and exit classes. retryable belongs to the agent refusal body only, not a change to Gitx.err. Request IDs identify caller intent; cursor, digest and job ID are not authorization tokens."
       ],
       "error_codes": [
         "Exit 0 includes empty reads and accepted pending operations. Exit 2 E_USAGE, E_INVALID_SPEC, E_NOT_FOUND (unknown or foreign), E_CURSOR. Exit 1 E_STALE_WORLD, E_REQUEST_CONFLICT, E_POLICY, E_MODEL_MISMATCH, E_UNAVAILABLE, E_UNCERTAIN_EFFECT, E_DB_BUSY, E_DB_ERROR. Reply {ok:false,error:{code,facts,guidance,retryable}}. Busy can retry with same key; stale requires re-read; policy and uncertainty never retry blindly. Runtime failures after admission surface in the job, not a second command reply."
@@ -98,12 +113,14 @@
     "design": {
       "summary": "Static generator → immutable team spec → one finite OCaml owner per tree → isolated Pi RPC launches. The supervisor is deterministic; a coordinator is its bounded judgment role. SQLite retains execution facts. Pi and other clients read the same bounded CLI projection. No transcripts as state, no quest mutations.",
       "data_models": [
-        "Catalog v1: packs with stable IDs, positive versions, source and authority. One strict tagged profile decoder. Shared fields: id, version, kind, purpose, provider, exact model_id, thinking (low|medium|high), allowed tools, inputs, reports and result. Supervisor adds eligible worker pins, coordinator limits, maximum active jobs, tree slot budget and deadline. Worker adds max_active, positive slots, named needs, steering contract, isolation class and timeout. Supervisor model fields select its coordinator only. No tier lookup, alias, inherited chat default or effort fallback. Require an explicit approved provider/model pair plus supported thinking. Existing grader policy remains an independent floor, not a resolution path.",
+        "Execution catalog v1: a versioned list of profiles with stable IDs and positive versions. Do not add agent roles to Engineering_catalog's coding, testing, profiling or reference practices. One strict tagged profile decoder. Shared fields: id, version, kind, purpose, provider, exact model_id, thinking (low|medium|high), allowed tools, inputs, reports and result. Supervisor adds eligible worker pins, coordinator limits, maximum active jobs, tree slot budget and deadline. Worker adds max_active, positive slots, named needs, steering contract, isolation class and timeout. Supervisor model fields select its coordinator only. No tier lookup, alias, inherited chat default or effort fallback. Require an explicit approved provider/model pair plus supported thinking. Existing grader policy remains an independent floor, not a resolution path. Use one catalog document {version:1,profiles:[...]}, pinned by project digest. The selected report contracts define the role's required input and result and the allowed optional events. Targets are project-local keys, not practice IDs.",
         "Profiles define JSON inputs, intermediate messages, steering and final packets by selecting closed versioned role contracts with named fields and allowed subsets of optional reports. Expand field types in preview. No second schema interpreter, arbitrary fields, executable validators, recursion or external fetch. Example: scout@1 accepts {question:text}, steer {instruction:text}, finding {summary:text,proof:ref[]} and done {answer:text,proof:ref[],unknowns:text[]}. Require nonempty proof where indicated. Envelope fields and platform role schemas are reserved. Reject unknown messages, keys, mismatched types, missing handlers, duplicate IDs and attempts to address peers. Max 64 fields, 128 list items, 16 KiB per report. References are identifiers scoped to approved evidence, never arbitrary paths.",
-        "Jobs file v1: bounded list (1..64) of {key,parent?,profile,target,depends_on,owns,inputs,proofs,required?}. Validate acyclic dependencies, one rooted supervision hierarchy, distinct child keys, authorized target, isolated desks, model, tool ceilings and resources. Parent means supervision, not an execution dependency. Normalize unordered sets and object keys, preserve semantic array order; compare canonical bytes as well as repo-standard digest. Exclude time, mutable availability, session IDs and live status. Rejected combinations cannot spawn. No inferred tasks from capabilities alone. Default required=true. Only explicitly authorized standalone read-only scouts may be optional. Reject attempts to mark a prerequisite, mandatory roster member or proof producer optional. The coordinator cannot change this binding. A job has one effective target role; all choices are compiled before scheduling.",
-        "Example capacity: six slots, browser 1. CLI writer needs two slots, max two; grader one, max four. Two writers plus two graders fit. A third writer cannot start merely because a grader ends. Check all demands atomically or claim nothing. Project policy alone supplies each named resource limit and scope (tree or shared host within one BP3_DB); reject conflicting active shared declarations before admission. Supervisor supplies only tree concurrency and slot ceilings. Worker profiles supply demands and their own ceiling. No phantom browser for a mocked check. Overlapping or unknown write scopes block conflicting writes even if slots exist; reads do not grant writes.",
-        "One additive migration in the shared WAL store: agent_assignments(repo,tree_id,job_id,parent_id,job_key,spec,rev,owner_no,handled_seq), agent_launches(repo,job_id,launch_no,owner_no,session_ref,request_binding,claims,status), agent_events(repo,tree_id,seq,job_id,launch_no?,kind,request_id?,payload,timing,causes). Only the root stores the spec, authoritative current owner_no and inbox cursor. Enforce root-only fields with checks. Launch owner_no is immutable provenance, never a second current owner. Allocate a single DB-wide increasing seq at durable append, not one counter per tree; a tree receives its ordered subsequence. Use the same ceiling across all trees of a repo. Use existing repo key type, same-tree composite FKs, unique job keys, monotone per-job launches, index by repo/tree/seq and job/launch/seq. Persist one receipt per repo/request and one accepted worker report per launch/message identity. Store immutable inputs and append-only event truth; any mutable status/claim/cursor projection updates in the same transaction and must reproduce from events.",
-        "Sequence orders acceptance; rev changes on decisions, not noisy transcript output; owner_no changes on verified takeover, not retries. Tree mix, stale ownership and reusing a key against different normalized intent fail atomically. Use bounded inputs before parsing, stable field ordering and safe display references. Never store raw prompts, environment, private reasoning, credentials, unfiltered stderr, arbitrary tool bodies or binary data. Require explicit visible capture for sanitized user-facing text/tool previews. In both modes persist only bounded sanitized operational packets: kind, status, required finding summary or blocker reason, evidence IDs, result fields, control dispositions, safe invocation metadata, tool names and timings. The coordinator and readers use these same durable fields after owner loss. Missing redaction or omitted mandatory evidence makes the packet incomplete, never silently actionable. Metadata excludes transcript text and tool arguments/results. Visible mode adds only sanitized display excerpts; nothing required for a decision depends on them. Preserve native Pi session separately only when permitted; never serve it raw. Unavailable text is a gap. Retain local archive under existing DB backup/access policy; disclose capture before launch."
+        "Jobs v1 is a request, not another blueprint. {version:1, jobs:[{key,target,inputs, parent?, depends_on?, required?, source?}]}. Source for a bound job is {quest,node} at the resolved base. A typed input may be a question; never accept gates, checks, tools, profile bodies, command lines, role verdicts or write permission in it. Map target to exactly one approved profile. From the trusted node projection bind acceptance and mandatory checks, and from released execution policy bind allowed scope and required roles. If absent, standalone jobs can only use approved read-only contracts. Unpinned does not erase node acceptance. Bad pins, missing facts or conflicting selections fail closed. Bound references are immutable, never copied from a worker's claims. Bound to 1..64 jobs. Validate acyclic dependencies, one rooted supervision hierarchy, distinct child keys, authorized target, isolated desks, model, tool ceilings and resources. A job with an external source displays the existing owner and binding or a named missing fact. Never launch or reserve writer/grade capacity on behalf of that owner. Incomplete external evidence blocks verified completion but does not keep a driver alive indefinitely. Parent means supervision, not an execution dependency. Normalize unordered sets and object keys, preserve semantic array order; compare canonical bytes as well as repo-standard digest. Exclude time, mutable availability, session IDs and live status. Rejected combinations cannot spawn. No inferred tasks from capabilities alone. Default required=true. Only explicitly authorized standalone read-only scouts may be optional. Reject attempts to mark a prerequisite, mandatory roster member or proof producer optional. The coordinator cannot change this binding. A job has one effective target role; all choices are compiled before scheduling.",
+        "Example capacity: six slots, browser 1. A deep reader needs two slots, max two; a scout one, max four. Two readers plus two scouts fit. A third deep reader cannot start merely because a scout exits. Check all demands atomically or claim nothing. Project policy alone supplies each named resource limit and scope (tree or shared host within one BP3_DB); reject conflicting active shared declarations before admission. Supervisor supplies only tree concurrency and slot ceilings. Worker profiles supply demands and their own ceiling. No phantom browser for a mocked check. Overlapping or unknown write scopes block conflicting writes even if slots exist; reads do not grant writes.",
+        "One additive migration in the shared WAL store: agent_assignments(repo,tree_id,job_id,parent_id,job_key,spec,rev,owner_no,handled_seq), agent_launches(repo,job_id,launch_no,owner_no,session_ref,request_binding,claims,status), agent_events(repo,tree_id,seq,job_id,launch_no?,kind,request_id?,payload,timing,causes). Only the root stores the spec, authoritative current owner_no and inbox cursor. Enforce root-only fields with checks. Launch owner_no is immutable provenance, never a second current owner. Allocate a single DB-wide increasing seq at durable append, not one counter per tree; a tree receives its ordered subsequence. Use the same ceiling across all trees of a repo. Use existing repo key type, same-tree composite FKs, unique job keys, monotone per-job launches, index by repo/tree/seq and job/launch/seq. Persist one receipt per repo/request and one accepted worker report per launch/message identity. Store immutable safe input references and append-only event truth; any mutable status/claim/cursor projection updates in the same transaction and must reproduce from events.",
+        "Sequence orders acceptance; rev changes on decisions, not noisy transcript output; owner_no changes on verified takeover, not retries. Tree mix, stale ownership and reusing a key against different normalized intent fail atomically. Use bounded inputs before parsing, stable field ordering and safe display references. Never store raw prompts, environment, private reasoning, credentials, unfiltered stderr, arbitrary tool bodies or binary data. Require explicit visible capture for sanitized user-facing text/tool previews. In both modes persist only bounded sanitized operational packets: kind, status, required finding summary or blocker reason, evidence IDs, result fields, control dispositions, safe invocation metadata, tool names and timings. The coordinator and readers use these same durable fields after owner loss. Missing redaction or omitted mandatory evidence makes the packet incomplete, never silently actionable. Metadata excludes transcript text and tool arguments/results. Visible mode adds only sanitized display excerpts; nothing required for a decision depends on them. Preserve native Pi session separately only when permitted; never serve it raw. Unavailable text is a gap. Retain local archive under existing DB backup/access policy; disclose capture before launch.",
+        "Project policy v1: {version,supervisor,profiles_by_target,catalog_digest,resources,optional_targets}. Map target strings to exact id@version values, not globs, prompts or aliases. Permit only a subset of optional read-only targets. Trusted repo authority comes from the reviewed base and explicit launch intent, never from a matching digest alone. No automatic changes to backpack.json or the blueprint schema.",
+        "Identity: tree_id names the synthetic root job (no worker process); job_id is allocated for each accepted request key within that tree, not derived from the label. Input parent keys default to the root. Job keys and depends_on must resolve inside the request. Only dependency edges order admission; cycles in either relation fail. Record launch_no as the immutable ordinal and owner_no as the root fence, not a grade cycle or bp3 grade attempt."
       ],
       "state_machine": [
         "Supervisor: start → recover → listen → decide → act → listen. Capacity wait counts as pending work even if no child is running: keep polling until available or the fixed tree deadline. On expiration block with wait reason and release unused claims; never leave a runnable orphan. Once all work is terminal or explicitly blocked, drain messages and exit. No running job, pending judgment or pending capacity wait may be abandoned. A run forks a finite detached owner with stdio disjoint from the caller, no inherited DB handles. Use a per-tree OS advisory lock in private local storage held across external dispatch, plus a transactional owner number on every claim and transition. Never inherit the lock in children. Multiple trees, one driver each. A busy lock, elapsed heartbeat, detached UI or reused PID is not proof of termination.",
@@ -113,32 +130,55 @@
         "Coordinator: only on validated material finding, question or blocker needing judgment. Spawn one finite isolated invocation with bounded evidence and allowed actions; keep draining while it works. Accept structured notify, steer eligible current worker, cancel redundant optional scout, or no-op. Require current target revision, authority and policy; no arbitrary launch, shell or peer send. Invalid/late answer yields visible refusal. Suppress routine alerts. Never wait on this call to process sibling events, accept user questions or release capacity. No recursive coordinator requests.",
         "Cancel and completion compete at the decision transaction. Accepted cancel forbids later success, requests abort, orderly stdin closure and bounded group termination/reap. No signaling by unverified PID. Never cancel mandatory work to optimize speed. Late packets remain labeled stale, never satisfy new proof. Retry only proceeds after proving the target stopped or never dispatched, preserving previous launches.",
         "Offline is an observation, not inactivity. Distinguish connectivity from provider overload, quota, invalid auth, context exhaustion and unknown. Use one retry owner: Pi's bounded transient retry while live, observe start/end, enforce a monotonic 120s or three-retry ceiling and prohibit stacked provider retries. Recovery on restored connectivity proceeds automatically within that window if safe. At the limit stop safely and expose manual retry. A live offline retry request cannot reset the budget. A closed inspector does not kill the owner; no automatic work when no owner exists. Reopen reads first.",
-        "After confirmed stop validate current repo, base HEAD, scope, profile/tool/model pins, session path/header/cwd, branch tip and effect receipts. Resume with exact verified --session only at a clean unfinished boundary and continue once, not --continue or create-on-miss. If native state is absent, offer fresh read-only restart when safe. Mismatched session, ambiguous dispatch, pending tool, dirty or changed scope requires reconciliation, never raw transcript reconstruction. Writer work needs proof of applied changes and no pending effect. Never replay a commit, grade, approval or release. Cold retries start with fresh context and full required group where specified. An observed external run never changes owner by being inspected.",
-        "An unmet dependency waits without consuming slots. Failed prerequisites block descendants with reasons. When runnable jobs compete, take the oldest ready job that fits all capacities, then stable job key; preserve original readiness order for later releases. Limit active coordinator work to one separate non-recursive decision at a time with its own fixed deadline and tool-free profile, outside the worker slot pool to avoid starvation."
+        "After confirmed stop validate current repo, base HEAD, scope, profile/tool/model pins, session path/header/cwd, branch tip and effect receipts. Resume with exact verified --session only at a clean unfinished boundary and continue once, not --continue or create-on-miss. If native state is absent, offer fresh read-only restart when safe. Mismatched session, ambiguous dispatch, pending tool, dirty or changed scope requires reconciliation, never raw transcript reconstruction. For externally owned work, show the verified release binding or missing proof and refer to its original owner. No generic retry controls. Never replay a commit, grade, approval or release. Any cold retry by the original owner starts with fresh context and full required group where specified. An observed external run never changes owner by being inspected.",
+        "An unmet dependency waits without consuming slots. Failed prerequisites block descendants with reasons. When runnable jobs compete, take the oldest ready job that fits all capacities, then stable job key; preserve original readiness order for later releases. Limit active coordinator work to one separate non-recursive decision at a time with its own fixed deadline and tool-free profile, outside the worker slot pool to avoid starvation.",
+        "The root has no launch of its own. Root retry without --launch is valid only when no child has been allocated. For a stopped owner after any allocation, use the last relevant child job ID and actual --launch. Preserve the original key for receipt replay; a new retry action takes a distinct request key. External evidence viewers cannot dispatch or release external resources."
       ],
       "functions": [
-        "decode_profile and compile_spec are pure Json_decode Applicative pipelines accumulating duplicate, type, role, conflict and limit errors. Bind approved targets, pins and authority before launch. Keep rejected fields out of logs. decide(state,event,clock,policy) returns recorded decisions and typed action intents. fold(status,event) is the common projection. Executor uses Syntax.Result, explicit exception constructors and one Verdict renderer. No SQL, process or Git access in pure reducers.",
-        "Db.with_tx_immediate checks request binding before stale revision, enforces one current launch, all-or-nothing resource/cursor changes and owner fencing. No model calls, I/O waits or child spawn inside transactions. Idempotent replay returns the same receipt. Bounded read-only snapshots use Db.with_db_readonly; release between pages, including slow tail clients. Recheck revision/intent before dispatch. Reconcile unacknowledged effects rather than replaying them.",
+        "Agent.Spec.compile is pure. Use Json_decode.run_string with strict_object and applicative let+/and+ for independent field checks. Json_decode returns string lists, not safe issues. Construct path, code and fixed detail at the known field boundary; discard raw parser/enum/key diagnostics without parsing their text. Keep decode issues, domain refusals and CLI rendering distinct. After decoding, use Syntax.Result_syntax (let*) for dependent checks, and explicit exception constructors at I/O boundaries. Bp3_cli.do_harness dispatches only the agent subcommand to Agent_cli.run; use Db.resolve_format, existing Names.e_* spellings and one agent response renderer. Gitx.Verdict is an exception, not an API for rendering. No SQL, process, wall clock or Git reads in pure reducers.",
+        "Inside a result-aware transaction Agent.Store checks request binding before stale revision, enforces one current launch, all-or-nothing resource/cursor changes and owner fencing. No model calls, I/O waits or child spawn inside transactions. Idempotent replay returns the same receipt. Bounded read-only snapshots use Db.with_db_readonly; release between pages, including slow tail clients. Recheck revision/intent before dispatch. Reconcile unacknowledged effects rather than replaying them.",
         "Pi RPC adapter uses explicit argv, isolated child env and bounded nonblocking stdin/stdout/stderr. No shell interpolation. Parse fragmented UTF-8 JSONL, hold bounded partial lines and reject overlong/malformed critical frames. First verify exact membership in get_available_models, select pair, check get_available_thinking_levels and get_state, verify active tool policy, then send the task. Refuse clamped levels; record requested and effective values separately. Restrict leaves to explicitly loaded trusted report adapter and named tools, disable ambient extensions and MCP. No generic shell on read-only roles. Match tool IDs and final results, never parse free text as reports. Do not load the full UI extension in a leaf.",
-        "Specialists use existing engineering-blueprints desk, reader, scoped writer and grade bindings; consume actual gate/roster, do not recreate these policies. Preserve fresh detached graders, required digest and verbatim brief stub; no peer steering, inherited chat or sibling findings. Optional observation cannot change outcomes. Check existing quest state through bp3 q read commands only. Capture missing evidence honestly. No supervisor grade cast or automatic change to existing subagent callers.",
+        "Load the released node projection once per bound source per preview at the same immutable base. At 4300d985, Code_lookup_io.load + Code_lookup.project (Cli.Node) use Quest_spec.resolve_blueprint and Blueprint.obligations. Consume required checks and acceptance; facets are advisory. Engineering_catalog.find/select can explain practices, never authorize roles. Recheck spellings, gate and integration location on the released base; adapt at one boundary only.",
         "Measurement is a projection, not another store. Record request, readiness, capacity wait, init, first validated actionable report, decision, delivery, verify, exit and final required proof; causal predecessor IDs, resource releases, UTC and monotonic spans per clock domain. Verified elapsed = request to last required verification, not sum or max of worker durations. Show critical chain and unknown gaps; do not subtract unrelated clocks. Retain fixture, base, brief/spec digests and observable model/thinking per launch including coordinator.",
-        "Deduplicate completed turn identities. Sum input, output, cache read/write once, including canceled work, retries, compaction and repairs where attributable. Ignore cumulative streaming updates and do not add session totals twice. Track reported price separately. Incomplete or inconsistent usage is unknown with coverage, not free. No guessed cost, leaderboard or inferred performance wins."
+        "Deduplicate completed turn identities. Sum input, output, cache read/write once, including canceled work, retries, compaction and repairs where attributable. Ignore cumulative streaming updates and do not add session totals twice. Track reported price separately. Incomplete or inconsistent usage is unknown with coverage, not free. No guessed cost, leaderboard or inferred performance wins.",
+        "Managed readers: Agent.Pi_io owns the supervised transport; Agent.Supervisor decides steering and recovery. Scoped writers: MVP reads the released owner's verified outcome only; snapshot bindWriter/revalidateWriter/withWriterClaim in extensions/bp3/subagent.ts needs active mapped work and an exact tracked path. A standalone quest must refuse when that contract cannot be met. Cold grades: consume only existing confirmed bound proof; at the inspected map commit Grade_evidence.decode/verify and the cast owner enforce the dispatch roster, freshness, receipt and evidence. Never turn a worker finding into a grade. A read-only observer reports missing/unknown when no authoritative link exists, cannot steer/retry/cancel external launches, and never repairs effects.",
+        "Timing: inject time via an explicit argument as in Clock.with_fixed. Clock.now is wall time, not monotonic. Have the Pi adapter supply elapsed spans using node:perf_hooks performance.now() within a launch where available, never across process restarts. Use measured monotonic deltas only for spans from a supported source within one clock domain; label wall-only observations separately and refuse unsupported cross-domain totals. Do not add a timing dependency or fabricate a zero duration."
       ],
       "layout": [
-        "src/quest/agent_{profile,archive,run,measure}.ml: pure policies; agent_archive_io.ml, agent_pi.ml, agent_run_io.ml and agent_observe_io.ml own boundary effects. src/db/db.ml owns migration. src/cli/agent_cli.ml under Bp3_cli; register completions and help.",
-        "extensions/bp3/agent-report.ts for trusted structured reporting; inspector.ts + index.ts and statusline.ts for disposable views. Explicit installed file lists and build fixtures. No TypeScript scheduling. Existing signed OCaml and Pi dependencies only.",
-        "test/unit/ registered OUnit2 tests for contracts, projection, SQL races, migrations and failure injection. extensions/bp3/test/ for Pi UI. Shell only for genuine installation, completion and process boundaries. Document the opt-in path separately in skills/using-bp3/SKILL.md.",
-        "All nodes use the repository gate, independent OUnit registration in test/unit/dune and narrow module edits. Parallel-ready is not same-desk permission: serialize shared registrations, CLI fixture edits, packaging and integration gates. For each code review run the effective repository receipt alone on its bound grade desk (currently ./scripts/receipt). No concurrent gate against the same checkout."
+        "src/agent/dune: internal (library (name agent) (wrapped true) …). Keep one feature directory like src/map, but use Dune wrapping like taste/dune. bp3_cli → agent → bp3_quest, bp3_db, bp3_repo; declare sqlite3, yojson and unix directly where used. No reverse edges or new packages. Outside use Agent.Spec.compile, Agent.Store.read_page; inside use Spec.compile and Store.read_page. Do not open Agent globally. Local Store is the agent archive, never the unwrapped quest Store. Keep prefixes only in shared namespaces (CLI, test names, SQLite, Pi tool).",
+        "Pure src/agent/: event.ml (closed packets and safe views), spec.ml (author inputs → resolved jobs), supervisor.ml (decisions), rpc.ml (protocol state), evidence.ml (bound observations), usage.ml (timeline and costs). No all-purpose Types, Utils, Manager or shared mutable registry.",
+        "Boundaries: src/agent/spec_io.ml reads trusted inputs, store.ml alone accesses the archive, pi_io.ml owns child pipes, supervisor_io.ml owns the finite loop. Keep raw SQL helpers, lock and process handles out of the caller API; narrow effectful interfaces with .mli files. Schema DDL stays in src/db/db.ml. src/cli/agent_cli.ml parses and renders; Bp3_cli.do_harness is the only switch. Supervisory code never imports CLI dispatch.",
+        "Pi: extensions/bp3/agent-report.ts is the explicit leaf-only tool, agent-inspector.ts holds terminal views and navigation. index.ts and statusline.ts attach/detach. Register shipped files in src/skills/skills.ml. Pi does not schedule or write SQLite. Preserve legacy subagent paths.",
+        "test/unit/test_agent_*.ml: deterministic in-process OUnit2 tests including injected transports. test/unit/dune registers each suite once; no real Git, process, sleep or wall clock there. extensions/bp3/test/*.test.ts is already auto-discovered by test/pi-ext.sh. Use test/pi-e2e.sh and existing pi-e2e suite for actual installation, Git, OS locks, RPC and client processes. Keep the skill-only node separate.",
+        "Parallel-ready does not grant concurrent edits of test/unit/dune, src/cli/dune, fixtures or shared gates. Sequence registrations in integration order. Use the released repository gate on every node; run the effective grade receipt alone on its bound desk. Re-read after release rather than assuming today's paths."
       ],
       "names": [
-        "tree: one finite workload, root job and stable descendants. job: durable assignment. launch: one worker run numbered from 1; null before allocation. owner_no: supervisor generation, independent of launch number. landed: verified worker result only in this view.",
-        "profile: reusable definition. spec: pinned generated JSON, not observed status. inbox: unhandled incoming subset of agent_events. slot: scheduling unit, not a price. rev: decision revision. seq: accepted position. through_seq: pinned read ceiling."
+        "job: durable assignment; tree: one root and its jobs; launch: one process run, numbered from 1; null before allocation. owner_no: current driver generation on the root, never a grade attempt. seq: durable append position; rev: job decision revision; through_seq: frozen page ceiling.",
+        "profile: reusable typed policy. target: project key selecting one pinned profile. request: caller jobs and allowed input values. spec: resolved, immutable team for this request. preview: explanation derived from the spec. status: live observed progress, never a config input.",
+        "supervisor: finite deterministic controller. coordinator: the supervisor’s judgment role. worker: short-lived executor. inbox: pending reports and controls in agent_events. landed: verified worker result only. A job waiting for capacity has no launch; it is not an idle worker.",
+        "CLI uses read, list, spec, profiles, run, steer, cancel and retry exactly. Use job_id, launch_no and canceled in stored/wire data, --launch N on the CLI, #N in Pi. Preserve attempt and cycle exclusively in imported grade provenance. No resurrected bp3 supervisor alias."
       ],
       "concepts": [
         "Compress upward, inspect downward. Reports and proofs are typed; a transcript is evidence, never authority. One active driver per tree, not per machine. No direct communication between workers.",
-        "Control plane: finite bp3 process owns lifecycle, delivery and arbitration. Coordinator: bounded model judgment, not a polling service. Pi is the conversational reader and command client. Worker roles never grant themselves privileges."
+        "Control plane: finite bp3 process owns lifecycle, delivery and arbitration. Coordinator: bounded model judgment, not a polling service. Pi is the conversational reader and command client. Worker roles never grant themselves privileges.",
+        "Spec writer = the deterministic compiler and its JSON rendering, not an LLM writing trusted policy. An assistant can draft a jobs request. A maintainer authors the reusable catalog and project choices once. Inspection never starts a task; only explicit run admits a compiled request."
       ],
       "diagrams": [
+        {
+          "title": "Spec writer: the human edits intent, bp3 supplies the rules",
+          "format": "ascii",
+          "lines": [
+            "catalog + project at HEAD   jobs request   reviewed node",
+            "            \\                    |             /",
+            "             +----- Agent.Spec.compile --------+",
+            "                         |",
+            "             spec + preview + digest      [read only]",
+            "                         | --expect-spec",
+            "                    recompile + compare    [run only]",
+            "                         |",
+            "              owner -> workers -> events -> readers"
+          ]
+        },
         {
           "title": "Mobile (<768px equivalent) / narrow terminal: one pane",
           "format": "ascii",
@@ -157,10 +197,10 @@
           "lines": [
             "2 running | 1 blocked | 1 landed       / swift grader",
             "app                          | grader #2  [following]",
-            "+- CLI writer #1 run         | provider/model   high",
-            "+- Swift writer #1 landed   | tool: simulator absent",
+            "+- CLI reader #1 run         | provider/model   high",
+            "+- Swift reader #1 landed    | tool: simulator absent",
             "+- review                    | packet  proof  usage",
-            "   +- grader #2 blocked  <   | z tail  G follow  Esc back",
+            "   +- grade (external)    <   | z tail  G follow  Esc back",
             "   +- web scout #1 run       | waiting for dependency"
           ]
         }
@@ -234,6 +274,54 @@
         "before": "Draft map and private whiteboard are not execution inputs.",
         "after": "This proposed book is self-contained. Owner direction in local bp3 warden human-log --session 01a2a0d7-260d-77e5-9f6f-58de6ea2b752; policy defaults and exact CLI spellings are proposals, not signoffs.",
         "date": "2026-12-24"
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / shape",
+        "before": "The book referenced a live integration as if its APIs had shipped. Snapshot 4300d985 changes src/quest/main.ml while c1b6b4b0 dispatches in src/cli/bp3_cli.ml.",
+        "after": "Hold the entire quest until the released base is proven. Then rediscover the owner modules, compatibility and binding proofs before /induct. Keep build work separate from planning."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / output",
+        "before": "A digest without an explanation leaves the operator to infer which policy won; moving tails can skip a page.",
+        "after": "Show target, selected pin, source, waits and proof on preview. Read history at a ceiling and catch up with --since. Neither path starts workers."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / inputs",
+        "before": "Three authored files duplicated trust decisions. At 4300d985 Code_lookup.project already returns required acceptance and checks.",
+        "after": "Maintainer owns reusable profiles and selection; caller names jobs. Derive obligations from the reviewed node, not advisory facets. Defer authoring shortcuts until a real fixture requires one."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / data",
+        "before": "Metrics.role_claimant at v0.74.0 carries failed transport and digest evidence. An undifferentiated launch ID loses review provenance.",
+        "after": "Keep separate job key, job ID, launch number, event sequence and native grade attempt. Preserve failed spend without accepting failed evidence. No changes to existing grade aggregation."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / state",
+        "before": "Scoped writer binding requires active mapped scope, tracked literal paths and an existing owner claim. A generic execution request cannot supply them.",
+        "after": "Drive eligible managed readers. Observe released scoped writer and grade outcomes only; forbid takeover, steer, retry or synthetic proof. Authority expansion needs a separately reviewed interface."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / functions",
+        "before": "Earlier intent named no API boundaries and cited Syntax.Result. The repo actually defines Syntax.Result_syntax and Json_decode.run_string; test/unit/dune prohibits process timing in unit tests.",
+        "after": "Give each node an input, return value and named functions. Isolate the pure transition, protocol decoder and tests from injected effects. Use the process suite for real pipes, locks and installed behavior."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / names",
+        "before": "archive/run/observe were used for unrelated data, decisions and protocol code. Many new flat modules would blur feature ownership.",
+        "after": "Group under src/agent as a wrapped internal Agent library. The older src/quest/dune kept existing callers intact (2d8adfb6); a new library has no such migration constraint. See taste/dune for precedent. Agent.Spec compiles; Agent.Supervisor decides; Agent.Store records; Agent.Pi_io transports; Agent.Usage measures. Keep approved quest and node IDs unchanged."
+      },
+      {
+        "date": "2026-12-24",
+        "topic": "Shadow / concepts",
+        "before": "A successful worker, a verified grade and a landed quest are different facts. A changed rollout is not automatically approved.",
+        "after": "One reviewed spec per tree and one owner for each effect. Only the established quest lifecycle can land work. This pass changes the draft mechanically, not the authorization to implement."
       }
     ],
     "red_chair": {
@@ -304,7 +392,7 @@
           "layer": "llm",
           "severity": "major",
           "claim": "Fast or missing work may appear to win on elapsed time alone.",
-          "evidence": "src/quest/metrics_io.ml:632-653",
+          "evidence": "src/quest/metrics_io.ml:683 (v0.74.0)",
           "disposition": "settled",
           "resolution": "Project causal end-to-end spans and usage coverage with partial outcomes; no optimization decisions."
         },
@@ -457,6 +545,66 @@
           "evidence": "src/db/db.ml; archive.2",
           "disposition": "settled",
           "resolution": "Migrate from the released base and all supported older routes."
+        },
+        {
+          "id": "shadow.integration-owner",
+          "rule_id": "shadow.integration-owner",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "WIP source may move before release",
+          "evidence": "scope.in; plan.1",
+          "disposition": "settled",
+          "resolution": "Stop before activation, rebind the release surface and rerun structural and role checks."
+        },
+        {
+          "id": "shadow.writer-authority",
+          "rule_id": "shadow.writer-authority",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An authored job could claim a file outside the existing writer's scope",
+          "evidence": "extensions/bp3/subagent.ts:76-104 on 4300d985",
+          "disposition": "settled",
+          "resolution": "Keep writer execution in its released owner. Unsupported facts remain unavailable; never grant write capability from a request."
+        },
+        {
+          "id": "shadow.grade-proof",
+          "rule_id": "shadow.grade-proof",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Display output might replace grade verification",
+          "evidence": "Grade_evidence.verify on 4300d985; inspect.1",
+          "disposition": "settled",
+          "resolution": "Require released binding and proof, not a reconstructed verdict."
+        },
+        {
+          "id": "shadow.module-deps",
+          "rule_id": "shadow.module-deps",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Pure functions and effects were mixed in agent_run",
+          "evidence": "src/quest/syntax.ml; src/map/dune; test/unit/dune",
+          "disposition": "settled",
+          "resolution": "Apply one-way dependencies, explicit function names and separate unit/process boundaries."
+        },
+        {
+          "id": "shadow.authoring",
+          "rule_id": "shadow.authoring",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Users had to describe mandatory proof twice",
+          "evidence": "Code_lookup.project on 4300d985",
+          "disposition": "settled",
+          "resolution": "Derive pinned obligations and refuse job fields which try to overwrite them."
+        },
+        {
+          "id": "shadow.grade-usage",
+          "rule_id": "shadow.grade-usage",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Worker durations could be misreported as grade.wall_s",
+          "evidence": "src/quest/metrics_io.ml:683",
+          "disposition": "settled",
+          "resolution": "Depend on bound proof for verified finish. Preserve v0.74.0 claimant evidence and existing grade metrics."
         }
       ],
       "open_questions": [],
@@ -477,18 +625,37 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Define what a worker can send, which fields stay private and how the supervisor binds a report.",
-        "output": "Pure v1 envelopes, report schemas, packet validation, redaction and identity types. Paths: src/quest/agent_archive.ml; test/unit/test_agent_archive.ml; test/unit/dune",
+        "intent": "Give every report one typed route into the supervisor, and keep display text separate from evidence.",
+        "output": "src/agent/dune, src/agent/event.ml, test/unit/test_agent_event.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Pure v1 envelopes, report schemas, packet validation, redaction and identity types.",
+          "objective": "Give every report one typed route into the supervisor, and keep display text separate from evidence.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "OUnit accepts typed finding and clean grade, rejects duplicate or unknown fields, oversize payload, forged sender, recipient and missing proof. Round-trip text, URLs, tool errors, provider diagnostics and malformed data; no test secret, hidden reasoning or raw binary survives in any projection. Metadata-only omits visible bodies. Both modes retain sanitized typed finding and proof IDs after recovery; only visible mode permits sanitized session text. Never route an incomplete packet.",
+          "done_when": "OUnit accepts typed finding and clean grade, rejects duplicate or unknown fields, oversize payload, forged sender, recipient and missing proof. Round-trip text, URLs, tool errors, provider diagnostics and malformed data; no test secret, hidden reasoning or raw binary survives in any projection. Metadata-only omits visible bodies. Both modes retain sanitized typed finding and proof IDs after recovery; only visible mode permits sanitized session text. Never route an incomplete packet. Try a forged target in a valid result and a nested secret in proof; neither reaches the inbox. A legitimate typed blocker survives a metadata round-trip. Reject duplicate variant keys before dispatch; neither a malformed input nor an unknown key may echo its sentinel.",
           "trace": [
-            "src/quest/agent_archive.ml; test/unit/test_agent_archive.ml; test/unit/dune"
+            "src/agent/dune, src/agent/event.ml, test/unit/test_agent_event.ml, test/unit/dune"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "A trusted launch binding and a worker payload. Worker input never contains the envelope, authority, destination or sender."
+            ],
+            "outputs": [
+              "A safe operational event, optional display excerpt or a typed refusal with field paths only."
+            ]
+          },
+          "design": {
+            "summary": "Give every report one typed route into the supervisor, and keep display text separate from evidence.",
+            "functions": [
+              "Agent.Event.decode_report ~contract raw uses Json_decode.run_string and strict_object; closed report variants carry only fields of that profile. Run Json_decode.check_no_dup_keys before selecting a role or variant, including nested dispatch: strict_object combines its checks applicatively, not sequentially. Untrusted key names and malformed input map to fixed diagnostics at the known enclosing path. Tool-call ID and launch ID come from the adapter.",
+              "Agent.Event.bind_report ~launch ~message_id report supplies trusted identity. Agent.Event.redact ~capture event emits a safe packet or an omission; validate required evidence after redaction. A message cannot assign its own sequence.",
+              "Create the wrapped agent library here. Use Dune’s generated Agent module and short filenames. Test Agent.Event from outside the library alongside existing bp3_quest modules. Register the library once in test/unit/dune; add individual test names in their own nodes.",
+              "Dependency guard: source modules use Agent.Event identity types, not Agent.Spec or Agent.Supervisor types. The closed contract ID resolves into a decoder here. No reverse dependency on a profile, store or CLI."
+            ]
+          }
         }
       },
       {
@@ -499,19 +666,36 @@
         "kind": "code",
         "lane": "high-blast-radius",
         "depends_on": [],
-        "intent": "Add job, launch and event storage to fresh and upgraded local databases without changing quest facts.",
-        "output": "One atomic schema successor; update static schema consumers and backup tests. Paths: src/db/db.ml; test/unit/test_db.ml; test/unit/test_cli_control.ml; test/db-backup.sh; test/sqlite-engine-e2e.sh; AGENTS.md; CLAUDE.md",
+        "intent": "Install the execution archive once, preserving the released schema and all unrelated state.",
+        "output": "src/db/db.ml, test/unit/test_db.ml, test/unit/test_cli_control.ml, test/db-backup.sh, test/sqlite-engine-e2e.sh, AGENTS.md, CLAUDE.md",
         "acceptance": {
-          "objective": "One atomic schema successor; update static schema consumers and backup tests.",
+          "objective": "Install the execution archive once, preserving the released schema and all unrelated state.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "In disposable BP3_DB fixtures compare fresh and every supported route on the released execution base, including older helpers. Verify identical keys and indices, preserved legacy facts, backup restore, FK and integrity checks, migration guard for unlanded builds, newer schema refusal and rollback on injected DDL failure. No real owner DB touched. Enforce root-only cursor and current ownership, immutable launch binding and global event ordering. Update AGENTS.md and CLAUDE.md together; distinguish historical schema v6 from the new current version.",
+          "done_when": "In disposable BP3_DB fixtures compare fresh and every supported route on the released execution base, including older helpers. Verify identical keys and indices, preserved legacy facts, backup restore, FK and integrity checks, migration guard for unlanded builds, newer schema refusal and rollback on injected DDL failure. No real owner DB touched. Enforce root-only cursor and current ownership, immutable launch binding and global event ordering. Update AGENTS.md and CLAUDE.md together; distinguish historical schema v6 from the new current version. A second open is a no-op. A deliberately failed DDL step rolls back version and tables together.",
           "trace": [
-            "src/db/db.ml; test/unit/test_db.ml; test/unit/test_cli_control.ml; test/db-backup.sh; test/sqlite-engine-e2e.sh; AGENTS.md; CLAUDE.md",
-            "Regression checks: test/unit/test_log.ml; test/cli-format.sh; test/unit/test_skills.ml:488"
+            "src/db/db.ml, test/unit/test_db.ml, test/unit/test_cli_control.ml, test/db-backup.sh, test/sqlite-engine-e2e.sh, AGENTS.md, CLAUDE.md"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Fresh and every supported released database schema, isolated behind BP3_DB. Read Db.current_version from the released source."
+            ],
+            "outputs": [
+              "The next atomic schema with agent_assignments, agent_launches and agent_events. All ready for the later store module; no dependence on the agent library."
+            ]
+          },
+          "design": {
+            "summary": "Install the execution archive once, preserving the released schema and all unrelated state.",
+            "functions": [
+              "Db owns only DDL, version stamping and upgrades. Factor one create_agent_tables step shared by fresh creation and upgrades before the final stamp. Use existing transactional migration and unlanded-build guard.",
+              "Use the existing repo FK, a single increasing event key and indexed receipts, ordered per-job history and launch uniqueness. A partial unique index applies only to actual request receipts; follow-on events may reference the same intent.",
+              "Keep historical migration fixtures genuine. Verify backup and integrity on a temporary predecessor database with quest facts before and after upgrade. No schema-specific write SQL in Pi."
+            ]
+          }
         }
       },
       {
@@ -524,18 +708,56 @@
         "depends_on": [
           "node-archive-1-validate-worker-reports"
         ],
-        "intent": "Resolve the approved profile catalog and project targets to one deterministic, inspectable team spec.",
-        "output": "Static generator, typed job graph and checked example inputs for downstream previews. Paths: src/quest/agent_profile.ml; test/unit/test_agent_profile.ml; test/unit/dune; test/fixtures/agent/",
+        "intent": "Build the spec writer: select one pinned role per target, import obligations from the reviewed source and explain the resulting jobs without running them.",
+        "output": "src/agent/spec.ml, src/agent/spec_io.ml, src/agent/spec_io.mli, test/unit/test_agent_spec.ml, test/unit/dune, test/fixtures/agent/catalog.json, test/fixtures/agent/project.json, test/fixtures/agent/jobs.json",
         "acceptance": {
-          "objective": "Static generator, typed job graph and checked example inputs for downstream previews.",
+          "objective": "Build the spec writer: select one pinned role per target, import obligations from the reviewed source and explain the resulting jobs without running them.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Shuffle unordered keys and require identical bytes, change approved targets and observe exact delta. Include example supervisor and worker profiles, role pins, finding and terminal JSON. Reject conflicting IDs, unapproved mappings, impossible capacity, ownership conflicts, cycles and contract mismatch before spawn. Margin mock video needs no browser; Dewey shared CLI writes conflict; Book Eater installed check waits for build. Fixture simulations only; no downstream writes. Reject tier-only config and unauthorized optional roles. Only the project can supply shared capacities; missing or conflicting declarations fail. Expand the selected role schema; reject invented fields.",
+          "done_when": "Shuffle unordered keys and require identical bytes, change approved targets and observe exact delta. Include example supervisor and worker profiles, role pins, finding and terminal JSON. Reject conflicting IDs, unapproved mappings, impossible capacity, ownership conflicts, cycles and contract mismatch before spawn. Margin mock video needs no browser; Dewey shared CLI writes conflict; Book Eater installed check waits for build. Fixture simulations only; no downstream writes. Reject tier-only config and unauthorized optional roles. Only the project can supply shared capacities; missing or conflicting declarations fail. Expand the selected role schema; reject invented fields. Author one short jobs request without ownership or proof fields. Assert exact profile and derived proof IDs, no advisory-to-mandatory conversion, invalid reserved fields rejected, changed base refused. Check all selected capabilities are read-only unless released authority is present.",
           "trace": [
-            "src/quest/agent_profile.ml; test/unit/test_agent_profile.ml; test/unit/dune; test/fixtures/agent/"
+            "src/agent/spec.ml, src/agent/spec_io.ml, src/agent/spec_io.mli, test/unit/test_agent_spec.ml, test/unit/dune, test/fixtures/agent/catalog.json, test/fixtures/agent/project.json, test/fixtures/agent/jobs.json"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Reusable v1 catalog and project policy from the trusted base; local v1 request with job keys, targets, typed inputs and optional source node. These three fixtures are the reference input set, not generated output.",
+              "Example jobs.json: {\"version\":1,\"jobs\":[{\"key\":\"scan\",\"target\":\"cli-review\",\"inputs\":{\"question\":\"Where is exit 2 produced?\"}}]}. For a bound task add \"source\":{\"quest\":\"example\",\"node\":\"node-cli-1-parse-options\"} to that job; the caller does not supply the answer or the checks.",
+              "Example project policy fragment: {\"version\":1,\"supervisor\":\"standard@2\",\"profiles_by_target\":{\"cli-review\":\"scout@1\"},\"catalog_digest\":\"<approved digest>\",\"resources\":{},\"optional_targets\":[]}. Reusable catalog selects explicit provider, model_id and thinking for standard@2 and scout@1. Placeholders are illustrative, not accepted by the fixture."
+            ],
+            "outputs": [
+              "A canonical spec plus digest, job-by-job rationale and deterministic diagnostics. No launch, DB access, network, CLI mutation or file generation.",
+              "Illustrative explanation: scan → cli-review → scout@1, read-only, slots=1, required=true, source=standalone. No job_id until admission. For a node-bound job show the verified source revision, exact acceptance and checks alongside the reason. Errors identify jobs[0].target etc.; never include a rejected payload.",
+              "Golden preview must cover a single short request and the small three-reader demo. Use exact stub model IDs in test fixtures. The first job is scan; fixture also includes a second investigation role and a slow test observer. Include a two-candidate conflicting target case as a refusal, not a default to the first."
+            ]
+          },
+          "design": {
+            "summary": "Build the spec writer: select one pinned role per target, import obligations from the reviewed source and explain the resulting jobs without running them.",
+            "functions": [
+              "Agent.Spec_io.load_inputs ~cwd ~catalog ~project ~jobs resolves the physical repo and base once. Load policy and catalog from regular bounded blobs at that revision. Read local jobs once. For each distinct source, Agent.Spec_io.load_requirements resolves the reviewed node at the same revision. Detect moving HEAD and refuse mixed inputs.",
+              "Reuse the released Code_lookup projection for acceptance and checks rather than parsing a second blueprint. In the WIP snapshot Code_lookup_io.load re-resolves HEAD: verify its returned commit agrees with the fixed base for every source or use a pinned loader. Keep this adapter as the only consumer of those moving names.",
+              "Agent.Spec.decode_catalog, decode_project and decode_jobs accumulate safe issues for independent fields. Test two invalid fields together and a rejected enum containing a sentinel: report both paths and never the value. Agent.Spec.select_profile ~target resolves the exact project pin and approved catalog digest. Agent.Spec.bind_job ~requirements rejects policy overrides. Proposed signature Agent.Spec.compile : base:base -> catalog:catalog -> project:project -> jobs:request list -> requirements:requirements_by_source -> (spec, issue list) result; issue = {path; code; detail}. No Pi call to discover or rank workers.",
+              "Agent.Spec.to_json emits a canonical body with stable string keys, sorted sets and explicit defaults. Preserve ordered job priority and semantic lists. Agent.Spec.digest hashes those exact bytes, excluding itself, formatted tables, volatile status and explanations. Use the released blueprint digest helper (Blueprint.sha256 at the inspected revision), with a sha256: prefix on the spec binding. Do not repurpose the cold brief digest. Normalize unordered lists by documented key, reject duplicate IDs, encode objects in sorted key order as compact UTF-8 with no trailing newline. Compare canonical job bytes in addition to digest for idempotency. Agent.Spec.preview derives explanations, never execution authority.",
+              "No imperative writer or output path in the MVP. The assistant may propose the jobs JSON; the maintainer checks policy at a trusted revision. The compiler returns a value. Agent_cli renders once to stdout. An explicit run stores the pinned, minimized binding in the local archive. Preview is not an authorization token."
+            ],
+            "diagrams": [
+              {
+                "title": "What the operator does once the CLI node lands",
+                "format": "ascii",
+                "lines": [
+                  "cd test/fixtures/agent  # committed inputs, in an isolated demo repo",
+                  "bp3 harness agent profiles --catalog catalog.json --id scout@1",
+                  "bp3 harness agent spec --catalog catalog.json --project project.json --jobs jobs.json --format json",
+                  "Read digest and preview; editing jobs invalidates the preview.",
+                  "bp3 harness agent run --catalog catalog.json --project project.json --jobs jobs.json --expect-spec DIGEST --request review-1",
+                  "Substitute the digest only in the isolated demo. Never send the request to a paid provider during checks."
+                ]
+              }
+            ]
+          }
         }
       },
       {
@@ -549,18 +771,37 @@
           "node-archive-1-validate-worker-reports",
           "node-archive-2-migrate-agent-history"
         ],
-        "intent": "Serialize driver claims, resources and message delivery while independent clients read stable history.",
-        "output": "Immediate transactions for request receipts, owner and launch checks, inbox, reservations and read-only keyset pages. Paths: src/quest/agent_archive_io.ml; test/unit/test_agent_archive.ml",
+        "intent": "Make every durable transition safe to observe twice but apply at most once to the current launch.",
+        "output": "src/agent/store.ml, src/agent/store.mli, test/unit/test_agent_store.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Immediate transactions for request receipts, owner and launch checks, inbox, reservations and read-only keyset pages.",
+          "objective": "Make every durable transition safe to observe twice but apply at most once to the current launch.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Race two connections and two trees; exactly one owner and no shared-slot oversubscription. Same key and intent returns its original receipt; different target, verb or payload fails. Append between pages, keep prior launch visible, reject cross-repo/stale cursors. No duplicate messages or skipped incoming rows; no write or schema creation by readers; WAL readers release between pages. Rebuild projections from events. Interleave two trees, completion, launch retry and new admission between active-list pages. Pinned membership and status never change; a fresh query reflects all changes. Historical owner numbers cannot authorize writes.",
+          "done_when": "Race two connections and two trees; exactly one owner and no shared-slot oversubscription. Same key and intent returns its original receipt; different target, verb or payload fails. Append between pages, keep prior launch visible, reject cross-repo/stale cursors. No duplicate messages or skipped incoming rows; no write or schema creation by readers; WAL readers release between pages. Rebuild projections from events. Interleave two trees, completion, launch retry and new admission between active-list pages. Pinned membership and status never change; a fresh query reflects all changes. Historical owner numbers cannot authorize writes. Replaying a key with other capture settings refuses. Bursts larger than one page during a pinned session read produce no hole or double display. Inject refusal after the first write: a second connection must see no new receipt, claim, event or cursor advance. Check busy vs refused separately.",
           "trace": [
-            "src/quest/agent_archive_io.ml; test/unit/test_agent_archive.ml"
+            "src/agent/store.ml, src/agent/store.mli, test/unit/test_agent_store.ml, test/unit/dune"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "A typed admission, incoming event or control with repo identity, expected owner, launch and revision as applicable; injected time."
+            ],
+            "outputs": [
+              "One accepted receipt with sequence, a bounded page, or a refusal without side effects."
+            ]
+          },
+          "design": {
+            "summary": "Make every durable transition safe to observe twice but apply at most once to the current launch.",
+            "functions": [
+              "Agent.Store.admit_tree and claim_launch check idempotency, expected decision revision, current owner and all active capacities in Store.with_tx_result. Inside Db.with_tx_immediate turn Error into a private rollback exception and restore only that exception to Error outside; a normal Error would commit. Preserve typed SQLite BUSY before Db.check_rc flattens it; never match exception prose. Check registration with Repo_store.resolve_repo_id_for_read_in, not the auto-registering write resolver. Only one caller wins. Record action and claims before external I/O.",
+              "Agent.Store.append_event deduplicates by bound identity. next_incoming selects the next relevant sequence after the root cursor. record_decision stores the pending action and advances handled_seq atomically. Never infer delivery from cursor progress.",
+              "Agent.Store.read_page uses Db.with_db_readonly, fixed ceiling and keyset order. Check cursor against repo, view, filter and launch. Newest session page and forward catch-up are different reads. Test interleaved active-list membership; use isolated DB connections without spawning workers.",
+              "Keep Agent.Store independent of Agent.Supervisor: accept typed rows and expected identities, not arbitrary callbacks or CLI objects. Store reviewed job bindings as normalized data; the caller owns planning and decision logic."
+            ]
+          }
         }
       },
       {
@@ -573,18 +814,36 @@
         "depends_on": [
           "node-plan-1-compile-team-spec"
         ],
-        "intent": "Decide what can run, stop, steer or recover without making process or database calls.",
-        "output": "Pure supervisor and launch transitions, bounded coordinator requests, retry/effect checks and capacity policy. Paths: src/quest/agent_run.ml; test/unit/test_agent_run.ml; test/unit/dune",
+        "intent": "Specify the finite controller before doing process I/O. Every nonterminal job must have a wake, a deadline or a named blocker.",
+        "output": "src/agent/supervisor.ml, test/unit/test_agent_supervisor.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Pure supervisor and launch transitions, bounded coordinator requests, retry/effect checks and capacity policy.",
+          "objective": "Specify the finite controller before doing process I/O. Every nonterminal job must have a wake, a deadline or a named blocker.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Replay every terminal state, reordered exit/packet, accepted cancel vs late done, unanswered steering, shared browser, per-profile cap and failure of a dependency. No worker for waiting jobs. Stale coordinator answers and sibling steering never apply. Only eligible optional work is canceled by judgment. Offline and quota diverge. Unknown ownership, changed HEAD and pending effect produce zero dispatches. A required scout, prerequisite or grade cannot become optional. A resource waiter keeps the owner alive until capacity or deadline. Live retry never creates a parallel launch.",
+          "done_when": "Replay every terminal state, reordered exit/packet, accepted cancel vs late done, unanswered steering, shared browser, per-profile cap and failure of a dependency. No worker for waiting jobs. Stale coordinator answers and sibling steering never apply. Only eligible optional work is canceled by judgment. Offline and quota diverge. Unknown ownership, changed HEAD and pending effect produce zero dispatches. A required scout, prerequisite or grade cannot become optional. A resource waiter keeps the owner alive until capacity or deadline. Live retry never creates a parallel launch. Changing only a heartbeat cannot authorize a replacement. Explicitly test blocked external work and a terminal dependency with no future wakeup.",
           "trace": [
-            "src/quest/agent_run.ml; test/unit/test_agent_run.ml; test/unit/dune"
+            "src/agent/supervisor.ml, test/unit/test_agent_supervisor.ml, test/unit/dune"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Compiled spec, projected state, one typed incoming event, explicit time, availability and effect facts."
+            ],
+            "outputs": [
+              "A decision plus bounded effects with expected launch and revision. No OS or database calls."
+            ]
+          },
+          "design": {
+            "summary": "Specify the finite controller before doing process I/O. Every nonterminal job must have a wake, a deadline or a named blocker.",
+            "functions": [
+              "Agent.Supervisor.apply folds one accepted event. ready_jobs ~now filters dependencies and fits all resource demands with stable priority. decide ~now state incoming yields (decision, refusal) result. Commit intent before executing it.",
+              "Agent.Supervisor.allow_action checks authority for the exact target; default required. recovery_action distinguishes never dispatched, managed running, proven stopped, externally owned and uncertain. Never make a driver claim a retry decision.",
+              "Cover blocked, waiting for capacity and active offline states separately. A distinct observation of released capacity wakes the oldest eligible job. Only init, typed reports, settlement and exit can advance a launch; no transitions derived from log text."
+            ]
+          }
         }
       },
       {
@@ -597,18 +856,37 @@
         "depends_on": [
           "node-plan-1-compile-team-spec"
         ],
-        "intent": "Verify an exact Pi runtime configuration and consume each worker’s reports without waiting for siblings.",
-        "output": "Pi RPC protocol adapter and minimal explicitly loaded leaf reporter; no new runtime dependency. Paths: src/quest/agent_pi.ml; extensions/bp3/agent-report.ts; extensions/bp3/test/agent-report.test.ts; test/unit/test_agent_pi.ml; test/unit/dune; test/pi-ext.sh",
+        "intent": "Split pure parsing from process control. Never transmit a task until Pi proves its exact effective settings.",
+        "output": "src/agent/rpc.ml, src/agent/pi_io.ml, src/agent/pi_io.mli, extensions/bp3/agent-report.ts, extensions/bp3/test/agent-report.test.ts, test/unit/test_agent_rpc.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Pi RPC protocol adapter and minimal explicitly loaded leaf reporter; no new runtime dependency.",
+          "objective": "Split pure parsing from process control. Never transmit a task until Pi proves its exact effective settings.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Script fragmented UTF-8 and malformed JSON, slow output, missing model, wrong tools, clamped thinking and resume drift. Reject mismatches with zero task prompts. Reject ambient extensions; only bound report results reach the inbox. Queue steering before a subsequent turn. agent_end, queued acknowledgement, aborted settlement, incomplete packet or unclean exit alone cannot land. Count usage once after message_end.",
+          "done_when": "Script fragmented UTF-8 and malformed JSON, slow output, missing model, wrong tools, clamped thinking and resume drift. Reject mismatches with zero task prompts. Reject ambient extensions; only bound report results reach the inbox. Queue steering before a subsequent turn. agent_end, queued acknowledgement, aborted settlement, incomplete packet or unclean exit alone cannot land. Count usage once after message_end. Interleave two command IDs, repeated finish frames and a late packet after abort. Verify split multibyte input and all prompt refusal branches without starting Pi in unit tests.",
           "trace": [
-            "src/quest/agent_pi.ml; extensions/bp3/agent-report.ts; extensions/bp3/test/agent-report.test.ts; test/unit/test_agent_pi.ml; test/unit/dune; test/pi-ext.sh"
+            "src/agent/rpc.ml, src/agent/pi_io.ml, src/agent/pi_io.mli, extensions/bp3/agent-report.ts, extensions/bp3/test/agent-report.test.ts, test/unit/test_agent_rpc.ml, test/unit/dune"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "A trusted model/tool policy, prepared desk, launch identity and framed Pi events. Only the approved leaf adapter may emit structured reports."
+            ],
+            "outputs": [
+              "Typed startup, steering, tool, usage and terminal observations. No lifecycle decision in the decoder."
+            ]
+          },
+          "design": {
+            "summary": "Split pure parsing from process control. Never transmit a task until Pi proves its exact effective settings.",
+            "functions": [
+              "Agent.Rpc.feed ~limit decoder bytes buffers a partial line, validates bounded UTF-8 JSONL and returns frames. Agent.Rpc.observe ~launch pending frame correlates command replies, tool calls and events; message_end carries final usage. Keep model bytes out of diagnostics.",
+              "Agent.Pi_io.start, send, drain and close own explicit argv, sanitized environment, session binding, nonblocking FDs and process-group teardown. The transport collects observations; pure Agent.Rpc.check_ready validates get_available_models, get_available_thinking_levels and get_state before a paid prompt. No blocking RPC read on the UI thread.",
+              "registerAgentReport exposes a typed leaf-only reporting tool with no addressing, CLI mutation or sibling access. Enforce one delivery per bound tool call. Test with the existing *.test.ts discovery path. Actual pipe and process races belong in demo.1.",
+              "Agent.Rpc emits Agent.Event values. The transport never imports Agent.Supervisor_io. Require the documented Pi binary and a controlled test provider only for the installed-boundary demo."
+            ]
+          }
         }
       },
       {
@@ -623,42 +901,79 @@
           "node-run-1-decide-job-actions",
           "node-run-2-drive-pi-rpc"
         ],
-        "intent": "Drive a bounded team after the initiating Pi client leaves and reconcile every launch before replacement.",
-        "output": "Finite owner, nonblocking multiplexed RPC, ordered inbox, judgment scheduling, retry and cleanup. Paths: src/quest/agent_run_io.ml; test/unit/test_agent_run.ml; test/fixtures/agent/",
+        "intent": "Own the tree for its finite lifetime. Keep its event loop responsive through slow judgments, reader loss and teardown.",
+        "output": "src/agent/supervisor_io.ml, src/agent/supervisor_io.mli, test/unit/test_agent_supervisor_io.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Finite owner, nonblocking multiplexed RPC, ordered inbox, judgment scheduling, retry and cleanup.",
+          "objective": "Own the tree for its finite lifetime. Keep its event loop responsive through slow judgments, reader loss and teardown.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Hold two siblings open; deliver the first report, steer one and independently reap the other. Inject crash before and after reservation, spawn, dispatch and receipt. Race takeover against suspended owner and old packets. Bound retries, buffers and process shutdown. Reconnect safely within policy; no blind replay of writes. Same key cannot spawn twice; lost wakeups drain from cursor. Detach all readers and verify continued RPC progress. Driver exits after drain, no idle worker or unowned claim reuse. Start two trees sharing one browser, disconnect clients and prove tree B wakes after A releases it or visibly blocks at the deadline. No suspended owner can reacquire authority with a historical launch number.",
+          "done_when": "Hold two siblings open; deliver the first report, steer one and independently reap the other. Inject crash before and after reservation, spawn, dispatch and receipt. Race takeover against suspended owner and old packets. Bound retries, buffers and process shutdown. Reconnect safely within policy; no blind replay of writes. Same key cannot spawn twice; lost wakeups drain from cursor. Detach all readers and verify continued RPC progress. Driver exits after drain, no idle worker or unowned claim reuse. Start two trees sharing one browser, disconnect clients and prove tree B wakes after A releases it or visibly blocks at the deadline. No suspended owner can reacquire authority with a historical launch number. The client can go away without closing the owner lock. If a worker survives the owner, an independent reader cannot signal or replace it by PID.",
           "trace": [
-            "src/quest/agent_run_io.ml; test/unit/test_agent_run.ml; test/fixtures/agent/"
+            "src/agent/supervisor_io.ml, src/agent/supervisor_io.mli, test/unit/test_agent_supervisor_io.ml, test/unit/dune"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "An admitted root, fenced driver lock and injected storage, clock and transport operations."
+            ],
+            "outputs": [
+              "Durable receipts and exit evidence; every dispatch has a pending intent and one owner."
+            ]
+          },
+          "design": {
+            "summary": "Own the tree for its finite lifetime. Keep its event loop responsive through slow judgments, reader loss and teardown.",
+            "functions": [
+              "Agent.Supervisor_io.acquire_owner opens a private per-tree lock with close-on-exec, no shared inherited SQLite handles; re-read root on acquisition. start_tree detaches only the finite owner. run_tree holds the lock and runs tick until drain or deadline.",
+              "tick drains ready channels fairly, admits input in committed sequence, calls decide and records its result. dispatch_pending rechecks the same authority and writes the dispatch marker before I/O. reconcile_launch uses actual stop and effect evidence, never elapsed time alone. No model, child or filesystem wait under a transaction.",
+              "Use a tool-free coordinator with at most one outstanding judgment and a deadline. Continue consuming incoming reports while it runs; stale answers are history. Inject stop points with a fake transport and clock. Exercise real forks and process death in demo.1."
+            ]
+          }
         }
       },
       {
         "id": "node-inspect-1-bind-specialist-evidence",
         "node": "inspect.1",
         "title": "bind-specialist-evidence",
-        "tldr": "Carry scoped reader, writer and grader evidence through the supervisor without taking quest authority.",
+        "tldr": "Read bound specialist results without inventing writer or grade authority.",
         "kind": "code",
         "lane": "high-blast-radius",
         "depends_on": [
           "node-run-3-supervise-live-tree"
         ],
-        "intent": "Carry scoped reader, writer and grader evidence through the supervisor without taking quest authority.",
-        "output": "Launch-policy adapters and bounded evidence projections for released engineering-blueprints contracts. Paths: src/quest/agent_observe_io.ml; src/quest/agent_run_io.ml; test/unit/test_agent_observe.ml; test/unit/dune",
+        "intent": "Bind released specialist facts to the correct job without inheriting authority to launch, edit or cast.",
+        "output": "src/agent/evidence.ml, src/agent/supervisor_io.ml, src/agent/supervisor_io.mli, test/unit/test_agent_evidence.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Launch-policy adapters and bounded evidence projections for released engineering-blueprints contracts.",
+          "objective": "Bind released specialist facts to the correct job without inheriting authority to launch, edit or cast.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Use real released reader, scoped writer and grade-evidence bindings with temp desks. Check title, changes, commit and diff reference, clean and failing proof. Reject wrong scope, missing digest, contaminated context, blended launches and absent mandatory roles. Cold retry gets a new session and required roster. Ambiguous writer parks. No direct quest/grade transitions, observer substitution or changes to existing cast behavior.",
+          "done_when": "Check fixtures from the released reader, scoped writer and grade-evidence formats here. Use temporary desks for process checks only in demo.1. Check title, changes, commit and diff reference, clean and failing proof. Reject wrong scope, missing digest, contaminated context, blended launches and absent mandatory roles. Only the released grade owner can supply a fresh retry and full roster. Ambiguous writer parks. No direct quest/grade transitions, observer substitution or changes to existing cast behavior. Reject proof from a different claimant even if verdict strings match. A standalone supervisor quest cannot mint mapped-writer authority. A grade observer never prompts, continues or submits a reviewer.",
           "trace": [
-            "src/quest/agent_observe_io.ml; src/quest/agent_run_io.ml; test/unit/test_agent_observe.ml; test/unit/dune"
+            "src/agent/evidence.ml, src/agent/supervisor_io.ml, src/agent/supervisor_io.mli, test/unit/test_agent_evidence.ml, test/unit/dune",
+            "Review the released equivalents of Code_lookup.project, Node_reading_io.read, Grade_evidence.verify and the scoped writer path before implementation. Never build against an active map desk."
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Read-only, bound reader/writer/grade observations from the released source, prior and expected role identities, proof requirements and launch provenance."
+            ],
+            "outputs": [
+              "Verified evidence references, incomplete with missing fields, or refused. An external outcome never changes the underlying quest."
+            ]
+          },
+          "design": {
+            "summary": "Bind released specialist facts to the correct job without inheriting authority to launch, edit or cast.",
+            "functions": [
+              "Agent.Evidence.bind_reader maps the released node reading selection to commit, changed paths, hunk references and unknowns. bind_writer checks existing owner and applied-result binding; a generated job cannot supply that authority. Only show observed work from an existing supported source. No parallel path around bindWriter, revalidateWriter or withWriterClaim.",
+              "Agent.Evidence.bind_grade requires a current, verified dispatch/role set and matching desk, attempt, commit and brief. Preserve Grade_evidence's exact wire shape. References and optional surprises belong in display data only. Consult the official verified result, not a transcript or a second aggregator. No evidence exposed by the released interface means incomplete; do not weaken this to ship.",
+              "Agent.Evidence.proof_status returns complete, pending or unavailable with reasons. Wire it into terminal validation and usage. Use test doubles for actual input records in OUnit; test real released read boundaries against isolated examples in demo.1."
+            ]
+          }
         }
       },
       {
@@ -669,20 +984,39 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-run-3-supervise-live-tree"
+          "node-inspect-1-bind-specialist-evidence"
         ],
-        "intent": "Explain wall time, resource waits and token spend from the actual timeline rather than worker duration totals.",
-        "output": "Read-only task and launch summaries including wait causes, model settings, usage coverage and proof status. Paths: src/quest/agent_measure.ml; test/unit/test_agent_measure.ml; test/unit/dune",
+        "intent": "Explain where time and tokens went without redefining bp3 grade metrics.",
+        "output": "src/agent/usage.ml, test/unit/test_agent_usage.ml, test/unit/dune",
         "acceptance": {
-          "objective": "Read-only task and launch summaries including wait causes, model settings, usage coverage and proof status.",
+          "objective": "Explain where time and tokens went without redefining bp3 grade metrics.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Two jobs at 0s and 6s lasting 10s and 8s finish at 14s before any later verification. Shift first report earlier: verified finish stays fixed. Include coordinator, canceled jobs and retries exactly once; duplicate stream updates do not add cost. Cache-only usage is distinct from absent usage. Missing proof, mixed model, clock discontinuity or unknown prices show partial fields and reasons, never a false win.",
+          "done_when": "Two jobs at 0s and 6s lasting 10s and 8s finish at 14s before any later verification. Shift first report earlier: verified finish stays fixed. Include coordinator, canceled jobs and retries exactly once; duplicate stream updates do not add cost. Cache-only usage is distinct from absent usage. Missing proof, mixed model, clock discontinuity or unknown prices show partial fields and reasons, never a false win. Replay a rejected transport claimant followed by a successful fresh grade; count observed spend for both, proof for the eligible result only. A role's partial coverage is not a completed task.",
           "trace": [
-            "src/quest/agent_measure.ml; test/unit/test_agent_measure.ml; test/unit/dune"
+            "src/agent/usage.ml, test/unit/test_agent_usage.ml, test/unit/dune",
+            "Reuse semantics only: src/quest/pi_tx.ml:61, src/quest/metrics.ml:354-382, src/quest/metrics_io.ml:683. Do not edit the grading collectors."
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Launch events, effective model identity, clock domains, dependencies, nullable per-turn usage, causal waits and Agent.Evidence.proof_status."
+            ],
+            "outputs": [
+              "A read-only summary with coverage and gap reasons. A missing proof cannot yield a verified elapsed time."
+            ]
+          },
+          "design": {
+            "summary": "Explain where time and tokens went without redefining bp3 grade metrics.",
+            "functions": [
+              "Agent.Usage.add_turn deduplicates by launch and final message identity; reuse Pi_tx.usage_of for its validated four categories. Reject inconsistent totals. Report unobserved spend explicitly. Preserve role claimant provenance, transport_failed and empty_verdict distinctions from v0.74.0.",
+              "Agent.Usage.verified_elapsed_s ~requested ~verified returns unknown until obligatory jobs and all external gates have independent proof. For standalone read-only work use its declared terminal checks. critical_path follows dependency and release causes without adding overlap. summarize separates first actionable latency, worker time, verified elapsed and cohort totals.",
+              "Do not change Metrics_io.aggregate_role_costs or add launch data to grade.wall_s. Keep usage gated by effective pins, coverage and matched session identities. Explain excluded or partial data rather than erasing failed attempts."
+            ]
+          }
         }
       },
       {
@@ -696,18 +1030,37 @@
           "node-inspect-1-bind-specialist-evidence",
           "node-inspect-2-measure-verified-work"
         ],
-        "intent": "Let Pi and other local harnesses start, inspect, steer, cancel and retry through one versioned CLI.",
-        "output": "All documented agent verbs, stable JSON and error facts, help and completion parity. Paths: src/cli/agent_cli.ml; src/cli/bp3_cli.ml; src/quest/names.ml; completions/bp3.bash; completions/_bp3; test/unit/test_cli_control.ml; test/completion.sh",
+        "intent": "Put one agent subcommand under harness. Make every reader and client use exactly the same wire contract.",
+        "output": "src/cli/agent_cli.ml, src/cli/bp3_cli.ml, src/cli/dune, completions/bp3.bash, completions/_bp3, test/unit/test_agent_cli.ml, test/unit/dune, test/completion.sh",
         "acceptance": {
-          "objective": "All documented agent verbs, stable JSON/error facts, help and completion parity.",
+          "objective": "Put one agent subcommand under harness. Make every reader and client use exactly the same wire contract.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Use Bp3_cli.run_captured for success, stale revision, duplicate flags, exact retries, wrong repo, absent/old DB, malformed profile, policy refusal and unavailable model. Verify zero effects on invalid input; stale preview cannot start. Reads honor formats and page caps. Actual second process can inspect by ID without Pi. Existing harness subcommands and retired alias negatives remain green. Through the public CLI inject crashes before allocation, after allocation and after dispatch marker. Retry root without launch only before allocation; retry a proven undispatched launch by number once; ambiguous dispatch stays blocked. List profiles and read exact expanded contracts without provider access.",
+          "done_when": "Use Bp3_cli.run_captured for success, stale revision, duplicate flags, exact retries, wrong repo, absent/old DB, malformed profile, policy refusal and unavailable model. Verify zero effects on invalid input; stale preview cannot start. Reads honor formats and page caps. Actual second process can inspect by ID without Pi. Existing harness subcommands and retired alias negatives remain green. Supply simulated crash states before allocation, after allocation and after dispatch marker to the captured CLI; repeat with real process stops in demo.1. Retry root without launch only before allocation; retry a proven undispatched launch by number once; ambiguous dispatch stays blocked. List profiles and read exact expanded contracts without provider access. Demonstrate the preview→run CLI round-trip in demo.1. Check completion and help mention only implemented flags; read --since cannot mix with a frozen cursor.",
           "trace": [
-            "src/cli/agent_cli.ml; src/cli/bp3_cli.ml; src/quest/names.ml; completions/bp3.bash; completions/_bp3; test/unit/test_cli_control.ml; test/unit/test_main.ml; test/unit/test_names.ml; test/completion.sh"
+            "src/cli/agent_cli.ml, src/cli/bp3_cli.ml, src/cli/dune, completions/bp3.bash, completions/_bp3, test/unit/test_agent_cli.ml, test/unit/dune, test/completion.sh"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Explicit argv, checkout context, typed request document and format. Preserve stable IDs and revisions."
+            ],
+            "outputs": [
+              "One JSON value on a pipe, existing table conventions on a TTY, named refusal with facts, guidance and exit status."
+            ]
+          },
+          "design": {
+            "summary": "Put one agent subcommand under harness. Make every reader and client use exactly the same wire contract.",
+            "functions": [
+              "Bp3_cli.do_harness routes agent once; keep statusline, desk and legacy rejections. Agent_cli.parse distinguishes Preview, Read and Control before acquiring any writable resource. match flag combinations strictly, resolve output via Db.resolve_format and reuse Names.e_* constants. No door_agent alias.",
+              "Agent_cli.run calls Agent.Spec_io for profiles and preview, Agent.Supervisor_io for admission and controls, and Agent.Store.read_page for queries. Spec_io shares one load-and-compile path with run; Supervisor_io handles receipt replay, digest comparison and admission, not the renderer. Render one result at the boundary. Keep retryable local to agent errors rather than changing Gitx. Use a dedicated test_agent_cli executable under test/unit.",
+              "Use Bp3_cli.run_captured with injected facts for parsing, rendering and error cases. Dynamic checkout and detached-owner checks run in the process suite. Update existing completion surfaces and their negative cases together.",
+              "Compile after all public operations exist. Link agent into src/cli/dune. Keep the existing test/unit/test_names.ml and test/unit/test_main.ml negative cases for retired aliases; the harness spelling is not a new top-level name."
+            ]
+          }
         }
       },
       {
@@ -720,18 +1073,35 @@
         "depends_on": [
           "node-run-1-decide-job-actions"
         ],
-        "intent": "Build a terminal tree that finds a worker, tails its session and preserves the exact launch while scrolling.",
-        "output": "Pure inspector state and rendering for tree, grid, detail and live tail, with transport injected. Paths: extensions/bp3/inspector.ts; extensions/bp3/test/inspector.test.ts; test/pi-ext.sh",
+        "intent": "Make the selected launch, not the newest worker, the unit of navigation.",
+        "output": "extensions/bp3/agent-inspector.ts, extensions/bp3/test/agent-inspector.test.ts",
         "acceptance": {
-          "objective": "Pure inspector state and rendering for tree, grid, detail and live tail, with transport injected.",
+          "objective": "Make the selected launch, not the newest worker, the unit of navigation.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Test narrow and wide terminals, ambiguous prefill preserving ancestors, latest vs pinned launch, grouped tools, missing range, Esc focus restoration, help, z jump, G following, scroll pause and stale result rejection. Keys yield to editing. No blind control on a fuzzy match. No UI-owned scheduling, SQLite access or raw native-session reads.",
+          "done_when": "Test narrow and wide terminals, ambiguous prefill preserving ancestors, latest vs pinned launch, grouped tools, missing range, Esc focus restoration, help, z jump, G following, scroll pause and stale result rejection. Keys yield to editing. No blind control on a fuzzy match. No UI-owned scheduling, SQLite access or raw native-session reads. Simulate three pages arriving while scrolled back and a replacement launch under the same label. Neither the pinned detail nor the active input focus jumps.",
           "trace": [
-            "extensions/bp3/inspector.ts; extensions/bp3/test/inspector.test.ts; test/pi-ext.sh"
+            "extensions/bp3/agent-inspector.ts, extensions/bp3/test/agent-inspector.test.ts"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "A bounded tree or detail page plus local mode, query, selection, tail cursor and generation."
+            ],
+            "outputs": [
+              "A terminal view and optional request for a named page. No direct DB, worker, native session or Pi process access."
+            ]
+          },
+          "design": {
+            "summary": "Make the selected launch, not the newest worker, the unit of navigation.",
+            "functions": [
+              "decodeAgentPage converts validated snake_case wire fields once. reduceInspector handles search, selection, resize, follow state and Esc. renderAgentTree and renderLaunchTail are pure; layout depends on available terminal columns.",
+              "Keep a stable job and launch selection through refresh, distinguish requested from observed model, show controls separately and never act on ambiguous search. A scroll suspends following. G catches up with --since then paginates, preserving the high-water mark. Ignore a response from the wrong generation."
+            ]
+          }
         }
       },
       {
@@ -745,18 +1115,36 @@
           "node-run-4-expose-agent-commands",
           "node-inspect-3-search-and-tail-launches"
         ],
-        "intent": "Install the inspector, attach the status line and accept another chat request while workers are still running.",
-        "output": "Asynchronous Pi tool and inspector command beside the existing registry, including shipped runtime file list. Paths: extensions/bp3/index.ts; extensions/bp3/statusline.ts; extensions/bp3/inspector.ts; extensions/bp3/test/fsm.test.ts; extensions/bp3/test/inspector.test.ts; src/skills/skills.ml; test/unit/test_skills.ml",
+        "intent": "Expose the same supervisor inside Pi without owning its lifetime.",
+        "output": "extensions/bp3/index.ts, extensions/bp3/statusline.ts, extensions/bp3/agent-inspector.ts, extensions/bp3/test/fsm.test.ts, extensions/bp3/test/agent-inspector.test.ts, src/skills/skills.ml, test/unit/test_skills.ml",
         "acceptance": {
-          "objective": "Asynchronous Pi tool and inspector command beside the existing registry, including shipped runtime file list.",
+          "objective": "Expose the same supervisor inside Pi without owning its lifetime.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Verify staging to a private Pi home includes the inspector and trusted reporter. A second chat turn can read a partial finding before release of held siblings. Only high-signal alerts interrupt, once each. Filter input never triggers controls. Confirm cancel, reject stale revision. Clean up streams/timers on close and reattach; preserve legacy commands and existing registry shutdown behavior. Use the same event-derived alerts as CLI and reject duplicate escalations after reattach.",
+          "done_when": "Verify staging to a private Pi home includes the inspector and trusted reporter. A second chat turn can read a partial finding before release of held siblings. Only high-signal alerts interrupt, once each. Filter input never triggers controls. Confirm cancel, reject stale revision. Clean up streams/timers on close and reattach; preserve legacy commands and existing registry shutdown behavior. Use the same event-derived alerts as CLI and reject duplicate escalations after reattach. A worker report does not invoke a second model from the UI. Validate one status entry, one command and no duplicate events after repeated open/close.",
           "trace": [
-            "extensions/bp3/index.ts; extensions/bp3/statusline.ts; extensions/bp3/inspector.ts; extensions/bp3/test/fsm.test.ts; extensions/bp3/test/inspector.test.ts; src/skills/skills.ml; test/unit/test_skills.ml; test/pi-ext.sh"
+            "extensions/bp3/index.ts, extensions/bp3/statusline.ts, extensions/bp3/agent-inspector.ts, extensions/bp3/test/fsm.test.ts, extensions/bp3/test/agent-inspector.test.ts, src/skills/skills.ml, test/unit/test_skills.ml"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Installed extension files, CLI JSON adapter and Pi lifecycle events. Explicit owner choice for launch, capture and cancellation."
+            ],
+            "outputs": [
+              "/agents, bp3_agent and status indicators; no new default agent loop or interference with the existing registry."
+            ]
+          },
+          "design": {
+            "summary": "Expose the same supervisor inside Pi without owning its lifetime.",
+            "functions": [
+              "registerAgentInspector wires /agents and bp3_agent once. requestAgent invokes the existing bp3 binary with an argv vector, bounded JSON, timeout and generation tag. Return on receipt, not on all children finishing. Never import a full worker transcript as chat.",
+              "openInspector subscribes to the chosen tree. disposeInspector detaches only its own readers and timers. Keep legacy SubagentRegistry.shutdownAll scoped to legacy jobs. Reattach by explicit root ID; no start on open.",
+              "Extend Skills.pi_extension_files with both agent-inspector.ts and agent-report.ts. Keep the reporter out of the interactive tool registry. Test packaged contents, private staging, no implicit leaf UI and removal of stale subscriptions."
+            ]
+          }
         }
       },
       {
@@ -769,18 +1157,35 @@
         "depends_on": [
           "node-inspect-4-keep-pi-conversational"
         ],
-        "intent": "Teach the opt-in supervisor workflow, capture policy and recovery limits without changing default induction.",
-        "output": "Dedicated skill-only change: opt-in workflow and current schema guidance in skills/using-bp3/SKILL.md.",
+        "intent": "Explain what a downstream team authors, what the spec writer derives and how to inspect or recover one job.",
+        "output": "skills/using-bp3/SKILL.md",
         "acceptance": {
-          "objective": "Dedicated skill-only change: update local schema guidance and an executable example with real flags.",
+          "objective": "Explain what a downstream team authors, what the spec writer derives and how to inspect or recover one job.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Document preview, start, read, retry, unavailable states, current schema and no automatic grade or fallback. Retain accurate historical schema references. Check against built help, existing static skill assertions and frontmatter. No src, tests or scripts here.",
+          "done_when": "Document preview, start, read, retry, unavailable states, current schema and no automatic grade or fallback. Retain accurate historical schema references. Check against built help, existing static skill assertions and frontmatter. No src, tests or scripts here. Confirm the CLI examples parse under the built binary, and no recommendation invokes a deferred router, replay runner or unapproved cross-provider fallback.",
           "trace": [
             "skills/using-bp3/SKILL.md"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Built help, the exact example fixtures, current schema version and refusal codes."
+            ],
+            "outputs": [
+              "A single opt-in skill change. No automatic supervision of existing planning, grading or induction."
+            ]
+          },
+          "design": {
+            "summary": "Explain what a downstream team authors, what the spec writer derives and how to inspect or recover one job.",
+            "functions": [
+              "Walk profiles → spec → run → read with copyable commands. Distinguish metadata-only from visible capture, job vs launch vs grade attempt, live offline retry vs fenced restart, and unavailable evidence vs failed proof.",
+              "Use actual committed fixture paths, get digest from the preview and substitute a unique request ID. Explain why an invalid or missing pin needs owner action. Do not tell users to edit generated data or a downstream blueprint to bypass a refusal."
+            ]
+          }
         }
       },
       {
@@ -793,18 +1198,37 @@
         "depends_on": [
           "node-guide-1-document-agent-supervision"
         ],
-        "intent": "Prove responsive chat, a second reader, deterministic steering and no duplicated effects from a single offline fixture.",
-        "output": "End-to-end regression with isolated HOME, BP3_DB, Pi config, local Git repo and controlled RPC children. Paths: test/pi-e2e.sh; test/fixtures/agent/; test/suites.tsv",
+        "intent": "Prove the complete user journey from the compiled CLI and installed extension in a disposable environment.",
+        "output": "test/pi-e2e.sh, test/fixtures/agent/fake-pi.sh, test/suites.tsv",
         "acceptance": {
-          "objective": "End-to-end regression with isolated HOME, BP3_DB, Pi config, local Git repo and controlled RPC children.",
+          "objective": "Prove the complete user journey from the compiled CLI and installed extension in a disposable environment.",
           "prove_by": [
             "make check",
             "make check-full"
           ],
-          "done_when": "Run the full demo without network, credentials, human clicks or timing sleeps. Assert report 1 reaches both views and triggers one steer before releasing siblings, detach with output flowing, reconnect and retry, compare launch/effect counts, reject contaminated cold proof, show one unresolved write blocked, restore a pinned history page and compare timing/usage projections. Exercise the installed extension and compiled CLI, not a mocked transport alone. Reap all owned children and verify fixture repo, live DB and source tree untouched. Repeat a report and recovery with metadata capture: second reader sees safe summary and proof IDs but no transcript text. Visible mode shows bounded sanitized excerpts.",
+          "done_when": "Run the full demo without network, credentials, human clicks or timing sleeps. Assert report 1 reaches both views and triggers one steer before releasing siblings, detach with output flowing, reconnect and retry, compare launch/effect counts, reject contaminated cold proof, show one unresolved write blocked, restore a pinned history page and compare timing/usage projections. Exercise the installed extension and compiled CLI, not a mocked transport alone. Reap all owned children and verify fixture repo, live DB and source tree untouched. Repeat a report and recovery with metadata capture: second reader sees safe summary and proof IDs but no transcript text. Visible mode shows bounded sanitized excerpts. Run the registered pi-e2e suite in the full gate. A successful demo cannot be assembled by returning only canned CLI responses or by skipping the released boundary tests.",
           "trace": [
-            "test/pi-e2e.sh; test/fixtures/agent/; test/suites.tsv"
+            "test/pi-e2e.sh, test/fixtures/agent/fake-pi.sh, test/suites.tsv",
+            "test/fixtures/agent/catalog.json, test/fixtures/agent/project.json, test/fixtures/agent/jobs.json (read-only inputs supplied by plan.1)"
           ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The three committed input fixtures, installed extension, controllable fake Pi RPC process, private repo and isolated state."
+            ],
+            "outputs": [
+              "Machine-checkable event order, counters, receipt, packet and usage projections. No real model, credentials or live owner state."
+            ]
+          },
+          "design": {
+            "summary": "Prove the complete user journey from the compiled CLI and installed extension in a disposable environment.",
+            "functions": [
+              "Extend the existing pi-e2e suite and trigger globs, not a duplicate suite. Keep test/unit deterministic. A scripted executable supplies RPC frames through the ordinary argv boundary; never add a production bypass flag. Stage fixture inputs in a clean, committed temporary checkout before preview.",
+              "Hold siblings on explicit barriers. Ask Pi a question, read the same event through another process, and verify the order of accepted message, decision and steer. Kill the owner on both sides of dispatch, reclaim proven non-dispatch and surface uncertainty without a second writer.",
+              "Exercise released node projection, blocked standalone writer and absent cold proof separately from the three controlled readers. Distinguish process-fixture evidence from a real provider test. Include failed checks and counters in the test output and clean up every process and temporary resource."
+            ]
+          }
         }
       }
     ]
