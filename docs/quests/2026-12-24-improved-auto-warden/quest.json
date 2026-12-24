@@ -1,0 +1,657 @@
+{
+  "version": 1,
+  "quest": "2026-12-24-improved-auto-warden",
+  "status": "proposed",
+  "date": "2026-12-24",
+  "title": "Improved Auto-Warden",
+  "tldr": "Audit planning at handoff and again on owner feedback. Show missing evidence and propose fixes for preventable review misses.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "The supervisor plan passed review. Its owner still had to ask why a new OCaml library repeated its namespace in every filename. The archived session contained that correction but the target human log omitted it. A zero-finding audit was answering a different question.",
+      "goal": "Make the four planning skills show what they actually covered, catch corrections arriving after the first handoff and send at most three concrete prevention proposals to the owner. Never confuse an owner preference with a reviewer defect.",
+      "demo": [
+        "Run the isolated supervisor fixture. At exit through step 700 report no later corrections and a coverage gap for an omitted planning request. Step 715 must not appear yet.",
+        "At the next owner reply or adoption, audit (700,722]. Show the missing namespace intervention as a cited gap and, with corroborating evidence, one preventable miss. A duplicated observation, a foreign quest and a new product choice add zero escapes.",
+        "Replay with the earlier review record removed: the owner concern remains visible, but reviewer responsibility is unknown. With a missing session or unavailable reviewer report incomplete, not clean."
+      ],
+      "success_picture": [
+        "One shared post-pass for /quest, /map, /red-ink and /auto-red-ink, including a single-turn draft. Show target, session, covered steps, gap count, reviewer outcome and proposed next action.",
+        "The owner can inspect cause and evidence without reading an entire transcript. Prompt changes, tickets, approvals, landing and execution remain owner decisions."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "At c1b6b4b0: alpha, no repo domains or uses_tools. Entry reviews favored extending the existing Warden projection, not a new monitor. Local read-only comparison of the supervisor session and target showed steps 630, 715 and 722 in the session view but absent from the target view; 762 had different phase labels. This proves a discrepancy, not which heuristic caused it. Recreate the shape synthetically, never ship the private transcript. Standalone auto-red-ink was examined in bp3-yap-skills v0.3.0 and is to be transferred by bring-yap-home.",
+        "files_read": [
+          "context.json",
+          "backpack.json",
+          "skills/quest/SKILL.md",
+          "skills/map/SKILL.md",
+          "skills/red-ink/SKILL.md",
+          "skills/warden/SKILL.md",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/cli/bp3_cli.ml",
+          "test/unit/test_warden.ml",
+          "test/unit/test_skills.ml",
+          "test/warden.sh",
+          "completions/bp3.bash",
+          "completions/_bp3",
+          "docs/quests/2026-12-23-warden-fp-precision/quest.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://sre.google/sre-book/postmortem-culture/",
+            "takeaway": "Identify contributing conditions and testable prevention measures rather than assigning blame."
+          },
+          {
+            "source": "https://opentelemetry.io/docs/specs/otel/logs/data-model/",
+            "takeaway": "Keep source identity and observation time distinct. The newest file is not the subject of an audit."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents",
+            "takeaway": "Start with actual misses and use negative controls to evaluate a judge."
+          }
+        ],
+        "constraints_challenged": [
+          "The automatic post-pass already exists in three skills but with inconsistent multi-turn, latest and phase filters. Replace the recipes rather than adding a fourth pipeline stage.",
+          "Exact session identity is necessary but not authority to expose every turn. Negative filtering alone is not positive target evidence.",
+          "The current source owner is external. Owner selected reunification first; no companion patch to a repository being retired.",
+          "A reader can miss evidence and still return success. Separate coverage from deterministic findings and reviewer availability."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Hold before /induct until engineering-blueprints including integrated-review and 2026-12-24-bring-yap-home have both been owner-released and verified on the intended master. Require installed/source parity, the canonical skills/auto-red-ink/SKILL.md, portable packaging and the released skill gates. Re-read current CLI, skill ownership, session APIs, checks, radius and blueprint pin requirements. Reframe incompatible contracts before activation; no dependence on live desks or a fictitious cross-quest node edge.",
+        "bp3 planning targets including proposed Books without ledger execution, recursive map children and explicit standalone session handoffs. Automate at workflow boundaries, not by watching all chats. Keep the normal deterministic audit and existing post-land Warden intact.",
+        "A bounded independent read-only reviewer examines a minimized evidence packet, not a full session or arbitrary archive. Require recorded evidence of review or expose missing coverage."
+      ],
+      "out": [
+        "No daemon, extra database, global session search by recency, arbitrary transcript access, mutable Warden command, automatic tickets, grade casting, approval inference, protected file edits, owner scoring or release gate. No #164 taste grading, provider routing or benchmark platform.",
+        "No claim to run while Pi is detached or detect an arbitrary future conversation. Without explicit re-entry and a linked handoff, later coverage is unknown. Plain portable use outside a bp3 project must keep working without bp3 or a subagent tool."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Keep bp3 warden <target> and existing human-log forms unchanged. Proposed read-only form: bp3 warden human-log <quest-or-map> --audit-session ID [--after-step N] --through-step M [--format json|table]. Explicit ID only, no latest, no --session or --phase. Omit --after-step for Beginning (includes step 0, M >= 0). Otherwise require 0 <= N < M. No --limit in audit mode. Return at most 50 references in one fixed window, omitting entire step groups that would exceed the cap and all later groups. Reuse fixture dir selectors. Never combine clocks or reuse steps across sessions.",
+        "At entry capture exact source session ID, target kind and slug, current Book path and revision, first relevant step, workflow and expected reviewer roles. Audit begins just before that step, or at Beginning for step zero. Resolve a proposed target on its draft desk. Supply the actual reviewed revision, evidence references for passes run, and relevant owner inputs at exit. A rendered stub alone proves nothing.",
+        "A later review consumes the prior handoff, original decision, and explicitly bounded new evidence. Require positive target binding; ambiguity is a gap. A new session needs a fresh interval and explicit link to that handoff."
+      ],
+      "outputs": [
+        "JSON on pipe, table on TTY, explicit json|table. Audit view adds audit:{session_id,after_step,through_step,coverage,reasons,matched,session_only,ambiguous,excluded,last_included_step,clipped} and bounded interaction references only. coverage = complete | partial | unavailable. Counts describe the whole requested interval before display cap. Ordinary outputs are unchanged. after_step and last_included_step are nullable. Report the last displayed whole step and clipping reason, including oversized_first_step. Emit no transcript text, prompts or tool output in this view. For unavailable evidence, counts not established are null.",
+        "Planning handoff (chat, not CLI truth): {target,workflow,book_revision,session_id,after_step,observed_through,confirmed_through,unresolved_intervals,packet_digest,coverage,reasons,review,incidents,proposals}. review = reviewed | unavailable | not_applicable. A clean statement requires complete collection AND a completed review of the same packet. Partial results may produce supported findings, never a clean certificate.",
+        "Example: Auto-Warden · review 701–722 · partial (1 session-only) · 1 preventable correction · compare the public call site before approving module names. No full transcript, quotations or private session IDs in tracked files."
+      ],
+      "error_codes": [
+        "Exit 2 E_USAGE for invalid combinations, duplicates, invalid bounds, latest, arbitrary paths or formats. Follow existing target resolution including E_NOT_FOUND and E_CONFLICT (exit 1 collision). Distinguish an unresolved target from a resolved target with unavailable session evidence.",
+        "A valid audit read returns exit 0 with explicit unavailable and no bodies for missing, ambiguous, cold or unreadable session; partial for clipped, conflicting or uncorroborated evidence. Underlying hard I/O or parse failure cannot become a clean report. Skills degrade visibly on unsupported CLI or missing transcript."
+      ]
+    },
+    "design": {
+      "summary": "Separate observation from judgment. Warden reconciles attributable inputs on a fixed interval. The skill asks one independent reviewer what was preventable. The next owner-facing interaction revisits only new evidence and the original decision.",
+      "data_models": [
+        "Evidence key = (harness, session_id, step, source). A handoff binds one target and one reviewed Book revision to that source interval. Use the actual draft copy and content digest; for a map include the reviewed children and their revisions. A changed Book begins a new review, never inherits the previous verdict.",
+        "Observation = matched | session_only | ambiguous | excluded. Session_only means positively bound to this target in the explicit evidence but missing from the ordinary target projection; preserve this discrepancy. Same key with competing content is ambiguous, not first-wins. Do not conflate turns and incidents.",
+        "Incident = {decision_ref; correction_refs; category; prior_obligation_ref?; reviewer_ref?; consequence?; prevention_probe?}. Categories: product_decision, new_requirement, preference, preventable_correction, harness_failure, unknown. Require a consequence and prevention probe only for a supported actionable finding. An escape additionally requires the earlier review assignment, completed review and missed obligation at the same revision. Recurrence is a relation between distinct incidents, not another owner intent.",
+        "Bounds = Beginning | After of int, plus inclusive through_step. Evidence retains actor, record kind, provenance and step until eligibility is decided. A packet digest covers the stable ordered references, interval, Book and prior decision identity, role evidence, coverage and sanitized facts actually reviewed. No digest of raw private text in the report."
+      ],
+      "state_machine": [
+        "Bind → collect → reconcile → review → handoff. On next owner feedback in the same workflow, explicit adoption/landing review, /warden or next planning invocation with that handoff: collect delta → amend. Never run recursively inside Warden, reviewer children or nested planning calls for the same interval.",
+        "Keep one conversational receipt, not a durable queue. observed_through advances to the requested M on reporting that interval, including unresolved intervals; confirmed_through covers only the contiguous complete and reviewed prefix. Retain gap intervals and reasons, including all unavailable or clipped ranges. Always process new feedback after observed_through. Repair earlier gaps separately on explicit re-entry with changed evidence. Recompute confirmed_through only after repair. Missing handoff means continuity unknown, not an implicit reset to clean.",
+        "Deduplicate by decision and evidence key across amendments. Identical packet digest plus completed review reuses that review. An unavailable review can be retried only on explicit re-entry. Allow one isolated judgment per new packet with a 120s deadline, no automatic retries, no recursive tools. Keep review availability separate from evidence coverage. Never let an old gap suppress new feedback."
+      ],
+      "functions": [
+        "Warden.reconcile_interactions ~scope ~bounds ~markers ~target_rows ~session_rows: compare before phase filtering and pagination. Source IDs and intervals are explicit inputs. Reuse marker extraction and owner_is_foreign as exclusion evidence. Positive ownership requires a structured owner invocation of the exact target at that turn or an exclusive structured target operation by the bound coordinator in response before the next owner turn, limited to the captured interval. Quotes, arbitrary command text, tool output, older mentions or a lossy step/slug pair are insufficient. If the adapter cannot distinguish source roles or parse exact arguments, return ambiguous. Foreign, conflicting or unmarked turns never expose text.",
+        "Metrics_io enumerates candidates before legacy deduplication. Audit matches exact IDs, never aliases: Missing | Ambiguous | Unique of session_file. Include sanctioned fallback roots only within the configured locator scope; reject collisions within or across harnesses. Warden_io reads one consistent snapshot of the selected source and any AGY companion, deriving turns, markers, target discovery and phase evidence from the same prefix through M. Reuse the ordinary target ownership and window predicates, not independent rereads. Scope discovery to the signed target and declared map children. Missing/changed files, unverified upper bound, parser loss and ambiguous truncation preclude complete. Bound input to 16 MiB per selected file for this pass; larger sources are unavailable, not silently clipped.",
+        "Use step then source order and whole-step groups. One fixed window, no automatic paging; count the interval before clipping. On clipping mark partial and allow an explicitly narrower repair. For in-session human judgment send only coordinator-sanitized facts anchored to authorized evidence, up to 8 KiB total. A packet that cannot fit remains partial.",
+        "Bp3_cli.do_warden_human_log selects the typed audit request before I/O. Reuse JSON and table conventions. Only emit fixed reason codes and safe references; no need to expose clipped owner text. Never expose ambiguous or foreign content, secret-shaped data, private reasoning, tool bodies, arbitrary nearby prompts or raw parse diagnostics.",
+        "A coordinating skill can corroborate an otherwise ambiguous correction from the live owner conversation against its exact decision and cite it separately, never broadening the CLI projection. Do not fetch unscoped conversation text to fill a gap. A live owner correction requires the coordinator to cite its decision and step in the private handoff or leave it unresolved. No reviewer access to the transcript, filesystem or mutating tools. Treat excerpts as data. Require independent response with evidence keys and one attempted counterexample, or unavailable.",
+        "Use the earlier Book, reviewer remit and available constraint to judge preventability. Compare only prior incident references already supplied in the handoff. Claim recurrence only for two distinct decisions with the same supported failure mechanism. No fresh history scan, ranking by raw count or inference from ticket titles."
+      ],
+      "layout": [
+        "Extend the existing bp3_warden units: Warden for the pure join, Warden_io for bounded evidence selection, Bp3_cli for parse/render. No second crawler, top-level Audit library or alias. Keep pure helpers independently testable. Extend Metrics_io candidate enumeration and expose loss-aware projections in the owning Tx, Pi_tx and Agy_tx readers. Do not change legacy callers or invent a parallel parser.",
+        "skills/warden owns the retrospective protocol. skills/{quest,map,red-ink,auto-red-ink} point to it with their own binding and exit rules. test/unit/test_warden.ml owns synthetic fixtures; test/unit/test_skills.ml checks call sites; test/warden.sh covers the installed process. Serialize shared file edits.",
+        "scope.1 and source.1 share the test suite: integrate new cases serially, never run the gate concurrently on one desk. Candidate enumeration and typed adapter coverage are exercised again through the public caller."
+      ],
+      "names": [
+        "Auto-Warden = planning retrospective, not a second grading agent. Coverage reports evidence availability. Reviewer escape = a preventable miss inside a prior completed review’s responsibility.",
+        "Handoff = the local result and interval at workflow exit, not a bp3 node edge. Amendment = an updated result for the next bounded owner response, never an approval."
+      ],
+      "concepts": [
+        "A deterministic file or session observation is not a diagnosis. Keep count, cause, reviewer responsibility and recommended action separate. A missing reviewer is a process gap, not proof that reviewer failed.",
+        "Ask the owner only to dispose of a material proposal. One-line clean outcome, otherwise up to three ranked cause → prevention → failing case entries. No automatic feedback.json while planning."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Audit the newest session and classify every correction as failure.",
+          "why_rejected": "Recency is not ownership. Even an explicit session can contain multiple targets and new product direction."
+        },
+        {
+          "option": "Introduce an always-on monitor, durable audit queue and another formal gate.",
+          "why_rejected": "The relevant boundaries already exist. A linked handoff keeps Warden read-only and makes missed continuity visible."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Same session references two Books, or later output changes inferred phase.",
+          "mitigation": "Exact IDs, interval-local ownership and no phase-only admission. Count ambiguity, omit bodies."
+        },
+        {
+          "scenario": "Reviewer missing, times out or cites nonexistent evidence.",
+          "mitigation": "Discard unsupported diagnoses. Show unavailable, preserve evidence and do not mark the review complete."
+        }
+      ],
+      "diagrams": [
+        {
+          "title": "Two chances to learn",
+          "format": "ascii",
+          "lines": [
+            "exit:     target + session (N,M] -> coverage -> independent review -> handoff",
+            "feedback: same decision + (M,K] -> reconcile -> amend once",
+            "          foreign / ambiguous -> no text; missing evidence != clean"
+          ]
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Do not steal scope",
+        "before": "The same human turn can appear in session but not target output.",
+        "after": "Use a distinct opt-in view. Keep existing session and target forms mutually exclusive; reconcile evidence without flooding one target with another.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "No hindsight",
+        "before": "The owner introduced a naming concern after approval.",
+        "after": "Cite the earlier naming remit and actual decision before calling it preventable. A new preference alone is not proof.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "One owner",
+        "before": "Standalone auto-red-ink is currently outside this repo.",
+        "after": "Wait for the portable migration, then edit the single bp3 source. Do not patch the old publisher or installed copies.",
+        "date": "2026-12-24"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Three competing post-pass recipes invite inconsistency.",
+          "evidence": "skills/quest/SKILL.md:57; skills/map/SKILL.md:56; skills/red-ink/SKILL.md:74",
+          "disposition": "settled",
+          "resolution": "Replace them with one Warden-owned protocol, not a new stage."
+        },
+        {
+          "id": "simplifier.cut",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Late feedback could motivate a resident process.",
+          "evidence": "src/warden/warden_io.ml:783",
+          "disposition": "settled",
+          "resolution": "Use explicit re-entry plus a bounded handoff. No new state service."
+        },
+        {
+          "id": "constraints.stack",
+          "rule_id": "constraints.stack",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An audit could silently become a new writer.",
+          "evidence": "context.json#chapters.terms; skills/warden/SKILL.md",
+          "disposition": "settled",
+          "resolution": "Confine changes to read-only evidence and recommendations under existing Warden."
+        },
+        {
+          "id": "common-sense.attribution",
+          "rule_id": "common-sense.attribution",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Mtime or inferred phase seems sufficient to bind a chat.",
+          "evidence": "src/warden/warden_io.ml:763; src/warden/warden.ml:3315",
+          "disposition": "settled",
+          "resolution": "Require exact scope and show ambiguous coverage rather than guessing."
+        },
+        {
+          "id": "source.oversight",
+          "rule_id": "source.oversight",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The reviewer could assign blame in hindsight or claim coverage from an empty result.",
+          "evidence": "src/warden/warden_io.ml:783; supervisor incident",
+          "disposition": "settled",
+          "resolution": "Use corroborated obligations and independent evidence, plus missing-input controls."
+        },
+        {
+          "id": "red-chair.zero-step",
+          "rule_id": "red-chair.zero-step",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Exclusive bounds could skip the first AGY input.",
+          "evidence": "src/quest/agy_tx.ml:405",
+          "disposition": "settled",
+          "resolution": "Allow Beginning only in audit mode. Test step zero."
+        },
+        {
+          "id": "red-chair.marker-provenance",
+          "rule_id": "red-chair.marker-provenance",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A text mention is not a target binding.",
+          "evidence": "src/warden/warden.ml:3263",
+          "disposition": "settled",
+          "resolution": "Retain structured source provenance. Reject quote and tool-result decoys."
+        },
+        {
+          "id": "red-chair.partial-replay",
+          "rule_id": "red-chair.partial-replay",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Partial audits can starve new corrections.",
+          "evidence": "design.state_machine",
+          "disposition": "settled",
+          "resolution": "Separate observed progress and confirmed coverage. Keep unresolved intervals and digest-based replay identity."
+        },
+        {
+          "id": "ocaml-taste.lossy-session-resolution",
+          "rule_id": "ocaml-taste.lossy-session-resolution",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Legacy candidate dedup can hide duplicate identities.",
+          "evidence": "src/quest/metrics_io.ml:1161",
+          "disposition": "settled",
+          "resolution": "Resolve exact IDs before deduplication, refusing ambiguous cases."
+        },
+        {
+          "id": "ocaml-taste.snapshot-before-projection",
+          "rule_id": "ocaml-taste.snapshot-before-projection",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Rereads, dropped malformed lines and clipped text cannot prove coverage.",
+          "evidence": "src/quest/pi_tx.ml:640; src/warden/warden_io.ml:593",
+          "disposition": "settled",
+          "resolution": "Use one loss-aware projection, verify extent and emit only references. Preserve legacy parsing behavior."
+        },
+        {
+          "id": "simplifier.simplify",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Paging and historical lookup consume the budget for a new correction.",
+          "evidence": "contract.outputs; design.functions",
+          "disposition": "settled",
+          "resolution": "Fixed cap, whole steps, explicit repair and only supplied incident links. Preferences require no invented remedy. Keep completion checks separately falsifiable."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-scope-1-reconcile-planning-turns",
+        "node": "scope.1",
+        "title": "reconcile-planning-turns",
+        "tldr": "Separate missing target evidence from foreign or uncertain owner turns in one bounded session.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Separate missing target evidence from foreign or uncertain owner turns in one bounded session.",
+        "output": "src/warden/warden.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Separate missing target evidence from foreign or uncertain owner turns in one bounded session.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_warden.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "A correctly anchored namespace correction is session_only, not silently dropped. A mixed target with missing anchor is ambiguous, never leaked. Conflicting duplicates, reordered timestamps, equal-step sources, response after M and a forged foreign marker cannot change older results. A quoted command, tool output and contradictory actor attribution produce no admitted reference. An initial AGY owner input at step 0 followed by the exclusive operation at 1 is included from Beginning and excluded by After 0.",
+          "trace": [
+            "src/warden/warden.ml",
+            "test/unit/test_warden.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Synthetic owner steps 630, 715, 722 and a target log omitting them, plus control rows."
+            ],
+            "outputs": [
+              "Separate missing target evidence from foreign or uncertain owner turns in one bounded session."
+            ]
+          },
+          "design": {
+            "summary": "Separate missing target evidence from foreign or uncertain owner turns in one bounded session.",
+            "functions": [
+              "Implement the pure evidence projection with explicit keys, fixed bounds and conservative attribution. Keep existing phase labels as observations only.",
+              "Check actor, structured operation, exact target and response cutoff before accepting any step marker. Detect identical step/source keys with different underlying evidence before redaction."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-source-1-freeze-session-evidence",
+        "node": "source.1",
+        "title": "freeze-session-evidence",
+        "tldr": "Read one exact session snapshot before legacy deduplication or lossy transcript projection.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Read one exact session snapshot before legacy deduplication or lossy transcript projection.",
+        "output": "src/quest/metrics_io.ml, src/quest/tx.ml, src/quest/pi_tx.ml, src/quest/agy_tx.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Read one exact session snapshot before legacy deduplication or lossy transcript projection.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_warden.exe",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Show duplicate Pi IDs and a Pi/Claude collision are ambiguous regardless of directory order. A malformed interior record, invalid companion, truncated final input or unverified upper bound cannot produce complete. Existing session-only behavior and metrics tests stay unchanged.",
+          "trace": [
+            "src/quest/metrics_io.ml",
+            "src/quest/tx.ml",
+            "src/quest/pi_tx.ml",
+            "src/quest/agy_tx.ml",
+            "test/unit/test_warden.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Exact ID, bounded source roots and inclusive end step."
+            ],
+            "outputs": [
+              "Typed resolution and immutable role-aware evidence with parse coverage, or unavailable."
+            ]
+          },
+          "design": {
+            "summary": "Read one exact session snapshot before legacy deduplication or lossy transcript projection.",
+            "functions": [
+              "Factor the existing candidate collector before deduplication. Preserve the legacy projection separately. Load exact selected bytes once; validate source identity and stability before and after collection.",
+              "Project audit facts in each existing adapter before clipping and phase inference. Include structured provenance, extent and malformed-record reasons. Keep the snapshot in memory only. Helpers share this node because all three must satisfy the same typed input contract."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-scope-2-load-explicit-review-window",
+        "node": "scope.2",
+        "title": "load-explicit-review-window",
+        "tldr": "Collect a consistent evidence window without substituting another session or crossing target boundaries.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-scope-1-reconcile-planning-turns",
+          "node-source-1-freeze-session-evidence"
+        ],
+        "intent": "Collect a consistent evidence window without substituting another session or crossing target boundaries.",
+        "output": "src/warden/warden_io.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Collect a consistent evidence window without substituting another session or crossing target boundaries.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_warden.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Temporary Pi, Claude and AGY archives include a newer unrelated session, a cold reviewer and a missing archive. Resolve only the requested ID. A proposed quest with no grade history can still expose a gap. Recursive map children stay scoped. Changing future turns does not change prior results.",
+          "trace": [
+            "src/warden/warden_io.ml",
+            "test/unit/test_warden.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "One explicit session, proposed target or recursive map, fixture roots and interval."
+            ],
+            "outputs": [
+              "Collect a consistent evidence window without substituting another session or crossing target boundaries."
+            ]
+          },
+          "design": {
+            "summary": "Collect a consistent evidence window without substituting another session or crossing target boundaries.",
+            "functions": [
+              "Reconcile exact session evidence with ordinary selection before output limits. Include scope exclusions and warnings without returning raw data. Guard against archive rollover, ambiguous identity and target drift."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-view-1-show-planning-coverage",
+        "node": "view.1",
+        "title": "show-planning-coverage",
+        "tldr": "Make evidence coverage and gaps inspectable through the existing human-log command.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-scope-2-load-explicit-review-window"
+        ],
+        "intent": "Make evidence coverage and gaps inspectable through the existing human-log command.",
+        "output": "src/cli/bp3_cli.ml, src/warden/warden.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Make evidence coverage and gaps inspectable through the existing human-log command.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_warden.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Use Bp3_cli.run_captured: assert missing, mixed, capped and clean cases, explicit exits, unknown and repeated flags, no hidden data or SQLite writes. Preserve rejection of target plus --session latest and all existing redaction, #37 isolation and pagination cases. A 51st row and an oversized first step are partial with correct final step or null. Beginning with M=0 is valid. Invalid negative steps, legacy --limit mixed with audit and latest are refused.",
+          "trace": [
+            "src/cli/bp3_cli.ml",
+            "src/warden/warden.ml",
+            "test/unit/test_warden.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Strict audit flags and the typed join."
+            ],
+            "outputs": [
+              "Make evidence coverage and gaps inspectable through the existing human-log command."
+            ]
+          },
+          "design": {
+            "summary": "Make evidence coverage and gaps inspectable through the existing human-log command.",
+            "functions": [
+              "Add usage, parse and render the audit form once, with safe count summaries in JSON and table. Keep legacy paths unchanged."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-view-2-complete-review-window-flags",
+        "node": "view.2",
+        "title": "complete-review-window-flags",
+        "tldr": "Offer only valid planning-window options in Bash and Zsh.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-view-1-show-planning-coverage"
+        ],
+        "intent": "Offer only valid planning-window options in Bash and Zsh.",
+        "output": "completions/bp3.bash, completions/_bp3, test/completion.sh",
+        "acceptance": {
+          "objective": "Offer only valid planning-window options in Bash and Zsh.",
+          "prove_by": [
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Run test/completion.sh against positive and conflicting forms; existing query and target-only suggestions remain available.",
+          "trace": [
+            "completions/bp3.bash",
+            "completions/_bp3",
+            "test/completion.sh"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Implemented help and parser."
+            ],
+            "outputs": [
+              "Offer only valid planning-window options in Bash and Zsh."
+            ]
+          },
+          "design": {
+            "summary": "Offer only valid planning-window options in Bash and Zsh.",
+            "functions": [
+              "Match the existing human-log completion branches; do not offer latest for --audit-session."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-review-1-define-retrospective-evidence",
+        "node": "review.1",
+        "title": "define-retrospective-evidence",
+        "tldr": "Give Warden one bounded planning review protocol that separates owner intent from reviewer misses.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-view-1-show-planning-coverage"
+        ],
+        "intent": "Give Warden one bounded planning review protocol that separates owner intent from reviewer misses.",
+        "output": "skills/warden/SKILL.md, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Give Warden one bounded planning review protocol that separates owner intent from reviewer misses.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_skills.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Static fixtures require availability and attribution rules, zero inferred approvals and zero automatic mutations. Include paired worked examples for an earlier obligation and a genuinely new requirement, plus the same incident twice. No invented grade or failure when a reviewer is absent. A partial exit at 700 still audits (700,722]; only changed packet evidence can repair an old gap after review, and no replay doubles the incident.",
+          "trace": [
+            "skills/warden/SKILL.md",
+            "test/unit/test_skills.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The coverage view, reviewed decision, confirmed pass receipts and a minimal owner correction."
+            ],
+            "outputs": [
+              "Give Warden one bounded planning review protocol that separates owner intent from reviewer misses."
+            ]
+          },
+          "design": {
+            "summary": "Give Warden one bounded planning review protocol that separates owner intent from reviewer misses.",
+            "functions": [
+              "Specify the review request, evidence and counterexample requirements, independent single dispatch, unsupported diagnosis refusal, relevance and recurrence checks, ranking and compact exit receipt. Keep this read-only branch separate from landing and self-fix behavior."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-review-2-audit-four-planning-exits",
+        "node": "review.2",
+        "title": "audit-four-planning-exits",
+        "tldr": "Run the same retrospective at all four exits, including single-turn framing and late owner feedback.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-review-1-define-retrospective-evidence"
+        ],
+        "intent": "Run the same retrospective at all four exits, including single-turn framing and late owner feedback.",
+        "output": "skills/quest/SKILL.md, skills/map/SKILL.md, skills/red-ink/SKILL.md, skills/auto-red-ink/SKILL.md, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Run the same retrospective at all four exits, including single-turn framing and late owner feedback.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_skills.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Check all four source instructions and packaged copies, including no extra recursive dispatch and a clear fallback. No changes to approval, checkpoint, breaker or adoption rules. Full gate must stay green on the migration baseline.",
+          "trace": [
+            "skills/quest/SKILL.md",
+            "skills/map/SKILL.md",
+            "skills/red-ink/SKILL.md",
+            "skills/auto-red-ink/SKILL.md",
+            "test/unit/test_skills.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The unified installed roster, selected target, explicit source identity, starting step and last handoff."
+            ],
+            "outputs": [
+              "Run the same retrospective at all four exits, including single-turn framing and late owner feedback."
+            ]
+          },
+          "design": {
+            "summary": "Run the same retrospective at all four exits, including single-turn framing and late owner feedback.",
+            "functions": [
+              "Capture binding before edits. Quest/map call after validation before owner handoff. Interactive red-ink keeps required gates, captures copy digest before finish and audits the actual adopted result. Headless review preserves its original backup, shadow labels and adoption behavior. Nested calls nominate one outer owner.",
+              "Replace latest and multi-turn shortcuts. Invoke catch-up on subsequent correction or adoption in this flow and at linked re-entry, not on arbitrary user text. Without a bp3 target or supported host, portable auto-red-ink still completes and identifies the unavailable or inapplicable audit."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-demo-1-replay-namespace-correction",
+        "node": "demo.1",
+        "title": "replay-namespace-correction",
+        "tldr": "Replay exit and late feedback, proving a coverage gap survives a zero-finding target audit.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-view-2-complete-review-window-flags",
+          "node-review-2-audit-four-planning-exits"
+        ],
+        "intent": "Replay exit and late feedback, proving a coverage gap survives a zero-finding target audit.",
+        "output": "test/warden.sh, test/suites.tsv, test/unit/test_warden.ml, docs/quests/2026-12-24-improved-auto-warden/demo/replay.md",
+        "acceptance": {
+          "objective": "Replay exit and late feedback, proving a coverage gap survives a zero-finding target audit.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_warden.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Exit cannot see 715; a later cited correction is not lost. Two reads of one decision count once. A change of owner preference, foreign target, new requirement, missing remit and another reviewer’s clean answer never become proven escapes. No secret sentinel in output. Show live exercise coverage explicitly before claiming four-way delivery.",
+          "trace": [
+            "test/warden.sh",
+            "test/suites.tsv",
+            "test/unit/test_warden.ml",
+            "docs/quests/2026-12-24-improved-auto-warden/demo/replay.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Synthetic supervisor-shaped trace, earlier review brief, before/after Book excerpts, deterministic test responses, clean and unrelated controls."
+            ],
+            "outputs": [
+              "Replay exit and late feedback, proving a coverage gap survives a zero-finding target audit."
+            ]
+          },
+          "design": {
+            "summary": "Replay exit and late feedback, proving a coverage gap survives a zero-finding target audit.",
+            "functions": [
+              "Run the real read-only CLI against temporary fixtures. Compare explicit session and target views, audit interval, correction delta and identical replay. Exercise reviewer refusal and missing evidence, not just the happy path.",
+              "Record a separate witnessed four-workflow dry exercise from installed isolated copies, with actual independent child receipts or explicit gaps. No live archive or paid calls in the deterministic test gate. Distinguish language judgment from what automation proved."
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "blast_radius": {
+    "surfaces": [
+      "bp3 warden human-log opt-in planning view",
+      "planning and Warden skill handoffs"
+    ],
+    "backwards_compat": "Retain existing target-only, session-only and interactive red-ink behavior. No widening of transcript access or automatic writes.",
+    "rollback": "Revert the lens and callers together; no persistent schema or audit cursor to undo. Reinstall matched skill payloads only through approved release procedures."
+  }
+}
