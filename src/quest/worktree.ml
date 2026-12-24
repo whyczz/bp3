@@ -136,40 +136,73 @@ let with_checkout_head_lock (admin,_,_,_) f =
    Never ask Git to recursively unlink review files. Retain the snapshot
    alongside the coordinator's captures, removing only the registration.
    Compare across the scan and retirement to surface late writers. *)
-let review_manifest path =
-  let rec walk rel acc =
-    let file = Filename.concat path rel in
+let review_manifest ?registration path =
+  let changed file = raise (Sys_error file) in
+  let regular file s =
+    (* A replaced FIFO must not block an open, nor may a symlink swap
+       redirect the read to a different inode. *)
+    let fd = Unix.openfile file [Unix.O_RDONLY;Unix.O_NONBLOCK;Unix.O_CLOEXEC] 0 in
+    let ic = Unix.in_channel_of_descr fd in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      let check () =
+        let live = Unix.fstat fd in
+        if live.Unix.st_kind<>Unix.S_REG || live.st_dev<>s.Unix.st_dev ||
+           live.st_ino<>s.st_ino || live.st_size<>s.st_size ||
+           live.st_mtime<>s.st_mtime || live.st_ctime<>s.st_ctime then changed file in
+      check ();
+      let digest = Digest.channel ic (-1) in
+      check ();
+      digest) in
+  let rec walk rel file acc =
     let s = Unix.lstat file in
-    let entry = rel,s.st_dev,s.st_ino,s.st_perm,s.st_size,s.st_mtime in
-    if s.st_kind<>Unix.S_DIR then entry::acc else
-    Array.fold_left (fun all leaf -> walk (Filename.concat rel leaf) all)
-      (entry::acc) (Sys.readdir file) in
-  try Ok (List.sort compare (walk "." []))
-  with Sys_error _ | Unix.Unix_error _ ->
+    let contents,acc = match s.st_kind with
+      | Unix.S_REG -> regular file s,acc
+      | Unix.S_LNK -> Unix.readlink file,acc
+      | Unix.S_DIR ->
+          "",Array.fold_left (fun all leaf ->
+            walk (Filename.concat rel leaf) (Filename.concat file leaf) all)
+            acc (Sys.readdir file)
+      | _ -> changed file in
+    let after = Unix.lstat file in
+    if {after with st_atime=s.st_atime}<>s then changed file;
+    (* Moving .git changes the root directory's size and timestamps.
+       Compare its identity, permissions and full child set instead. *)
+    let metadata = if rel="." then None else Some (s.st_size,s.st_mtime) in
+    (rel,s.st_kind,s.st_dev,s.st_ino,s.st_perm,metadata,contents)::acc in
+  try
+    let entries = walk "." path [] in
+    let entries = match registration with
+      | None -> entries
+      | Some file -> walk "./.git" file entries in
+    Ok (List.sort compare entries)
+  with Sys_error _ | Unix.Unix_error _ | End_of_file ->
     cli_error Names.e_worktree (`Assoc ["path",json_str path]) "Cannot inspect retained review files." 1
 
 let retire_review ~root ~path ~manifest =
-  let archive = Filename.concat (Filename.dirname path) "files" in
-  let refuse () = cli_error Names.e_worktree (`Assoc ["path",json_str archive])
-      ("Inspect retained review files at "^archive) 1 in
-  let* () =
-    try Unix.rename path archive; Ok ()
-    with Unix.Unix_error _ -> refuse () in
-  let* () =
-    try ignore (Unix.lstat path); refuse ()
+  let dir = Filename.dirname path in
+  let archive = Filename.concat dir "files" and registration = Filename.concat dir "registration" in
+  let refuse () = cli_error Names.e_worktree (`Assoc ["path",json_str dir])
+      ("Inspect retained review files at "^dir) 1 in
+  let missing file =
+    try ignore (Unix.lstat file); refuse ()
     with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
        | Unix.Unix_error _ -> refuse () in
-  if not (git_in_ok root ["worktree";"remove";path]) then refuse () else
-  let* retained = review_manifest archive in
-  (* The admin directory name may be recycled for another checkout. Do
-     not leave an active .git pointer into a future registration. *)
+  let* () = missing registration in
+  let* () = missing archive in
   let* () =
     try
-      Unix.rename (Filename.concat archive ".git")
-        (Filename.concat (Filename.dirname path) "registration");
+      (* Detach first: even a crash just after Git recycles the admin
+         name must never bind the archive to an unrelated worktree. *)
+      Unix.rename (Filename.concat path ".git") registration;
+      Unix.rename path archive;
       Ok ()
     with Unix.Unix_error _ -> refuse () in
-  if retained=manifest then Ok () else refuse ()
+  let verify () =
+    let* () = missing path in
+    let* retained = review_manifest ~registration archive in
+    if retained=manifest then Ok () else refuse () in
+  let* () = verify () in
+  if git_in_ok root ["worktree";"remove";path] then verify () else refuse ()
 
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =

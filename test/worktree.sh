@@ -729,7 +729,9 @@ EOF
   "$review_bin" map start last >/dev/null
   "$review_bin" q c --file docs/quests/sink/quest.json --base map/last >/dev/null
   git switch -qc quest/sink
-  echo yes >final; git add final; git commit -qm final
+  echo yes >final
+  mkdir nested; ln -s ../final nested/link
+  git add final nested; git commit -qm final
   "$review_bin" q sink n one e handoff --commit HEAD --reason built >/dev/null
   # shellcheck disable=SC2329
   review_q() { "$review_bin" q "$@"; }
@@ -755,6 +757,14 @@ EOF
   real=$(command -v git)
   cat >"$work/review-bin/git" <<'EOF'
 #!/bin/sh
+await_file() {
+  n=0
+  while test ! -e "$1"; do
+    n=$((n+1))
+    if test "$n" -gt 500; then echo "timeout waiting for $1" >&2; exit 1; fi
+    sleep .02
+  done
+}
 if test -n "$dirty" && test -e "$dirty/review.md" && test ! -e "$dirty/changed"; then
   echo changed >>"$dirty/desk/final"
   touch "$dirty/changed"
@@ -790,7 +800,18 @@ case " $* " in
   *' worktree remove '*)
     if test -n "$held"; then
       touch "$held/write"
-      while test ! -e "$held/written"; do sleep .02; done
+      await_file "$held/written"
+    fi
+    if test -n "$edit"; then
+      file=$(dirname "$5")/files/final
+      touch -r "$file" "$edit/time" || exit 1
+      echo new >"$file" && touch -r "$edit/time" "$file" || exit 1
+    fi
+    if test -n "$retiring"; then
+      "$real" "$@" || exit 1
+      touch "$retiring/removed"
+      kill -KILL "$(cat "$writer")"
+      exit 1
     fi
     if test -n "$replace"; then
       if test -d "$replace/desk"; then
@@ -804,7 +825,7 @@ if test -n "$race"; then
     *' worktree unlock '*)
       "$real" "$@" || exit 1
       touch "$race/unlocked"
-      while test ! -e "$race/go"; do sleep .02; done
+      await_file "$race/go"
       exit 0 ;;
     *' worktree remove '*)
       "$real" "$@" || exit 1
@@ -890,10 +911,14 @@ EOF
       fi
       sleep .02
     done
-    exit 1
+    fail "timeout waiting for retained cwd write signal"
   ) &
   holder=$!
-  while test ! -e "$dir/holding"; do sleep .02; done
+  for _ in {1..500}; do
+    test ! -e "$dir/holding" || break
+    sleep .02
+  done
+  test -e "$dir/holding" || fail "timeout waiting for retained cwd"
   if PATH="$work/review-bin:$PATH" real="$real" held="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
     fail "missed write through retained working directory"
   fi
@@ -901,6 +926,30 @@ EOF
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
   grep -q preserve "$dir"/.dispose-*/files/private.ignored
   test -f "$dir"/.dispose-*/registration
+  abandon_review
+  if PATH="$work/review-bin:$PATH" real="$real" edit="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "missed same-size edit with restored timestamp"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -qx new "$dir"/.dispose-*/files/final
+  abandon_review
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  if PATH="$work/review-bin:$PATH" real="$real" retiring="$dir" writer="$work/writer" \
+      bash -c 'echo $$ >"$writer"; exec "$@"' _ "$review_bin" "${wave[@]}" >"$work/lost"; then
+    fail "expected interrupted retirement"
+  fi
+  test -f "$dir/removed"
+  git worktree add -q --detach "$dir/desk" master
+  test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  test -f "$dir"/.dispose-*/registration
+  for archive in "$dir"/.dispose-*/files; do
+    test ! -e "$archive/.git" && test -L "$archive/nested/link"
+    if git -C "$archive" rev-parse --absolute-git-dir >/dev/null 2>&1; then fail "stale registration"; fi
+  done
+  if "$review_bin" "${wave[@]}" >"$work/refused"; then fail "accepted unrelated replacement"; fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  git worktree remove "$dir/desk"
   abandon_review
   PATH="$work/review-bin:$PATH" real="$real" replace="$dir" "$review_bin" "${wave[@]}" >/dev/null
   test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
