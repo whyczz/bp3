@@ -1442,12 +1442,11 @@ let review_owner digest = "bp3.review:" ^ digest
 let checked_identity ~root ~slug ~desk ~source ~owner =
   let* common = Worktree.common_dir_at root in
   let git = Worktree.git_in desk in
-  let _,branch_rc = git ["symbolic-ref";"--quiet";"HEAD"] in
-  let head,head_rc = git ["rev-parse";"--verify";"HEAD"] in
-  let status,status_rc = git ["status";"--porcelain=v1";"--untracked-files=all";
-                              "--ignored";"--ignore-submodules=none"] in
+  let status,rc = git ["status";"--porcelain=v2";"--branch";"--untracked-files=all";
+                       "--ignored";"--ignore-submodules=none"] in
+  let expected = "# branch.oid "^source^"\n# branch.head (detached)" in
   match Worktree.checkout_identity ~common ~path:desk ~owner with
-  | Some id when branch_rc=1 && head_rc=0 && head=source && status_rc=0 && status="" -> Ok id
+  | Some id when rc=0 && status=expected -> Ok id
   | _ -> wave_error slug Names.e_worktree ("Expected owned clean detached review checkout at "^desk)
 
 let review_checkout ~root ~slug ~desk ~source ~digest =
@@ -1464,9 +1463,10 @@ let dispose_review ~root ~slug ~desk ~source ~digest =
   let refuse () = wave_error slug Names.e_worktree ("Inspect stale review checkout at "^desk) in
   let* locked = checked_identity ~root ~slug ~desk ~source ~owner:(Some (review_owner digest)) in
   if not (Worktree.git_in_ok root ["worktree";"unlock";desk]) then refuse () else
-  let* unlocked = checked_identity ~root ~slug ~desk ~source ~owner:None in
-  if locked=unlocked && Worktree.git_in_ok root ["worktree";"remove";desk] then Ok ()
-  else refuse ()
+  Worktree.with_checkout_head_lock locked (fun () ->
+    let* unlocked = checked_identity ~root ~slug ~desk ~source ~owner:None in
+    if locked=unlocked && Worktree.git_in_ok root ["worktree";"remove";desk] then Ok ()
+    else refuse ())
 
 let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt ~dir ~source =
   let path,content,digest,stub = review_brief ~attempt ~subject ~receipt ~dir in
@@ -1477,7 +1477,10 @@ let prepare_review ~root ~reservation ~recheck ~slug ~attempt ~subject ~receipt 
   match reservation with
   | None when allocated || brief_exists ->
       wave_error slug Names.e_worktree "Review artifacts predate reservation"
-  | None -> Ok (`Allocate claim)
+  | None ->
+      (match Worktree.git_in root ["rev-parse";"--show-ref-format"] with
+       | "files",0 -> Ok (`Allocate claim)
+       | _ -> wave_error slug Names.e_worktree "Review cleanup requires Git files ref locking")
   | Some saved when saved<>claim -> Map_store.invalid slug "Review reservation changed"
   | Some _ ->
       let* () =

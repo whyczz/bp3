@@ -93,7 +93,10 @@ let common_dir_at root =
 (* A reserved path and matching HEAD alone do not prove ownership. Git
    records the lock reason during add, before control returns to the caller. *)
 let checkout_identity ~common ~path ~owner =
-  let admin,rc = git_in path ["rev-parse";"--absolute-git-dir"] in
+  let registration,rc = git_in path ["rev-parse";"--absolute-git-dir";"--show-ref-format"] in
+  let admin = match String.split_on_char '\n' registration with
+    | [dir;"files"] -> dir
+    | _ -> "" in
   let matches name expected =
     let file = Filename.concat admin name in
     (Unix.lstat file).st_kind=Unix.S_REG && String.trim (read_file_or file "")=expected in
@@ -105,12 +108,29 @@ let checkout_identity ~common ~path ~owner =
   try
     let dotgit = Filename.concat path ".git" in
     let registration = Unix.lstat dotgit in
-    if rc=0 && Unix.realpath path=path && registration.st_kind=Unix.S_REG &&
+    if rc=0 && admin<>"" && Unix.realpath path=path && registration.st_kind=Unix.S_REG &&
        Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
        matches "gitdir" dotgit && lock_matches ()
     then Some (admin,registration.st_dev,registration.st_ino,(Unix.stat admin).st_ino)
     else None
   with Unix.Unix_error _ | Sys_error _ -> None
+
+(* Git's worktree lock protects against pruning, not a branch switch.
+   Fence the files backend's per-worktree HEAD across the last observation
+   and removal. Never reclaim an existing lock or unlink its replacement. *)
+let with_checkout_head_lock (admin,_,_,_) f =
+  let path = Filename.concat admin "HEAD.lock" in
+  let* fd =
+    try Ok (Unix.openfile path [Unix.O_WRONLY;Unix.O_CREAT;Unix.O_EXCL;Unix.O_CLOEXEC] 0o600)
+    with Unix.Unix_error _ -> cli_error Names.e_worktree (`Assoc ["path",json_str path])
+      "Review HEAD is busy. Inspect the checkout before cleanup." 1 in
+  let release () =
+    try
+      let ours = Unix.fstat fd and live = Unix.lstat path in
+      if ours.st_dev=live.st_dev && ours.st_ino=live.st_ino then Unix.unlink path
+    with Unix.Unix_error (Unix.ENOENT,_,_) -> () in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+    Fun.protect ~finally:release f)
 
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =

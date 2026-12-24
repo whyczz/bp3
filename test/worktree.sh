@@ -763,6 +763,13 @@ case " $* " in
   *' --git-common-dir '*)
     if test -n "$contender"; then touch "$contender/ready"; fi ;;
   *' status '*)
+    if test -n "$race" && test -f "$race/unlocked" && test "$2" = "$race/desk"; then
+      "$real" "$@" || exit 1
+      if "$real" -C "$2" switch -qc late HEAD 2>"$race/conflict"; then
+        touch "$race/switched"
+      fi
+      exit 0
+    fi
     if test -n "$drift" && test -f "$drift/review.md" && test "$2" = "$drift/desk"; then
       "$real" update-ref refs/heads/master "$tip" || exit 1
     fi ;;
@@ -873,6 +880,8 @@ EOF
   wait "$replacer"
   test -f "$dir/replaced"
   test -f "$dir/desk/final"
+  test ! -e "$dir/switched"
+  grep -q 'HEAD.lock' "$dir/conflict"
   jq -e '.error.code=="E_STALE_WORLD"' "$work/result" >/dev/null
   "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="wave_pass")' >/dev/null
 )
