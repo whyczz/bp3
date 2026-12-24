@@ -1,0 +1,820 @@
+{
+  "version": 1,
+  "quest": "2026-12-24-bp3-agent-supervisor-mvp",
+  "status": "proposed",
+  "date": "2026-12-24",
+  "title": "bp3 Agent Supervisor MVP",
+  "tldr": "Run a finite team behind Pi, act on the first report, inspect any launch from a second client and recover without repeating work.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "problem": "SubagentRegistry.start returns immediately but launchBatch joins results, wait consumes the handle and session shutdown kills children. A second harness cannot see a partial finding or establish safe ownership. A maximum of per-role durations cannot explain a delayed start or a costly retry.",
+      "goal": "One optional local supervisor per tree, multiple readers. Keep Pi conversational while a finite bp3 process owns execution. Compile the team before launch. React in durable arrival order, surface only consequential signals and preserve drill-down after exit.",
+      "demo": [
+        "From the installed Pi extension browse profiles, inspect scout@1 and preview a three-job fixture. Enable visible capture explicitly for the session-tail walkthrough. Start it and immediately ask what the scout found. Hold two siblings open with controllable barriers, not sleeps. Verify a normal chat answer cites the first report while both are still running.",
+        "Have the coordinator relay one finding to the investigator before the slow job finishes. From another terminal read the same revision with bp3 harness agent read TREE --view tree --format json. In Pi open the prefiltered tree, jump to that launch with z, scroll up, resume following with G and return with Esc.",
+        "Detach Pi. Simulate network loss and recovery while the supervisor lives. Reopen, inspect offline history, manually retry one eligible stopped launch twice with the same key. Count one replacement, zero repeated writes, zero lost completed packets. Simulate an uncertain writer exit: show blocked with next action, not a second writer.",
+        "Compare first validated report time to verified end-to-end time, including resource wait and coordinator overhead. A missing required grade or unknown usage must stay visible, not become a pass or zero."
+      ],
+      "success_picture": [
+        "Both Pi and the CLI use the same repo-scoped, versioned JSON with stable job, launch and sequence identity. A reader can disconnect without owning execution.",
+        "One bounded process tree, no resident daemon, no idle workers or sibling delivery. Mandatory review remains complete, independent and outside worker authority.",
+        "The static planner predicts contributors, conflicts, model requirements and proofs without inference or writes; the running tree records actual outcomes without repository churn."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "At df2efb91: alpha bp3, no downstream domains or uses_tools. Entry passes codebase-spirit, external-sota and simplifier agree on pure controller + one finite owner, short SQLite transactions, RPC settlement, cold independence and additive bp3 harness integration. Past review latency motivates measurement, not a speed claim. Engineering-blueprints is active: node-reader, scoped-writers and grader-diligence landed in that map, not this base. Do not fork or guess their APIs. Require their released integration before execution. CLI and terminal UI lenses used. No tickets closed. Pi 1.11.0 docs/rpc.md:52-69 and docs/json.md:45-68: Continuously drain stdout. Acknowledgement is not delivery and agent_end can precede retries; observe agent_settled separately. Pi 1.11.0 docs/cli.md:67-72,198-203 and docs/rpc-commands.md:155-321: Pi can clamp thinking and match fuzzy IDs; read back the effective pair before prompting. Only explicitly load trusted extensions.",
+        "files_read": [
+          "context.json",
+          "backpack.json",
+          "src/cli/bp3_cli.ml",
+          "src/db/db.ml",
+          "src/quest/brief.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/pi_tx.ml",
+          "src/skills/skills.ml",
+          "extensions/bp3/tiers.ts",
+          "extensions/bp3/subagent.ts",
+          "test/pi-ext.sh",
+          "docs/maps/engineering-blueprints/map.json",
+          "docs/icebox/2026-12-24-model-router.json",
+          "docs/icebox/2026-12-24-agent-hill-climber.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.sqlite.org/isolation.html",
+            "takeaway": "Serialize acceptance and reservations in short transactions; database locking alone is not driver authority."
+          },
+          {
+            "source": "https://www.sqlite.org/wal.html",
+            "takeaway": "Release read transactions between pages to allow checkpoint progress."
+          },
+          {
+            "source": "https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/",
+            "takeaway": "Bind a caller request ID to one intent. Never infer the outcome of an external effect from a missing acknowledgement."
+          }
+        ],
+        "constraints_challenged": [
+          "A background job handle is not a durable controller. Start a finite per-tree owner, not a service or a second Pi scheduler.",
+          "Reuse signed bp3 harness, OCaml Unix/Yojson/SQLite and the existing Pi extension. No additional language, library or top-level surface. Keep removed supervisor aliases invalid.",
+          "One spec vocabulary and one archive suffice. Neither the old scout-only recovery boundary nor a blanket resume policy works: all roles have lifecycles, continuation depends on verified effects."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "One opt-in local execution path for approved Pi profiles; human CLI, other harness callers, Warden-compatible read results and Pi UI share the same OCaml commands.",
+        "Immutable supervisor and worker profile composition, typed reports, ordered mailbox, finite coordinator judgment, slot and resource claims, scoped specialist bindings, offline recovery and session inspection.",
+        "Before /induct require released engineering-blueprints surfaces on the execution base: engineering_catalog, node_reading, scoped writer enforcement, grade_evidence and integrated-review. Re-read the integrated gate, API bindings and DB version. If absent or incompatible stop and reframe, never run against a live map desk. Drafting does not depend on that release."
+      ],
+      "out": [
+        "Do not replace bp3_subagent, planning fan-out, quest ledger, desk ownership, grade casting, Warden scoring or existing manual flows. No automatic quests, decomposition, commits, releases or human approvals.",
+        "No general OS sandbox, remote provider backend, plugins framework, web UI, resident service, arbitrary historical import or second copy of native sessions. Local trusted-user boundary, not multi-tenant isolation.",
+        "Exactly one approved model/thinking pair per role. Automatic routing, quota pools and fallbacks stay in docs/icebox/2026-12-24-model-router.json. Replay, paid experiments, search and profile rewriting stay in docs/icebox/2026-12-24-agent-hill-climber.json. Neither entry is promoted."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Every spelling below lives under bp3 harness agent. Resolve current registered repo from the physical checkout. Reads and planning never register repos, initialize a DB or start Pi. Reject unknown/duplicate flags and JSON keys. Version 1 UTF-8 JSON; reject documents above 1 MiB. No shell or executable profile fields.",
+        "profiles --catalog FILE [--id ID@V] lists metadata or reads one exact contract. spec --catalog FILE --project FILE --jobs FILE compiles approved selections and job descriptions, without network, mutable settings or execution. Files are explicit regular inputs, no implicit user defaults. Project declares version, selected supervisor, target→allowed worker pins, trusted catalog digest, named resource capacities, mandatory proof roster, permitted optional scouts and scope. Checked catalog and policy come from the trusted owner-selected base, not a worker-modified checkout.",
+        "run --catalog FILE --project FILE --jobs FILE --expect-spec DIGEST --request KEY [--capture visible|metadata] returns a tree ID after durable admission, not completion. Default metadata (still retains sanitized typed operational evidence). On run admission freeze an immutable input reference, not unredacted input bytes. Retry requires the same still-readable trusted inputs and pins, otherwise refuse. Recompile and compare; bind repo, base revision, pins, exact spec, jobs and capture mode. No arbitrary working directories or commands from profiles. Example jobs in the installed demonstration use isolated temporary fixtures, not a paid provider.",
+        "list [--active] [--after CURSOR] [--limit N] [--format json|table|list]. read JOB [--launch N] [--view summary|tree|events|packet|session|usage] [--query TEXT] [--after CURSOR] [--limit N] [--format json|table]. TREE is the root job ID. Default latest summary, no fallback for an explicit launch. Query is a local fuzzy filter of tree labels with ancestor context. Re-read from the last seen sequence for new tail entries; a history page never slides.",
+        "steer JOB --launch N --rev R --request KEY --file FILE; cancel JOB --launch N --rev R --request KEY; retry JOB [--launch N] --rev R --request KEY. Retry is a fenced reconciliation request, not force: require N on every allocated launch, omit only on the unstarted root with null launch. A live offline owner alone handles connectivity; return its current wait and deadline without a competing retry. Retry a stopped job only after safety checks. Reissuing run returns its original receipt, never a second tree.",
+        "report is a typed worker operation via the launch-bound Pi adapter, not an unrestricted CLI write accepting an asserted sender. The adapter emits validated tool results on the supervised RPC channel. No recipient argument. Only trusted local callers initiate control via the CLI; the Pi tool offers read, start and explicit control, never a public report-for-anyone verb.",
+        "Pi UI: /agents [query] opens a read-only tree; the bp3_agent tool accepts the same bounded operation fields as CLI verbs, returns after acceptance and never implicitly waits. Hide cancel behind explicit confirmation; reject mutation from passive rendering. Search never selects a control target by guess. ? lists keys, Esc unwinds one level, z tails selected launch, scroll pauses and G resumes. Narrow panes stack detail; wide panes show tree beside detail. Clear timers and listeners on detach, never signal the owner."
+      ],
+      "outputs": [
+        "Mutations return a single JSON acceptance or refusal: {ok,version:1,tree_id,job_id,launch,rev,seq,request_id,disposition}. Null launch before allocation. Return the original receipt on identical retry even after revision advances. Pending, dispatched, acknowledged, observed and unresolved are distinct; a receipt is not proof of execution. Fixed-format machine output on pipes; existing TTY table rules for reads. Diagnostics on stderr.",
+        "spec returns {version,repo,base,supervisor,workers,jobs,limits,proofs,digest,preview}. For every assignment show eligibility, dependencies, resource demand, write overlaps, required verification, selected model, profile ID/version, effective contract and reason. Invalid plans return field errors with enough preview to fix, never a runnable digest. A logical preview promises no current capacity.",
+        "Read pages carry stable IDs, parent, launch, role, status, rev, through_seq, next_cursor, gaps, truncation and selected detail. 20 rows default, 1..100, <=256 KiB serialized page; bounded items with explicit omission. Cursor pins repo, filter, view, launch, last key and repo-wide snapshot ceiling; keyset order by accepted sequence then stable ID. Reconstruct all membership, active filter and status as of that ceiling, not from the current mutable row. A new read can advance, a pinned read never mixes snapshots. No foreign-repo leaks.",
+        "Implementer packet: summary, highlights, changes, commit reference when observed, bounded diff or reference, proof and unknowns. Grader packet: exact binding, role, assumption, probe, observation, proof, findings, uncertainty, verdict and optional surprises. Use a display envelope around the existing exact grade payload; never add fields to that payload or fabricate absent evidence. Include clean reviews. Session tail and usage are projections, not independent state.",
+        "Pi presents status, tree/grid, packets, evidence and read-only tail. A requested inspection can be prefiltered to a stable launch. One fixed alert rule for both clients: emit once per source event for a validated coordinator escalation, blocker or required decision. No configurable notification rules or routine progress interruptions. Headless users get IDs, reason and next legal command, not UI-dependent actions."
+      ],
+      "error_codes": [
+        "Exit 0 includes empty reads and accepted pending operations. Exit 2 E_USAGE, E_INVALID_SPEC, E_NOT_FOUND (unknown or foreign), E_CURSOR. Exit 1 E_STALE_WORLD, E_REQUEST_CONFLICT, E_POLICY, E_MODEL_MISMATCH, E_UNAVAILABLE, E_UNCERTAIN_EFFECT, E_DB_BUSY, E_DB_ERROR. Reply {ok:false,error:{code,facts,guidance,retryable}}. Busy can retry with same key; stale requires re-read; policy and uncertainty never retry blindly. Runtime failures after admission surface in the job, not a second command reply."
+      ]
+    },
+    "design": {
+      "summary": "Static generator → immutable team spec → one finite OCaml owner per tree → isolated Pi RPC launches. The supervisor is deterministic; a coordinator is its bounded judgment role. SQLite retains execution facts. Pi and other clients read the same bounded CLI projection. No transcripts as state, no quest mutations.",
+      "data_models": [
+        "Catalog v1: packs with stable IDs, positive versions, source and authority. One strict tagged profile decoder. Shared fields: id, version, kind, purpose, provider, exact model_id, thinking (low|medium|high), allowed tools, inputs, reports and result. Supervisor adds eligible worker pins, coordinator limits, maximum active jobs, tree slot budget and deadline. Worker adds max_active, positive slots, named needs, steering contract, isolation class and timeout. Supervisor model fields select its coordinator only. No tier lookup, alias, inherited chat default or effort fallback. Require an explicit approved provider/model pair plus supported thinking. Existing grader policy remains an independent floor, not a resolution path.",
+        "Profiles define JSON inputs, intermediate messages, steering and final packets by selecting closed versioned role contracts with named fields and allowed subsets of optional reports. Expand field types in preview. No second schema interpreter, arbitrary fields, executable validators, recursion or external fetch. Example: scout@1 accepts {question:text}, steer {instruction:text}, finding {summary:text,proof:ref[]} and done {answer:text,proof:ref[],unknowns:text[]}. Require nonempty proof where indicated. Envelope fields and platform role schemas are reserved. Reject unknown messages, keys, mismatched types, missing handlers, duplicate IDs and attempts to address peers. Max 64 fields, 128 list items, 16 KiB per report. References are identifiers scoped to approved evidence, never arbitrary paths.",
+        "Jobs file v1: bounded list (1..64) of {key,parent?,profile,target,depends_on,owns,inputs,proofs,required?}. Validate acyclic dependencies, one rooted supervision hierarchy, distinct child keys, authorized target, isolated desks, model, tool ceilings and resources. Parent means supervision, not an execution dependency. Normalize unordered sets and object keys, preserve semantic array order; compare canonical bytes as well as repo-standard digest. Exclude time, mutable availability, session IDs and live status. Rejected combinations cannot spawn. No inferred tasks from capabilities alone. Default required=true. Only explicitly authorized standalone read-only scouts may be optional. Reject attempts to mark a prerequisite, mandatory roster member or proof producer optional. The coordinator cannot change this binding. A job has one effective target role; all choices are compiled before scheduling.",
+        "Example capacity: six slots, browser 1. CLI writer needs two slots, max two; grader one, max four. Two writers plus two graders fit. A third writer cannot start merely because a grader ends. Check all demands atomically or claim nothing. Project policy alone supplies each named resource limit and scope (tree or shared host within one BP3_DB); reject conflicting active shared declarations before admission. Supervisor supplies only tree concurrency and slot ceilings. Worker profiles supply demands and their own ceiling. No phantom browser for a mocked check. Overlapping or unknown write scopes block conflicting writes even if slots exist; reads do not grant writes.",
+        "One additive migration in the shared WAL store: agent_assignments(repo,tree_id,job_id,parent_id,job_key,spec,rev,owner_no,handled_seq), agent_launches(repo,job_id,launch_no,owner_no,session_ref,request_binding,claims,status), agent_events(repo,tree_id,seq,job_id,launch_no?,kind,request_id?,payload,timing,causes). Only the root stores the spec, authoritative current owner_no and inbox cursor. Enforce root-only fields with checks. Launch owner_no is immutable provenance, never a second current owner. Allocate a single DB-wide increasing seq at durable append, not one counter per tree; a tree receives its ordered subsequence. Use the same ceiling across all trees of a repo. Use existing repo key type, same-tree composite FKs, unique job keys, monotone per-job launches, index by repo/tree/seq and job/launch/seq. Persist one receipt per repo/request and one accepted worker report per launch/message identity. Store immutable inputs and append-only event truth; any mutable status/claim/cursor projection updates in the same transaction and must reproduce from events.",
+        "Sequence orders acceptance; rev changes on decisions, not noisy transcript output; owner_no changes on verified takeover, not retries. Tree mix, stale ownership and reusing a key against different normalized intent fail atomically. Use bounded inputs before parsing, stable field ordering and safe display references. Never store raw prompts, environment, private reasoning, credentials, unfiltered stderr, arbitrary tool bodies or binary data. Require explicit visible capture for sanitized user-facing text/tool previews. In both modes persist only bounded sanitized operational packets: kind, status, required finding summary or blocker reason, evidence IDs, result fields, control dispositions, safe invocation metadata, tool names and timings. The coordinator and readers use these same durable fields after owner loss. Missing redaction or omitted mandatory evidence makes the packet incomplete, never silently actionable. Metadata excludes transcript text and tool arguments/results. Visible mode adds only sanitized display excerpts; nothing required for a decision depends on them. Preserve native Pi session separately only when permitted; never serve it raw. Unavailable text is a gap. Retain local archive under existing DB backup/access policy; disclose capture before launch."
+      ],
+      "state_machine": [
+        "Supervisor: start → recover → listen → decide → act → listen. Capacity wait counts as pending work even if no child is running: keep polling until available or the fixed tree deadline. On expiration block with wait reason and release unused claims; never leave a runnable orphan. Once all work is terminal or explicitly blocked, drain messages and exit. No running job, pending judgment or pending capacity wait may be abandoned. A run forks a finite detached owner with stdio disjoint from the caller, no inherited DB handles. Use a per-tree OS advisory lock in private local storage held across external dispatch, plus a transactional owner number on every claim and transition. Never inherit the lock in children. Multiple trees, one driver each. A busy lock, elapsed heartbeat, detached UI or reused PID is not proof of termination.",
+        "Before spawn allocate identity, record intent and all claims atomically; distinguish provably not dispatched from uncertain dispatch. Fence immediately before I/O. For a provably unstarted root retry without --launch. For an allocated launch, retry with its actual number. Record the dispatching marker before external spawn. With exclusive ownership, an allocation lacking that marker proves non-dispatch: atomically mark stopped, release its claims and allow one replacement. A marker with no proven outcome blocks dispatch. An identical run never retries. For a dead driver acquire the lock, check authoritative launch and effect evidence, advance owner number and reconcile before scheduling. Never reuse a claim until no spawn or confirmed exit is proven. An unresolved orphan blocks only affected capacity/jobs. No promise of exactly-once external effects.",
+        "Wait belongs to a job, not a process. Worker: launch → run → verify → landed. Run may alternate model turn, tools and reports or finish directly. init is adapter-confirmed after model/tool preflight. finding/question is intermediate; blocked requests launch closure and records an unblock condition. done is a candidate packet, not success. Drain buffered messages on exit; require verified packet, successful agent_settled, no aborted flag, applicable proof and clean exit. Never confuse worker landed with a quest edge. Failure, canceled, blocked and unknown are not success. Never keep an idle child for future work.",
+        "Process inbox by next accepted incoming sequence, not worker order, git timestamp or Promise.all. Commit each decision with cursor and any pending action before dispatch. Wake on RPC, exit, deadline, capacity change or external controls via bounded polling. Deliver only through owner → bound channel. A queued steer goes before the next model call after current tools finish. Acknowledge separately from observed delivery. If the target exits, surface undelivered; a follow-up requires a new job, not a resurrected worker. Stale action answers cannot affect a replacement.",
+        "Coordinator: only on validated material finding, question or blocker needing judgment. Spawn one finite isolated invocation with bounded evidence and allowed actions; keep draining while it works. Accept structured notify, steer eligible current worker, cancel redundant optional scout, or no-op. Require current target revision, authority and policy; no arbitrary launch, shell or peer send. Invalid/late answer yields visible refusal. Suppress routine alerts. Never wait on this call to process sibling events, accept user questions or release capacity. No recursive coordinator requests.",
+        "Cancel and completion compete at the decision transaction. Accepted cancel forbids later success, requests abort, orderly stdin closure and bounded group termination/reap. No signaling by unverified PID. Never cancel mandatory work to optimize speed. Late packets remain labeled stale, never satisfy new proof. Retry only proceeds after proving the target stopped or never dispatched, preserving previous launches.",
+        "Offline is an observation, not inactivity. Distinguish connectivity from provider overload, quota, invalid auth, context exhaustion and unknown. Use one retry owner: Pi's bounded transient retry while live, observe start/end, enforce a monotonic 120s or three-retry ceiling and prohibit stacked provider retries. Recovery on restored connectivity proceeds automatically within that window if safe. At the limit stop safely and expose manual retry. A live offline retry request cannot reset the budget. A closed inspector does not kill the owner; no automatic work when no owner exists. Reopen reads first.",
+        "After confirmed stop validate current repo, base HEAD, scope, profile/tool/model pins, session path/header/cwd, branch tip and effect receipts. Resume with exact verified --session only at a clean unfinished boundary and continue once, not --continue or create-on-miss. If native state is absent, offer fresh read-only restart when safe. Mismatched session, ambiguous dispatch, pending tool, dirty or changed scope requires reconciliation, never raw transcript reconstruction. Writer work needs proof of applied changes and no pending effect. Never replay a commit, grade, approval or release. Cold retries start with fresh context and full required group where specified. An observed external run never changes owner by being inspected.",
+        "An unmet dependency waits without consuming slots. Failed prerequisites block descendants with reasons. When runnable jobs compete, take the oldest ready job that fits all capacities, then stable job key; preserve original readiness order for later releases. Limit active coordinator work to one separate non-recursive decision at a time with its own fixed deadline and tool-free profile, outside the worker slot pool to avoid starvation."
+      ],
+      "functions": [
+        "decode_profile and compile_spec are pure Json_decode Applicative pipelines accumulating duplicate, type, role, conflict and limit errors. Bind approved targets, pins and authority before launch. Keep rejected fields out of logs. decide(state,event,clock,policy) returns recorded decisions and typed action intents. fold(status,event) is the common projection. Executor uses Syntax.Result, explicit exception constructors and one Verdict renderer. No SQL, process or Git access in pure reducers.",
+        "Db.with_tx_immediate checks request binding before stale revision, enforces one current launch, all-or-nothing resource/cursor changes and owner fencing. No model calls, I/O waits or child spawn inside transactions. Idempotent replay returns the same receipt. Bounded read-only snapshots use Db.with_db_readonly; release between pages, including slow tail clients. Recheck revision/intent before dispatch. Reconcile unacknowledged effects rather than replaying them.",
+        "Pi RPC adapter uses explicit argv, isolated child env and bounded nonblocking stdin/stdout/stderr. No shell interpolation. Parse fragmented UTF-8 JSONL, hold bounded partial lines and reject overlong/malformed critical frames. First verify exact membership in get_available_models, select pair, check get_available_thinking_levels and get_state, verify active tool policy, then send the task. Refuse clamped levels; record requested and effective values separately. Restrict leaves to explicitly loaded trusted report adapter and named tools, disable ambient extensions and MCP. No generic shell on read-only roles. Match tool IDs and final results, never parse free text as reports. Do not load the full UI extension in a leaf.",
+        "Specialists use existing engineering-blueprints desk, reader, scoped writer and grade bindings; consume actual gate/roster, do not recreate these policies. Preserve fresh detached graders, required digest and verbatim brief stub; no peer steering, inherited chat or sibling findings. Optional observation cannot change outcomes. Check existing quest state through bp3 q read commands only. Capture missing evidence honestly. No supervisor grade cast or automatic change to existing subagent callers.",
+        "Measurement is a projection, not another store. Record request, readiness, capacity wait, init, first validated actionable report, decision, delivery, verify, exit and final required proof; causal predecessor IDs, resource releases, UTC and monotonic spans per clock domain. Verified elapsed = request to last required verification, not sum or max of worker durations. Show critical chain and unknown gaps; do not subtract unrelated clocks. Retain fixture, base, brief/spec digests and observable model/thinking per launch including coordinator.",
+        "Deduplicate completed turn identities. Sum input, output, cache read/write once, including canceled work, retries, compaction and repairs where attributable. Ignore cumulative streaming updates and do not add session totals twice. Track reported price separately. Incomplete or inconsistent usage is unknown with coverage, not free. No guessed cost, leaderboard or inferred performance wins."
+      ],
+      "layout": [
+        "src/quest/agent_{profile,archive,run,measure}.ml: pure policies; agent_archive_io.ml, agent_pi.ml, agent_run_io.ml and agent_observe_io.ml own boundary effects. src/db/db.ml owns migration. src/cli/agent_cli.ml under Bp3_cli; register completions and help.",
+        "extensions/bp3/agent-report.ts for trusted structured reporting; inspector.ts + index.ts and statusline.ts for disposable views. Explicit installed file lists and build fixtures. No TypeScript scheduling. Existing signed OCaml and Pi dependencies only.",
+        "test/unit/ registered OUnit2 tests for contracts, projection, SQL races, migrations and failure injection. extensions/bp3/test/ for Pi UI. Shell only for genuine installation, completion and process boundaries. Document the opt-in path separately in skills/using-bp3/SKILL.md.",
+        "All nodes use the repository gate, independent OUnit registration in test/unit/dune and narrow module edits. Parallel-ready is not same-desk permission: serialize shared registrations, CLI fixture edits, packaging and integration gates. For each code review run the effective repository receipt alone on its bound grade desk (currently ./scripts/receipt). No concurrent gate against the same checkout."
+      ],
+      "names": [
+        "tree: one finite workload, root job and stable descendants. job: durable assignment. launch: one worker run numbered from 1; null before allocation. owner_no: supervisor generation, independent of launch number. landed: verified worker result only in this view.",
+        "profile: reusable definition. spec: pinned generated JSON, not observed status. inbox: unhandled incoming subset of agent_events. slot: scheduling unit, not a price. rev: decision revision. seq: accepted position. through_seq: pinned read ceiling."
+      ],
+      "concepts": [
+        "Compress upward, inspect downward. Reports and proofs are typed; a transcript is evidence, never authority. One active driver per tree, not per machine. No direct communication between workers.",
+        "Control plane: finite bp3 process owns lifecycle, delivery and arbitration. Coordinator: bounded model judgment, not a polling service. Pi is the conversational reader and command client. Worker roles never grant themselves privileges."
+      ],
+      "diagrams": [
+        {
+          "title": "Mobile (<768px equivalent) / narrow terminal: one pane",
+          "format": "ascii",
+          "lines": [
+            "[3 jobs | 1 blocker]",
+            "/ swift grader",
+            "> grader #2 blocked",
+            "  missing simulator",
+            "z session   ? keys",
+            "Esc back"
+          ]
+        },
+        {
+          "title": "Desktop (>=1280px equivalent) / wide terminal: tree and pinned detail",
+          "format": "ascii",
+          "lines": [
+            "2 running | 1 blocked | 1 landed       / swift grader",
+            "app                          | grader #2  [following]",
+            "+- CLI writer #1 run         | provider/model   high",
+            "+- Swift writer #1 landed   | tool: simulator absent",
+            "+- review                    | packet  proof  usage",
+            "   +- grader #2 blocked  <   | z tail  G follow  Esc back",
+            "   +- web scout #1 run       | waiting for dependency"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Daemon, broker or sibling sockets",
+          "why_rejected": "The current signed stack and a finite tree need only a durable local inbox and Pi RPC pipes."
+        },
+        {
+          "option": "Always resume the old worker",
+          "why_rejected": "A transcript cannot establish which effects actually happened. Unknown ownership must block reuse."
+        },
+        {
+          "option": "Auto-tune model selection",
+          "why_rejected": "Capture the evidence now. No trusted benchmark or policy for automatic substitution yet."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Two clients request retry; original worker replies late.",
+          "mitigation": "Deduplicate by caller intent, fence launch and owner, preserve stale history separately."
+        },
+        {
+          "scenario": "Read-only DB absent, blocked or too old.",
+          "mitigation": "Return explicit unavailable/busy, never create on read; show stale UI and retain cursor."
+        },
+        {
+          "scenario": "Redaction fails or tool output is too large.",
+          "mitigation": "Drop unsafe content before storage and forwarding. Show an omission marker, not a fallback to raw text."
+        },
+        {
+          "scenario": "Slow reader closes or Pi changes session.",
+          "mitigation": "Release snapshot, requests, listeners and timers. Ignore old replies by UI generation. Driver continues to drain."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "One proposed quest",
+        "before": "Three preliminary books with incompatible scout-only boundaries.",
+        "after": "One dependency DAG and one end-to-end proof. Independent ready nodes are opportunities, not permission for same-desk parallel writes. Do not activate the older draft.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Static composition",
+        "before": "Let a coordinator invent workers at runtime.",
+        "after": "Author versioned profiles. Generate on demand from approved selections. A supervisor may schedule eligible jobs, never invent privileges or write a spec back.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Live communication",
+        "before": "A final batch join delays useful work.",
+        "after": "Use accepted sequence, Pi steering and finite judgment calls. Keep each assignment alive on disk, not as an idle worker.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "One role policy boundary",
+        "before": "Assume identical recovery actions for all roles.",
+        "after": "Manage every lifecycle. Continue only verified work. Even if steering is available, cold reviewers remain isolated and side effects require reconciliation.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Measurement before tuning",
+        "before": "Learn a cheaper configuration as part of the MVP.",
+        "after": "Verify one pinned pair per role. Expose observed settings, task inputs and timing. Defer routing and replay to the two frozen entries.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Design provenance",
+        "before": "Draft map and private whiteboard are not execution inputs.",
+        "after": "This proposed book is self-contained. Owner direction in local bp3 warden human-log --session 01a2a0d7-260d-77e5-9f6f-58de6ea2b752; policy defaults and exact CLI spellings are proposals, not signoffs.",
+        "date": "2026-12-24"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Separate profile languages and mailbox tables duplicate contracts.",
+          "evidence": "src/quest/json_decode.ml; src/db/db.ml",
+          "disposition": "settled",
+          "resolution": "Use one tagged profile decoder, one event stream and typed projections."
+        },
+        {
+          "id": "simplifier.cut",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A Pi-side scheduler can duplicate launch ownership.",
+          "evidence": "extensions/bp3/subagent.ts:370",
+          "disposition": "settled",
+          "resolution": "Leave legacy jobs separate. The inspector sends requests and renders the bp3 read projection only."
+        },
+        {
+          "id": "craft.simple-made-easy-density",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Every report could become a costly coordinator invocation.",
+          "evidence": "context.json#chapters.craft",
+          "disposition": "settled",
+          "resolution": "Only three explicit report classes may require judgment. Heartbeats, waits, lifecycle and scheduling are deterministic."
+        },
+        {
+          "id": "constraints-signoff",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A daemon or new supervisor door would need a new owner signoff.",
+          "evidence": "context.json#chapters.rules.surfaces",
+          "disposition": "settled",
+          "resolution": "Finite child under existing bp3 harness only. No new top-level door, language, library, service or GUI."
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An RPC ack, SQLite commit or expired heartbeat is not an external-effect receipt.",
+          "evidence": "Pi docs/rpc.md:69; src/db/db.ml:276",
+          "disposition": "settled",
+          "resolution": "Separate input, decision, dispatch and observed outcome. Claim before action, maintain a per-tree lock and reconcile ambiguity."
+        },
+        {
+          "id": "source.cold",
+          "rule_id": "source.cold",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Blind recovery and steer could contaminate independent grading.",
+          "evidence": "src/quest/brief.ml; docs/maps/engineering-blueprints/map.json",
+          "disposition": "settled",
+          "resolution": "Fresh verified brief, exact role roster, no steer and no authority changes. Block execution before prerequisite integration."
+        },
+        {
+          "id": "source.metrics",
+          "rule_id": "source.metrics",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Fast or missing work may appear to win on elapsed time alone.",
+          "evidence": "src/quest/metrics_io.ml:632-653",
+          "disposition": "settled",
+          "resolution": "Project causal end-to-end spans and usage coverage with partial outcomes; no optimization decisions."
+        },
+        {
+          "id": "red-chair.stranded-admission",
+          "rule_id": "red-chair.stranded-admission",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An allocated but never started launch had no recovery edge.",
+          "evidence": "contract.inputs; run.4",
+          "disposition": "settled",
+          "resolution": "Root null-launch retry and numbered reconciliation distinguish proven non-dispatch from unknown outcome."
+        },
+        {
+          "id": "red-chair.capacity-wakeup",
+          "rule_id": "red-chair.capacity-wakeup",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "With no live child a driver could exit while awaiting a host resource.",
+          "evidence": "design.state_machine; run.3",
+          "disposition": "settled",
+          "resolution": "Keep finite capacity wait alive to its deadline. Prove cross-tree wakeup without clients."
+        },
+        {
+          "id": "red-chair.capture-contract",
+          "rule_id": "red-chair.capture-contract",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Omitting transcript bodies could also erase the only usable finding.",
+          "evidence": "archive.1; demo.1",
+          "disposition": "settled",
+          "resolution": "Separate sanitized operational proof from optional session excerpts; exercise both modes."
+        },
+        {
+          "id": "red-chair.snapshot-scope",
+          "rule_id": "red-chair.snapshot-scope",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Tree-local sequence cannot freeze an active list across roots.",
+          "evidence": "archive.2; archive.3",
+          "disposition": "settled",
+          "resolution": "Use one global append sequence and reconstruct active membership as of the cursor."
+        },
+        {
+          "id": "red-chair.optional-work-authority",
+          "rule_id": "red-chair.optional-work-authority",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A model could decide its own mandatory work was redundant.",
+          "evidence": "plan.1; run.1",
+          "disposition": "settled",
+          "resolution": "Default required; project authorizes only explicitly independent optional readers."
+        },
+        {
+          "id": "simplifier.contract",
+          "rule_id": "simplifier.contract",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Arbitrary grammar duplicates platform validation.",
+          "evidence": "archive.1; plan.1",
+          "disposition": "settled",
+          "resolution": "Use closed role contracts selected by profiles and expose their fields in generated JSON."
+        },
+        {
+          "id": "simplifier.limits",
+          "rule_id": "simplifier.limits",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Three sources could disagree on capacity.",
+          "evidence": "plan.1; run.3",
+          "disposition": "settled",
+          "resolution": "Project defines resources, supervisor sets tree budget, workers declare needs and own-role caps."
+        },
+        {
+          "id": "simplifier.tiers",
+          "rule_id": "simplifier.tiers",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A second tier map recreates model routing.",
+          "evidence": "extensions/bp3/tiers.ts; plan.1",
+          "disposition": "settled",
+          "resolution": "Reject tier-only input. Exact provider, model and thinking plus runtime readback."
+        },
+        {
+          "id": "simplifier.retry",
+          "rule_id": "simplifier.retry",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Synthetic launch zero conflates identity and recovery.",
+          "evidence": "contract.inputs; run.4",
+          "disposition": "settled",
+          "resolution": "Use null for unallocated root. Live reconnect is automatic, not a second retry loop."
+        },
+        {
+          "id": "simplifier.authority",
+          "rule_id": "simplifier.authority",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Two mutable owner generations would permit stale dispatch.",
+          "evidence": "archive.2; archive.3",
+          "disposition": "settled",
+          "resolution": "Root holds current generation; launch records provenance only."
+        },
+        {
+          "id": "simplifier.alert",
+          "rule_id": "simplifier.alert",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Configurable notification adds a needless policy dimension.",
+          "evidence": "contract.outputs; inspect.4",
+          "disposition": "settled",
+          "resolution": "One deduplicated alert rule."
+        },
+        {
+          "id": "simplifier.discovery",
+          "rule_id": "simplifier.discovery",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A separate profile listing could duplicate spec preview.",
+          "evidence": "shape.demo; run.4",
+          "disposition": "settled",
+          "resolution": "Retain requested catalog discovery before a jobs file exists. Use the same decoder and projection, not another registry."
+        },
+        {
+          "id": "simplifier.names",
+          "rule_id": "simplifier.names",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Shape sounds like a third persisted artifact.",
+          "evidence": "design.names",
+          "disposition": "settled",
+          "resolution": "Use authored selection and compiled spec only."
+        },
+        {
+          "id": "simplifier.docs",
+          "rule_id": "simplifier.docs",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Two nodes would update schema documentation.",
+          "evidence": "archive.2; guide.1",
+          "disposition": "settled",
+          "resolution": "Migration owns mirrored repo guidance. The skill node touches only its own source."
+        },
+        {
+          "id": "simplifier.migration",
+          "rule_id": "simplifier.migration",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Version 6 may not be the immediate predecessor at execution.",
+          "evidence": "src/db/db.ml; archive.2",
+          "disposition": "settled",
+          "resolution": "Migrate from the released base and all supported older routes."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules.surfaces",
+        "context.json#chapters.terms.invariants",
+        "context.json#chapters.grading.gate",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-archive-1-validate-worker-reports",
+        "node": "archive.1",
+        "title": "validate-worker-reports",
+        "tldr": "Define what a worker can send, which fields stay private and how the supervisor binds a report.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Define what a worker can send, which fields stay private and how the supervisor binds a report.",
+        "output": "Pure v1 envelopes, report schemas, packet validation, redaction and identity types. Paths: src/quest/agent_archive.ml; test/unit/test_agent_archive.ml; test/unit/dune",
+        "acceptance": {
+          "objective": "Pure v1 envelopes, report schemas, packet validation, redaction and identity types.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "OUnit accepts typed finding and clean grade, rejects duplicate or unknown fields, oversize payload, forged sender, recipient and missing proof. Round-trip text, URLs, tool errors, provider diagnostics and malformed data; no test secret, hidden reasoning or raw binary survives in any projection. Metadata-only omits visible bodies. Both modes retain sanitized typed finding and proof IDs after recovery; only visible mode permits sanitized session text. Never route an incomplete packet.",
+          "trace": [
+            "src/quest/agent_archive.ml; test/unit/test_agent_archive.ml; test/unit/dune"
+          ]
+        }
+      },
+      {
+        "id": "node-archive-2-migrate-agent-history",
+        "node": "archive.2",
+        "title": "migrate-agent-history",
+        "tldr": "Add job, launch and event storage to fresh and upgraded local databases without changing quest facts.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [],
+        "intent": "Add job, launch and event storage to fresh and upgraded local databases without changing quest facts.",
+        "output": "One atomic schema successor; update static schema consumers and backup tests. Paths: src/db/db.ml; test/unit/test_db.ml; test/unit/test_cli_control.ml; test/db-backup.sh; test/sqlite-engine-e2e.sh; AGENTS.md; CLAUDE.md",
+        "acceptance": {
+          "objective": "One atomic schema successor; update static schema consumers and backup tests.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "In disposable BP3_DB fixtures compare fresh and every supported route on the released execution base, including older helpers. Verify identical keys and indices, preserved legacy facts, backup restore, FK and integrity checks, migration guard for unlanded builds, newer schema refusal and rollback on injected DDL failure. No real owner DB touched. Enforce root-only cursor and current ownership, immutable launch binding and global event ordering. Update AGENTS.md and CLAUDE.md together; distinguish historical schema v6 from the new current version.",
+          "trace": [
+            "src/db/db.ml; test/unit/test_db.ml; test/unit/test_cli_control.ml; test/db-backup.sh; test/sqlite-engine-e2e.sh; AGENTS.md; CLAUDE.md",
+            "Regression checks: test/unit/test_log.ml; test/cli-format.sh; test/unit/test_skills.ml:488"
+          ]
+        }
+      },
+      {
+        "id": "node-plan-1-compile-team-spec",
+        "node": "plan.1",
+        "title": "compile-team-spec",
+        "tldr": "Resolve the approved profile catalog and project targets to one deterministic, inspectable team spec.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-archive-1-validate-worker-reports"
+        ],
+        "intent": "Resolve the approved profile catalog and project targets to one deterministic, inspectable team spec.",
+        "output": "Static generator, typed job graph and checked example inputs for downstream previews. Paths: src/quest/agent_profile.ml; test/unit/test_agent_profile.ml; test/unit/dune; test/fixtures/agent/",
+        "acceptance": {
+          "objective": "Static generator, typed job graph and checked example inputs for downstream previews.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Shuffle unordered keys and require identical bytes, change approved targets and observe exact delta. Include example supervisor and worker profiles, role pins, finding and terminal JSON. Reject conflicting IDs, unapproved mappings, impossible capacity, ownership conflicts, cycles and contract mismatch before spawn. Margin mock video needs no browser; Dewey shared CLI writes conflict; Book Eater installed check waits for build. Fixture simulations only; no downstream writes. Reject tier-only config and unauthorized optional roles. Only the project can supply shared capacities; missing or conflicting declarations fail. Expand the selected role schema; reject invented fields.",
+          "trace": [
+            "src/quest/agent_profile.ml; test/unit/test_agent_profile.ml; test/unit/dune; test/fixtures/agent/"
+          ]
+        }
+      },
+      {
+        "id": "node-archive-3-claim-and-page-jobs",
+        "node": "archive.3",
+        "title": "claim-and-page-jobs",
+        "tldr": "Serialize driver claims, resources and message delivery while independent clients read stable history.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-archive-1-validate-worker-reports",
+          "node-archive-2-migrate-agent-history"
+        ],
+        "intent": "Serialize driver claims, resources and message delivery while independent clients read stable history.",
+        "output": "Immediate transactions for request receipts, owner and launch checks, inbox, reservations and read-only keyset pages. Paths: src/quest/agent_archive_io.ml; test/unit/test_agent_archive.ml",
+        "acceptance": {
+          "objective": "Immediate transactions for request receipts, owner and launch checks, inbox, reservations and read-only keyset pages.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Race two connections and two trees; exactly one owner and no shared-slot oversubscription. Same key and intent returns its original receipt; different target, verb or payload fails. Append between pages, keep prior launch visible, reject cross-repo/stale cursors. No duplicate messages or skipped incoming rows; no write or schema creation by readers; WAL readers release between pages. Rebuild projections from events. Interleave two trees, completion, launch retry and new admission between active-list pages. Pinned membership and status never change; a fresh query reflects all changes. Historical owner numbers cannot authorize writes.",
+          "trace": [
+            "src/quest/agent_archive_io.ml; test/unit/test_agent_archive.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-run-1-decide-job-actions",
+        "node": "run.1",
+        "title": "decide-job-actions",
+        "tldr": "Decide what can run, stop, steer or recover without making process or database calls.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-plan-1-compile-team-spec"
+        ],
+        "intent": "Decide what can run, stop, steer or recover without making process or database calls.",
+        "output": "Pure supervisor and launch transitions, bounded coordinator requests, retry/effect checks and capacity policy. Paths: src/quest/agent_run.ml; test/unit/test_agent_run.ml; test/unit/dune",
+        "acceptance": {
+          "objective": "Pure supervisor and launch transitions, bounded coordinator requests, retry/effect checks and capacity policy.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Replay every terminal state, reordered exit/packet, accepted cancel vs late done, unanswered steering, shared browser, per-profile cap and failure of a dependency. No worker for waiting jobs. Stale coordinator answers and sibling steering never apply. Only eligible optional work is canceled by judgment. Offline and quota diverge. Unknown ownership, changed HEAD and pending effect produce zero dispatches. A required scout, prerequisite or grade cannot become optional. A resource waiter keeps the owner alive until capacity or deadline. Live retry never creates a parallel launch.",
+          "trace": [
+            "src/quest/agent_run.ml; test/unit/test_agent_run.ml; test/unit/dune"
+          ]
+        }
+      },
+      {
+        "id": "node-run-2-drive-pi-rpc",
+        "node": "run.2",
+        "title": "drive-pi-rpc",
+        "tldr": "Verify an exact Pi runtime configuration and consume each worker’s reports without waiting for siblings.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-plan-1-compile-team-spec"
+        ],
+        "intent": "Verify an exact Pi runtime configuration and consume each worker’s reports without waiting for siblings.",
+        "output": "Pi RPC protocol adapter and minimal explicitly loaded leaf reporter; no new runtime dependency. Paths: src/quest/agent_pi.ml; extensions/bp3/agent-report.ts; extensions/bp3/test/agent-report.test.ts; test/unit/test_agent_pi.ml; test/unit/dune; test/pi-ext.sh",
+        "acceptance": {
+          "objective": "Pi RPC protocol adapter and minimal explicitly loaded leaf reporter; no new runtime dependency.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Script fragmented UTF-8 and malformed JSON, slow output, missing model, wrong tools, clamped thinking and resume drift. Reject mismatches with zero task prompts. Reject ambient extensions; only bound report results reach the inbox. Queue steering before a subsequent turn. agent_end, queued acknowledgement, aborted settlement, incomplete packet or unclean exit alone cannot land. Count usage once after message_end.",
+          "trace": [
+            "src/quest/agent_pi.ml; extensions/bp3/agent-report.ts; extensions/bp3/test/agent-report.test.ts; test/unit/test_agent_pi.ml; test/unit/dune; test/pi-ext.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-run-3-supervise-live-tree",
+        "node": "run.3",
+        "title": "supervise-live-tree",
+        "tldr": "Drive a bounded team after the initiating Pi client leaves and reconcile every launch before replacement.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-archive-3-claim-and-page-jobs",
+          "node-run-1-decide-job-actions",
+          "node-run-2-drive-pi-rpc"
+        ],
+        "intent": "Drive a bounded team after the initiating Pi client leaves and reconcile every launch before replacement.",
+        "output": "Finite owner, nonblocking multiplexed RPC, ordered inbox, judgment scheduling, retry and cleanup. Paths: src/quest/agent_run_io.ml; test/unit/test_agent_run.ml; test/fixtures/agent/",
+        "acceptance": {
+          "objective": "Finite owner, nonblocking multiplexed RPC, ordered inbox, judgment scheduling, retry and cleanup.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Hold two siblings open; deliver the first report, steer one and independently reap the other. Inject crash before and after reservation, spawn, dispatch and receipt. Race takeover against suspended owner and old packets. Bound retries, buffers and process shutdown. Reconnect safely within policy; no blind replay of writes. Same key cannot spawn twice; lost wakeups drain from cursor. Detach all readers and verify continued RPC progress. Driver exits after drain, no idle worker or unowned claim reuse. Start two trees sharing one browser, disconnect clients and prove tree B wakes after A releases it or visibly blocks at the deadline. No suspended owner can reacquire authority with a historical launch number.",
+          "trace": [
+            "src/quest/agent_run_io.ml; test/unit/test_agent_run.ml; test/fixtures/agent/"
+          ]
+        }
+      },
+      {
+        "id": "node-inspect-1-bind-specialist-evidence",
+        "node": "inspect.1",
+        "title": "bind-specialist-evidence",
+        "tldr": "Carry scoped reader, writer and grader evidence through the supervisor without taking quest authority.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-run-3-supervise-live-tree"
+        ],
+        "intent": "Carry scoped reader, writer and grader evidence through the supervisor without taking quest authority.",
+        "output": "Launch-policy adapters and bounded evidence projections for released engineering-blueprints contracts. Paths: src/quest/agent_observe_io.ml; src/quest/agent_run_io.ml; test/unit/test_agent_observe.ml; test/unit/dune",
+        "acceptance": {
+          "objective": "Launch-policy adapters and bounded evidence projections for released engineering-blueprints contracts.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Use real released reader, scoped writer and grade-evidence bindings with temp desks. Check title, changes, commit and diff reference, clean and failing proof. Reject wrong scope, missing digest, contaminated context, blended launches and absent mandatory roles. Cold retry gets a new session and required roster. Ambiguous writer parks. No direct quest/grade transitions, observer substitution or changes to existing cast behavior.",
+          "trace": [
+            "src/quest/agent_observe_io.ml; src/quest/agent_run_io.ml; test/unit/test_agent_observe.ml; test/unit/dune"
+          ]
+        }
+      },
+      {
+        "id": "node-inspect-2-measure-verified-work",
+        "node": "inspect.2",
+        "title": "measure-verified-work",
+        "tldr": "Explain wall time, resource waits and token spend from the actual timeline rather than worker duration totals.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-run-3-supervise-live-tree"
+        ],
+        "intent": "Explain wall time, resource waits and token spend from the actual timeline rather than worker duration totals.",
+        "output": "Read-only task and launch summaries including wait causes, model settings, usage coverage and proof status. Paths: src/quest/agent_measure.ml; test/unit/test_agent_measure.ml; test/unit/dune",
+        "acceptance": {
+          "objective": "Read-only task and launch summaries including wait causes, model settings, usage coverage and proof status.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Two jobs at 0s and 6s lasting 10s and 8s finish at 14s before any later verification. Shift first report earlier: verified finish stays fixed. Include coordinator, canceled jobs and retries exactly once; duplicate stream updates do not add cost. Cache-only usage is distinct from absent usage. Missing proof, mixed model, clock discontinuity or unknown prices show partial fields and reasons, never a false win.",
+          "trace": [
+            "src/quest/agent_measure.ml; test/unit/test_agent_measure.ml; test/unit/dune"
+          ]
+        }
+      },
+      {
+        "id": "node-run-4-expose-agent-commands",
+        "node": "run.4",
+        "title": "expose-agent-commands",
+        "tldr": "Let Pi and other local harnesses start, inspect, steer, cancel and retry through one versioned CLI.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-inspect-1-bind-specialist-evidence",
+          "node-inspect-2-measure-verified-work"
+        ],
+        "intent": "Let Pi and other local harnesses start, inspect, steer, cancel and retry through one versioned CLI.",
+        "output": "All documented agent verbs, stable JSON and error facts, help and completion parity. Paths: src/cli/agent_cli.ml; src/cli/bp3_cli.ml; src/quest/names.ml; completions/bp3.bash; completions/_bp3; test/unit/test_cli_control.ml; test/completion.sh",
+        "acceptance": {
+          "objective": "All documented agent verbs, stable JSON/error facts, help and completion parity.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Use Bp3_cli.run_captured for success, stale revision, duplicate flags, exact retries, wrong repo, absent/old DB, malformed profile, policy refusal and unavailable model. Verify zero effects on invalid input; stale preview cannot start. Reads honor formats and page caps. Actual second process can inspect by ID without Pi. Existing harness subcommands and retired alias negatives remain green. Through the public CLI inject crashes before allocation, after allocation and after dispatch marker. Retry root without launch only before allocation; retry a proven undispatched launch by number once; ambiguous dispatch stays blocked. List profiles and read exact expanded contracts without provider access.",
+          "trace": [
+            "src/cli/agent_cli.ml; src/cli/bp3_cli.ml; src/quest/names.ml; completions/bp3.bash; completions/_bp3; test/unit/test_cli_control.ml; test/unit/test_main.ml; test/unit/test_names.ml; test/completion.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-inspect-3-search-and-tail-launches",
+        "node": "inspect.3",
+        "title": "search-and-tail-launches",
+        "tldr": "Build a terminal tree that finds a worker, tails its session and preserves the exact launch while scrolling.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-run-1-decide-job-actions"
+        ],
+        "intent": "Build a terminal tree that finds a worker, tails its session and preserves the exact launch while scrolling.",
+        "output": "Pure inspector state and rendering for tree, grid, detail and live tail, with transport injected. Paths: extensions/bp3/inspector.ts; extensions/bp3/test/inspector.test.ts; test/pi-ext.sh",
+        "acceptance": {
+          "objective": "Pure inspector state and rendering for tree, grid, detail and live tail, with transport injected.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Test narrow and wide terminals, ambiguous prefill preserving ancestors, latest vs pinned launch, grouped tools, missing range, Esc focus restoration, help, z jump, G following, scroll pause and stale result rejection. Keys yield to editing. No blind control on a fuzzy match. No UI-owned scheduling, SQLite access or raw native-session reads.",
+          "trace": [
+            "extensions/bp3/inspector.ts; extensions/bp3/test/inspector.test.ts; test/pi-ext.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-inspect-4-keep-pi-conversational",
+        "node": "inspect.4",
+        "title": "keep-pi-conversational",
+        "tldr": "Install the inspector, attach the status line and accept another chat request while workers are still running.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-run-4-expose-agent-commands",
+          "node-inspect-3-search-and-tail-launches"
+        ],
+        "intent": "Install the inspector, attach the status line and accept another chat request while workers are still running.",
+        "output": "Asynchronous Pi tool and inspector command beside the existing registry, including shipped runtime file list. Paths: extensions/bp3/index.ts; extensions/bp3/statusline.ts; extensions/bp3/inspector.ts; extensions/bp3/test/fsm.test.ts; extensions/bp3/test/inspector.test.ts; src/skills/skills.ml; test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Asynchronous Pi tool and inspector command beside the existing registry, including shipped runtime file list.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Verify staging to a private Pi home includes the inspector and trusted reporter. A second chat turn can read a partial finding before release of held siblings. Only high-signal alerts interrupt, once each. Filter input never triggers controls. Confirm cancel, reject stale revision. Clean up streams/timers on close and reattach; preserve legacy commands and existing registry shutdown behavior. Use the same event-derived alerts as CLI and reject duplicate escalations after reattach.",
+          "trace": [
+            "extensions/bp3/index.ts; extensions/bp3/statusline.ts; extensions/bp3/inspector.ts; extensions/bp3/test/fsm.test.ts; extensions/bp3/test/inspector.test.ts; src/skills/skills.ml; test/unit/test_skills.ml; test/pi-ext.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-guide-1-document-agent-supervision",
+        "node": "guide.1",
+        "title": "document-agent-supervision",
+        "tldr": "Teach the opt-in supervisor workflow, capture policy and recovery limits without changing default induction.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-inspect-4-keep-pi-conversational"
+        ],
+        "intent": "Teach the opt-in supervisor workflow, capture policy and recovery limits without changing default induction.",
+        "output": "Dedicated skill-only change: opt-in workflow and current schema guidance in skills/using-bp3/SKILL.md.",
+        "acceptance": {
+          "objective": "Dedicated skill-only change: update local schema guidance and an executable example with real flags.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Document preview, start, read, retry, unavailable states, current schema and no automatic grade or fallback. Retain accurate historical schema references. Check against built help, existing static skill assertions and frontmatter. No src, tests or scripts here.",
+          "trace": [
+            "skills/using-bp3/SKILL.md"
+          ]
+        }
+      },
+      {
+        "id": "node-demo-1-prove-three-worker-recovery",
+        "node": "demo.1",
+        "title": "prove-three-worker-recovery",
+        "tldr": "Prove responsive chat, a second reader, deterministic steering and no duplicated effects from a single offline fixture.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-guide-1-document-agent-supervision"
+        ],
+        "intent": "Prove responsive chat, a second reader, deterministic steering and no duplicated effects from a single offline fixture.",
+        "output": "End-to-end regression with isolated HOME, BP3_DB, Pi config, local Git repo and controlled RPC children. Paths: test/pi-e2e.sh; test/fixtures/agent/; test/suites.tsv",
+        "acceptance": {
+          "objective": "End-to-end regression with isolated HOME, BP3_DB, Pi config, local Git repo and controlled RPC children.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Run the full demo without network, credentials, human clicks or timing sleeps. Assert report 1 reaches both views and triggers one steer before releasing siblings, detach with output flowing, reconnect and retry, compare launch/effect counts, reject contaminated cold proof, show one unresolved write blocked, restore a pinned history page and compare timing/usage projections. Exercise the installed extension and compiled CLI, not a mocked transport alone. Reap all owned children and verify fixture repo, live DB and source tree untouched. Repeat a report and recovery with metadata capture: second reader sees safe summary and proof IDs but no transcript text. Visible mode shows bounded sanitized excerpts.",
+          "trace": [
+            "test/pi-e2e.sh; test/fixtures/agent/; test/suites.tsv"
+          ]
+        }
+      }
+    ]
+  },
+  "blast_radius": {
+    "surfaces": [
+      "bp3 harness agent, completions, Pi extension registration and delivery",
+      "bp3.sqlite additive schema, backups, read-only observers and existing grade boundaries"
+    ],
+    "backwards_compat": "Opt-in tree; retain existing batch tools, CLI aliases and grade paths. An older binary may refuse an upgraded DB. Verify bp3 db backup before first shared upgrade.",
+    "rollback": "Roll back failed migrations transactionally. After successful upgrade disable new launches and drain owners with a schema-capable binary. Never downgrade in place or restore over newer quest facts."
+  }
+}
