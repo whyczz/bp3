@@ -445,7 +445,7 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
     lf_map_branch = map_branch;
     lf_runtime_status = Option.map (fun r -> r.Map_store.mr_status) runtime_row;
     lf_current_wave = Option.map (fun r -> r.Map_store.mr_current_wave) runtime_row;
-    lf_map_events = map_events;
+    lf_map_events = List.map (Map_store.public_event spec.id) map_events;
     lf_merge_verified = merge_verified;
   }
 
@@ -483,7 +483,7 @@ let help_map =
   bp3 map start <slug> [--branch <ref>]                                             activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
   bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
   bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"                   record quest merge commit on map/<slug>\n\
-  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 record Stage B Wave Warden pass and advance wave\n\
+  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 ordinary Stage B pass; reviewed maps also require --evidence FILE (open or gate)\n\
   bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
 Exit codes:\n\
@@ -677,13 +677,14 @@ type write_flags = {
   wf_quest : string option;
   wf_commit : string option;
   wf_wave : int option;
+  wf_evidence : string option;
   wf_reason : string option;
 }
 
 let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
   let init = {
     wf_slug = None; wf_branch = None; wf_quest = None;
-    wf_commit = None; wf_wave = None; wf_reason = None;
+    wf_commit = None; wf_wave = None; wf_reason = None; wf_evidence = None;
   } in
   let allow flag = List.mem flag allowed in
   let rec loop acc = function
@@ -697,6 +698,9 @@ let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
     | ("--commit" as f) :: v :: rest when allow f ->
         if acc.wf_commit <> None then cli_usage "duplicate flag --commit"
         else loop { acc with wf_commit = Some v } rest
+    | ("--evidence" as f) :: v :: rest when allow f ->
+        if acc.wf_evidence <> None then cli_usage "duplicate flag --evidence"
+        else loop { acc with wf_evidence = Some v } rest
     | ("--wave" as f) :: v :: rest when allow f ->
         if acc.wf_wave <> None then cli_usage "duplicate flag --wave"
         else
@@ -975,8 +979,231 @@ let do_merged_r args : (int, cli_err) result =
   Render.print_verdict ~fmt:"json" payload;
   0
 
+type phase = Open | Gate of int * string * string option
+
+let evidence_phase =
+  let open Json_decode in
+  let* phase = req_non_empty_string "phase" in
+  let obj names = strict_object ~scope:"evidence" ~allowed:("phase"::names) in
+  match phase with
+  | "open" -> obj [] (succeed Open)
+  | "gate" ->
+      let checks = function
+        | `Null -> Ok None
+        | j -> map Option.some (non_empty_string ~field:"checks") j in
+      obj ["attempt";"gate";"checks"]
+        (let+ attempt = field "attempt" (int ~field:"attempt")
+         and+ gate = req_non_empty_string "gate"
+         and+ series = field "checks" checks in Gate (attempt,gate,series))
+  | _ -> fail "unknown phase"
+
+type capture = { attempt:int; binding:string; command:string; rc:int; output:string;
+                 before:string; after:string; clean_before:bool; clean_after:bool }
+
+let gate_capture =
+  let open Json_decode in
+  strict_object ~scope:"gate" ~allowed:["attempt";"binding";"command";"exit";"output";
+      "head_before";"head_after";"clean_before";"clean_after"]
+    (let+ attempt = field "attempt" (int ~field:"attempt")
+     and+ binding = req_non_empty_string "binding"
+     and+ command = req_non_empty_string "command"
+     and+ rc = field "exit" (int ~field:"exit")
+     and+ output = req_non_empty_string "output"
+     and+ before = req_non_empty_string "head_before"
+     and+ after = req_non_empty_string "head_after"
+     and+ clean_before = field "clean_before" (bool ~field:"clean_before")
+     and+ clean_after = field "clean_after" (bool ~field:"clean_after") in
+     {attempt;binding;command;rc;output;before;after;clean_before;clean_after})
+
+let decode_evidence slug decoder raw =
+  Json_decode.run_string decoder raw |> function
+  | Ok x -> Ok x
+  | Error errors -> Map_store.invalid slug (String.concat "; " errors)
+
+let read_evidence slug path =
+  let reject () = Map_store.invalid slug "Expected a bounded regular evidence file" in
+  try
+    let stat = Unix.lstat path in
+    if stat.st_kind<>Unix.S_REG || stat.st_size>16*1024*1024 || stat.st_nlink<>1
+    then reject () else read_file_r path
+  with Unix.Unix_error _ | End_of_file -> reject ()
+
+let retained slug dir name =
+  if name="" || Filename.basename name<>name || name="." || name=".." then
+    Map_store.invalid slug "Expected local artifact name"
+  else read_evidence slug (Filename.concat dir name)
+
+let wave_error slug code guidance =
+  cli_error code (`Assoc ["map",json_str slug]) guidance 1
+
+let fresh_required ~root branch =
+  let* tip = Map_store.fresh_tip ~root branch in
+  match tip with None -> cli_not_found "branch" branch | Some tip -> Ok tip
+
+let approved_gate ~root ~slug ~reference ~source ~target =
+  let read commit = Map_store.blob ~root ~commit Layout.manifest_file in
+  let* approved = read reference in
+  let* live = read target in
+  let* candidate = read source in
+  let gate (blob:Blueprint.blob) =
+    match Backpack.parse blob.bytes with
+    | Ok {execution_gate=Some command;_} when blob.mode="100644" -> Ok command
+    | _ -> Map_store.invalid slug "Missing approved execution.gate" in
+  let* expected = gate approved in
+  let* current = gate live in
+  let* actual = gate candidate in
+  if actual=expected && current=expected then Ok expected
+  else Map_store.invalid slug "Changed execution.gate"
+
+let wave_dependencies db ~repo_id ~root (spec:Quest_map.t) =
+  let local slug =
+    match Store_db.get_quest_in db ~repo_id ~slug with
+    | Some row when row.q_status="canceled" -> Dep_ref.Resolved Quest_map.Canceled
+    | _ ->
+        match sibling_quest_status db ~repo_id ~root_path:root slug with
+        | Some st -> Dep_ref.Resolved st
+        | None -> Dep_ref.Unknown_target in
+  let resolve dep = match Dep_ref.parse dep with
+    | Ok (Dep_ref.Local slug) -> local slug
+    | Ok (Dep_ref.Cross_repo {repo;slug}) -> resolve_cross_repo_ref ~repo ~slug
+    | Error _ -> Dep_ref.Unknown_target in
+  let members = List.map (fun q -> q.Quest_map.q_slug) spec.quests in
+  List.concat_map (fun q -> q.Quest_map.q_depends_on) spec.quests
+  |> List.sort_uniq compare |> List.filter (fun dep -> not (List.mem dep members))
+  |> List.map (fun dep -> dep,resolve dep)
+
+let contribution_json (c:Quest_map.contribution) =
+  let opt_str = Quest_map.opt_str_json in
+  let node = function
+    | id,Quest_map.Revision sha -> `List [json_str id;json_str "revision";json_str sha]
+    | id,Quest_map.Approval head -> `List [json_str id;json_str "approval";opt_str head] in
+  `Assoc ["quest",json_str c.owner;"event",`Int c.event_id;"wave",`Int c.wave;
+          "merge",json_str c.merge;"tip",opt_str c.tip;"nodes",`List (List.map node c.nodes)]
+
+type candidate = {
+  subject:string; source:string; target:string; gate:string;
+  spec:Quest_map.t; rows:Quest_map.contribution list;
+  external_states:(string * Quest_map.quest_status Dep_ref.resolution) list;
+}
+
+let checked_map slug = function
+  | Ok x -> Ok x
+  | Error message -> not_ready slug message
+
+let wave_candidate db ~repo_id ~root ~slug ~wave ~(policy:Map_store.policy) events =
+  let reference = policy.revision and branch = Layout.map_branch slug in
+  let* source = fresh_required ~root branch in
+  let* target = fresh_required ~root policy.target in
+  let* ff = ancestry ~root target source in
+  if not ff then wave_error slug Names.e_not_fast_forward "Target must precede the wave tip" else
+  let* approved = Map_store.map_at ~root slug (Some reference) in
+  let* spec = match approved with
+    | Some (spec,Some sink) when sink=policy.terminal && Quest_map.graph_digest spec=policy.graph -> Ok spec
+    | _ -> Map_store.invalid slug "Invalid pinned map" in
+  let external_states = wave_dependencies db ~repo_id ~root spec in
+  let* rows = contributions db ~repo_id ~root ~reference events in
+  let* () = Quest_map.assembled ~external_states ~spec ~through:wave ~base:reference
+      ~head:source rows |> checked_map slug in
+  let* gate = approved_gate ~root ~slug ~reference ~source ~target in
+  let subject = `Assoc ["root",json_str (Repo_store.resolve_main_root root);"repo",`Int repo_id;"map",json_str slug;"terminal",json_str policy.terminal;
+    "wave",`Int wave;"source_ref",json_str ("refs/heads/"^branch);"source",json_str source;
+    "target_ref",json_str ("refs/heads/"^policy.target);"target",json_str target;
+    "graph_digest",json_str policy.graph;"reference",json_str reference;"gate",json_str gate;
+    "contributors",`List (List.map contribution_json rows)] |> Yojson.Safe.to_string in
+  Ok {subject;source;target;gate;spec;rows;external_states}
+
+let wave_binding subject directory attempt =
+  Blueprint.sha256 (Yojson.Safe.to_string (`List [json_str subject;json_str directory;`Int attempt]))
+
+let clean_wave ~root ~slug source =
+  let git = Map_store.git_read root slug in
+  let* branch = git ["symbolic-ref";"-q";"HEAD"] in
+  let* head = git ["rev-parse";"--verify";"HEAD"] in
+  let* status = git ["status";"--porcelain=v1";"-z";"--untracked-files=all";"--ignore-submodules=none"] in
+  if branch="refs/heads/"^Layout.map_branch slug^"\n" && head=source^"\n" && status=""
+  then Ok () else wave_error slug Names.e_worktree "Run on the clean map branch at the assembled tip"
+
+let validate_gate ~slug ~directory ~attempt ~candidate name =
+  let* raw = retained slug directory name in
+  let* capture = decode_evidence slug gate_capture raw in
+  let binding = wave_binding candidate.subject directory attempt in
+  if capture.attempt<>attempt || capture.binding<>binding then
+    wave_error slug Names.e_stale_world "Gate capture belongs to a different attempt"
+  else if capture.command<>candidate.gate || capture.rc<>0 ||
+          capture.before<>candidate.source || capture.after<>candidate.source ||
+          not (capture.clean_before && capture.clean_after) ||
+          String.trim capture.output=String.trim capture.command ||
+          (candidate.gate="make check-full" && not (String.split_on_char '\n' capture.output
+            |> List.exists (String.starts_with ~prefix:"run-suites: ok ")))
+  then wave_error slug Names.e_verify_failed "Expected successful full gate with clean HEAD and actual output"
+  else Ok (Blueprint.sha256 raw)
+
+let wave_result slug wave next commit_sha event fields =
+  `Assoc (["ok",`Bool true;"map",json_str slug;"status",json_str "active";
+           "event",json_str event;"wave",`Int wave;"next_wave",`Int next;
+           "commit",json_str commit_sha] @ fields)
+
+let reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path
+    ~(row:Map_store.map_row) ~events ~(policy:Map_store.policy) =
+  let* directory =
+    try
+      let dir = Filename.dirname path in
+      if (Unix.lstat dir).st_kind<>Unix.S_DIR then Map_store.invalid slug "Unsafe capture directory"
+      else Ok (Unix.realpath dir)
+    with Unix.Unix_error _ -> Map_store.invalid slug "Missing capture directory" in
+  let* raw = retained slug directory (Filename.basename path) in
+  let* phase = decode_evidence slug evidence_phase raw in
+  let* history = Map_store.wave_history ~slug ~wave events in
+  let current = row.mr_current_wave in
+  let previous = List.find_opt (fun (e:Quest_map.map_event) -> e.me_edge="wave_pass")
+    (List.rev events) in
+  let replace = current=wave+1 && match previous with
+    | Some e -> e.me_wave=Some wave && e.me_commit_sha=Some commit_sha
+    | None -> false in
+  if wave<>current && not replace then not_ready slug "Wrong wave or missing prior pass"
+  else
+    let append = Map_store.append_wave_in db ~repo_id ~slug ~wave ~commit_sha ~note:reason in
+    let validate () =
+      let* c = wave_candidate db ~repo_id ~root ~slug ~wave ~policy events in
+      if c.source<>commit_sha then wave_error slug Names.e_commit_mismatch "Expected assembled map tip"
+      else if List.exists (fun r -> r.Quest_map.owner=policy.terminal) c.rows then
+        not_ready slug "Terminal wave needs combined gate and independent review"
+      else
+        let* () = clean_wave ~root ~slug c.source in
+        let* head = fresh_required ~root row.mr_branch in
+        let* target = fresh_required ~root policy.target in
+        if head=c.source && target=c.target then Ok c
+        else wave_error slug Names.e_stale_world "Refs moved while checking wave" in
+    match phase,history with
+    | Open,_ ->
+        let* c = validate () in
+        let id = append (Map_store.Opened (c.subject,directory)) in
+        Ok (wave_result slug wave current commit_sha "wave_start"
+          ["attempt",`Int id;"binding",json_str (wave_binding c.subject directory id);
+           "candidate",Yojson.Safe.from_string c.subject])
+    | Gate (attempt,name,checks), (opening,Map_store.Opened (subject,dir))::_
+      when opening.me_id=attempt && opening.me_commit_sha=Some commit_sha ->
+        let verify () =
+          let* c = validate () in
+          if subject<>c.subject || directory<>dir then wave_error slug Names.e_stale_world "Changed wave binding"
+          else if checks<>None then Map_store.invalid slug "Nonterminal checks must be null"
+          else
+            let* receipt = validate_gate ~slug ~directory ~attempt ~candidate:c name in
+            let* final = validate () in
+            if final.subject<>subject then wave_error slug Names.e_stale_world "Changed wave binding"
+            else Ok receipt in
+        (match verify () with
+         | Error _ as error ->
+             ignore (append (Map_store.Invalidated attempt)); error
+         | Ok receipt ->
+             let id = append (Map_store.Passed (attempt,receipt)) in
+             let next = Map_store.advance_in db ~repo_id row wave in
+             Ok (wave_result slug wave next commit_sha "wave_pass"
+               ["attempt",`Int attempt;"proof",`Int id;"receipt",json_str receipt]))
+    | Gate _,_ -> wave_error slug Names.e_stale_world "Open a fresh wave attempt"
+
 let do_wave_pass_r args : (int, cli_err) result =
-  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason" ] args in
+  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason"; "--evidence" ] args in
   let* slug = require_opt ~msg:"bp3 map wave-pass requires <slug>" fl.wf_slug in
   let* wave = require_opt ~msg:"bp3 map wave-pass requires --wave <N>" fl.wf_wave in
   let* raw_commit = require_opt ~msg:"bp3 map wave-pass requires --commit <sha>" fl.wf_commit in
@@ -984,17 +1211,16 @@ let do_wave_pass_r args : (int, cli_err) result =
   let root = current_root () in
   let* _ = load_map_by_slug_r ~root slug in
   let* commit_sha = resolve_commit_r raw_commit in
-  let+ row =
-    Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~decider:(current_decider ()) ~reason in
-  let payload = `Assoc [
-    ("ok", `Bool true);
-    ("map", json_str row.mr_slug);
-    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
-    ("event", json_str "wave_pass");
-    ("wave", `Int wave);
-    ("next_wave", `Int row.mr_current_wave);
-    ("commit", json_str commit_sha);
-  ] in
+  let decider = current_decider () in
+  let+ payload = Map_store.with_wave ~root ~slug (fun db ~repo_id row events policy ->
+    match policy,fl.wf_evidence with
+    | None,None ->
+        let next = Map_store.ordinary_pass_in db ~repo_id row ~wave ~commit_sha ~decider ~reason in
+        Ok (wave_result slug wave next commit_sha "wave_pass" [])
+    | None,Some _ -> cli_usage "Ordinary wave-pass has no --evidence"
+    | Some _,None -> not_ready slug "Reviewed wave-pass requires --evidence FILE"
+    | Some policy,Some path ->
+        reviewed_wave db ~repo_id ~root ~slug ~wave ~commit_sha ~reason ~path ~row ~events ~policy) in
   Render.print_verdict ~fmt:"json" payload;
   0
 

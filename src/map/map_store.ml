@@ -442,20 +442,91 @@ let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cl
         ~wave:r.mr_current_wave ~quest ~commit_sha ~decider ~reason ();
       Ok r)
 
-let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason : (map_row, cli_err) result =
+(* Only the policy pin starts the trusted suffix. Caller reasons never select
+   a transition. Gate records are canonical, so unknown/duplicate keys fail. *)
+type wave_record =
+  | Opened of string * string
+  | Passed of int * string
+  | Invalidated of int
+
+let wave_reason note op =
+  let kind,fields = match op with
+    | Opened (subject,directory) -> "open", ["subject",json_str subject;"directory",json_str directory]
+    | Passed (id,receipt) -> "pass", ["attempt",`Int id;"receipt",json_str receipt]
+    | Invalidated id -> "spent", ["attempt",`Int id] in
+  `Assoc (["v",`Int 1;"kind",json_str kind;"reason",json_str note] @ fields)
+  |> Yojson.Safe.to_string
+
+let decode_wave slug raw =
+  let decode =
+    let open Json_decode in
+    let* kind = req_non_empty_string "kind" in
+    let attempt = field "attempt" (int ~field:"attempt") in
+    let+ note = req_non_empty_string "reason"
+    and+ op = (match kind with
+      | "open" ->
+          let+ subject = req_non_empty_string "subject" and+ dir = req_non_empty_string "directory" in
+          Opened (subject,dir)
+      | "pass" -> let+ id = attempt and+ receipt = req_non_empty_string "receipt" in Passed (id,receipt)
+      | "spent" -> let+ id = attempt in Invalidated id
+      | _ -> fun _ -> Error ["unknown wave operation"]) in
+    note,op in
+  match Json_decode.run_string decode raw with
+  | Ok (note,op) when wave_reason note op=raw -> Ok (note,op)
+  | _ -> invalid slug "Malformed wave record"
+
+let public_event slug (e:Quest_map.map_event) =
+  if e.me_decider<>Some "bp3.wave" then e else
+    match decode_wave slug e.me_reason with
+    | Ok (note,_) -> {e with me_reason=note}
+    | Error _ -> e
+
+let wave_history ~slug ~wave events =
+  let rec trusted = function
+    | [] -> []
+    | (e:Quest_map.map_event)::rest when e.me_edge="wave_start" &&
+        e.me_decider=Some "bp3.policy" -> rest
+    | _::rest -> trusted rest in
+  let step acc (e:Quest_map.map_event) =
+    let* rows = acc in
+    if e.me_wave<>Some wave || e.me_decider<>Some "bp3.wave" ||
+       not (List.mem e.me_edge ["wave_start";"wave_pass"]) then Ok rows
+    else
+      let* _,op = decode_wave slug e.me_reason in
+      let valid = match op,rows with
+        | Opened _,_ -> e.me_edge="wave_start"
+        | (Passed (id,_) | Invalidated id), (opening,Opened _)::_ ->
+            opening.Quest_map.me_id=id && opening.me_commit_sha=e.me_commit_sha &&
+            e.me_edge=(match op with Passed _ -> "wave_pass" | _ -> "wave_start")
+        | _ -> false in
+      if valid then Ok ((e,op)::rows) else invalid slug "Unmatched wave record" in
+  List.fold_left step (Ok []) (trusted events)
+
+let advance_in db ~repo_id row wave =
+  let next = max row.mr_current_wave (wave+1) in
+  Db.exec_params db "UPDATE maps SET current_wave = ? WHERE repo_id = ? AND slug = ?;"
+    [Sqlite3.Data.INT (Int64.of_int next); Sqlite3.Data.INT (Int64.of_int repo_id);
+     Sqlite3.Data.TEXT row.mr_slug];
+  next
+
+let append_wave_in db ~repo_id ~slug ~wave ~commit_sha ~note op =
+  let edge = match op with Passed _ -> "wave_pass" | _ -> "wave_start" in
+  append_event_in db ~repo_id ~slug ~edge ~wave ~commit_sha ~decider:"bp3.wave"
+    ~reason:(wave_reason note op) ();
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let with_wave ~root ~slug f =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"wave-pass" in
-      let next_wave = max r.mr_current_wave (wave + 1) in
-      Db.exec_params db
-        "UPDATE maps SET current_wave = ? WHERE repo_id = ? AND slug = ?;"
-        [
-          Sqlite3.Data.INT (Int64.of_int next_wave);
-          Sqlite3.Data.INT (Int64.of_int repo_id);
-          Sqlite3.Data.TEXT slug;
-        ];
-      append_event_in db ~repo_id ~slug ~edge:"wave_pass"
-        ~wave ~commit_sha ~decider ~reason ();
-      Ok { r with mr_current_wave = next_wave })
+    let* row = require_active_in ~root db ~repo_id ~slug ~edge:"wave-pass" in
+    let events = events_in db repo_id slug in
+    let* policy = policy_of_events slug events in
+    f db ~repo_id row events policy)
+
+let ordinary_pass_in db ~repo_id row ~wave ~commit_sha ~decider ~reason =
+  let next = advance_in db ~repo_id row wave in
+  append_event_in db ~repo_id ~slug:row.mr_slug ~edge:"wave_pass"
+    ~wave ~commit_sha ~decider ~reason ();
+  next
 
 let cancel_map ~root ~slug ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
