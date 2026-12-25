@@ -755,10 +755,13 @@ case " $* " in
         if PATH="$original" "$candidate" map start last >"$base/activation"; then exit 1; fi ;;
       seed) stop ;;
       allocate) "$real" "$@"; stop ;;
-      cancel|dirty|drift)
+      swap)
+        "$real" branch -D quest/sink >"$base/swapped"
+        "$real" branch quest/sink master ;;
+      cancel|dirty|drift|replace)
         "$real" "$@"
         if test "$scenario" = dirty; then echo keep >"$desk/local"; fi
-        if test "$scenario" = drift; then
+        if test "$scenario" = drift || test "$scenario" = replace; then
           "$real" commit --allow-empty -qm drift
         else
           PATH="$original" "$candidate" map cancel last --reason race >"$base/canceled"
@@ -769,7 +772,7 @@ esac
 exec "$real" "$@"
 GIT
   chmod +x "$work/start-bin/git"
-  for scenario in reserve seed allocate locked init cancel dirty drift foreign activation; do
+  for scenario in reserve seed allocate locked init cancel dirty drift replace foreign activation; do
     base="$work/start-$scenario"
     dir="$base/repo"
     mkdir "$base"; cp -R "$source" "$dir"
@@ -814,11 +817,20 @@ GIT
         fi
         case "$scenario" in
           dirty) grep -q keep "$desk/local"; continue ;;
-          drift|cancel)
+          drift|cancel|replace)
             test ! -e "$desk"
             test "$(git rev-parse quest/sink)" = "$(git rev-parse master)"
             if test "$scenario" = cancel; then continue; fi
             git reset --hard -q master
+            if test "$scenario" = replace; then
+              if PATH="$work/start-bin:$PATH" real="$real" scenario=swap base="$base" \
+                "$review_bin" "${start[@]}" >"$base/refused"; then fail "dispatched on replacement ref"; fi
+              test -s "$base/swapped"; test -f "$desk/.git"
+              if "$review_bin" "${start[@]}" >/dev/null; then fail "adopted replacement on retry"; fi
+              "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="quest_started")' >/dev/null
+              test "$(git -C "$desk" rev-parse HEAD)" = "$(git rev-parse master)"
+              continue
+            fi
             git worktree add -q "$base/competitor" quest/sink
             echo keep >>"$base/competitor/fixture-gate"
             if "$review_bin" "${start[@]}" >/dev/null; then fail "reclaimed busy branch"; fi

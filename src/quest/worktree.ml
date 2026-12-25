@@ -924,10 +924,11 @@ let finish_terminal ~common ~owner r =
         if inode src<>lock_id || inode dst<>lock_id then terminal_conflict r
         else begin
           (* The transaction can commit just before the writer dies. *)
-          List.iter (fun name ->
-            let path = Filename.concat admin name in
+          List.iter (fun path ->
             try if inode path=lock_id then Unix.unlink path
-            with Unix.Unix_error (Unix.ENOENT,_,_) -> ()) ["HEAD.lock";"index.lock"];
+            with Unix.Unix_error (Unix.ENOENT,_,_) -> ())
+            [Filename.concat admin "HEAD.lock";Filename.concat admin "index.lock";
+             Filename.concat common ("refs/heads/"^r.r_ref^".lock")];
           if inode src<>lock_id then terminal_conflict r else (Unix.unlink src; Ok ())
         end
       with Unix.Unix_error _ -> terminal_conflict r
@@ -935,20 +936,21 @@ let finish_terminal ~common ~owner r =
 (* Hard links to the allocation marker are exclusive Git locks and also
    crash evidence. Under desks.lock a retry can recognize our own links;
    never remove a different inode, even if its contents match. *)
-let with_terminal_locks r (admin,_,_,_,lock_id) f =
+let with_terminal_locks ~common r (admin,_,_,_,lock_id) f =
   let marker = Filename.concat admin "locked" in
   let ours path =
     try let s = Unix.lstat path in s.st_kind=Unix.S_REG && (s.st_dev,s.st_ino)=lock_id
     with Unix.Unix_error _ -> false in
-  let lock name next =
-    let path = Filename.concat admin name in
+  let lock path next =
     let* () =
       try
         (try Unix.link ~follow:false marker path with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
         if ours path && ours marker then Ok () else terminal_conflict r
       with Unix.Unix_error _ -> terminal_conflict r in
     Fun.protect ~finally:(fun () -> if ours path then Unix.unlink path) next in
-  lock "HEAD.lock" (fun () -> lock "index.lock" f)
+  lock (Filename.concat admin "HEAD.lock") (fun () ->
+    lock (Filename.concat admin "index.lock") (fun () ->
+      lock (Filename.concat common ("refs/heads/"^r.r_ref^".lock")) f))
 
 (* Never delete the branch: a foreign checkout can acquire it between
    any occupancy probe and update-ref. Pin the actual loose ref inode, not
@@ -1015,19 +1017,21 @@ let retire_terminal ~root ~common ~owner ~identity ~check r =
   let* () = retire_review ~root ~path ~dir ~identity ~check in
   archive_registration ~common ~receipt r
 
-let allocate_terminal ~root ~common ~owner ~head r =
+let retained_branch ~root ~common ~receipt ~head r =
+  let refname = "refs/heads/"^r.r_ref in
+  try
+    if git_in root ["rev-parse";"--verify";refname]=(head,0) &&
+       (Unix.lstat receipt).st_kind=Unix.S_DIR &&
+       same_regular (Filename.concat receipt "branch") (Filename.concat common refname)
+    then Ok () else terminal_conflict r
+  with Unix.Unix_error _ -> terminal_conflict r
+
+let allocate_terminal ~root ~common ~owner ~head ~retained r =
   let receipt = terminal_receipt ~common ~owner in
-  let* args = if not (Sys.file_exists receipt) then
+  let* args = if not retained then
     let+ () = vacant_terminal ~root r in ["-b";r.r_ref;r.r_path;head]
   else
-    let refname = "refs/heads/"^r.r_ref in
-    let* () =
-      try
-        if (Unix.lstat receipt).st_kind=Unix.S_DIR &&
-           same_regular (Filename.concat receipt "branch") (Filename.concat common refname) &&
-           git_in root ["rev-parse";"--verify";refname]=(head,0)
-        then Ok () else terminal_conflict r
-      with Unix.Unix_error _ -> terminal_conflict r in
+    let* () = retained_branch ~root ~common ~receipt ~head r in
     let+ () = archive_registration ~common ~receipt r in
     [r.r_path;r.r_ref] in
   if git_in_ok root (["worktree";"add";"--quiet";"--lock";"--reason";owner] @ args)
@@ -1043,12 +1047,20 @@ let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
   | true,_ | false,Some _ -> terminal_conflict r
   | false,None ->
       let path = r.r_path in
+      let receipt = terminal_receipt ~common ~owner in
       let fresh = not (Sys.file_exists path) in
+      let* retained =
+        try ignore (Unix.lstat receipt); Ok true
+        with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok false
+           | Unix.Unix_error _ -> terminal_conflict r in
       let* () = if not fresh then Ok () else
-        allocate_terminal ~root ~common ~owner ~head r in
-      let check () = terminal_identity ~common ~owner ~head r in
+        allocate_terminal ~root ~common ~owner ~head ~retained r in
+      let check () =
+        let* identity = terminal_identity ~common ~owner ~head r in
+        let+ () = if retained then retained_branch ~root ~common ~receipt ~head r else Ok () in
+        identity in
       let* identity = check () in
-      let* () = with_terminal_locks r identity (fun () ->
+      let* () = with_terminal_locks ~common r identity (fun () ->
         let validate () =
           let* current = check () in
           if current=identity then Ok () else terminal_conflict r in
