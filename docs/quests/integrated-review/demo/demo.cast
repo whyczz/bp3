@@ -1,0 +1,6 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1798238670,"idle_time_limit":2.0,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.260, "o", "Scratch only: real bp3 commands, fixture child answers and simulated owner turns.\r\nWatch for two different refusals: mismatched protocol, then a matching but loose reader.\r\n+ ./test/engineering-flow.sh\r\n"]
+[4.873, "o", "Automatic merge went well; stopped before committing as requested\r\n"]
+[32.045, "o", "engineering-flow: bootstrap, failed gate, blocking review, graded corrections, optional reading, drift and scratch release passed (fixture children)\r\n"]
+[0.033, "o", "PASS: bootstrap reused one start. A failing gate got no reviewer.\r\nPASS: a blocking review required another graded fix and fresh checks.\r\nPASS: pause finished the running gate. Resume and reading granted no release.\r\nPASS: restoring the target did not revive proof. Fresh proof + owner approval matched the scratch tag.\r\n"]
+[0.000, "x", "0"]
