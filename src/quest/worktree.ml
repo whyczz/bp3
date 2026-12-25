@@ -200,27 +200,31 @@ let retire_review ~root ~path ~dir ~identity ~check =
   let owned checkout =
     inode admin=admin_id && inode lock=lock_id && inode checkout=directory &&
     inode (Filename.concat checkout ".git")=pointer_id in
-  (* Git locks do not fence raw directory renames. Move the entire checkout
-     first; never split a replacement or restore over a new public occupant. *)
+  (* Pin the whole directory under the original locks. A raw rename can
+     replace [path] even after the last check. Only operate on children
+     relative to the pinned cwd; a foreign index must survive Git pruning. *)
   let* () =
-    try
-      if not (owned path) || git_in path ["rev-parse";"--absolute-git-dir"]<>(admin,0)
-      then refuse ()
-      else (Unix.rename path archive; if owned archive then Ok () else refuse ())
-    with Unix.Unix_error _ -> refuse () in
-  let* isolated = review_manifest archive in
-  if isolated<>manifest then refuse () else
-  let* () = missing path in
-  let* () =
-    try
-      if not (owned archive) then refuse () else
-      (Unix.rename (Filename.concat archive ".git") registration;
+    try with_cwd_opt (Some path) (fun () ->
+      if not (owned ".") || git_in path ["rev-parse";"--absolute-git-dir"]<>(admin,0)
+      then refuse () else
+      let entries = Sys.readdir "." in
+      let* isolated = review_manifest "." in
+      if isolated<>manifest || not (owned ".") || not (owned path) then refuse () else begin
+      Unix.mkdir archive 0o700;
+      Array.iter (fun leaf ->
+        if leaf<>".git" then Unix.rename leaf (Filename.concat archive leaf)) entries;
+      if not (owned ".") || not (owned path) then refuse () else
+      (Unix.rename ".git" registration;
        if inode registration=pointer_id then Ok () else refuse ())
-    with Unix.Unix_error _ -> refuse () in
+      end)
+    with Unix.Unix_error _ | Sys_error _ -> refuse () in
+  let children = List.filter (fun (rel,_,_,_,_,_,_) -> rel<>".") in
   let verify () =
-    let* () = missing path in
     let* retained = review_manifest ~registration archive in
-    if retained=manifest then Ok () else refuse () in
+    try
+      if inode path=directory && Sys.readdir path=[||] && children retained=children manifest
+      then Ok () else refuse ()
+    with Unix.Unix_error _ | Sys_error _ -> refuse () in
   let* () = verify () in
   let* () =
     try if inode lock<>lock_id then refuse () else (Unix.unlink lock; Ok ())
@@ -236,7 +240,10 @@ let retire_review ~root ~path ~dir ~identity ~check =
     | [] -> true
     | field::rest when field="worktree "^path -> prunable rest
     | _::rest -> retired rest in
-  if rc=0 && retired (String.split_on_char '\000' listing) then verify () else refuse ()
+  if rc=0 && retired (String.split_on_char '\000' listing) then
+    let* () = verify () in
+    (try Unix.rmdir path; missing path with Unix.Unix_error _ -> refuse ())
+  else refuse ()
 
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =

@@ -22,6 +22,8 @@ hdesk() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk "$@"; }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# Independent repos, databases and desk roots. Join both before cleanup.
+(
 # --- derive: exact central path under $BP3_DESKS_DIR/<repo>-<hash8>/runs/... ---
 out=$(wt derive demo node-a R1)
 p0=$(echo "$out" | jq -r '.path')
@@ -699,6 +701,9 @@ git commit -qam 'change'
 if out=$(book handoff --commit "$(git rev-parse HEAD)" --prepare-grades --reason test); then fail "lost declaration"; fi
 jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
 
+) &
+desks_pid=$!
+
 # Interrupt the actual wave writer at both Git boundaries. No DB edits,
 # production fault flags or test-only allocation path.
 (
@@ -815,7 +820,7 @@ case " $* " in
     if test -n "$replace" && test "$2" = "$replace/desk"; then
       "$real" "$@" || exit 1
       test -f "$admin/locked" && test -f "$admin/HEAD.lock" && test -f "$admin/index.lock" || exit 1
-      mv "$2" "$replace/original" && mv "$replace/other" "$2"
+      mv "$2" "$replace/original" && "$real" -C "$replace/other" worktree move "$replace/linked" "$2"
       exit $?
     fi ;;
   *' worktree list --porcelain -z '*)
@@ -940,7 +945,7 @@ EOF
   fi
   wait "$holder"
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
-  grep -q preserve "$dir"/.dispose-*/files/private.ignored
+  grep -q preserve "$dir/desk/private.ignored"
   test -f "$dir"/.dispose-*/registration
   abandon_review
   if PATH="$work/review-bin:$PATH" real="$real" edit="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
@@ -998,23 +1003,23 @@ EOF
 
   abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
-  git worktree add -q --detach "$dir/other" master
-  foreign=$(git -C "$dir/other" rev-parse --absolute-git-dir)
-  echo staged >"$dir/other/notes"
-  git -C "$dir/other" add notes
-  echo unstaged >"$dir/other/notes"
+  git clone -q --local . "$dir/other"
+  git -C "$dir/other" worktree add -q --relative-paths --detach "$dir/linked" HEAD
+  foreign=$(git -C "$dir/linked" rev-parse --absolute-git-dir)
+  echo staged >"$dir/linked/notes"
+  git -C "$dir/linked" add notes
+  echo unstaged >"$dir/linked/notes"
   if PATH="$work/review-bin:$PATH" real="$real" replace="$dir" admin="$admin" "$review_bin" "${wave[@]}" >"$work/refused"; then
     fail "accepted raw checkout replacement"
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
   test "$admin" = "$(git -C "$dir/original" rev-parse --absolute-git-dir)"
   test -f "$admin/locked" && test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
-  for archive in "$dir"/.dispose-*/files; do
-    test -f "$archive/.git" && test ! -e "$archive/../registration" || fail "split foreign registration"
-    test "$foreign" = "$(git -C "$archive" rev-parse --absolute-git-dir)"
-    test staged = "$(git -C "$archive" show :notes)"
-    grep -qx unstaged "$archive/notes"
-  done
+  git -C "$dir/other" worktree prune --expire now
+  test -f "$dir/desk/.git" && test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
+  test "$foreign" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  test staged = "$(git -C "$dir/desk" show :notes)"
+  grep -qx unstaged "$dir/desk/notes"
 
   review_gate
   "$review_bin" "${wave[@]}" >"$work/pending"
@@ -1057,6 +1062,11 @@ EOF
   grep -q 'HEAD.lock' "$dir/conflict"
   jq -e '.error.code=="E_STALE_WORLD"' "$work/result" >/dev/null
   "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="wave_pass")' >/dev/null
-)
+) &
+reviews_pid=$!
+rc=0
+wait "$desks_pid" || rc=1
+wait "$reviews_pid" || rc=1
+test "$rc" = 0 || fail "desk or review fixtures failed"
 
 echo "worktree tests: ok"
