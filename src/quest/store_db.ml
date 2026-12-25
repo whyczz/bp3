@@ -489,10 +489,9 @@ let create_node_in db ~repo_id ~quest ~node ~kind ~lane ~depends_on ~ts ~event =
       | Some _ -> insert_node_row_in db ~repo_id ~quest ~node ~kind ~lane ~depends_on ~ts ~event)
 
 let create_quest_with_nodes_in db ~repo_id ~slug ?map_slug ~goal_type ~depends_on ~ts ~quest_event
-    ?(validate=fun _ -> Ok ()) ~nodes () =
+    ~nodes () =
   let open Syntax.Result_syntax in
   with_tx_result db (fun db ->
-      let* () = validate db in
       let* q =
         insert_quest_row_in db ~repo_id ~slug ?map_slug ~goal_type ~depends_on ~ts
           ~event:quest_event ()

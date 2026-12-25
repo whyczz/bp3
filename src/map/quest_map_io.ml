@@ -1333,8 +1333,11 @@ let prepare_terminal ~root ~quest ~base ~request ~seed ~desk expected =
       | Some s when s.map=slug && s.head=commit_sha && s.wave=wave && s.digest=expected.digest ->
           Ok s
       | _ -> conflict () in
-    let* start,reservation = Map_store.with_repo_write_r ~root (fun db repo_id ->
+    let* start,reservation,prior = Map_store.with_repo_write_r ~root (fun db repo_id ->
       let* s = current db repo_id in
+      let prior = Worktree.load_record_in db ~repo_id row.r_run in
+      let* () = if Option.is_some prior=(s.starts<>[]) then Ok ()
+        else Worktree.terminal_conflict row in
       let matches (e:Quest_map.map_event) = e.me_edge="wave_start" &&
         e.me_decider=Some "bp3.terminal" && e.me_quest=Some quest in
       match List.filter matches (Map_store.events_in db repo_id slug) with
@@ -1343,9 +1346,9 @@ let prepare_terminal ~root ~quest ~base ~request ~seed ~desk expected =
           Map_store.append_event_in db ~repo_id ~slug ~edge:"wave_start" ~wave ~quest
             ~commit_sha ~decider:"bp3.terminal" ~reason:binding ();
           let id = Int64.to_int (Sqlite3.last_insert_rowid db) in
-          Ok ({s with last_event=id},id)
+          Ok ({s with last_event=id},id,prior)
       | [e] when e.me_reason=binding && e.me_wave=Some wave && e.me_commit_sha=Some commit_sha ->
-          Ok (s,e.me_id)
+          Ok (s,e.me_id,prior)
       | _ -> conflict ()) in
     let validate db repo_id initialized =
       let* s = current db repo_id in
@@ -1367,7 +1370,7 @@ let prepare_terminal ~root ~quest ~base ~request ~seed ~desk expected =
           Ok ()
         end) in
     let+ result = Worktree.prepare_terminal ~root ~owner ~head:commit_sha
-      ~started:(start.starts<>[]) ~record row in
+      ~started:(start.starts<>[]) ~prior ~record row in
     Some result)
 
 let guard_wave ~root (wp:Quest_map.wave_plan_result) =

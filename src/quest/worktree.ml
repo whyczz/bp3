@@ -603,19 +603,21 @@ let load_record_file file =
     try record_of_json (Yojson.Safe.from_string (read_file_or file ""))
     with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None
 
+let load_record_in db ~repo_id run_id =
+  match
+    Db.query_rows db
+      "SELECT run_id, quest, node, path, ref_name, detached, created_ts \
+       FROM desks WHERE repo_id = ? AND run_id = ?;"
+      [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]
+  with
+  | row :: _ -> Some (record_of_sql row)
+  | [] -> None
+
 let load_record run_id =
   if not (valid_run_id run_id) then None
   else
-    let from_db =
-      with_desks_read ~default:None (fun db repo_id ->
-          match
-            Db.query_rows db
-              "SELECT run_id, quest, node, path, ref_name, detached, created_ts \
-               FROM desks WHERE repo_id = ? AND run_id = ?;"
-              [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]
-          with
-          | row :: _ -> Some (record_of_sql row)
-          | [] -> None) in
+    let from_db = with_desks_read ~default:None (fun db repo_id ->
+      load_record_in db ~repo_id run_id) in
     match from_db with
     | Some _ as hit -> hit
     | None ->
@@ -888,8 +890,7 @@ let terminal_conflict r =
 let vacant_terminal ~root r =
   try ignore (Unix.lstat r.r_path); terminal_conflict r
   with Unix.Unix_error (Unix.ENOENT,_,_) ->
-    if load_record r.r_run=None &&
-       git_in root ["show-ref";"--verify";"--quiet";"refs/heads/"^r.r_ref]=("",1)
+    if git_in root ["show-ref";"--verify";"--quiet";"refs/heads/"^r.r_ref]=("",1)
     then Ok () else terminal_conflict r
   | Unix.Unix_error _ -> terminal_conflict r
 
@@ -921,12 +922,56 @@ let finish_terminal ~common ~owner r =
         let inode file = let s = Unix.lstat file in s.st_dev,s.st_ino in
         (try Unix.link ~follow:false src dst with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
         if inode src<>lock_id || inode dst<>lock_id then terminal_conflict r
-        else (Unix.unlink src; Ok ())
+        else begin
+          (* The transaction can commit just before the writer dies. *)
+          List.iter (fun name ->
+            let path = Filename.concat admin name in
+            try if inode path=lock_id then Unix.unlink path
+            with Unix.Unix_error (Unix.ENOENT,_,_) -> ()) ["HEAD.lock";"index.lock"];
+          if inode src<>lock_id then terminal_conflict r else (Unix.unlink src; Ok ())
+        end
       with Unix.Unix_error _ -> terminal_conflict r
 
-let prepare_terminal ~root ~owner ~head ~started ~record r =
+(* Hard links to the allocation marker are exclusive Git locks and also
+   crash evidence. Under desks.lock a retry can recognize our own links;
+   never remove a different inode, even if its contents match. *)
+let with_terminal_locks r (admin,_,_,_,lock_id) f =
+  let marker = Filename.concat admin "locked" in
+  let ours path =
+    try let s = Unix.lstat path in s.st_kind=Unix.S_REG && (s.st_dev,s.st_ino)=lock_id
+    with Unix.Unix_error _ -> false in
+  let lock name next =
+    let path = Filename.concat admin name in
+    let* () =
+      try
+        (try Unix.link ~follow:false marker path with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+        if ours path && ours marker then Ok () else terminal_conflict r
+      with Unix.Unix_error _ -> terminal_conflict r in
+    Fun.protect ~finally:(fun () -> if ours path then Unix.unlink path) next in
+  lock "HEAD.lock" (fun () -> lock "index.lock" f)
+
+let retire_terminal ~root ~common ~head ~identity ~check r =
+  let admin,admin_id,_,_,_ = identity and path = r.r_path in
+  let* dir = try Ok (Filename.temp_dir ~temp_dir:(Filename.dirname path)
+    ~perms:0o700 ".terminal-" "") with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
+  let* () = retire_review ~root ~path ~dir ~identity ~check in
+  (* Keep the prunable registration, including the old index, outside
+     Git's worktrees namespace. Never prune other missing checkouts. *)
+  let* () =
+    try
+      let s = Unix.lstat admin in
+      if (s.st_dev,s.st_ino)<>admin_id then terminal_conflict r else
+      let archive = Filename.temp_dir ~temp_dir:common ~perms:0o700 "bp3-retired-" "" in
+      Unix.rename admin (Filename.concat archive "registration");
+      Ok ()
+    with Unix.Unix_error _ | Sys_error _ -> terminal_conflict r in
+  if List.mem r.r_ref (checked_out_branches ()) ||
+     not (git_in_ok root ["update-ref";"--no-deref";"-d";"refs/heads/"^r.r_ref;head])
+  then terminal_conflict r else Ok ()
+
+let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
   let* common = common_dir_at root in
-  match started,load_record r.r_run with
+  match started,prior with
   | true,Some prior when {prior with r_created=r.r_created}=r ->
       let* () = finish_terminal ~common ~owner r in
       if git_in r.r_path ["symbolic-ref";"HEAD"]=("refs/heads/"^r.r_ref,0)
@@ -941,16 +986,14 @@ let prepare_terminal ~root ~owner ~head ~started ~record r =
                            "-b";r.r_ref;path;head] then Ok () else terminal_conflict r in
       let check () = terminal_identity ~common ~owner ~head r in
       let* identity = check () in
-      let* () = with_checkout_locks identity (fun () ->
+      let* () = with_terminal_locks r identity (fun () ->
         let validate () =
           let* current = check () in
           if current=identity then Ok () else terminal_conflict r in
         match record validate with
         | Ok () -> Ok ()
         | Error err when fresh ->
-            let* dir = try Ok (Filename.temp_dir ~temp_dir:(Filename.dirname path)
-              ~perms:0o700 ".terminal-" "") with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
-            let* () = retire_review ~root ~path ~dir ~identity ~check in
+            let* () = retire_terminal ~root ~common ~head ~identity ~check r in
             Error err
         | Error err -> Error err) in
       let+ () = finish_terminal ~common ~owner r in

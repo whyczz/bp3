@@ -742,10 +742,17 @@ terminal_cases() {
 set -eu
 stop() { kill -9 "$(cat "$base/pid")"; exit 1; }
 if test "$scenario" = reserve && test -f "$base/armed"; then stop; fi
+if test "$scenario" = locked; then
+  for lock in "$base"/repo/.git/worktrees/*/HEAD.lock; do
+    if test -f "$lock" && test -f "${lock%/*}/index.lock"; then stop; fi
+  done
+fi
 case " $* " in
   *' show-ref --verify --quiet refs/heads/quest/sink ') touch "$base/armed" ;;
   *' worktree add '*)
     case "$scenario" in
+      activation)
+        if PATH="$original" "$candidate" map start last >"$base/activation"; then exit 1; fi ;;
       seed) stop ;;
       allocate) "$real" "$@"; stop ;;
       cancel|dirty|drift)
@@ -762,13 +769,20 @@ esac
 exec "$real" "$@"
 GIT
   chmod +x "$work/start-bin/git"
-  for scenario in reserve seed allocate init cancel dirty drift foreign; do
+  for scenario in reserve seed allocate locked init cancel dirty drift foreign activation; do
     base="$work/start-$scenario"
     dir="$base/repo"
     mkdir "$base"; cp -R "$source" "$dir"
     cd "$dir"
     # shellcheck disable=SC2031 # Each child deliberately owns its own repository and ledger.
     export BP3_ROOT="$dir" BP3_DB="$base/db" BP3_DESKS_DIR="$base/desks"
+    if test "$scenario" = activation; then
+      original="$original_path" PATH="$work/start-bin:$PATH" real="$real" scenario="$scenario" \
+        candidate="$review_bin" base="$base" "$review_bin" worktree prepare --quest sink --base map/last >/dev/null
+      jq -e '.error.code=="E_STALE_WORLD"' "$base/activation" >/dev/null
+      "$review_bin" map r last | jq -e '.map_events==[]' >/dev/null
+      continue
+    fi
     "$review_bin" map start last >/dev/null
     run=$("$review_bin" worktree derive sink one R1 | jq -er .path)
     desk="${run%/runs/*}/quests/sink"
@@ -800,8 +814,21 @@ GIT
         fi
         case "$scenario" in
           dirty) grep -q keep "$desk/local"; continue ;;
-          drift|cancel) test ! -e "$desk"; continue ;;
-          allocate) test -f "$desk/.git" ;;
+          drift|cancel)
+            test ! -e "$desk"
+            if git show-ref --verify --quiet refs/heads/quest/sink; then fail "stranded branch"; fi
+            if test "$scenario" = cancel; then continue; fi
+            git reset --hard -q master ;;
+          locked)
+            admin=$(git -C "$desk" rev-parse --absolute-git-dir)
+            test "$admin/HEAD.lock" -ef "$admin/locked"
+            test "$admin/index.lock" -ef "$admin/locked" ;;
+          allocate)
+            admin=$(git -C "$desk" rev-parse --absolute-git-dir)
+            echo foreign >"$admin/index.lock"
+            if "$review_bin" "${start[@]}" >/dev/null; then fail "ignored foreign lock"; fi
+            grep -q foreign "$admin/index.lock"
+            rm "$admin/index.lock" ;;
           *) test ! -e "$desk" ;;
         esac ;;
     esac

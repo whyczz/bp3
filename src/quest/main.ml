@@ -84,6 +84,14 @@ let resolve_create_base_sha ~quest fl =
       | Some sha -> Some sha
       | None -> resolve_commit "HEAD")
 
+(* Activation and ordinary allocation must never cross. Terminal racers
+   queue here before taking desks.lock; activation itself stays nonblocking. *)
+let with_membership f =
+  match git_common_dir () with
+  | None -> f ()
+  | Some _ -> unwrap_cli_result (Map_store.with_membership_lock ~root:(current_root ())
+      (fun () -> Ok (f ())))
+
 let do_quest_create quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
@@ -114,6 +122,23 @@ let maybe_record_map_quest_started ~root ~quest = function
           (Map_store.record_quest_started ~root ~slug:mslug ~quest
              ?commit_sha:(resolve_commit b) ())
   | _ -> ()
+
+let seed_terminal ~quest ~qtype ~qdeps ~quest_event ~node_seeds map_slug validate =
+  let open Syntax.Result_syntax in
+  let ts = quest_event.Store_db.ne_ts in
+  let* () = Store.with_repo_write_r (fun db repo_id ->
+    Store_db.with_tx_result db (fun db ->
+      let* () = validate db repo_id in
+      let* _ = Store_db.insert_quest_row_in db ~repo_id ~slug:quest ~map_slug
+        ~goal_type:qtype ~depends_on:qdeps ~ts ~event:quest_event () in
+      let insert acc (s:Store_db.node_seed) =
+        let* () = acc in
+        let+ _ = Store_db.insert_node_row_in db ~repo_id ~quest ~node:s.ns_node ~kind:s.ns_kind
+          ~lane:s.ns_lane ~depends_on:s.ns_depends_on ~ts ~event:s.ns_event in () in
+      List.fold_left insert (Ok ()) node_seeds)) in
+  set_active_hint ~quest;
+  bump_statusline ~quest ~seq:1;
+  Ok ()
 
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
@@ -218,14 +243,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
           ~quest_event ~nodes:node_seeds ());
         None
     | Some start ->
-        let seed map_slug validate =
-          let open Syntax.Result_syntax in
-          let+ _ = Store.with_repo_write_r (fun db repo_id ->
-            Store_db.create_quest_with_nodes_in db ~repo_id ~slug:quest ~map_slug ~goal_type:qtype
-              ~validate:(fun db -> validate db repo_id) ~depends_on:qdeps ~ts:quest_event.ne_ts
-              ~quest_event ~nodes:node_seeds ()) in
-          set_active_hint ~quest;
-          bump_statusline ~quest ~seq:1 in
+        let seed = seed_terminal ~quest ~qtype ~qdeps ~quest_event ~node_seeds in
         unwrap_cli_result (Quest_map_io.prepare_terminal ~root:(current_root ()) ~quest
           ~base:fl.base ~request:(`Create (raw,false)) ~seed ~desk:fl.prepare_desk start) in
   let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
@@ -2051,7 +2069,7 @@ let guard_writer args =
       guard_raw_desk ~branch:None ~path ~quest:(if commit=None then Some quest else None)
   | _ -> Ok ()
 
-let run_worktree_cmd rest =
+let run_worktree_locked rest =
   match rest with
   | "prepare" :: "--quest" :: quest :: flags ->
       check_creatable quest;
@@ -2093,6 +2111,12 @@ let run_worktree_cmd rest =
       let v = Worktree.run rest in
       print_verdict ~fmt:"json" v;
       0
+
+let run_worktree_cmd rest =
+  match rest with
+  | "prepare" :: "--map" :: _ -> run_worktree_locked rest
+  | ("create"|"prepare")::_ -> with_membership (fun () -> run_worktree_locked rest)
+  | _ -> run_worktree_locked rest
 
 let do_harness = function
   | [] -> print_string help_harness; 0
@@ -2563,7 +2587,7 @@ let run_q argv =
            | "c", tail ->
                let (pos, fl) = split_flags tail in
                let fmt = resolve_q_fmt fl in
-               (match fl.file, pos with
+               with_membership (fun () -> match fl.file, pos with
                 | Some fpath, [] ->
                     let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt v; 0
                 | Some fpath, [quest] ->

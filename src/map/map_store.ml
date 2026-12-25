@@ -443,18 +443,21 @@ let check_can_start ~root ~slug ~base =
 (* Activation and release must not cross between the last membership
    read and recording promotion. Use one nonblocking lock across worktrees,
    outside SQLite and independent of the nested desk cleanup lock. *)
-let with_promotion_lock ~root f =
+let with_repository_lock ~mode ~root f =
   let* common = Worktree.common_dir_at root in
   let* fd =
     try
       let path = Filename.concat common "bp3-promotion.lock" in
       let fd = Unix.openfile path [Unix.O_RDWR;Unix.O_CREAT;Unix.O_CLOEXEC] 0o600 in
-      (try Unix.lockf fd Unix.F_TLOCK 0; Ok fd
+      (try Unix.lockf fd mode 0; Ok fd
        with Unix.Unix_error (code,fn,arg) ->
          Unix.close fd; raise (Unix.Unix_error (code,fn,arg)))
     with Unix.Unix_error _ ->
       cli_error Names.e_stale_world (`Assoc []) "Cannot acquire repository promotion lock." 1 in
   Fun.protect ~finally:(fun () -> Unix.close fd) f
+
+let with_promotion_lock ~root f = with_repository_lock ~mode:Unix.F_TLOCK ~root f
+let with_membership_lock ~root f = with_repository_lock ~mode:Unix.F_LOCK ~root f
 
 let upstream events =
   List.find_map (fun e -> match e.Quest_map.me_edge,e.me_decider with
@@ -539,6 +542,10 @@ let record_quest_started ~root ~slug ~quest ?commit_sha () : (unit, cli_err) res
         match get_map_in db ~repo_id slug with
         | Some r when r.mr_status = Quest_map.Map_active ->
             let* () = ensure_policy db ~repo_id ~root ~slug r in
+            let* pin = policy_of_events slug (events_in db repo_id slug) in
+            let* () = match pin with
+              | Some p when p.terminal=quest -> invalid slug "Terminal starts require a reservation"
+              | _ -> Ok () in
             append_event_in db ~repo_id ~slug ~edge:"quest_started"
               ~wave:r.mr_current_wave ~quest ?commit_sha ~decider:"auto"
               ~reason:"quest desk started on map branch" ();
