@@ -1951,7 +1951,8 @@ let prepare_map_desk ~root slug flags =
   let* new_branch = Map_store.check_can_start ~root ~slug ~base:commit in
   let branch = Layout.map_branch slug in
   let* desk = Worktree.do_prepare_map ~base:commit slug in
-  match Map_store.start_if_needed ~root ~slug ~branch with
+  let allocation = if new_branch then Some commit else None in
+  match Map_store.start_if_needed ~allocation ~root ~slug ~branch with
   | Ok () -> Ok desk
   | Error refusal ->
       let* tip = Map_store.fresh_tip ~root branch in
@@ -1976,7 +1977,9 @@ let record_map_hooks_for_desk rest =
 let run_worktree_cmd rest =
   match rest with
   | "prepare" :: "--map" :: slug :: flags when valid_slug slug ->
-      let v = unwrap_cli_result (prepare_map_desk ~root:(current_root ()) slug flags) in
+      let root = current_root () in
+      let v = unwrap_cli_result (Map_store.with_promotion_lock ~root (fun () ->
+        prepare_map_desk ~root slug flags)) in
       print_verdict ~fmt:"json" v;
       0
   | "list" :: lrest ->
@@ -2791,7 +2794,7 @@ let run argv =
           pd_retry_commands = s.rds_retry_commands;
           pd_detail = s.rds_detail;
         } in
-      Release_io.run
+      Release_io.run ~fence:Map_store.with_promotion_lock
         ~guard:(Map_release_io.guard_alternate ~except:None)
         ~on_map:(Map_release_io.run ~on_release_deploy)
         ~on_release_deploy rest id

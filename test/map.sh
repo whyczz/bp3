@@ -546,6 +546,22 @@ EOF
   BP3_DECIDER=human proof_cmd q q1 n av e approve --reason fixture >/dev/null
   proof_cmd map start ordinary >/dev/null
   proof_cmd release --map ordinary --dry-run | jq -e '.promoted_quests==["q1"]' >/dev/null
+  mkdir "$work/activation"
+  cat >"$work/activation/git" <<'EOF'
+#!/bin/sh
+case " $* " in
+  *' update-ref --stdin '*)
+    "$candidate" map start reviewed >"$activation" </dev/null
+    exit 1 ;;
+esac
+exec "$real" "$@"
+EOF
+  chmod +x "$work/activation/git"
+  real=$(command -v git)
+  PATH="$work/activation:$PATH" real="$real" candidate="$bin" activation="$cap/raced" \
+    BP3_DECIDER=human refused proof_cmd release --map ordinary --no-gh --no-deploy
+  jq -e '.error.code=="E_STALE_WORLD"' "$cap/raced" >/dev/null
+  proof_cmd map r reviewed | jq -e '.map_events==[]' >/dev/null
   proof_cmd map start reviewed >/dev/null
   refused proof_cmd release --map ordinary --dry-run
 ) &
@@ -1684,6 +1700,21 @@ done
   ! git show-ref --verify --quiet refs/heads/map/pin || fail "residual branch"
   [ "$(git worktree list --porcelain | grep -c '^worktree ')" = 1 ] || fail "residual desk"
   "$bin" harness desk list | jq -e '.worktrees==[]' >/dev/null
+
+  # An approved upstream advance before first allocation is not map work.
+  late_pin() { env BP3_DB="$work/late.sqlite" "$bin" "$@"; }
+  late_pin map start pin >/dev/null
+  git commit -q --allow-empty -m unrelated
+  tip=$(git rev-parse HEAD)
+  next=$(git commit-tree "$tip^{tree}" -p "$tip" -m next)
+  late_pin release --commit "$next" --dry-run | jq -e '.ok' >/dev/null
+  late_desk=$(late_pin harness desk prepare --map pin --base master | jq -er .path)
+  late_pin release --commit "$next" --dry-run | jq -e '.ok' >/dev/null
+  git -C "$late_desk" commit -q --allow-empty -m protected
+  if late_pin release --commit "$(git rev-parse map/pin)" --dry-run >"$work/denied"; then
+    fail "released protected delayed allocation"
+  fi
+  jq -e '.error.code=="E_NOT_READY"' "$work/denied" >/dev/null
 )
 wait "$proof_pid"
 echo "map suite: ok"

@@ -119,9 +119,19 @@ let guard_alternate ~except ~root ~quests ~tips:proposed ~target =
             Store_db.read_node_events_in db ~repo_id ~quest ~node:n.Store_db.n_node
             |> List.filter_map (fun e ->
               if e.Store_db.ev_edge="handoff" then e.ev_commit_sha else None))) members in
-        let protected = List.sort_uniq String.compare (tips @ merges @ revisions) in
-        let* separate = disjoint_since ~root ~slug ~baseline:p.revision protected proposed in
-        if separate then Ok () else refuse () in
+        let baseline = Option.value (Map_store.upstream events) ~default:p.revision in
+        let* separate = disjoint_since ~root ~slug ~baseline
+            (List.sort_uniq String.compare (tips @ merges @ revisions)) proposed in
+        if not separate then refuse () else
+        (* Even a recorded upstream cannot exempt actual handoffs or merges. *)
+        let check acc commit =
+          let* () = acc in
+          let* shared = Quest_map_io.ancestry ~root commit baseline in
+          if not shared then Ok () else
+          let* clean = disjoint_since ~root ~slug ~baseline:p.revision [commit] proposed in
+          if clean then Ok () else refuse () in
+        if baseline=p.revision then Ok () else
+          List.fold_left check (Ok ()) (List.sort_uniq String.compare (merges @ revisions)) in
   Map_store.with_repo_read_r ~root ~default:(Ok ()) (fun db repo_id ->
     List.fold_left (inspect db repo_id) (Ok ()) (Map_store.active_in db repo_id))
   |> Result.join

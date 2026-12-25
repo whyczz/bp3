@@ -366,7 +366,41 @@ let check_can_start ~root ~slug ~base =
       let* _ = resolve_policy ~base ~root ~slug ~branch ~allow_pin:(existing = None) events in
       Ok (source = None)
 
-let start_map ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) result =
+(* Activation and release must not cross between the last membership
+   read and recording promotion. Use one nonblocking lock across worktrees,
+   outside SQLite and independent of the nested desk cleanup lock. *)
+let with_promotion_lock ~root f =
+  let* common = Worktree.common_dir_at root in
+  let* fd =
+    try
+      let path = Filename.concat common "bp3-promotion.lock" in
+      let fd = Unix.openfile path [Unix.O_RDWR;Unix.O_CREAT;Unix.O_CLOEXEC] 0o600 in
+      (try Unix.lockf fd Unix.F_TLOCK 0; Ok fd
+       with Unix.Unix_error (code,fn,arg) ->
+         Unix.close fd; raise (Unix.Unix_error (code,fn,arg)))
+    with Unix.Unix_error _ ->
+      cli_error Names.e_stale_world (`Assoc []) "Cannot acquire repository promotion lock." 1 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) f
+
+let upstream events =
+  List.find_map (fun e -> match e.Quest_map.me_edge,e.me_decider with
+    | "wave_start",Some "bp3.upstream" -> e.me_commit_sha
+    | _ -> None) events
+
+(* A late first allocation can start from a newer approved target. Never
+   infer that boundary from today's moving target or a pre-existing branch. *)
+let allocation_base ~root ~slug ~allocation events policy =
+  match policy,allocation with
+  | Some p,Some base when base<>p.revision && upstream events=None &&
+      List.for_all (fun e -> e.Quest_map.me_edge="start" || e.me_decider=Some "bp3.policy") events ->
+      let* target = fresh_tip ~root p.target in
+      let* source = fresh_tip ~root (Layout.map_branch slug) in
+      if target<>Some base || source<>Some base then Ok None else
+      let+ missing = git_read root slug ["rev-list";"--max-count=1";p.revision;"--not";base;"--"] in
+      if missing="" then Some base else None
+  | _ -> Ok None
+
+let start_locked ~allocation ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
       let row = get_map_in db ~repo_id slug in
       let events = events_in db repo_id slug in
@@ -377,7 +411,11 @@ let start_map ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, 
           if policy <> None && (r.mr_branch <> branch || source = None) then
             invalid slug "Bootstrap requires the recorded map branch"
           else (
+            let* base = allocation_base ~root ~slug ~allocation events policy in
             pin_in db ~repo_id ~slug ~wave:r.mr_current_wave events policy;
+            Option.iter (fun commit_sha ->
+              append_event_in db ~repo_id ~slug ~edge:"wave_start" ~wave:r.mr_current_wave
+                ~commit_sha ~decider:"bp3.upstream" ~reason:"Verified allocation target" ()) base;
             Ok (r, true))
       | Some r ->
           illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
@@ -405,11 +443,15 @@ let start_map ~explicit ~root ~slug ~branch ~decider ~reason : (map_row * bool, 
             } in
           Ok (r, false))
 
-let start_if_needed ~root ~slug ~branch : (unit, cli_err) result =
+let start_map ~explicit ~root ~slug ~branch ~decider ~reason =
+  with_promotion_lock ~root (fun () ->
+    start_locked ~allocation:None ~explicit ~root ~slug ~branch ~decider ~reason)
+
+let start_if_needed ~allocation ~root ~slug ~branch : (unit, cli_err) result =
   let map_file =
     Filename.concat (Filename.concat (Filename.concat root Layout.maps_dir) slug) Layout.map_file in
   if Sys.file_exists map_file && not (Sys.is_directory map_file) then
-    let+ _ = start_map ~explicit:false ~root ~slug ~branch ~decider:"auto" ~reason:"desk prepare --map" in
+    let+ _ = start_locked ~allocation ~explicit:false ~root ~slug ~branch ~decider:"auto" ~reason:"desk prepare --map" in
     ()
   else Ok ()
 

@@ -1115,8 +1115,7 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
     | None, None -> "chore(release): " ^ subject in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let run_result ~guard ?on_map ?on_release_deploy argv id : (int, cli_err) result =
-  let* opts = parse_args argv in
+let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err) result =
   if opts.help then (print_string help_release; Ok 0)
   else if opts.map <> None then
     let* () =
@@ -1603,5 +1602,9 @@ let run_result ~guard ?on_map ?on_release_deploy argv id : (int, cli_err) result
       end in
     try_release 1
 
-let run ~guard ?on_map ?on_release_deploy argv id =
-  unwrap_cli_result (run_result ~guard ?on_map ?on_release_deploy argv id)
+let run ~fence ~guard ?on_map ?on_release_deploy argv id =
+  let execute opts () = run_result ~guard ?on_map ?on_release_deploy opts id in
+  unwrap_cli_result (
+    let* opts = parse_args argv in
+    if opts.help || opts.dry_run || opts.publish_only then execute opts ()
+    else fence ~root:(current_root ()) (execute opts))
