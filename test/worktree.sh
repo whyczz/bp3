@@ -839,6 +839,17 @@ case " $* " in
       exit $?
     fi ;;
   *' worktree list --porcelain -z '*)
+    if test -n "$rewrite"; then
+      # A writer can retain an open pointer across the rename. Rewrite
+      # the same inode after validation; no replacement via mv.
+      mv "$rewrite/linked/.git" "$rewrite/linked/notes" "$rewrite/desk/" || exit 1
+      "$real" -C "$rewrite/other" worktree repair "$rewrite/desk" >/dev/null || exit 1
+      for pointer in "$rewrite"/.dispose-*/registration; do
+        test -f "$pointer" || exit 1
+        cat "$rewrite/desk/.git" >"$pointer" || exit 1
+      done
+      mv "$rewrite/desk/.git" "$rewrite/old-pointer" || exit 1
+    fi
     if test -n "$held"; then
       touch "$held/write"
       await_file "$held/written"
@@ -1026,7 +1037,7 @@ EOF
   grep -q index.lock "$dir/conflict"
   test ! -e "$dir/desk"
 
-  for nested in no yes pointer regular; do
+  for nested in no yes pointer regular rewrite; do
   abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
   git clone -q --local . "$dir/other"
@@ -1035,7 +1046,14 @@ EOF
   echo staged >"$dir/linked/notes"
   git -C "$dir/linked" add notes
   echo unstaged >"$dir/linked/notes"
-  if PATH="$work/review-bin:$PATH" real="$real" replace="$dir" admin="$admin" nested="$nested" "$review_bin" "${wave[@]}" >"$work/refused"; then
+  replace="$dir"
+  rewrite=
+  if test "$nested" = rewrite; then
+    replace=
+    rewrite="$dir"
+    pointer_id=$(inode "$dir/desk/.git")
+  fi
+  if PATH="$work/review-bin:$PATH" real="$real" replace="$replace" rewrite="$rewrite" admin="$admin" nested="$nested" "$review_bin" "${wave[@]}" >"$work/refused"; then
     fail "accepted raw checkout replacement"
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
@@ -1045,7 +1063,11 @@ EOF
     original="$dir/desk"
     replacement="$dir/desk/nested/new"
   fi
-  if test "$nested" = pointer || test "$nested" = regular; then
+  if test "$nested" = rewrite; then
+    test "$pointer_id" = "$(inode "$dir/desk/.git")" || fail "lost rewritten registration"
+    test "$pointer_id" = "$(inode "$dir"/.dispose-*/registration)"
+    cmp "$dir/old-pointer" "$replacement/.git"
+  elif test "$nested" = pointer || test "$nested" = regular; then
     if test "$nested" = pointer; then replacement="$dir/desk/.git/new"; fi
     grep -Fx "gitdir: $admin" "$dir/pointer" >/dev/null
     test -f "$dir"/.dispose-*/registration
@@ -1054,7 +1076,8 @@ EOF
     test "$admin" = "$(git -C "$original" rev-parse --absolute-git-dir)"
     test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
   fi
-  test -f "$admin/locked" && test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
+  if test "$nested" != rewrite; then test -f "$admin/locked" || fail "lost owner lock"; fi
+  test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
   git -C "$dir/other" worktree prune --expire now
   test -f "$replacement/.git" || fail "split foreign registration"
   test "$foreign" = "$(git -C "$replacement" rev-parse --absolute-git-dir)"

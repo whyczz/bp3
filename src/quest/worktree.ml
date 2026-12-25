@@ -135,7 +135,7 @@ let with_checkout_locks (admin,_,_,_,_) f =
    Never ask Git to recursively unlink review files. Retain the snapshot
    alongside the coordinator's captures and leave the registration prunable.
    Compare across the scan and retirement to surface late writers. *)
-let review_manifest ?registration path =
+let review_manifest ?registration ?(rel=".") path =
   let changed file = raise (Sys_error file) in
   let regular file s =
     (* A replaced FIFO must not block an open, nor may a symlink swap
@@ -169,7 +169,7 @@ let review_manifest ?registration path =
     let metadata = if rel="." then None else Some (s.st_size,s.st_mtime) in
     (rel,s.st_kind,s.st_dev,s.st_ino,s.st_perm,metadata,contents)::acc in
   try
-    let entries = walk "." path [] in
+    let entries = walk rel path [] in
     let entries = match registration with
       | None -> entries
       | Some file -> walk "./.git" file entries in
@@ -206,16 +206,20 @@ let retire_review ~root ~path ~dir ~identity ~check =
      a directory swapped for a leaf after the inode comparison. *)
   let children dir = List.filter (fun (rel,_,_,_,_,_,_) ->
     rel<>"." && Filename.dirname rel=dir) manifest in
+  let pointer_matches () =
+    let pointer = List.filter (fun (rel,_,_,_,_,_,_) -> rel="./.git") manifest in
+    review_manifest ~rel:"./.git" registration = Ok pointer in
+  let restore name dest =
+    (* Link never replaces a newer occupant. Keep the retained link
+       for inspection even if the original path is now busy. *)
+    Unix.link ~follow:false dest name;
+    refuse () in
   let retain_leaf ?(validate=fun () -> true) name dest expected =
     Unix.close (Unix.openfile dest [Unix.O_CREAT;Unix.O_EXCL;Unix.O_WRONLY] 0o600);
     if not (validate ()) || inode name<>expected then refuse () else begin
       Unix.rename name dest;
-      if inode dest=expected then Ok () else begin
-        (* Restore a raced leaf at the pinned parent without replacing
-           a newer occupant. Keep the retained link for inspection. *)
-        Unix.link ~follow:false dest name;
-        refuse ()
-      end
+      if inode dest=expected && (dest<>registration || pointer_matches ())
+      then Ok () else restore name dest
     end in
   let rec retain (rel,kind,dev,ino,_,_,_) =
     let name = Filename.basename rel and dest = Filename.concat archive rel in
@@ -250,10 +254,12 @@ let retire_review ~root ~path ~dir ~identity ~check =
     with Unix.Unix_error _ | Sys_error _ -> refuse () in
   let leaves = List.filter (fun (_,kind,_,_,_,_,_) -> kind<>Unix.S_DIR) in
   let verify () =
-    let* retained = review_manifest ~registration archive in
-    try
-      if inode path=directory && Sys.readdir path=[||] && leaves retained=leaves manifest
-      then Ok () else refuse ()
+    let retained = review_manifest ~registration archive in
+    try with_cwd_opt (Some path) (fun () ->
+      if inode "."<>directory then refuse ()
+      else if not (pointer_matches ()) then restore ".git" registration
+      else if Sys.readdir "."=[||] && Result.map leaves retained=Ok (leaves manifest)
+      then Ok () else refuse ())
     with Unix.Unix_error _ | Sys_error _ -> refuse () in
   let* () = verify () in
   let* () =
@@ -270,8 +276,8 @@ let retire_review ~root ~path ~dir ~identity ~check =
     | [] -> true
     | field::rest when field="worktree "^path -> prunable rest
     | _::rest -> retired rest in
+  let* () = verify () in
   if rc=0 && retired (String.split_on_char '\000' listing) then
-    let* () = verify () in
     (try Unix.rmdir path; missing path with Unix.Unix_error _ -> refuse ())
   else refuse ()
 
