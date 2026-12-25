@@ -149,7 +149,7 @@ EOF
   }
   seal() {
     local digest
-    digest=$(shasum -a 256 "$evidence_dir/gate.json" | awk '{print $1}')
+    digest=$(openssl dgst -sha256 <"$evidence_dir/gate.json" | awk '{print $NF}')
     jq --arg hash "$digest" '{binding,files:{"gate.json":$hash}}' "$cap/open" >"$evidence_dir/retained.json"
   }
   capture() {
@@ -336,7 +336,7 @@ EOF
     opening
     capture
     jq '{binding,revision:.candidate.source,baseline:.candidate.reference,series:[]}' "$cap/open" >"$evidence_dir/checks.json"
-    jq --arg hash "$(shasum -a 256 "$evidence_dir/checks.json" | awk '{print $1}')" \
+    jq --arg hash "$(openssl dgst -sha256 <"$evidence_dir/checks.json" | awk '{print $NF}')" \
       '.files["checks.json"]=$hash' "$evidence_dir/retained.json" >"$cap/combined"
     mv "$cap/combined" "$evidence_dir/retained.json"
     jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$cap/open" >"$index"
@@ -392,8 +392,8 @@ EOF
         findings:(if $mode=="block" then [{severity:"major",rule:"red-chair.interaction",
         mechanical:false,owner_class:false,detail:"terminal does not read source"}] else [] end)}}' \
       "$cap/pending" >"$evidence_dir/review.json"
-    jq --arg a "$(shasum -a 256 "$evidence_dir/dispatch.json" | awk '{print $1}')" \
-       --arg b "$(shasum -a 256 "$evidence_dir/review.json" | awk '{print $1}')" \
+    jq --arg a "$(openssl dgst -sha256 <"$evidence_dir/dispatch.json" | awk '{print $NF}')" \
+       --arg b "$(openssl dgst -sha256 <"$evidence_dir/review.json" | awk '{print $NF}')" \
        '{binding,files:{"dispatch.json":$a,"review.json":$b}}' "$cap/open" >"$evidence_dir/review-retained.json"
     jq '{attempt,phase:"review",review:"review.json"}' "$cap/open" >"$index"
   }
@@ -420,6 +420,10 @@ EOF
   refused attempt
   review drift ship
   refused attempt
+  fi
+  # Keep the lost-dispatch chain together in the recovery repo. Its
+  # successful challenge below proves a fresh identity can still ship.
+  if [[ $scenario == recovery ]]; then
   review lostlaunch block
   mv "$evidence_dir/dispatch.json" "$cap/lost"
   refused attempt
@@ -493,6 +497,45 @@ GIT
   fi
   promote() { BP3_DECIDER=human proof_cmd release --map proof --no-gh "$@"; }
   if [[ $scenario == install ]]; then
+    # Exercise restored refs before the clean owner-only install.
+    unrelated=$(git commit-tree "$approved^{tree}" -p "$approved" -m unrelated)
+  git switch -q --detach "$sha"
+  git branch -f map/proof "$sha^"
+  refused promote --no-deploy
+  git branch -f map/proof "$sha"
+  git switch -q map/proof
+  refused preview
+  refused promote --no-deploy
+  review restored-source ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
+  # Return a genuinely displaced ref value, restoring the branch BEFORE
+  # bp3 receives it. Error settlement must not trust a second observation.
+  mkdir "$cap/interpose"
+  cat >"$cap/interpose/git" <<'GIT'
+#!/bin/sh
+set -eu
+case " $* " in
+  *' for-each-ref '*' refs/heads/master ')
+    if mkdir "$barrier" 2>/dev/null; then
+      "$real" update-ref refs/heads/master "$moved" "$base"
+      observed=$("$real" "$@")
+      "$real" update-ref refs/heads/master "$base" "$moved"
+      printf '%s\n' "$observed"
+      exit 0
+    fi ;;
+esac
+exec "$real" "$@"
+GIT
+  chmod +x "$cap/interpose/git"
+  real=$(command -v git)
+  PATH="$cap/interpose:$PATH" real="$real" moved="$unrelated" base="$approved" barrier="$cap/moved" \
+    refused promote --no-deploy
+  test -d "$cap/moved"
+  test "$(git rev-parse master)" = "$approved"
+  refused preview
+  refused promote --no-deploy
+  review after-restoration ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
     git branch -D master >/dev/null
     refused promote --no-deploy
     git branch master "$approved"
@@ -598,43 +641,6 @@ HOOK
   jq -e '.error.code=="E_NOT_FAST_FORWARD"' "$cap/diverged" >/dev/null
   git branch -f master "$approved"
   proof_cmd map r proof | jq '.map_events' | cmp "$cap/events" -
-  git switch -q --detach "$sha"
-  git branch -f map/proof "$sha^"
-  refused promote --no-deploy
-  git branch -f map/proof "$sha"
-  git switch -q map/proof
-  refused preview
-  refused promote --no-deploy
-  review restored-source ship
-  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
-  # Return a genuinely displaced ref value, restoring the branch BEFORE
-  # bp3 receives it. Error settlement must not trust a second observation.
-  mkdir "$cap/interpose"
-  cat >"$cap/interpose/git" <<'GIT'
-#!/bin/sh
-set -eu
-case " $* " in
-  *' for-each-ref '*' refs/heads/master ')
-    if mkdir "$barrier" 2>/dev/null; then
-      "$real" update-ref refs/heads/master "$moved" "$base"
-      observed=$("$real" "$@")
-      "$real" update-ref refs/heads/master "$base" "$moved"
-      printf '%s\n' "$observed"
-      exit 0
-    fi ;;
-esac
-exec "$real" "$@"
-GIT
-  chmod +x "$cap/interpose/git"
-  real=$(command -v git)
-  PATH="$cap/interpose:$PATH" real="$real" moved="$unrelated" base="$approved" barrier="$cap/moved" \
-    refused promote --no-deploy
-  test -d "$cap/moved"
-  test "$(git rev-parse master)" = "$approved"
-  refused preview
-  refused promote --no-deploy
-  review after-restoration ship
-  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
   # Reject a real CAS under unchanged refs. The same pass cannot be replayed.
   hook=$(git rev-parse --git-path hooks/reference-transaction)
   printf '%s\n' '#!/bin/sh' "test \"\$1\" != prepared" >"$hook"
