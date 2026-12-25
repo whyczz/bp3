@@ -15,13 +15,19 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 
 No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current live map state onto `map/<slug>` and stops with Stage B E2E Wave Warden for the human. Re-invoke `/induct` (or `/induct-human-in-loop`) to run the next wave after disposing proposals.
 
-1. **Ensure map desk & hard-gate the wave:** run
+1. **Ensure map desk & hard-gate the wave:** check the approved target
+   Book. A reviewed map has an `integration` track with one terminal quest Q
+   depending transitively on every other member. Require the engine pin at
+   activation, not a candidate title or a flag. For an already active legacy
+   integration map see Bootstrap below **first**. Otherwise run
    `bp3 harness desk prepare --map <slug>` (auto-starts `<slug>` in
    `bp3.sqlite` `maps` without modifying `map.json`; or run
-   `bp3 map start <slug>` explicitly). Then run `bp3 map wave <slug>`.
+   `bp3 map start <slug>` explicitly). Then run `bp3 map wave <slug>`
+   (for reviewed maps use `bp3 map wave M --branch map/M`, M = slug).
    This is a hard gate: if `ok == false` (for example `E_OWNS_OVERLAP`,
    `E_CYCLE`, or `E_UNKNOWN_DEP`), stop and report the exact diagnostics.
-2. **Empty launchable check:** if `launchable` is empty, skip straight to
+2. **Empty launchable check:** if `launchable` is empty, reconcile in-flight
+   sessions and outstanding reviewed checks first; only then go to
    Step 7 (Stage B E2E Wave Warden) reporting `landed_in_map`,
    `waiting_promotion`, `manual_ready` (unlockable by owner via a paste-safe
    `bp3 map unlock <slug>` block), and `needs_framing`:
@@ -42,17 +48,28 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    `bp3 q c --file docs/quests/<q>/quest.json --prepare-desk --base map/<slug>`
    for uninitialized quests or
    `bp3 harness desk prepare --quest <q> --base map/<slug>` when already
-   initialized.
+   initialized. For terminal Q require the exact Book at proven map tip H,
+   all contributor merges and the prior wave pass at H. Example:
+   `bp3 q c Q --file docs/quests/Q/quest.json --prepare-desk --base map/M`.
+   Init alone (omit `--prepare-desk`, keep base) returns `dispatch:false`;
+   follow with `bp3 harness desk prepare --quest Q --base map/M`.
+   Retry interrupted preparation with identical inputs only. Launch Q
+   **only** on the first desk start returning `dispatch:true`. Lost reply
+   or already started? Check the existing session; never infer a launch
+   from readiness or desk existence. Park conflicts; never reset a desk.
 5. **Fan out parallel quest subagents (build + Stage A per-quest Warden):**
    read `bp3 map r <slug>` once before fanning out. When `.map.shared_context`
    is non-null, include `map.shared_context` (`prose`, `diagrams`, `metadata`)
    alongside `map.context` and `map.refs` (if non-empty) in every wave quest
    subagent's brief so parallel quest desks stay aligned on shared contracts
    from one self-contained `map.json`. Spawn one fresh subagent per
-   `launchable` quest in its own desk to run
+   `launchable` quest (terminal only with that grant) in its own desk to run
    `induct-quest` (unattended default; or under `/induct-human-in-loop` rails)
    through all ready nodes, followed immediately by **Stage A per-quest `/warden <q>`**
-   (recording `feedback.json`, eagerly applying bounded
+   recording `feedback.json`. On reviewed maps park code proposals for
+   graded nodes (see Correction); never apply ungraded fixes or substitute
+   owner judgment for a missing cold grader. On ordinary maps only, use
+   the existing Stage A policy (eagerly applying bounded
    `owns`-scoped fixes touching `<= 2` files strictly inside `q.owns` or
    tests — never `overlap_files` or governance paths `context.json`,
    `AGENTS.md`, `CLAUDE.md`, `skills/*` — verified with `execution.gate` and
@@ -69,7 +86,9 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    graded commit SHA stays preserved in git history), then record the merge
    in SQLite via
    `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
-   Resolve the repo's verification gate from `bp3 config`
+   On reviewed maps follow **Check the merge** below instead of the
+   ordinary gate; keep owned branches available for corrections.
+   On ordinary maps resolve the repo's verification gate from `bp3 config`
    (`repo_config.execution.gate`, sourced from `backpack.json` `execution.gate`,
    falling back to `make check-full` only when unset), run it once on
    `map/<slug>` after all wave merges land, record the wave pass via
@@ -102,6 +121,102 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
 ! BP3_DECIDER=human bp3 release \
   --map "$SLUG"
 ```
+
+## Reviewed maps: from merge to release
+
+**Bootstrap exception — engineering-blueprints only.** Use the prior trusted
+workflow to check Wave 3 at H and launch the terminal once. Freeze H through
+development. Before merging, after independent verification of the new build,
+switch writers once: explicitly run `bp3 map start M` at H to pin the approved
+policy. Match the one existing terminal start, desk, Book, branch ancestry
+and session to H; do **not** launch again. Replace the prior bare pass by
+running open → gate below for Wave 3 at H; require the next wave stays 4.
+Never import old proof or retroactively certify dispatch. Park on ambiguity.
+
+**Check the merge.** After all serial merges use clean `map/M` at S, with
+approved target tip T. For each phase call
+`bp3 map wave-pass M --wave W --commit S --reason WHY --evidence FILE`
+with the indicated strict JSON file. Retain actual results outside Git in
+the returned directory, exact names and bytes, no symlinks or extra keys.
+
+1. `{"phase":"open"}` → opening event ID A (`attempt`), binding, directory
+   and candidate. Verify S, T, topology, contributions and approved inputs.
+   Run the approved `candidate.gate` once on S (here `make check-full`, no
+   fallback or node receipt). Retain `gate.json` with attempt, binding,
+   command, exit, output, head_before, head_after, clean_before, clean_after.
+2. Terminal only: also run **all** inherited and local checks together on S.
+   Retain `checks.json` with binding, revision S, baseline
+   `candidate.reference` (not T), series including definition digests and
+   raw pairs; empty array only for verified absence. Seal the captures in
+   `retained.json`: opening binding and `files` mapping each filename to its
+   lowercase SHA-256. Submit
+   `{"phase":"gate","attempt":A,"gate":"gate.json","checks":"checks.json"}`
+   (substitute numeric A). Earlier waves use `checks:null` and get
+   `wave_pass`. Failed, noisy or missing evidence: no review or walkthrough.
+3. Terminal success → `review_pending`, **not** a pass. Only on
+   `dispatch:true` send the exact three-line prompt_stub, brief_path and
+   brief_digest to a fresh independent read-only red-chair leaf in the
+   returned detached desk. Never a writer, earlier grader or owner; no
+   rationale, prior verdict, tests, edits or state commands. Missing reviewer
+   parks the wave in either mode. Record `dispatch.json` at launch with
+   attempt, pending, opening binding, actual child_id and brief_digest.
+   Retain `review.json` with child_id, brief_digest and unedited child JSON
+   as answer (role, desk binding, assumption, independent interaction probe,
+   observation, anchored proof, uncertainty, findings, verdict). Seal just
+   those two files as above in `review-retained.json`. Submit
+   `{"phase":"review","attempt":A,"review":"review.json"}`.
+   Critical/major defeats any LGTM. Require terminal `wave_pass` and
+   `technical_eligibility:true`. This static challenge is the last technical
+   check; Stage B reports only. No release-time gate or merge.
+
+**Recovery.** Before dispatch, retry only the matching gate submission for
+a known interrupted desk allocation; require identical desk and brief.
+Never replay a grant. For ambiguous delivery retain launch evidence, supersede
+with a new opening and repeat gate, combined checks and a fresh review.
+Park unresolved identities, missing dispatch records or dirty desks; never
+clean foreign work. After refusal inspect the diagnostic. Recorded drift
+spends proof even if refs are restored: start over, including review.
+
+**Correction, not reading.** For an accepted fix stop promotion, retire the
+packet, require no live claim or outstanding attempt and verify independently
+approved scope: the pinned original standard code node uniquely names
+`correction:N` in notes, with full original acceptance, roles, tiers, checks
+and owns preserved. If coverage is not expressible, park for reviewed
+reframing. Run `bp3 q Q c N --kind code --depends-on ORIGINAL` to invalidate
+old proof before work (dependency alone orders, not inherits). Fast-forward
+the clean owned quest branch to S, never rebase or redispatch initialization.
+Hand off and cold-grade N normally. Merge its graded tip serially with
+`--no-ff` onto S and record
+`bp3 map merged M --quest Q --commit S2 --supersedes PREVIOUS_MERGE --reason WHY`.
+Repeat open → full gate + combined checks → fresh red chair on S2 in the
+same wave. Refresh the packet only on ship.
+
+**Optional walkthrough.** After ship offer a read-only packet for the exact
+`git diff T..S`, grouped by quest/node: key hunks, heading hints where
+available, concepts and estimated reading time. Skip commitless nodes.
+`bp3 code read Q N --commit C` describes a historical handoff, not S:
+check against the complete combined diff, label superseded lines and show
+integration-only changes separately. Include the full diff; use it alone
+if packet or anchors are missing. Link evidence and blockers separately.
+
+| Coordinator input | Action | Effect |
+| --- | --- | --- |
+| no reader | continue | no assignment or wait |
+| unfinished reading | continue | no acknowledgment due |
+| unanswered question | continue | answer separately; no correction |
+| explicit hold during gate | hold after check | finish the running check; stop before the next step |
+| outstanding hold | hold | carry across turns and handoff, even on success |
+| explicit resume | revalidate | check live refs, proof, attempt and blockers; continue only if current |
+| accepted correction | correct | retire the packet and follow the graded correction path |
+| explicit release approval | authorize | only for the exact current eligible preview, never while held |
+
+Only explicit pause holds coordination at the next safe boundary. Until
+explicit resume the hold takes precedence over all other rows: no advance
+or release instructions. These are coordinator actions, not chat parsing
+or reader state. Resume never authorizes release. Use Step 7 separately:
+match S, target ref/T, graph_digest, proof, stamp plan and preview_digest
+from a fresh dry-run. Require fast-forward and fresh owner authorization;
+park stale or ambiguous claims for reconciliation, never retry on new refs.
 
 ## Rules
 
