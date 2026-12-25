@@ -11,8 +11,9 @@ source "$root/test/grade-evidence.sh"
 [ -x "$bin" ] || { echo "build first: dune build src/quest/main.exe" >&2; exit 2; }
 
 work=$(mktemp -d)
+proof_pids=()
 cleanup() {
-  if [[ -n ${proof_pid:-} ]]; then wait "$proof_pid" 2>/dev/null || :; fi
+  for pid in "${proof_pids[@]:-}"; do wait "$pid" 2>/dev/null || :; done
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -78,7 +79,10 @@ git -C "$repo" add -A && git -C "$repo" commit -qm "init fixture"
 mkdir -p "$work/proof/docs/quests"
 cp -R "$repo/plans" "$work/proof/"
 cp -R "$repo/docs/quests/q1" "$repo/docs/quests/q2" "$work/proof/docs/quests/"
-(
+proof_cases() {
+  local scenario=$1 work="$work/$1"
+  mkdir -p "$work"
+  cp -R "$work/../proof" "$work/"
   set -euo pipefail
   proof_cmd() {
     HOME="$work/proof-home" BP3_DB="$work/${ledger:-proof}.sqlite" BP3_DESKS_DIR="$work/proof-desks" BP3_ROOT="$PWD" "$bin" "$@"
@@ -152,6 +156,7 @@ EOF
     seal
     jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
   }
+  if [[ $scenario == evidence ]]; then
   refused pass
   opening
   capture
@@ -268,6 +273,7 @@ EOF
   cmp "$evidence_dir/gate.json" "$evidence_dir/saved"
   refused attempt
   rm "$evidence_dir/gate.json"
+  fi
   opening
   capture
   attempt | jq -e '.event=="wave_pass" and .next_wave==2 and .proof>.attempt' >/dev/null
@@ -277,6 +283,7 @@ EOF
   attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
   proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="wave_pass" and .reason=="green")]|length==2' >/dev/null
 
+  if [[ $scenario == evidence ]]; then
   # Rehearse a legacy activation without importing a pre-pin reason as proof.
   (
     ledger=legacy
@@ -303,6 +310,8 @@ EOF
     attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
   )
 
+  exit 0
+  fi
   W=2
   proof_cmd q c --file docs/quests/q2/quest.json --base map/proof >/dev/null
   git switch -qc quest/q2
@@ -325,6 +334,7 @@ EOF
     mv "$cap/combined" "$evidence_dir/retained.json"
     jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$cap/open" >"$index"
   }
+  if [[ $scenario == challenge ]]; then
   opening
   capture
   refused attempt
@@ -363,6 +373,7 @@ EOF
   ! git -C "$desk" symbolic-ref -q HEAD || fail "review not detached"
   test "$(openssl dgst -md5 <"$(jq -r .brief_path "$cap/pending")" | awk '{print $NF}')" = "$(jq -r .brief_digest "$cap/pending")"
   refused attempt
+  fi
   challenge() {
     local child=$1 verdict=$2
     jq --arg child "$child" --slurpfile op "$cap/open" \
@@ -384,6 +395,7 @@ EOF
     attempt >"$cap/pending"
     challenge "$@"
   }
+  if [[ $scenario == challenge ]]; then
   challenge first block
   out=$(attempt) && fail "major with ship passed"
   jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null
@@ -430,6 +442,7 @@ EOF
   refused attempt
   review " padded " ship
   refused attempt
+  fi
   review independent ship
   cp "$index" "$cap/valid"
   jq '.attempt+=1' "$cap/valid" >"$index"
@@ -439,6 +452,7 @@ EOF
   refused attempt
   review another ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
+  if [[ $scenario == challenge ]]; then exit 0; fi
   # Preview is repeatable and cannot claim or confer release authority.
   proof_cmd map r proof | jq '.map_events' >"$cap/events"
   for _ in 1 2; do
@@ -564,8 +578,13 @@ EOF
   proof_cmd map r reviewed | jq -e '.map_events==[]' >/dev/null
   proof_cmd map start reviewed >/dev/null
   refused proof_cmd release --map ordinary --dry-run
-) &
-proof_pid=$!
+}
+
+# Separate repos and ledgers, including independent positive proof chains.
+for scenario in evidence challenge promotion; do
+  proof_cases "$scenario" &
+  proof_pids+=("$!")
+done
 
 # 0. Clean-slate SQLite active map: before start, zero-arg `bp3 map r` refuses E_NOT_FOUND; `bp3 map start demo` activates in SQLite keeping map.json untouched (proposed), and is idempotent
 rc=0; out=$(bp3_cmd map r 2>&1) || rc=$?
@@ -1703,11 +1722,22 @@ done
 
   # An approved upstream advance before first allocation is not map work.
   late_pin() { env BP3_DB="$work/late.sqlite" "$bin" "$@"; }
+  git branch map/pin
   late_pin map start pin >/dev/null
+  BP3_DECIDER=human late_pin map unlock pin --quest finish --reason fixture >/dev/null
+  git branch -d map/pin >/dev/null
   git commit -q --allow-empty -m unrelated
   tip=$(git rev-parse HEAD)
   next=$(git commit-tree "$tip^{tree}" -p "$tip" -m next)
   late_pin release --commit "$next" --dry-run | jq -e '.ok' >/dev/null
+  # An interrupted, unrecorded branch is not evidence. Fail closed until
+  # an operator has verified the unchanged tip and retired that branch.
+  git branch map/pin "$tip"
+  if late_pin release --commit "$next" --dry-run >"$work/denied"; then
+    fail "trusted unrecorded branch"
+  fi
+  jq -e '.error.code=="E_NOT_READY"' "$work/denied" >/dev/null
+  git update-ref -d refs/heads/map/pin "$tip"
   late_desk=$(late_pin harness desk prepare --map pin --base master | jq -er .path)
   late_pin release --commit "$next" --dry-run | jq -e '.ok' >/dev/null
   git -C "$late_desk" commit -q --allow-empty -m protected
@@ -1716,5 +1746,5 @@ done
   fi
   jq -e '.error.code=="E_NOT_READY"' "$work/denied" >/dev/null
 )
-wait "$proof_pid"
+for pid in "${proof_pids[@]}"; do wait "$pid"; done
 echo "map suite: ok"

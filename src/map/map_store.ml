@@ -392,7 +392,8 @@ let upstream events =
 let allocation_base ~root ~slug ~allocation events policy =
   match policy,allocation with
   | Some p,Some base when base<>p.revision && upstream events=None &&
-      List.for_all (fun e -> e.Quest_map.me_edge="start" || e.me_decider=Some "bp3.policy") events ->
+      List.for_all (fun e -> List.mem e.Quest_map.me_edge ["start";"quest_unlocked"] ||
+        (e.me_edge="wave_start" && e.me_decider=Some "bp3.policy")) events ->
       let* target = fresh_tip ~root p.target in
       let* source = fresh_tip ~root (Layout.map_branch slug) in
       if target<>Some base || source<>Some base then Ok None else
