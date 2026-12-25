@@ -196,6 +196,7 @@ EOF
     refused "${relative[@]}" worktree create "${run%/runs/*}/quests/q2" --branch scratch-writer
     refused "${relative[@]}" worktree create "${run%/runs/*}/Quests/q2" --branch scratch-writer
     refused "${relative[@]}" worktree create "${run%/runs/*}/quests/Q2/sub" --branch scratch-writer
+    refused "${relative[@]}" worktree create "${run%/runs/*}/quests/q2/../ordinary" --branch scratch-writer
     refused "${relative[@]}" worktree create "$cap/raw" --branch Quest/Q2
     test ! -e ../desks
   )

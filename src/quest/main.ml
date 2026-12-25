@@ -1987,6 +1987,12 @@ let guard_raw_desk ~branch ~path ~quest =
   let open Syntax.Result_syntax in
   (* Slugs are lowercase ASCII. Reserve case aliases before the directory
      exists, including a nested checkout that would create its ancestors. *)
+  (* mkdir_p uses the original spelling. A missing prefix before ".."
+     would be created even though it disappears from the final path. *)
+  let* () = match path with
+    | Some p when List.mem ".." (String.split_on_char '/' (Worktree.canon_best (Worktree.abs_path p))) ->
+        cli_usage "Cannot traverse an absent desk directory with .."
+    | _ -> Ok () in
   let path_quest = Option.bind path (fun p ->
     let full = String.lowercase_ascii (desk_path p) in
     let parent = Filename.concat (Worktree.repo_desks_dir ()) Layout.quests_desks_subdir
