@@ -88,6 +88,8 @@ let do_quest_create quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
   check_creatable quest;
+  ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
+    ~quest ~base:fl.base ~request:`Bare));
   let qtype = (match fl.typ with Some t -> t | None -> "default") in
   let _ = quest_knobs qtype in
   if fold_quest quest <> None then
@@ -135,6 +137,8 @@ let do_quest_create_from_file quest_opt file_path fl id =
    | _ -> ());
   let quest = spec.Quest_spec.quest in
   check_creatable quest;
+  let terminal = unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
+    ~quest ~base:fl.base ~request:(`Create (raw,fl.typ<>None || fl.depends_on<>None))) in
   let repo_lc =
     match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
@@ -181,7 +185,9 @@ let do_quest_create_from_file quest_opt file_path fl id =
         err Names.e_invalid_spec
           (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
-  let base_sha = resolve_create_base_sha ~quest fl in
+  let base_sha = match terminal with
+    | Some start -> Some start.head
+    | None -> resolve_create_base_sha ~quest fl in
   let quest_event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
@@ -1983,6 +1989,13 @@ let record_map_hooks_for_desk rest =
   | _ -> ()
 
 let run_worktree_cmd rest =
+  (match rest with
+   | "prepare" :: "--quest" :: quest :: flags ->
+       check_creatable quest;
+       let base = unwrap_cli_result (Worktree.parse_opt_base_flag ~label:"prepare --quest" flags) in
+       ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
+         ~quest ~base ~request:`Desk))
+   | _ -> ());
   match rest with
   | "prepare" :: "--map" :: slug :: flags when valid_slug slug ->
       let root = current_root () in

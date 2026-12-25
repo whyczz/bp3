@@ -164,6 +164,22 @@ EOF
     jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
   }
   if [[ $scenario == evidence ]]; then
+  terminal_snapshot() {
+    proof_cmd q r q2 || :
+    proof_cmd harness desk list --format json
+    proof_cmd map r proof | jq -c .map_events
+    git show-ref
+    git worktree list --porcelain
+    if test -d "$work/proof-desks"; then find "$work/proof-desks" -print | sort; fi
+  }
+  book=docs/quests/q2/quest.json
+  terminal_snapshot >"$cap/before"
+  refused proof_cmd q create q2 --file "$book" --base map/proof --prepare-desk
+  refused proof_cmd q c --file "$book"
+  refused proof_cmd harness d prepare --quest q2 --base master
+  refused proof_cmd worktree prepare --quest q2 --base map/proof
+  terminal_snapshot >"$cap/after"
+  cmp "$cap/before" "$cap/after"
   refused pass
   opening
   capture
@@ -291,6 +307,25 @@ EOF
   proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="wave_pass" and .reason=="green")]|length==2' >/dev/null
 
   if [[ $scenario == evidence ]]; then
+  proof_cmd map wave proof --branch map/proof | jq -e 'any(.launchable[]; .slug=="q2")' >/dev/null
+  terminal_snapshot >"$cap/before"
+  refused proof_cmd q c q2 --base map/proof
+  refused proof_cmd q create --file "$book" --prepare-desk
+  refused proof_cmd q c q2 --file "$book" --base "$sha"
+  refused proof_cmd q c --file "$book" --base map/proof --type default
+  refused proof_cmd q c --file "$book" --base map/proof --depends-on q1
+  jq '.title="changed"' "$book" >"$cap/changed"
+  refused proof_cmd q c --file "$cap/changed" --base map/proof
+  refused proof_cmd harness desk prepare --quest q2 --base map/proof
+  terminal_snapshot >"$cap/after"
+  cmp "$cap/before" "$cap/after"
+  opening
+  if proof_cmd map wave proof --branch map/proof >"$cap/blocked"; then fail "launched on superseded proof"; fi
+  jq -e '.launchable==[] and any(.errors[]; .code=="E_NOT_READY")' "$cap/blocked" >/dev/null
+  refused proof_cmd q c --file "$book" --base map/proof
+  capture
+  attempt >/dev/null
+
   # Rehearse a legacy activation without importing a pre-pin reason as proof.
   (
     ledger=legacy

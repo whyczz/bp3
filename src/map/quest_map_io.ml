@@ -651,19 +651,6 @@ let do_check args =
       (Quest_map.check_json ~source:lm.lm_source ~graph_digest:digest ~map_id:lm.lm_slug ck);
   if ck.ck_ok then 0 else 1
 
-let do_wave args =
-  let (slug_opt, source, fmt, _) =
-    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~cmd:"wave" args in
-  let root = current_root () in
-  let (lm, facts, _, _) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
-  let wp = Quest_map.wave_plan lm.lm_spec facts in
-  let digest = Quest_map.graph_digest lm.lm_spec in
-  if fmt = "table" then print_string (Quest_map.render_table_wave wp)
-  else
-    Render.print_verdict ~fmt:"json"
-      (Quest_map.wave_plan_json ~source:lm.lm_source ~graph_digest:digest wp);
-  if wp.wp_ok then 0 else 1
-
 let decider_is_human () =
   match Sys.getenv_opt "BP3_DECIDER" with
   | Some "human" -> true
@@ -1208,6 +1195,126 @@ let reviewed_memberships db ~repo_id ~root ~quest =
         | Some _ -> Ok found
         | None -> Map_store.invalid slug "Missing pinned map" in
   List.fold_left inspect (Ok []) (Map_store.active_in db repo_id)
+
+(* Resolve by membership first. An omitted base cannot opt a terminal
+   out, and a legacy active map cannot acquire a policy by starting work. *)
+type terminal_start = {
+  map : string; head : string; digest : string; wave : int;
+  last_event : int; initialized : bool; starts : Quest_map.map_event list;
+}
+
+let preceding_wave db ~repo_id ~root ~slug ~wave ~policy events =
+  let number = wave - 1 in
+  let* history = Map_store.wave_history ~slug ~wave:number events in
+  match history with
+  | (pass,Map_store.Passed (opened,_))::(_,Map_store.Opened (subject,_))::_ ->
+      let* c = wave_candidate db ~repo_id ~root ~slug ~wave:number ~policy events in
+      if c.subject<>subject || pass.me_commit_sha<>Some c.source then
+        not_ready slug "Rerun the preceding wave gate on the current assembly"
+      else
+        let proof = Quest_map.{opened;completed=pass.me_id;number;checked=c.source;topology=policy.graph} in
+        Ok (c.source,c.rows,Some proof)
+  | _ -> not_ready slug "Missing current preceding wave pass"
+
+let terminal_in db ~repo_id ~root ~quest ~base ~request (row,policy,spec,events) =
+  let slug = row.Map_store.mr_slug and wave = row.mr_current_wave in
+  let reference = policy.Map_store.revision in
+  let* () = if base=Some (Layout.map_branch slug) then Ok ()
+    else not_ready slug ("Require --base " ^ Layout.map_branch slug) in
+  let* head,rows,proof =
+    if wave>1 then preceding_wave db ~repo_id ~root ~slug ~wave ~policy events
+    else
+      let* head = fresh_required ~root row.mr_branch in
+      let+ rows = contributions db ~repo_id ~root ~reference ~closed:[] events in
+      head,rows,None in
+  let member edge (e:Quest_map.map_event) = e.me_edge=edge && e.me_quest=Some quest in
+  let unlocked = List.exists (member "quest_unlocked") events in
+  let external_states = wave_dependencies db ~repo_id ~root spec in
+  let* () = Quest_map.terminal_eligibility ~external_states ~spec ~terminal:quest ~wave
+      ~base:reference ~head ~active:(row.mr_status=Quest_map.Map_active) ~unlocked ~proof rows
+    |> checked_map slug in
+  let* book = Map_store.blob ~root ~commit:head (Store.quest_json_path quest) in
+  let* declaration = Quest_spec.parse_string book.bytes |> checked_spec slug in
+  let digest = Blueprint.sha256 book.bytes in
+  let* () = match request with
+    | `Bare -> not_ready slug "Terminal creation requires the approved Book"
+    | `Create (raw,overrides) when raw<>book.bytes || overrides ->
+        Map_store.invalid slug "Use the exact terminal Book without plan or dependency overrides"
+    | _ when declaration.quest<>quest || book.mode<>"100644" ->
+        Map_store.invalid slug "Invalid terminal Book"
+    | _ -> Ok () in
+  let* initialized = match Store_db.get_quest_in db ~repo_id ~slug:quest with
+    | None when request=`Desk -> not_ready slug "Initialize the terminal from its Book first"
+    | None -> Ok false
+    | Some q ->
+        match Store_db.read_quest_events_in db ~repo_id ~quest with
+        | e::_ when q.q_status="active" && e.ev_edge="create" && e.ev_commit_sha=Some head &&
+                    q.q_goal_type=declaration.goal_type &&
+                    List.sort_uniq compare q.q_depends_on=List.sort_uniq compare declaration.depends_on &&
+                    Util.get_str_opt (Store_db.event_to_json e) "spec_sha256"=Some digest -> Ok true
+        | _ -> not_ready slug "Existing terminal initialization differs from the approved request" in
+  let starts = List.filter (member "quest_started") events in
+  let* () = match starts with
+    | [] -> Ok ()
+    | [e] when initialized && e.me_commit_sha=Some head && e.me_wave=Some wave -> Ok ()
+    | _ -> not_ready slug "Ambiguous terminal start" in
+  let last_event = List.fold_left (fun _ e -> e.Quest_map.me_id) 0 events in
+  Ok {map=slug;head;digest;wave;last_event;initialized;starts}
+
+let terminal_preflight ~root ~quest ~base ~request =
+  let* maps = Map_store.list_maps ~root in
+  Map_store.with_repo_read_r ~root ~default:(Ok None) (fun db repo_id ->
+    let check acc (row:Map_store.map_row) =
+      let* () = acc in
+      let slug = row.mr_slug in
+      let events = Map_store.events_in db repo_id slug in
+      let* pin = Map_store.policy_of_events slug events in
+      match pin,row.mr_status with
+      | Some p,status when p.terminal=quest && status<>Quest_map.Map_active ->
+          Map_store.illegal_map_edge_r ~slug ~status ~edge:"quest_started"
+      | None,Quest_map.Map_active ->
+          let+ _ = Map_store.resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
+      | _ -> Ok () in
+    let* () = List.fold_left check (Ok ()) maps in
+    let* matches = reviewed_memberships db ~repo_id ~root ~quest in
+    if not (List.exists (fun (_,p,_,_) -> p.Map_store.terminal=quest) matches) then Ok None
+    else match matches with
+      | [m] -> let+ start = terminal_in db ~repo_id ~root ~quest ~base ~request m in Some start
+      | _ -> not_ready quest "Ambiguous terminal membership")
+  |> Result.join
+
+let guard_wave ~root (wp:Quest_map.wave_plan_result) =
+  let guard plan (item:Quest_map.wave_launch_item) =
+    let quest = item.wl_slug in
+    let base = Some (Layout.map_branch wp.wp_map_id) in
+    let checked =
+      let* start = terminal_preflight ~root ~quest ~base ~request:`Project in
+      match start with
+      | None when item.wl_track="integration" -> not_ready wp.wp_map_id "Start and pin the integration map"
+      | Some s when s.starts<>[] -> not_ready wp.wp_map_id "Terminal already started"
+      | _ -> Ok () in
+    match checked with
+    | Ok () -> plan
+    | Error e ->
+        let error = Quest_map.{d_level=Err;d_code=e.ce_code;d_message=e.ce_guidance;
+                               d_facts=["quest",json_str quest]} in
+        let other i = i.Quest_map.wl_slug<>quest in
+        {plan with Quest_map.wp_ok=false;wp_launchable=List.filter other plan.Quest_map.wp_launchable;
+                   wp_errors=error::plan.wp_errors} in
+  List.fold_left guard wp wp.wp_launchable
+
+let do_wave args =
+  let (slug_opt, source, fmt, _) =
+    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~cmd:"wave" args in
+  let root = current_root () in
+  let (lm, facts, _, _) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
+  let wp = Quest_map.wave_plan lm.lm_spec facts |> guard_wave ~root in
+  let digest = Quest_map.graph_digest lm.lm_spec in
+  if fmt = "table" then print_string (Quest_map.render_table_wave wp)
+  else
+    Render.print_verdict ~fmt:"json"
+      (Quest_map.wave_plan_json ~source:lm.lm_source ~graph_digest:digest wp);
+  if wp.wp_ok then 0 else 1
 
 (* Compare immutable producer inputs with the actual landed handoff, not
    merely the lane name. A later approved resume may have strengthened it. *)
