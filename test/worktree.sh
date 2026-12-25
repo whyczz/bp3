@@ -816,9 +816,24 @@ GIT
           dirty) grep -q keep "$desk/local"; continue ;;
           drift|cancel)
             test ! -e "$desk"
-            if git show-ref --verify --quiet refs/heads/quest/sink; then fail "stranded branch"; fi
+            test "$(git rev-parse quest/sink)" = "$(git rev-parse master)"
             if test "$scenario" = cancel; then continue; fi
-            git reset --hard -q master ;;
+            git reset --hard -q master
+            git worktree add -q "$base/competitor" quest/sink
+            echo keep >>"$base/competitor/fixture-gate"
+            if "$review_bin" "${start[@]}" >/dev/null; then fail "reclaimed busy branch"; fi
+            test "$(git -C "$base/competitor" rev-parse HEAD)" = "$(git rev-parse master)"
+            grep -q keep "$base/competitor/fixture-gate"
+            git -C "$base/competitor" restore fixture-gate
+            git worktree remove "$base/competitor"
+            touch .git/refs/heads/quest/sink.lock
+            if "$review_bin" "${start[@]}" >"$base/locked"; then
+              jq -e '.dispatch' "$base/locked" >/dev/null
+              rm .git/refs/heads/quest/sink.lock
+              "$review_bin" "${start[@]}" | jq -e '.dispatch==false' >/dev/null
+              continue
+            fi
+            rm .git/refs/heads/quest/sink.lock ;;
           locked)
             admin=$(git -C "$desk" rev-parse --absolute-git-dir)
             test "$admin/HEAD.lock" -ef "$admin/locked"

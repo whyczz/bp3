@@ -86,11 +86,8 @@ let resolve_create_base_sha ~quest fl =
 
 (* Activation and ordinary allocation must never cross. Terminal racers
    queue here before taking desks.lock; activation itself stays nonblocking. *)
-let with_membership f =
-  match git_common_dir () with
-  | None -> f ()
-  | Some _ -> unwrap_cli_result (Map_store.with_membership_lock ~root:(current_root ())
-      (fun () -> Ok (f ())))
+let with_membership ~root f =
+  unwrap_cli_result (Map_store.with_membership_lock ~root (fun () -> Ok (f ())))
 
 let do_quest_create quest fl id =
   reject_fast fl;
@@ -2115,7 +2112,7 @@ let run_worktree_locked rest =
 let run_worktree_cmd rest =
   match rest with
   | "prepare" :: "--map" :: _ -> run_worktree_locked rest
-  | ("create"|"prepare")::_ -> with_membership (fun () -> run_worktree_locked rest)
+  | ("create"|"prepare")::_ -> with_membership ~root:(current_root ()) (fun () -> run_worktree_locked rest)
   | _ -> run_worktree_locked rest
 
 let do_harness = function
@@ -2587,7 +2584,7 @@ let run_q argv =
            | "c", tail ->
                let (pos, fl) = split_flags tail in
                let fmt = resolve_q_fmt fl in
-               with_membership (fun () -> match fl.file, pos with
+               with_membership ~root:(current_root ()) (fun () -> match fl.file, pos with
                 | Some fpath, [] ->
                     let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt v; 0
                 | Some fpath, [quest] ->

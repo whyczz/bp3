@@ -950,24 +950,88 @@ let with_terminal_locks r (admin,_,_,_,lock_id) f =
     Fun.protect ~finally:(fun () -> if ours path then Unix.unlink path) next in
   lock "HEAD.lock" (fun () -> lock "index.lock" f)
 
-let retire_terminal ~root ~common ~head ~identity ~check r =
-  let admin,admin_id,_,_,_ = identity and path = r.r_path in
-  let* dir = try Ok (Filename.temp_dir ~temp_dir:(Filename.dirname path)
-    ~perms:0o700 ".terminal-" "") with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
-  let* () = retire_review ~root ~path ~dir ~identity ~check in
-  (* Keep the prunable registration, including the old index, outside
-     Git's worktrees namespace. Never prune other missing checkouts. *)
+(* Never delete the branch: a foreign checkout can acquire it between
+   any occupancy probe and update-ref. Pin the actual loose ref inode, not
+   merely its SHA, before retirement. Git replaces it on any ref update. *)
+let terminal_receipt ~common ~owner =
+  Filename.concat common ("bp3-terminal-" ^ Digest.to_hex (Digest.string owner))
+
+let same_regular a b =
+  let x = Unix.lstat a and y = Unix.lstat b in
+  x.st_kind=Unix.S_REG && x.st_dev=y.st_dev && x.st_ino=y.st_ino
+
+let pin_file r src dest =
+  try
+    (try Unix.link ~follow:false src dest with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+    if same_regular src dest then Ok () else terminal_conflict r
+  with Unix.Unix_error _ -> terminal_conflict r
+
+let archive_registration ~common ~receipt r =
+  let pin = Filename.concat receipt "gitdir" in
+  let registrations = Filename.concat common "worktrees" in
+  try
+    let matches name =
+      let admin = Filename.concat registrations name in
+      try same_regular pin (Filename.concat admin "gitdir")
+      with Unix.Unix_error (Unix.ENOENT,_,_) -> false in
+    let entries = try Array.to_list (Sys.readdir registrations)
+      with Sys_error _ as e ->
+        (try ignore (Unix.lstat registrations); raise e
+         with Unix.Unix_error (Unix.ENOENT,_,_) -> []) in
+    match List.filter matches entries with
+    | [] -> Ok ()
+    | [name] ->
+        let admin = Filename.concat registrations name in
+        let archive = Filename.temp_dir ~temp_dir:receipt ~perms:0o700 "retired-" "" in
+        if Sys.file_exists r.r_path || not (matches name) ||
+           String.trim (read_file_or pin "")<>Filename.concat r.r_path ".git"
+        then terminal_conflict r else begin
+          Unix.rename admin (Filename.concat archive "registration");
+          Ok ()
+        end
+    | _ -> terminal_conflict r
+  with Unix.Unix_error _ | Sys_error _ -> terminal_conflict r
+
+let retire_terminal ~root ~common ~owner ~identity ~check r =
+  let admin,_,_,_,_ = identity and path = r.r_path in
+  let receipt = terminal_receipt ~common ~owner in
+  let* dir =
+    try
+      (try Unix.mkdir receipt 0o700 with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+      if (Unix.lstat receipt).st_kind<>Unix.S_DIR then terminal_conflict r else
+      Ok (Filename.temp_dir ~temp_dir:(Filename.dirname path) ~perms:0o700 ".terminal-" "")
+    with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
+  let* () = pin_file r (Filename.concat common ("refs/heads/"^r.r_ref))
+    (Filename.concat receipt "branch") in
   let* () =
     try
-      let s = Unix.lstat admin in
-      if (s.st_dev,s.st_ino)<>admin_id then terminal_conflict r else
-      let archive = Filename.temp_dir ~temp_dir:common ~perms:0o700 "bp3-retired-" "" in
-      Unix.rename admin (Filename.concat archive "registration");
+      let staging = Filename.temp_dir ~temp_dir:receipt ~perms:0o700 "pending-" "" in
+      let pin = Filename.concat staging "gitdir" in
+      let* () = pin_file r (Filename.concat admin "gitdir") pin in
+      Unix.rename pin (Filename.concat receipt "gitdir");
+      Unix.rmdir staging;
       Ok ()
-    with Unix.Unix_error _ | Sys_error _ -> terminal_conflict r in
-  if List.mem r.r_ref (checked_out_branches ()) ||
-     not (git_in_ok root ["update-ref";"--no-deref";"-d";"refs/heads/"^r.r_ref;head])
-  then terminal_conflict r else Ok ()
+    with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
+  let* () = retire_review ~root ~path ~dir ~identity ~check in
+  archive_registration ~common ~receipt r
+
+let allocate_terminal ~root ~common ~owner ~head r =
+  let receipt = terminal_receipt ~common ~owner in
+  let* args = if not (Sys.file_exists receipt) then
+    let+ () = vacant_terminal ~root r in ["-b";r.r_ref;r.r_path;head]
+  else
+    let refname = "refs/heads/"^r.r_ref in
+    let* () =
+      try
+        if (Unix.lstat receipt).st_kind=Unix.S_DIR &&
+           same_regular (Filename.concat receipt "branch") (Filename.concat common refname) &&
+           git_in root ["rev-parse";"--verify";refname]=(head,0)
+        then Ok () else terminal_conflict r
+      with Unix.Unix_error _ -> terminal_conflict r in
+    let+ () = archive_registration ~common ~receipt r in
+    [r.r_path;r.r_ref] in
+  if git_in_ok root (["worktree";"add";"--quiet";"--lock";"--reason";owner] @ args)
+  then Ok () else terminal_conflict r
 
 let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
   let* common = common_dir_at root in
@@ -981,9 +1045,7 @@ let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
       let path = r.r_path in
       let fresh = not (Sys.file_exists path) in
       let* () = if not fresh then Ok () else
-        let* () = vacant_terminal ~root r in
-        if git_in_ok root ["worktree";"add";"--quiet";"--lock";"--reason";owner;
-                           "-b";r.r_ref;path;head] then Ok () else terminal_conflict r in
+        allocate_terminal ~root ~common ~owner ~head r in
       let check () = terminal_identity ~common ~owner ~head r in
       let* identity = check () in
       let* () = with_terminal_locks r identity (fun () ->
@@ -993,7 +1055,7 @@ let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
         match record validate with
         | Ok () -> Ok ()
         | Error err when fresh ->
-            let* () = retire_terminal ~root ~common ~head ~identity ~check r in
+            let* () = retire_terminal ~root ~common ~owner ~identity ~check r in
             Error err
         | Error err -> Error err) in
       let+ () = finish_terminal ~common ~owner r in
