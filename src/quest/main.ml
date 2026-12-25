@@ -176,7 +176,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
     List.fold_right (fun d acc -> if d = "" || List.mem d acc then acc else d :: acc)
       (spec.depends_on @ extra_deps) [] in
   List.iter check_quest_dep qdeps;
-  if fold_quest quest <> None then
+  if terminal=None && fold_quest quest <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest)]) "Quest already exists." 1;
   let spec_nodes = Quest_spec.nodes spec in
   let ordered = match Quest_spec.topo_sort spec_nodes with
@@ -212,8 +212,22 @@ let do_quest_create_from_file quest_opt file_path fl id =
       ns_depends_on = n.depends_on;
       ns_event = nev;
     }) ordered in
-  ignore (create_quest_with_nodes ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:qdeps
-            ~quest_event ~nodes:node_seeds ());
+  let prepared = match terminal with
+    | None ->
+        ignore (create_quest_with_nodes ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:qdeps
+          ~quest_event ~nodes:node_seeds ());
+        None
+    | Some start ->
+        let seed map_slug validate =
+          let open Syntax.Result_syntax in
+          let+ _ = Store.with_repo_write_r (fun db repo_id ->
+            Store_db.create_quest_with_nodes_in db ~repo_id ~slug:quest ~map_slug ~goal_type:qtype
+              ~validate:(fun db -> validate db repo_id) ~depends_on:qdeps ~ts:quest_event.ne_ts
+              ~quest_event ~nodes:node_seeds ()) in
+          set_active_hint ~quest;
+          bump_statusline ~quest ~seq:1 in
+        unwrap_cli_result (Quest_map_io.prepare_terminal ~root:(current_root ()) ~quest
+          ~base:fl.base ~request:(`Create (raw,false)) ~seed ~desk:fl.prepare_desk start) in
   let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
     let st = { (fresh_state ()) with
                node_kind = n.kind;
@@ -234,16 +248,19 @@ let do_quest_create_from_file quest_opt file_path fl id =
           ("lifecycle_source", json_str (Quest_spec.lifecycle_source_to_string src)) ]
     | None -> [] in
   let desk_fields =
-    if not fl.prepare_desk then []
+    if not fl.prepare_desk then (if terminal=None then [] else ["dispatch",`Bool false])
     else
-      let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
-      maybe_record_map_quest_started ~root:(current_root ()) ~quest fl.base;
-      let desk_path = Util.get_str prep "path" "" in
+      let desk_path,grant = match prepared with
+        | Some (row,dispatch) -> row.r_path,["dispatch",`Bool dispatch]
+        | None ->
+            let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
+            maybe_record_map_quest_started ~root:(current_root ()) ~quest fl.base;
+            Util.get_str prep "path" "",[] in
       let ready_ids =
         ordered
         |> List.filter_map (fun (n : Quest_spec.node_spec) ->
              if n.depends_on = [] then Some (json_str n.id) else None) in
-      [ ("desk", json_str desk_path); ("ready", `List ready_ids) ] in
+      grant @ [ ("desk", json_str desk_path); ("ready", `List ready_ids) ] in
   with_warnings id true ([
     ("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed");
     ("spec", json_str file_path); ("nodes", `List node_summaries);
@@ -2040,10 +2057,22 @@ let run_worktree_cmd rest =
       check_creatable quest;
       let root = current_root () in
       let base = unwrap_cli_result (Worktree.parse_opt_base_flag ~label:"prepare --quest" flags) in
-      ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root ~quest ~base ~request:`Desk));
-      let v = unwrap_cli_result (Worktree.with_desk_lock (fun () ->
-        Worktree.do_prepare_quest ?base quest)) in
-      maybe_record_map_quest_started ~root ~quest base;
+      let v = match unwrap_cli_result (Quest_map_io.terminal_preflight ~root ~quest ~base ~request:`Desk) with
+        | None ->
+            let prep = unwrap_cli_result (Worktree.with_desk_lock (fun () ->
+              Worktree.do_prepare_quest ?base quest)) in
+            maybe_record_map_quest_started ~root ~quest base;
+            prep
+        | Some start ->
+            let seed slug _ = Quest_map_io.not_ready slug "Initialize the terminal first" in
+            let result = Quest_map_io.prepare_terminal ~root ~quest ~base ~request:`Desk
+              ~seed ~desk:true start in
+            unwrap_cli_result (match result with
+              | Error e -> Error e
+              | Ok None -> Quest_map_io.not_ready start.map "Missing terminal desk"
+              | Ok (Some (row,dispatch)) ->
+                  Ok (`Assoc (["ok",`Bool true;"dispatch",`Bool dispatch;"existing",`Bool (not dispatch)]
+                              @ Worktree.record_json row))) in
       print_verdict ~fmt:"json" v;
       0
   | "prepare" :: "--map" :: slug :: flags when valid_slug slug ->

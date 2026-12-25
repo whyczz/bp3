@@ -108,13 +108,14 @@ let get_map ~root slug =
   with_repo_read_r ~root ~default:None (fun db repo_id ->
       get_map_in db ~repo_id slug)
 
-let list_maps ~root =
-  with_repo_read_r ~root ~default:[] (fun db repo_id ->
+let maps_in db repo_id =
       Db.query_rows db
         "SELECT slug, status, map_branch, current_wave, started_at, landed_at \
          FROM maps WHERE repo_id = ? ORDER BY slug ASC;"
         [ Sqlite3.Data.INT (Int64.of_int repo_id) ]
-      |> List.map row_of_sql)
+      |> List.map row_of_sql
+
+let list_maps ~root = with_repo_read_r ~root ~default:[] maps_in
 
 let active_in db repo_id =
       Db.query_rows db

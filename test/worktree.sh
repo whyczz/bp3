@@ -731,6 +731,100 @@ EOF
 EOF
   git add .; git commit -qm approved
   git switch -qc map/last
+# Exercise all terminal interruption boundaries using the real Git child.
+terminal_cases() {
+  local source="$work/terminal-template" real scenario base dir run desk first second original_path=$PATH
+  local BP3_ROOT BP3_DB BP3_DESKS_DIR
+  real=$(command -v git)
+  mkdir "$work/start-bin"
+  cat >"$work/start-bin/git" <<'GIT'
+#!/bin/sh
+set -eu
+stop() { kill -9 "$(cat "$base/pid")"; exit 1; }
+if test "$scenario" = reserve && test -f "$base/armed"; then stop; fi
+case " $* " in
+  *' show-ref --verify --quiet refs/heads/quest/sink ') touch "$base/armed" ;;
+  *' worktree add '*)
+    case "$scenario" in
+      seed) stop ;;
+      allocate) "$real" "$@"; stop ;;
+      cancel|dirty|drift)
+        "$real" "$@"
+        if test "$scenario" = dirty; then echo keep >"$desk/local"; fi
+        if test "$scenario" = drift; then
+          "$real" commit --allow-empty -qm drift
+        else
+          PATH="$original" "$candidate" map cancel last --reason race >"$base/canceled"
+        fi
+        exit 0 ;;
+    esac ;;
+esac
+exec "$real" "$@"
+GIT
+  chmod +x "$work/start-bin/git"
+  for scenario in reserve seed allocate init cancel dirty drift foreign; do
+    base="$work/start-$scenario"
+    dir="$base/repo"
+    mkdir "$base"; cp -R "$source" "$dir"
+    cd "$dir"
+    # shellcheck disable=SC2031 # Each child deliberately owns its own repository and ledger.
+    export BP3_ROOT="$dir" BP3_DB="$base/db" BP3_DESKS_DIR="$base/desks"
+    "$review_bin" map start last >/dev/null
+    run=$("$review_bin" worktree derive sink one R1 | jq -er .path)
+    desk="${run%/runs/*}/quests/sink"
+    init=(q c --file docs/quests/sink/quest.json --base map/last)
+    start=(harness d prepare --quest sink --base map/last)
+    case "$scenario" in
+      init|foreign)
+        "$review_bin" "${init[@]}" | jq -e '.dispatch==false' >/dev/null
+        test ! -e "$desk"
+        if test "$scenario" = foreign; then
+          git worktree add -q -b quest/sink "$desk" HEAD
+          if "$review_bin" "${start[@]}" >/dev/null; then fail "adopted foreign checkout"; fi
+          git -C "$desk" status --porcelain
+          continue
+        fi ;;
+      *)
+        if original="$original_path" PATH="$work/start-bin:$PATH" real="$real" scenario="$scenario" \
+           candidate="$review_bin" base="$base" desk="$desk" \
+           bash -c 'echo $$ >"$base/pid"; exec "$@"' _ "$review_bin" "${init[@]}" --prepare-desk >"$base/refused"; then
+          fail "unexpected dispatch at $scenario"
+        fi
+        "$review_bin" map r last | jq -e '
+          ([.map_events[]|select(.edge=="wave_start" and .quest=="sink")]|length)==1 and
+          all(.map_events[];.edge!="quest_started")' >/dev/null
+        if test "$scenario" = reserve; then
+          if "$review_bin" q r sink >/dev/null; then fail "seeded before reservation"; fi
+        else
+          "$review_bin" q r sink | jq -e '(.nodes|length)==1' >/dev/null
+        fi
+        case "$scenario" in
+          dirty) grep -q keep "$desk/local"; continue ;;
+          drift|cancel) test ! -e "$desk"; continue ;;
+          allocate) test -f "$desk/.git" ;;
+          *) test ! -e "$desk" ;;
+        esac ;;
+    esac
+    if test "$scenario" = init; then
+      "$review_bin" "${start[@]}" >"$base/first" &
+    else
+      "$review_bin" "${init[@]}" --prepare-desk >"$base/first" &
+    fi
+    first=$!
+    "$review_bin" "${init[@]}" --prepare-desk >"$base/second" &
+    second=$!
+    wait "$first"; wait "$second"
+    jq -se 'map(.dispatch)|sort==[false,true]' "$base/first" "$base/second" >/dev/null
+    "$review_bin" "${start[@]}" | jq -e '.dispatch==false and .existing' >/dev/null
+    "$review_bin" map r last | jq -e '
+      ([.map_events[]|select(.edge=="quest_started")]|length)==1' >/dev/null
+    test "$(git -C "$desk" rev-parse HEAD)" = "$(git rev-parse map/last)"
+  done
+}
+cp -R "$PWD" "$work/terminal-template"
+terminal_cases &
+terminal_pid=$!
+
   "$review_bin" map start last >/dev/null
   "$review_bin" q c --file docs/quests/sink/quest.json --base map/last >/dev/null
   git switch -qc quest/sink
@@ -1126,6 +1220,7 @@ EOF
   grep -q 'HEAD.lock' "$dir/conflict"
   jq -e '.error.code=="E_STALE_WORLD"' "$work/result" >/dev/null
   "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="wave_pass")' >/dev/null
+  wait "$terminal_pid"
 ) &
 reviews_pid=$!
 rc=0

@@ -1257,7 +1257,7 @@ let terminal_in db ~repo_id ~root ~quest ~base ~request (row,policy,spec,events)
     | None -> Ok false
     | Some q ->
         match Store_db.read_quest_events_in db ~repo_id ~quest with
-        | e::_ when q.q_status="active" && e.ev_edge="create" && e.ev_commit_sha=Some head &&
+        | e::_ when q.q_status="active" && q.q_map_slug=Some slug && e.ev_edge="create" && e.ev_commit_sha=Some head &&
                     q.q_goal_type=declaration.goal_type &&
                     terminal_roster db ~repo_id ~quest declaration &&
                     List.sort_uniq compare q.q_depends_on=List.sort_uniq compare declaration.depends_on &&
@@ -1290,9 +1290,8 @@ let ordinary_membership ~root ~quest (row:Map_store.map_row) =
     | _ -> Ok found in
   List.fold_left inspect (Ok false) (candidate::refs)
 
-let terminal_preflight ~root ~quest ~base ~request =
-  let* maps = Map_store.list_maps ~root in
-  Map_store.with_repo_read_r ~root ~default:(Ok None) (fun db repo_id ->
+let preflight_in db ~repo_id ~root ~quest ~base ~request =
+    let maps = Map_store.maps_in db repo_id in
     let check acc (row:Map_store.map_row) =
       let* shared = acc in
       let slug = row.mr_slug in
@@ -1310,8 +1309,66 @@ let terminal_preflight ~root ~quest ~base ~request =
     else match matches with
       | [m] when not shared ->
           let+ start = terminal_in db ~repo_id ~root ~quest ~base ~request m in Some start
-      | _ -> not_ready quest "Ambiguous terminal membership")
+      | _ -> not_ready quest "Ambiguous terminal membership"
+
+let terminal_preflight ~root ~quest ~base ~request =
+  Map_store.with_repo_read_r ~root ~default:(Ok None) (fun db repo_id ->
+    preflight_in db ~repo_id ~root ~quest ~base ~request)
   |> Result.join
+
+let terminal_binding ~quest start (r:Worktree.record) =
+  Yojson.Safe.to_string (`Assoc [
+    "map",json_str start.map; "quest",json_str quest; "head",json_str start.head;
+    "spec",json_str start.digest; "path",json_str r.r_path; "branch",json_str r.r_ref])
+
+let prepare_terminal ~root ~quest ~base ~request ~seed ~desk expected =
+  Worktree.with_desk_lock ~root (fun () ->
+    let row = Worktree.terminal_record quest in
+    let binding = terminal_binding ~quest expected row in
+    let slug = expected.map and wave = expected.wave and commit_sha = expected.head in
+    let conflict () = not_ready slug "Terminal reservation or checked base changed" in
+    let current db repo_id =
+      let* found = preflight_in db ~repo_id ~root ~quest ~base ~request in
+      match found with
+      | Some s when s.map=slug && s.head=commit_sha && s.wave=wave && s.digest=expected.digest ->
+          Ok s
+      | _ -> conflict () in
+    let* start,reservation = Map_store.with_repo_write_r ~root (fun db repo_id ->
+      let* s = current db repo_id in
+      let matches (e:Quest_map.map_event) = e.me_edge="wave_start" &&
+        e.me_decider=Some "bp3.terminal" && e.me_quest=Some quest in
+      match List.filter matches (Map_store.events_in db repo_id slug) with
+      | [] when not s.initialized && s.starts=[] ->
+          let* () = Worktree.vacant_terminal ~root row in
+          Map_store.append_event_in db ~repo_id ~slug ~edge:"wave_start" ~wave ~quest
+            ~commit_sha ~decider:"bp3.terminal" ~reason:binding ();
+          let id = Int64.to_int (Sqlite3.last_insert_rowid db) in
+          Ok ({s with last_event=id},id)
+      | [e] when e.me_reason=binding && e.me_wave=Some wave && e.me_commit_sha=Some commit_sha ->
+          Ok (s,e.me_id)
+      | _ -> conflict ()) in
+    let validate db repo_id initialized =
+      let* s = current db repo_id in
+      if s.initialized=initialized && s.starts=[] && s.last_event=start.last_event then Ok ()
+      else conflict () in
+    let* () = if start.initialized then Ok () else
+      seed slug (fun db repo_id -> validate db repo_id false) in
+    if not desk then Ok None else
+    let owner = Printf.sprintf "bp3.terminal:%d:%s" reservation (Blueprint.sha256 binding) in
+    let record check =
+      Map_store.with_repo_write_r ~root (fun db repo_id ->
+        let* () = validate db repo_id true in
+        let* () = check () in
+        let* tip = fresh_required ~root (Layout.map_branch slug) in
+        if tip<>commit_sha || not (Worktree.insert_record_in db ~repo_id row) then conflict ()
+        else begin
+          Map_store.append_event_in db ~repo_id ~slug ~edge:"quest_started" ~wave ~quest
+            ~commit_sha ~decider:"bp3.terminal" ~reason:binding ();
+          Ok ()
+        end) in
+    let+ result = Worktree.prepare_terminal ~root ~owner ~head:commit_sha
+      ~started:(start.starts<>[]) ~record row in
+    Some result)
 
 let guard_wave ~root (wp:Quest_map.wave_plan_result) =
   let guard (plan:Quest_map.wave_plan_result) (item:Quest_map.wave_launch_item) =

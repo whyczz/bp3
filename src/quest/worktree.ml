@@ -92,7 +92,7 @@ let common_dir_at root =
 
 (* A reserved path and matching HEAD alone do not prove ownership. Git
    records the lock reason during add, before control returns to the caller. *)
-let checkout_identity ~common ~path ~owner =
+let checkout_identity_with_marker ~marker ~common ~path ~owner =
   let registration,rc = git_in path ["rev-parse";"--absolute-git-dir";"--show-ref-format"] in
   let admin = match String.split_on_char '\n' registration with
     | [dir;"files"] -> dir
@@ -106,10 +106,12 @@ let checkout_identity ~common ~path ~owner =
     let registration = Unix.lstat dotgit in
     if rc=0 && admin<>"" && Unix.realpath path=path && registration.st_kind=Unix.S_REG &&
        Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
-       matches "gitdir" dotgit && matches "locked" owner
-    then Some (admin,inode admin,inode path,inode dotgit,inode (Filename.concat admin "locked"))
+       matches "gitdir" dotgit && matches marker owner
+    then Some (admin,inode admin,inode path,inode dotgit,inode (Filename.concat admin marker))
     else None
   with Unix.Unix_error _ | Sys_error _ -> None
+
+let checkout_identity = checkout_identity_with_marker ~marker:"locked"
 
 (* Git's worktree lock protects against pruning, not branch or index writes.
    Never reclaim an existing lock or unlink its replacement. *)
@@ -669,31 +671,33 @@ let load_all_records () : (string * string * record) list =
 
 (* Insert one desk row exclusively inside BEGIN IMMEDIATE (INSERT OR IGNORE).
    Returns Ok true iff this call created the row; Ok false if run_id existed. *)
+let insert_record_in db ~repo_id r =
+  let opt_text s = if s = "" then Sqlite3.Data.NULL else Sqlite3.Data.TEXT s in
+  Db.exec_params db
+    "INSERT OR IGNORE INTO desks \
+     (repo_id, run_id, kind, quest, node, path, ref_name, detached, created_ts) \
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
+    [
+      Sqlite3.Data.INT (Int64.of_int repo_id);
+      Sqlite3.Data.TEXT r.r_run;
+      Sqlite3.Data.TEXT (kind_of_record r);
+      opt_text r.r_quest;
+      opt_text r.r_node;
+      Sqlite3.Data.TEXT r.r_path;
+      Sqlite3.Data.TEXT r.r_ref;
+      Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
+      Sqlite3.Data.INT (Int64.of_int r.r_created);
+    ];
+  Sqlite3.changes db > 0
+
 let save_record_r r : (bool, cli_err) result =
   let db_path = Db.resolve_path () in
   let repo_root = Repo_store.resolve_main_root (main_root ()) in
-  let opt_text s = if s = "" then Sqlite3.Data.NULL else Sqlite3.Data.TEXT s in
   try
     let inserted =
       Db.with_db ~path:db_path (fun db ->
           let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
-          Db.with_tx_immediate db (fun db ->
-              Db.exec_params db
-                "INSERT OR IGNORE INTO desks \
-                 (repo_id, run_id, kind, quest, node, path, ref_name, detached, created_ts) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
-                [
-                  Sqlite3.Data.INT (Int64.of_int repo_id);
-                  Sqlite3.Data.TEXT r.r_run;
-                  Sqlite3.Data.TEXT (kind_of_record r);
-                  opt_text r.r_quest;
-                  opt_text r.r_node;
-                  Sqlite3.Data.TEXT r.r_path;
-                  Sqlite3.Data.TEXT r.r_ref;
-                  Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
-                  Sqlite3.Data.INT (Int64.of_int r.r_created);
-                ];
-              Sqlite3.changes db > 0)) in
+          Db.with_tx_immediate db (fun db -> insert_record_in db ~repo_id r)) in
     Ok inserted
   with
   | Db.Error (code, j) -> Store.cli_error_of_db_error code j
@@ -869,6 +873,88 @@ let do_prepare_named ?base ~slug ~run_id ~node_label ~path ~branch () =
       else (match load_record run_id with
             | Some existing -> prepare_verdict existing true
             | None -> prepare_verdict r false)
+
+let terminal_record quest =
+  let path = Layout.quest_desk_dir (repo_desks_dir ()) quest |> abs_path in
+  let parent = canon_best (Filename.dirname path) in
+  {r_run=quest_run_id quest;r_quest=quest;r_node="(quest)";
+   r_path=Filename.concat parent quest;r_ref=Layout.work_branch quest;
+   r_detached=false;r_created=now_s ()}
+
+let terminal_conflict r =
+  cli_error Names.e_worktree (`Assoc ["path",json_str r.r_path;"branch",json_str r.r_ref])
+    "Inspect terminal desk ownership, branch and local changes before retrying." 1
+
+let vacant_terminal ~root r =
+  try ignore (Unix.lstat r.r_path); terminal_conflict r
+  with Unix.Unix_error (Unix.ENOENT,_,_) ->
+    if load_record r.r_run=None &&
+       git_in root ["show-ref";"--verify";"--quiet";"refs/heads/"^r.r_ref]=("",1)
+    then Ok () else terminal_conflict r
+  | Unix.Unix_error _ -> terminal_conflict r
+
+let terminal_marker = "bp3-terminal"
+
+let terminal_identity ~common ~owner ~head r =
+  let git = git_in r.r_path in
+  let id = checkout_identity ~common ~owner ~path:r.r_path in
+  let expected = "# branch.oid "^head^"\n# branch.head "^r.r_ref in
+  if id=None || git ["symbolic-ref";"HEAD"]<>("refs/heads/"^r.r_ref,0) ||
+     git ["status";"--porcelain=v2";"--branch";"--untracked-files=all";
+          "--ignored";"--ignore-submodules=none"]<>(expected,0)
+  then terminal_conflict r else
+  match checkout_identity ~common ~owner ~path:r.r_path with
+  | Some current when Some current=id -> Ok current
+  | _ -> terminal_conflict r
+
+(* Preserve the allocation identity across loss of the response. Only release
+   the Git lock after the desk and start are durable together. *)
+let finish_terminal ~common ~owner r =
+  let path = r.r_path in
+  match checkout_identity ~common ~path ~owner with
+  | None ->
+      if checkout_identity_with_marker ~marker:terminal_marker ~common ~path ~owner<>None
+      then Ok () else terminal_conflict r
+  | Some (admin,_,_,_,lock_id) ->
+      let src = Filename.concat admin "locked" and dst = Filename.concat admin terminal_marker in
+      try
+        let inode file = let s = Unix.lstat file in s.st_dev,s.st_ino in
+        (try Unix.link ~follow:false src dst with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+        if inode src<>lock_id || inode dst<>lock_id then terminal_conflict r
+        else (Unix.unlink src; Ok ())
+      with Unix.Unix_error _ -> terminal_conflict r
+
+let prepare_terminal ~root ~owner ~head ~started ~record r =
+  let* common = common_dir_at root in
+  match started,load_record r.r_run with
+  | true,Some prior when {prior with r_created=r.r_created}=r ->
+      let* () = finish_terminal ~common ~owner r in
+      if git_in r.r_path ["symbolic-ref";"HEAD"]=("refs/heads/"^r.r_ref,0)
+      then Ok (prior,false) else terminal_conflict r
+  | true,_ | false,Some _ -> terminal_conflict r
+  | false,None ->
+      let path = r.r_path in
+      let fresh = not (Sys.file_exists path) in
+      let* () = if not fresh then Ok () else
+        let* () = vacant_terminal ~root r in
+        if git_in_ok root ["worktree";"add";"--quiet";"--lock";"--reason";owner;
+                           "-b";r.r_ref;path;head] then Ok () else terminal_conflict r in
+      let check () = terminal_identity ~common ~owner ~head r in
+      let* identity = check () in
+      let* () = with_checkout_locks identity (fun () ->
+        let validate () =
+          let* current = check () in
+          if current=identity then Ok () else terminal_conflict r in
+        match record validate with
+        | Ok () -> Ok ()
+        | Error err when fresh ->
+            let* dir = try Ok (Filename.temp_dir ~temp_dir:(Filename.dirname path)
+              ~perms:0o700 ".terminal-" "") with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
+            let* () = retire_review ~root ~path ~dir ~identity ~check in
+            Error err
+        | Error err -> Error err) in
+      let+ () = finish_terminal ~common ~owner r in
+      r,true
 
 let do_prepare_quest ?base quest =
   do_prepare_named ?base ~slug:quest ~run_id:(quest_run_id quest)
