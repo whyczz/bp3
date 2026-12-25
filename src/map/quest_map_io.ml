@@ -1344,6 +1344,14 @@ let do_wave args =
     parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~cmd:"wave" args in
   let root = current_root () in
   let (lm, facts, _, _) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
+  (* Initialization alone is not a terminal dispatch. Let wave_plan apply
+     recorded starts and merges, then check the live graph in guard_wave. *)
+  let pending = function
+    | slug,Quest_map.Active when List.exists (fun q ->
+        q.Quest_map.q_slug=slug && q.q_track="integration") lm.lm_spec.quests ->
+        slug,Quest_map.Proposed
+    | state -> state in
+  let facts = {facts with lf_quest_states=List.map pending facts.lf_quest_states} in
   let wp = Quest_map.wave_plan lm.lm_spec facts |> guard_wave ~root in
   let digest = Quest_map.graph_digest lm.lm_spec in
   if fmt = "table" then print_string (Quest_map.render_table_wave wp)

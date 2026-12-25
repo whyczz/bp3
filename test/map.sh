@@ -189,6 +189,13 @@ EOF
   refused proof_cmd worktree create "$cap/raw" --branch quest/q2
   refused proof_cmd harness desk prepare q2 node-terminal --run R1
   test ! -e "$cap/raw"
+  (
+    relative=(env HOME="$work/proof-home" BP3_DB="$work/proof.sqlite" BP3_ROOT="$PWD" BP3_DESKS_DIR=desks "$bin")
+    cd docs
+    run=$("${relative[@]}" worktree derive q2 node-terminal R1 | jq -er .path)
+    refused "${relative[@]}" worktree create "${run%/runs/*}/quests/q2" --branch scratch-writer
+    test ! -e ../desks
+  )
   terminal_snapshot >"$cap/after"
   cmp "$cap/before" "$cap/after"
   fi
@@ -345,6 +352,8 @@ EOF
   refused proof_cmd q c --file "$book" --base map/proof
   proof_cmd map cancel other --reason fixture >/dev/null
   proof_cmd q c --file "$book" --base map/proof >/dev/null
+  proof_cmd map wave proof --branch map/proof | jq -e 'any(.launchable[]; .slug=="q2" and
+    .desk_cmd=="bp3 harness desk prepare --quest q2 --base map/proof")' >/dev/null
   proof_cmd q q2 dep node-second --depends-on "" --reason drift >/dev/null
   terminal_snapshot >"$cap/before"
   refused proof_cmd harness desk prepare --quest q2 --base map/proof
