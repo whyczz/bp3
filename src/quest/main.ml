@@ -84,10 +84,17 @@ let resolve_create_base_sha ~quest fl =
       | Some sha -> Some sha
       | None -> resolve_commit "HEAD")
 
+(* Activation and ordinary allocation must never cross. Terminal racers
+   queue here before taking desks.lock; activation itself stays nonblocking. *)
+let with_membership ~root f =
+  unwrap_cli_result (Map_store.with_membership_lock ~root (fun () -> Ok (f ())))
+
 let do_quest_create quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
   check_creatable quest;
+  ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
+    ~quest ~base:fl.base ~request:`Bare));
   let qtype = (match fl.typ with Some t -> t | None -> "default") in
   let _ = quest_knobs qtype in
   if fold_quest quest <> None then
@@ -113,6 +120,23 @@ let maybe_record_map_quest_started ~root ~quest = function
              ?commit_sha:(resolve_commit b) ())
   | _ -> ()
 
+let seed_terminal ~quest ~qtype ~qdeps ~quest_event ~node_seeds map_slug validate =
+  let open Syntax.Result_syntax in
+  let ts = quest_event.Store_db.ne_ts in
+  let* () = Store.with_repo_write_r (fun db repo_id ->
+    Store_db.with_tx_result db (fun db ->
+      let* () = validate db repo_id in
+      let* _ = Store_db.insert_quest_row_in db ~repo_id ~slug:quest ~map_slug
+        ~goal_type:qtype ~depends_on:qdeps ~ts ~event:quest_event () in
+      let insert acc (s:Store_db.node_seed) =
+        let* () = acc in
+        let+ _ = Store_db.insert_node_row_in db ~repo_id ~quest ~node:s.ns_node ~kind:s.ns_kind
+          ~lane:s.ns_lane ~depends_on:s.ns_depends_on ~ts ~event:s.ns_event in () in
+      List.fold_left insert (Ok ()) node_seeds)) in
+  set_active_hint ~quest;
+  bump_statusline ~quest ~seq:1;
+  Ok ()
+
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
   reject_approve_flags fl;
@@ -135,6 +159,8 @@ let do_quest_create_from_file quest_opt file_path fl id =
    | _ -> ());
   let quest = spec.Quest_spec.quest in
   check_creatable quest;
+  let terminal = unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
+    ~quest ~base:fl.base ~request:(`Create (raw,fl.typ<>None || fl.depends_on<>None))) in
   let repo_lc =
     match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
@@ -172,7 +198,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
     List.fold_right (fun d acc -> if d = "" || List.mem d acc then acc else d :: acc)
       (spec.depends_on @ extra_deps) [] in
   List.iter check_quest_dep qdeps;
-  if fold_quest quest <> None then
+  if terminal=None && fold_quest quest <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest)]) "Quest already exists." 1;
   let spec_nodes = Quest_spec.nodes spec in
   let ordered = match Quest_spec.topo_sort spec_nodes with
@@ -181,7 +207,9 @@ let do_quest_create_from_file quest_opt file_path fl id =
         err Names.e_invalid_spec
           (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
-  let base_sha = resolve_create_base_sha ~quest fl in
+  let base_sha = match terminal with
+    | Some start -> Some start.head
+    | None -> resolve_create_base_sha ~quest fl in
   let quest_event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
@@ -206,8 +234,15 @@ let do_quest_create_from_file quest_opt file_path fl id =
       ns_depends_on = n.depends_on;
       ns_event = nev;
     }) ordered in
-  ignore (create_quest_with_nodes ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:qdeps
-            ~quest_event ~nodes:node_seeds ());
+  let prepared = match terminal with
+    | None ->
+        ignore (create_quest_with_nodes ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:qdeps
+          ~quest_event ~nodes:node_seeds ());
+        None
+    | Some start ->
+        let seed = seed_terminal ~quest ~qtype ~qdeps ~quest_event ~node_seeds in
+        unwrap_cli_result (Quest_map_io.prepare_terminal ~root:(current_root ()) ~quest
+          ~base:fl.base ~request:(`Create (raw,false)) ~seed ~desk:fl.prepare_desk start) in
   let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
     let st = { (fresh_state ()) with
                node_kind = n.kind;
@@ -228,22 +263,25 @@ let do_quest_create_from_file quest_opt file_path fl id =
           ("lifecycle_source", json_str (Quest_spec.lifecycle_source_to_string src)) ]
     | None -> [] in
   let desk_fields =
-    if not fl.prepare_desk then []
+    if not fl.prepare_desk then (if terminal=None then [] else ["dispatch",`Bool false])
     else
-      let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
-      maybe_record_map_quest_started ~root:(current_root ()) ~quest fl.base;
-      let desk_path = Util.get_str prep "path" "" in
+      let desk_path,grant = match prepared with
+        | Some (row,dispatch) -> row.r_path,["dispatch",`Bool dispatch]
+        | None ->
+            let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
+            maybe_record_map_quest_started ~root:(current_root ()) ~quest fl.base;
+            Util.get_str prep "path" "",[] in
       let ready_ids =
         ordered
         |> List.filter_map (fun (n : Quest_spec.node_spec) ->
              if n.depends_on = [] then Some (json_str n.id) else None) in
-      [ ("desk", json_str desk_path); ("ready", `List ready_ids) ] in
+      grant @ [ ("desk", json_str desk_path); ("ready", `List ready_ids) ] in
   with_warnings id true ([
     ("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed");
     ("spec", json_str file_path); ("nodes", `List node_summaries);
   ] @ lc_fields @ desk_fields)
 
-let do_quest_delete quest fl id =
+let delete_locked quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
   check_slug quest;
@@ -260,8 +298,16 @@ let do_quest_delete quest fl id =
       "An node is blocked; a human decision is required (BP3_DECIDER=human)." 1;
   let event = mk_event ~edge:"delete" ~from:qs.st ~to_:"deleted" ~cycle:1
     ~commit:None ~verdict:None ~reason ~id () in
+  let open Syntax.Result_syntax in
+  let* () = Map_store.check_member_cancellation ~root:(current_root ()) ~quest in
   ignore (cancel_quest ~slug:quest ~event);
-  with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "deleted")]
+  Ok (with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "deleted")])
+
+(* Serialize the lifecycle read and cancellation with claim, CAS and
+   settlement. The durable check also covers a crashed lock holder. *)
+let do_quest_delete quest fl id =
+  unwrap_cli_result (Map_store.with_promotion_lock ~root:(current_root ()) (fun () ->
+    delete_locked quest fl id))
 
 (* Node deps (mvp.3): declared at node create, editable
    through the dep verb, always read back from ledger
@@ -310,7 +356,7 @@ let do_node_create quest node fl id =
   let explore_max = if nkind = Explore then fl.max_iterations else None in
   if fold_node quest node <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest); ("node", json_str node)]) "Node already exists." 1;
-  let deps = parse_dep_list fl.depends_on in
+  let deps = List.map canon_node_id (parse_dep_list fl.depends_on) |> Quest_spec.dedup in
   validate_deps quest node deps;
   let st = { (fresh_state ()) with
              node_kind = nkind;
@@ -321,13 +367,20 @@ let do_node_create quest node fl id =
       (match explore_target with Some t -> [("target", json_str t)] | None -> []) @
       (match explore_max with Some m -> [("max_iterations", `Int m)] | None -> [])
     else [] in
-  let event = mk_event ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
-    ~commit:None ~verdict:None ~reason:"" ~id
-    ~extra:([("node_type", json_str etype);
-             ("node_kind", json_str (node_kind_to_string nkind));
-             ("depends_on", `List (List.map json_str deps))] @ explore_extra) () in
-  ignore (create_node ~quest ~node ~kind:(node_kind_to_string nkind) ~lane:"standard"
-            ~depends_on:deps ~event);
+  let root = current_root () and node = canon_node_id node in
+  !Gitx.write_guard ();
+  let row = unwrap_cli_result (Map_store.with_repo_write_r ~root (fun db repo_id ->
+    let open Syntax.Result_syntax in
+    let* link,record = Quest_map_io.reserve_correction db ~repo_id ~root ~quest ~node ~deps
+        ~code:(nkind=Code && etype="default") in
+    let event = mk_event ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
+      ~commit:None ~verdict:None ~reason:"" ~id
+      ~extra:(["node_type",json_str etype;"node_kind",json_str (node_kind_to_string nkind);
+               "depends_on",`List (List.map json_str deps)] @ explore_extra @ link) () in
+    let* row = Store_db.insert_node_row_in db ~repo_id ~quest ~node ~kind:(node_kind_to_string nkind)
+        ~lane:"standard" ~depends_on:deps ~ts:event.ne_ts ~event in
+    record (); Ok row)) in
+  bump_statusline ~quest ~seq:row.n_seq;
   let extra_res = if nkind = Explore then [("explore", explore_json st)] else [] in
   with_warnings id true ([("ok", `Bool true); ("quest", json_str quest);
     ("node", json_str node); ("kind", json_str (node_kind_to_string nkind));
@@ -535,10 +588,24 @@ module Review = struct
       else if rev = revision && p = Layout.manifest_file then Ok manifest
       else read rev p in
     let* artifact = read_file_r (executable ()) |> Result.map_error (fun _ -> ["missing binary"]) in
-    resolve ~read {repo=current_main_root ();quest;node;commit;cycle=s.cycle;revision;
-      quest_type; node_type=s.node_type;
-      kind=s.node_kind; lane=row.n_lane; declaration_digest;
-      mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact}
+    let link = Option.bind (latest "create" history) (fun j -> get_opt j "correction_of") in
+    let request = {repo=current_main_root ();quest;node;commit;cycle=s.cycle;revision;
+      quest_type; node_type=s.node_type; kind=s.node_kind; lane=row.n_lane; declaration_digest;
+      mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact} in
+    match link with
+    | None -> resolve ~read request
+    | Some original ->
+        (* Inherit every check and the full roster, even after a mechanical
+           delta. Keep the new identity in the desk, binding and digest. *)
+        let* created = require "correction" (latest "create" history) in
+        if get_opt created "review_revision"<>Some revision || row.n_depends_on<>[original]
+        then park "changed correction basis" else
+        let* policy = resolve ~read {request with node=original;mechanical_from=None} in
+        match policy with
+        | Review (knobs,r) when r.differences=[] ->
+            let contract_digest = Blueprint.sha256 (r.contract_digest^":"^node) in
+            Ok (Review (knobs,{r with request={request with mechanical_from=None};contract_digest}))
+        | _ -> park "changed correction contract"
 
   (* Human approvals do not need a grade. They must not replace a Book
      node, even via an ad hoc creation with the same identifier. *)
@@ -598,7 +665,9 @@ module Review = struct
     match policy, latest "handoff" history with
     | Review (knobs,r), Some h ->
         let* command = gate_command r |> trust in
-        if Util.member "review_basis" h = basis r command then Ok (knobs,r,command)
+        if Util.member "review_basis" h = basis r command then
+          let original = Option.bind (latest "create" history) (fun j -> get_opt j "correction_of") in
+          Ok (knobs,r,command,original)
         else untrusted ["changed basis"]
     | _ -> untrusted ["missing or changed basis"]
 
@@ -682,7 +751,7 @@ module Review = struct
     bump_statusline ~quest:row.n_quest ~seq:row.n_seq;
     Ok row
 
-  let render (r:review) ~desk ~attempt ~gate_command =
+  let render (r:review) ~desk ~attempt ~gate_command ~original =
     let q = r.request in
     let inputs = Brief.inputs ~quest:q.quest ~node:q.node ~cycle:q.cycle ~commit:q.commit ~upto:None in
     let* book = read q.revision (quest_json_path q.quest) in
@@ -690,10 +759,14 @@ module Review = struct
     let inputs = {inputs with quest_json=bytes book; context_json=bytes context; gate=Some r.gate} in
     let prepared = {Brief.basis_commit=q.revision; trusted_bp3=executable ();
       mandatory=r.acceptance @ List.map Yojson.Safe.to_string (checks r); gate_command} in
+    let scope = match original with
+      | None -> inputs
+      | Some node -> {inputs with node} in
     let role (role,tier) =
       let name = Backpack.grade_role_to_string role in
       let brief_path = Layout.brief_file_path (Worktree.repo_desks_dir ()) q.quest q.node q.cycle attempt name in
-      let rendered = Brief.render ~prepared ~role ~desk inputs in
+      let rendered = Brief.render_body ~prepared ~role ~desk
+          ~join_line:(Brief.join_line_for ~role inputs) scope in
       let digest,stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path ~rendered inputs in
       let fields = ["role",json_str name; "model",json_str (Backpack.model_tier_to_string tier);
         "brief_path",json_str brief_path; "brief_digest",json_str digest;
@@ -900,7 +973,7 @@ module Review = struct
     Ok (decision,evidence)
 
   let verify_observations ~row ~s ~history ~path binding =
-    let* knobs,r,command = approved row s history in
+    let* knobs,r,command,_ = approved row s history in
     let* index = read_index binding path in
     let state = review_state history in
     let* prior = match state.bindings with
@@ -963,14 +1036,14 @@ module Review = struct
     bump_statusline ~quest:saved.n_quest ~seq:saved.n_seq;
     Ok ()
 
-  let publish row id attempt (r:review) previous gate_command producers =
+  let publish row id attempt (r:review) previous gate_command producers ~original =
     let q = r.request in
     let run_id = grade_run_id ~node:q.node ~cycle:q.cycle ~attempt in
     let* record,identity = Worktree.fresh_grade ~quest:q.quest ~node:q.node ~run_id ~commit:q.commit in
     let desk = record.Worktree.r_path in
     let* () = verify_producers desk producers in
 
-    let* rendered = render r ~desk ~attempt ~gate_command
+    let* rendered = render r ~desk ~attempt ~gate_command ~original
       |> trust in
     let root = Filename.dirname (Layout.brief_file_path (Worktree.repo_desks_dir ())
       q.quest q.node q.cycle attempt "correctness") in
@@ -1004,11 +1077,11 @@ module Review = struct
       | Some seq when seq <> row.n_seq ->
           Store_db.stale_world_err ~quest ~node ~expected_seq:seq ~actual_seq:row.n_seq
       | _ -> Ok () in
-    let* _,r,command = approved row s history in
+    let* _,r,command,original = approved row s history in
     let* files = producers r command |> trust in
     let* previous = previous (review_state history) in
     let* reserved = append row id attempt Reserve in
-    Worktree.with_desk_lock (fun () -> publish reserved id attempt r previous command files)
+    Worktree.with_desk_lock (fun () -> publish reserved id attempt r previous command files ~original)
 
   let run ~quest ~node ~attempt ~id ~expect_seq =
     let result =
@@ -1916,28 +1989,113 @@ let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk list [--quest <quest>] [--all] [--format json|table|list]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
-let precheck_map_hooks_for_desk rest =
-  match rest with
-  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      unwrap_cli_result (Map_store.check_can_start ~root:(current_root ()) ~slug)
-  | _ -> ()
+let prepare_map_desk ~root slug flags =
+  let open Syntax.Result_syntax in
+  let* base = Worktree.parse_opt_base_flag ~label:"prepare --map" flags in
+  let refname = Option.value base ~default:"HEAD" in
+  let* commit = Quest_map_io.resolve_commit_r refname in
+  let* new_branch = Map_store.check_can_start ~root ~slug ~base:commit in
+  let branch = Layout.map_branch slug in
+  let* desk = Worktree.do_prepare_map ~base:commit slug in
+  let allocation = if new_branch then Some commit else None in
+  match Map_store.start_if_needed ~allocation ~root ~slug ~branch with
+  | Ok () -> Ok desk
+  | Error refusal ->
+      let* tip = Map_store.fresh_tip ~root branch in
+      if tip <> Some commit || Util.get_bool desk "existing" false then Error refusal
+      else
+        let* _ = Worktree.do_release_map slug false in
+        if new_branch && not (git_ok ["update-ref"; "-d"; "refs/heads/" ^ branch; commit]) then
+          cli_error Names.e_worktree desk "Map branch changed during cleanup" 1
+        else Error refusal
 
-let record_map_hooks_for_desk rest =
-  let root = current_root () in
-  let rec find_base = function
-    | "--base" :: b :: _ -> Some b
-    | _ :: tl -> find_base tl
-    | [] -> None in
-  match rest with
-  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      unwrap_cli_result (Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug))
-  | "prepare" :: "--quest" :: quest :: flags when valid_slug quest ->
-      maybe_record_map_quest_started ~root ~quest (find_base flags)
-  | _ -> ()
+let desk_path p =
+  let full = Worktree.canon_best (Worktree.abs_path p) in
+  String.split_on_char '/' full |> List.fold_left (fun path -> function
+    | "" | "." -> path | ".." -> Filename.dirname path
+    | part -> Filename.concat path part) "/"
 
-let run_worktree_cmd rest =
-  precheck_map_hooks_for_desk rest;
+let guard_raw_desk ~branch ~path ~quest =
+  let open Syntax.Result_syntax in
+  (* Slugs are lowercase ASCII. Reserve case aliases before the directory
+     exists, including a nested checkout that would create its ancestors. *)
+  (* mkdir_p uses the original spelling. A missing prefix before ".."
+     would be created even though it disappears from the final path. *)
+  let* () = match path with
+    | Some p when List.mem ".." (String.split_on_char '/' (Worktree.canon_best (Worktree.abs_path p))) ->
+        cli_usage "Cannot traverse an absent desk directory with .."
+    | _ -> Ok () in
+  let path_quest = Option.bind path (fun p ->
+    let full = String.lowercase_ascii (desk_path p) in
+    let parent = Filename.concat (Worktree.repo_desks_dir ()) Layout.quests_desks_subdir
+      |> desk_path |> String.lowercase_ascii in
+    let prefix = parent ^ "/" in
+    if not (String.starts_with ~prefix full) then None else
+    let start = String.length prefix in
+    let stop = Option.value (String.index_from_opt full start '/') ~default:(String.length full) in
+    let name = String.sub full start (stop-start) in
+    if valid_slug name then Some name else None) in
+  let branch_quest = Option.bind branch (fun b ->
+    match String.split_on_char '/' (String.lowercase_ascii b) with
+    | kind::q::_ when kind=Layout.work_branch_kind -> Some q
+    | "bp3"::kind::q::_ when kind=Layout.node_ref_kind -> Some q
+    | _ -> None) in
+  let check acc quest =
+    let* () = acc in
+    let+ _ = Quest_map_io.terminal_preflight ~root:(current_root ())
+      ~quest ~base:None ~request:`Bare in () in
+  [quest;branch_quest;path_quest] |> List.filter_map Fun.id |> List.sort_uniq compare
+  |> List.fold_left check (Ok ())
+
+let guard_writer args =
+  let open Syntax.Result_syntax in
+  match args with
+  | "create" :: path :: flags ->
+      let* branch,_ = Worktree.parse_create_flags flags in
+      guard_raw_desk ~branch ~path:(Some path) ~quest:None
+  | "prepare" :: quest :: _ :: flags when valid_slug quest ->
+      let* run,commit,path = Worktree.parse_prepare_flags flags in
+      let* () = match run with
+        | Some id when String.starts_with ~prefix:"quest-" id ->
+            guard_raw_desk ~branch:None ~path:None ~quest:(Some (String.sub id 6 (String.length id-6)))
+        | _ -> Ok () in
+      let* () = match Option.bind run Worktree.load_record with
+        | Some r when not r.r_detached ->
+            guard_raw_desk ~branch:(Some r.r_ref) ~path:(Some r.r_path) ~quest:(Some r.r_quest)
+        | _ -> Ok () in
+      guard_raw_desk ~branch:None ~path ~quest:(if commit=None then Some quest else None)
+  | _ -> Ok ()
+
+let run_worktree_locked rest =
   match rest with
+  | "prepare" :: "--quest" :: quest :: flags ->
+      check_creatable quest;
+      let root = current_root () in
+      let base = unwrap_cli_result (Worktree.parse_opt_base_flag ~label:"prepare --quest" flags) in
+      let v = match unwrap_cli_result (Quest_map_io.terminal_preflight ~root ~quest ~base ~request:`Desk) with
+        | None ->
+            let prep = unwrap_cli_result (Worktree.with_desk_lock (fun () ->
+              Worktree.do_prepare_quest ?base quest)) in
+            maybe_record_map_quest_started ~root ~quest base;
+            prep
+        | Some start ->
+            let seed slug _ = Quest_map_io.not_ready slug "Initialize the terminal first" in
+            let result = Quest_map_io.prepare_terminal ~root ~quest ~base ~request:`Desk
+              ~seed ~desk:true start in
+            unwrap_cli_result (match result with
+              | Error e -> Error e
+              | Ok None -> Quest_map_io.not_ready start.map "Missing terminal desk"
+              | Ok (Some (row,dispatch)) ->
+                  Ok (`Assoc (["ok",`Bool true;"dispatch",`Bool dispatch;"existing",`Bool (not dispatch)]
+                              @ Worktree.record_json row))) in
+      print_verdict ~fmt:"json" v;
+      0
+  | "prepare" :: "--map" :: slug :: flags when valid_slug slug ->
+      let root = current_root () in
+      let v = unwrap_cli_result (Map_store.with_promotion_lock ~root (fun () ->
+        prepare_map_desk ~root slug flags)) in
+      print_verdict ~fmt:"json" v;
+      0
   | "list" :: lrest ->
       let (fmt, v) = Worktree.run_list lrest in
       (match fmt with
@@ -1946,10 +2104,16 @@ let run_worktree_cmd rest =
        | _ -> print_verdict ~fmt:"json" v);
       0
   | _ ->
+      unwrap_cli_result (guard_writer rest);
       let v = Worktree.run rest in
-      record_map_hooks_for_desk rest;
       print_verdict ~fmt:"json" v;
       0
+
+let run_worktree_cmd rest =
+  match rest with
+  | "prepare" :: "--map" :: _ -> run_worktree_locked rest
+  | ("create"|"prepare")::_ -> with_membership ~root:(current_root ()) (fun () -> run_worktree_locked rest)
+  | _ -> run_worktree_locked rest
 
 let do_harness = function
   | [] -> print_string help_harness; 0
@@ -2420,7 +2584,7 @@ let run_q argv =
            | "c", tail ->
                let (pos, fl) = split_flags tail in
                let fmt = resolve_q_fmt fl in
-               (match fl.file, pos with
+               with_membership ~root:(current_root ()) (fun () -> match fl.file, pos with
                 | Some fpath, [] ->
                     let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt v; 0
                 | Some fpath, [quest] ->
@@ -2750,7 +2914,8 @@ let run argv =
           pd_retry_commands = s.rds_retry_commands;
           pd_detail = s.rds_detail;
         } in
-      Release_io.run
+      Release_io.run ~fence:Map_store.with_promotion_lock
+        ~guard:(Map_release_io.guard_alternate ~except:None)
         ~on_map:(Map_release_io.run ~on_release_deploy)
         ~on_release_deploy rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0

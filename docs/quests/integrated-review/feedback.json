@@ -1,0 +1,590 @@
+{
+  "version": 1,
+  "quest": "integrated-review",
+  "date": "2026-12-25",
+  "human_feedback": [],
+  "verification": {
+    "diligence": "PASS. No open questions or unadopted review copies. Probe 80b4beb44a2e764f923be8ee182630a6 passed. All 16 node_fin revisions match the last ship grade by cycle and SHA, each reachable at the graded tip. Evidence: bp3 q integrated-review n <id> r, last grade and bound tests below. Only the controller can verify the future merge.",
+    "base": "4300d9850fbf842493d934b4b73163aacc438324",
+    "head": "935b4205843ef03dcc5770ebbcdd1f10d3f04bc8",
+    "nodes": [
+      {
+        "node": "basis.1",
+        "cycle": 8,
+        "commit": "61bf98eabccfef9b4d58eca5ff8a7bfa1a2d70bb",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "dune exec --root . test/unit/test_map.exe"
+        ]
+      },
+      {
+        "node": "proof.1",
+        "cycle": 1,
+        "commit": "e6ee37da7942393207afeb9a33d4c822d2bdcb0a",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "dune exec --root . test/unit/test_map.exe"
+        ]
+      },
+      {
+        "node": "wave.1",
+        "cycle": 4,
+        "commit": "2fcf06ed221c9cb254a3a06fe0947d9bf204c5c9",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "dune exec --root . test/unit/test_map.exe"
+        ]
+      },
+      {
+        "node": "wave.2",
+        "cycle": 8,
+        "commit": "e3285f26b07b9296b0c430c49bc0797e1f50b164",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh"
+        ]
+      },
+      {
+        "node": "start.1",
+        "cycle": 5,
+        "commit": "12638855b149626236e91140270484af18b77e0e",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh"
+        ]
+      },
+      {
+        "node": "start.2",
+        "cycle": 5,
+        "commit": "366d7dc06b5132759ad430d43e296299b4b95242",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/worktree.sh",
+          "./test/map.sh"
+        ]
+      },
+      {
+        "node": "gate.1",
+        "cycle": 3,
+        "commit": "fd079f8e2ab83beb9878689c674896cb88737295",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh"
+        ]
+      },
+      {
+        "node": "gate.2",
+        "cycle": 5,
+        "commit": "4a0c1e508aacff8bf3f966e6166bd1990ca20979",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh"
+        ]
+      },
+      {
+        "node": "gate.3",
+        "cycle": 18,
+        "commit": "2133788d6df12a8b528051690809d700d79ce486",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/worktree.sh"
+        ]
+      },
+      {
+        "node": "fix.1",
+        "cycle": 5,
+        "commit": "24013801330bc37c417990aad2e06e5ab70acebc",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh"
+        ]
+      },
+      {
+        "node": "release.1",
+        "cycle": 3,
+        "commit": "157c3b1fc040658f5f3314e57dff58ffbd904fe6",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/release-door.sh"
+        ]
+      },
+      {
+        "node": "release.2",
+        "cycle": 1,
+        "commit": "b524bc4d6973bdb1291d4880b374d56d62a28978",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/release-door.sh"
+        ]
+      },
+      {
+        "node": "release.3",
+        "cycle": 4,
+        "commit": "d8fd40b977964fcaa9433a70d97a157820604b14",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh",
+          "./test/release-door.sh",
+          "./test/release-sync.sh"
+        ]
+      },
+      {
+        "node": "release.4",
+        "cycle": 12,
+        "commit": "2133788d6df12a8b528051690809d700d79ce486",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/map.sh",
+          "./test/release-sync.sh"
+        ]
+      },
+      {
+        "node": "guide.1",
+        "cycle": 1,
+        "commit": "c21ff4ad3a02eafb11249c43d61c927316df7dbb",
+        "verdict": "ship",
+        "receipt": "42/42",
+        "prove_by": [
+          "./test/skills.sh",
+          "grep -F 'review_pending' skills/induct-map/SKILL.md",
+          "grep -F 'walkthrough' skills/induct-human-in-loop/SKILL.md"
+        ]
+      },
+      {
+        "node": "flow.1",
+        "cycle": 1,
+        "commit": "935b4205843ef03dcc5770ebbcdd1f10d3f04bc8",
+        "verdict": "ship",
+        "receipt": "43/43",
+        "prove_by": [
+          "./test/engineering-flow.sh",
+          "make check-full"
+        ]
+      }
+    ],
+    "gate": "make check and ./test/engineering-flow.sh passed. On the graded tip all three roles shipped; independent correctness receipt BP3_SUITE_JOBS=2, make check-full 43/43, 253.6s after default-parallel failure. Red-first green (test-only). No waiver.",
+    "demo": "demo/demo.sh and demo/demo.cast: recorded exit 0. Real scratch gate, inherited scans, rejected integration, blocking review, graded supersession, holds, stale proof and fresh local release. Simulated legacy track reader, child answers and owner turns; not live terminal review.",
+    "boundary": "Stage A only. No per-quest release/preview, live map write, external deployment or installed-version claim. Coordinator must independently verify the new build, pin at H, reconcile the one start without dispatch, and recheck wave 3 before merging. No post-grade code changes: check_tip accepts only feedback and demo here."
+  },
+  "warden_summary": {
+    "sessions_scanned": 200,
+    "human_turns_count": 33,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "compact_advisory": 1,
+        "context_bloat": 1,
+        "coverage_gap": 2,
+        "cycle_outlier": 14,
+        "grade_inversion": 12,
+        "human_steer": 1
+      },
+      "by_layer": {
+        "git": 29,
+        "session": 2
+      },
+      "total": 31
+    },
+    "grade_rule_ids": {
+      "craft.applicative-json-decode": 1,
+      "craft.explicit-over-implicit": 11,
+      "craft.railway-result-pipelines": 5,
+      "craft.small-cohesive-units": 4,
+      "red-chair.activation-race": 1,
+      "red-chair.alternate-activation-race": 1,
+      "red-chair.approval-ancestry": 1,
+      "red-chair.approval-feedback": 1,
+      "red-chair.approval-merge-tree": 1,
+      "red-chair.bootstrap-rehearsal": 1,
+      "red-chair.branch-ownership-race": 1,
+      "red-chair.cancel-error-assertion": 1,
+      "red-chair.checkout-brief-drift": 1,
+      "red-chair.checkout-evidence-drift": 1,
+      "red-chair.checkout-replacement": 1,
+      "red-chair.commitless-sibling": 1,
+      "red-chair.correction-release-race": 1,
+      "red-chair.cross-map-member": 1,
+      "red-chair.desk-removal-race": 1,
+      "red-chair.detached-identity": 1,
+      "red-chair.dispatch-snapshot": 1,
+      "red-chair.external-dependency": 1,
+      "red-chair.foreign-desk-move": 1,
+      "red-chair.foreign-registration-loss": 1,
+      "red-chair.foreign-registration-rename": 1,
+      "red-chair.graded-tip-rollback": 1,
+      "red-chair.in-place-registration-race": 1,
+      "red-chair.initialization-drift": 1,
+      "red-chair.initialized-positive-control": 1,
+      "red-chair.inode-probe": 1,
+      "red-chair.interrupted-allocation": 1,
+      "red-chair.late-ignored-write": 1,
+      "red-chair.launch-command": 1,
+      "red-chair.lock-marker-absence": 1,
+      "red-chair.member-cancel-race": 1,
+      "red-chair.membership-scope": 1,
+      "red-chair.nested-worktree-retirement": 1,
+      "red-chair.noncanonical-reframe": 1,
+      "red-chair.observed-drift-replay": 2,
+      "red-chair.ordinary-post-cas": 1,
+      "red-chair.orphaned-checkout-locks": 1,
+      "red-chair.orphaned-ref-lock": 1,
+      "red-chair.owns-boundary": 1,
+      "red-chair.owns-path-alias": 1,
+      "red-chair.partial-capture-replay": 1,
+      "red-chair.partial-member-history": 1,
+      "red-chair.poisoned-history": 1,
+      "red-chair.preview-contract": 1,
+      "red-chair.preview-digest-presence": 1,
+      "red-chair.preview-readiness": 1,
+      "red-chair.prior-grader-coverage": 1,
+      "red-chair.public-path-retirement": 1,
+      "red-chair.race-test-scheduling": 1,
+      "red-chair.reconciliation-child-loss": 1,
+      "red-chair.reframe-deadlock": 1,
+      "red-chair.reframe-scope": 1,
+      "red-chair.registration-directory-swap": 1,
+      "red-chair.resealed-evidence": 1,
+      "red-chair.reserved-decider": 1,
+      "red-chair.retained-ref-race": 1,
+      "red-chair.retirement-identity-race": 1,
+      "red-chair.retirement-path-reuse": 1,
+      "red-chair.retirement-recovery": 1,
+      "red-chair.stale-dispatch": 3,
+      "red-chair.stale-pass": 1,
+      "red-chair.stale-registration": 1,
+      "red-chair.stranded-branch": 1,
+      "red-chair.unauthorized-proof-spend": 1,
+      "red-chair.unbounded-barrier": 1,
+      "red-chair.unchecked-review-desk": 1,
+      "red-chair.unguarded-desk": 1,
+      "red-chair.unguarded-merge-parent": 1,
+      "red-chair.unlocked-checkout-race": 1,
+      "red-chair.unparked-reframe": 1,
+      "red-chair.version-guard": 1,
+      "red-chair.weaker-review-basis": 1,
+      "red-chair.workload-coverage": 1
+    }
+  },
+  "human_involvement": {
+    "sessions": 15,
+    "interactions": 33,
+    "summary": "Untruncated human-log includes worker launches, map status, continuation requests and a separate codemode discussion, not 33 approvals. Session 01a29b65-2376-73a4-b433-1714d848f5b2 steps 1231–1248: owner requested ordering ticket #165 and relaxed only the start.1 intermediate restriction (6da316fa); start.2 remains enforced. No planned gates, yolo approvals or active gotchas."
+  },
+  "metrics": {
+    "scrape_ok": true,
+    "grades": 84,
+    "grades_measured": 83,
+    "partial_grades": 2,
+    "handoffs": 84,
+    "handoffs_measured": 84,
+    "author_wall_s": 55249,
+    "author_active_s": 30176.95299999999,
+    "grade_wall_s": 133820.082,
+    "grade_tool_s": 110617.171,
+    "brief_verbatim": 191,
+    "brief_edited": 0,
+    "limits": "Summed durations overlap, not elapsed time. gate.2 c5 and gate.3 c6 have multiple craft and red-chair claimants; wave.2 c6 has two correctness claimants. Transport failures also logged. Missing measurement is not an inferred verdict."
+  },
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-basis-1-pin-integration-policy",
+      "observed": "grade 2922s vs author 1133s (2.58x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-basis-1-pin-integration-policy:c8",
+      "observed": "8 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-fix-1-supersede-merge",
+      "observed": "grade 4426s vs author 1255s (3.53x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-fix-1-supersede-merge:c5",
+      "observed": "5 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-flow-1-prove-terminal-sequence:c1",
+      "observed": "771s grade active",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-gate-1-open-final-review",
+      "observed": "grade 1979s vs author 416s (4.76x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-gate-1-open-final-review:c3",
+      "observed": "3 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-gate-2-verify-final-challenge",
+      "observed": "grade 27145s vs author 736s (36.87x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-gate-2-verify-final-challenge:c5",
+      "observed": "5 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-gate-3-recover-review-desk",
+      "observed": "grade 20409s vs author 7698s (2.65x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "human_steer",
+      "severity": "major",
+      "evidence_ref": "ledger:node-gate-3-recover-review-desk:c10",
+      "observed": "escalated to blocked",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-gate-3-recover-review-desk:c18",
+      "observed": "18 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-guide-1-offer-learning-walkthrough:c1",
+      "observed": "620s grade active",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-proof-1-bind-combined-checks",
+      "observed": "grade 302s vs author 73s (4.15x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-release-1-verify-stamp-tree:c3",
+      "observed": "3 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-release-2-verify-both-refs",
+      "observed": "grade 251s vs author 100s (2.51x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-release-3-consume-reviewed-pass",
+      "observed": "grade 7627s vs author 3099s (2.46x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-release-3-consume-reviewed-pass:c4",
+      "observed": "4 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-release-4-recover-promotion-claim",
+      "observed": "grade 39908s vs author 6286s (6.35x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-release-4-recover-promotion-claim:c12",
+      "observed": "12 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-start-1-guard-terminal-init",
+      "observed": "grade 3895s vs author 1883s (2.07x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-start-1-guard-terminal-init:c5",
+      "observed": "5 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-start-2-recover-terminal-desk:c5",
+      "observed": "5 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-wave-1-verify-contributors",
+      "observed": "grade 3268s vs author 793s (4.12x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-wave-1-verify-contributors:c4",
+      "observed": "4 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-wave-2-record-wave-proof",
+      "observed": "grade 4728s vs author 2125s (2.23x)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-wave-2-record-wave-proof:c8",
+      "observed": "8 cycles",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-gate-2-verify-final-challenge:c5",
+      "observed": "1/3 roles measured (missing: craft, red-chair)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-gate-3-recover-review-desk:c6",
+      "observed": "1/3 roles measured (missing: craft, red-chair)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-runs-integrated-review-node-gate-3-recover-review-desk-grade-node-gate-3-recover-review-desk-c7-a1--/2026-12-24T21-08-48-251Z_3f062b8f-7366-4fad-9e57-ea3ba7f43121.jsonl#step:98",
+      "observed": "47 turns (104k tok)",
+      "classification": "TP"
+    },
+    {
+      "rule_id": "compact_advisory",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-integrated-review--/2026-12-25T02-18-38-520Z_951fdda1-bb63-4075-a535-43b37da9a39d.jsonl#step:251",
+      "observed": "171k tok (4 turns)",
+      "classification": "TP"
+    }
+  ],
+  "assessment": {
+    "grade_inversion": "All 12 exceed the paired active-time threshold in metrics r. Timings include tool waits, not CPU use.",
+    "cycle_outlier": "12 long iteration histories and two long single grades (guide.1, flow.1). Of 84 grades, 68 needed fixes, 18 marked mechanical. Contention and substantive refusals both occurred.",
+    "human_steer": "Real cap escalation at gate.3 c10 for red-chair.public-path-retirement despite 42/42. Resumed and resolved at c18.",
+    "coverage_gap": "Observed partial specialist joins on two retry cycles; preserve ambiguity rather than assigning an arbitrary session.",
+    "context_bloat": "Installed Warden: gate.3 c7 grader 47 turns, including standalone worktree timing near step 98.",
+    "compact_advisory": "Release.4 c9 author session reached 171k at step 251. Advisory, not a gate."
+  },
+  "audit_source": "Installed bp3 warden integrated-review. Repo-local ./bin/bp3 warden scanned 9 sessions and reported 30 findings, omitting the grader context_bloat. Counts above use the installed predecessor (200 sessions), not a union.",
+  "wave_auto": [],
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-release-4-recover-promotion-claim",
+      "target": "scripts/receipt, src/quest/run_suites.ml",
+      "proposal": "Use existing tickets #139/#166 to report concurrency, CPU vs waits and timeout suites together. Compare two-worker and default runs before changing any setting. Do not waive a check.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "metrics:node-gate-2-verify-final-challenge:c5",
+      "target": "src/quest/metrics_io.ml, test/pi-metrics.sh",
+      "proposal": "Test the transport-failure plus fresh attempt case. Match the cast's explicit attempt and role when known; keep duplicate claimants visible when it is not.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "ledger:node-gate-3-recover-review-desk:c10",
+      "target": "test/worktree.sh, src/quest/worktree.ml",
+      "proposal": "Group retirement probes by replacement boundary. Distinguish an absent marker from an absent lock (start.2 c5); preserve refusal and foreign files.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 4,
+      "evidence_ref": "ledger:node-flow-1-prove-terminal-sequence:c1",
+      "target": "test/engineering-flow.sh",
+      "proposal": "Require a well-formed, nonempty preview_digest before comparing it with the release result. Terminal grading already runs the gate via fixture_packet; consider making the parent check visible in the trace.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 5,
+      "evidence_ref": "ledger:node-gate-1-open-final-review:c3",
+      "target": "test/map.sh",
+      "proposal": "Add the resealed-observation checkout case, not just changed hashes. Extract scenario branches into named cases while preserving independent ledgers and assertions.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 6,
+      "evidence_ref": "ledger:node-proof-1-bind-combined-checks:c1",
+      "target": "src/map/quest_map.ml, src/map/quest_map_io.ml",
+      "proposal": "Preserve combined workload failure diagnostics rather than reducing a valid but failing report to a boolean.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 7,
+      "evidence_ref": "ledger:node-guide-1-offer-learning-walkthrough:c1",
+      "target": "skills/induct-map/SKILL.md:148-154",
+      "proposal": "Move the existing seal instruction out of the terminal-only paragraph. Specify gate.json alone for earlier waves; replace the ambiguous sentence, do not add a second procedure.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 8,
+      "evidence_ref": "git:6da316fa",
+      "target": "src/quest/quest_spec.ml",
+      "proposal": "Use #165 to flag an intermediate refusal that would block a sibling before its recovery node can run. Keep the final acceptance invariant.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

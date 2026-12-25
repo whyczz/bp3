@@ -743,4 +743,112 @@ rc=0; out_cd=$(ack_bp3 release --commit "$c_head" --no-gh --no-deploy --ack-sess
 [ "$rc" -eq 1 ] || fail "commit drift rc=$rc: $out_cd"
 echo "$out_cd" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "commit drift code: $out_cd"; ok
 
+# Observe the real proposed commit after Git constructs it, before ref mutation.
+(
+  export HOME="$work/stamp-home" BP3_DB="$work/stamp.sqlite" BP3_DESKS_DIR="$work/stamp-desks"
+  mkdir -p "$HOME" "$work/interpose"
+  host="$work/stamp"
+  make_host_repo "$host"
+  cd "$host"
+  mkdir -p docs/maps/stamp
+  printf '%s\n' '{"version":1,"id":"stamp","title":"Stamp","context":"c","tldr":"t","status":"proposed","tracks":[{"id":"base","title":"Base"}],"quests":[{"slug":"piece","track":"base","summary":"s","owns":["work-piece.txt"]}]}' > docs/maps/stamp/map.json
+  echo 0.0.0 > VERSION
+  chmod +x VERSION
+  git add . && git commit -qm frame
+  original=$(git rev-parse HEAD)
+  git switch -qc map/stamp
+  land_one_node "$host" piece n1 "feat: include piece"
+  source_sha=$(git rev-parse HEAD)
+  git switch -q master
+  REAL_GIT=$(command -v git)
+  export REAL_GIT
+  cat > "$work/interpose/git" <<'GIT'
+#!/usr/bin/env bash
+set -eu
+args=("$@")
+if [ "$1" = -C ]; then cd "$2"; shift 2; fi
+if [ "$1" = update-ref ] && [ "$2" = --stdin ] && [ -n "${COMPETE:-}" ]; then
+  # Make one real competing write immediately before the transaction.
+  case $COMPETE in
+    source) "$REAL_GIT" update-ref refs/heads/map/stamp master ;;
+    target) "$REAL_GIT" update-ref refs/heads/master map/stamp ;;
+    tag) "$REAL_GIT" tag v0.1.0 master ;;
+  esac
+fi
+if [ "$1" = commit-tree ] && [ -n "${DAMAGE:-}" ]; then
+  export GIT_INDEX_FILE="$HOME/stamp-index"
+  "$REAL_GIT" read-tree "$2"
+  path=docs/quests/piece/quest.json
+  case $DAMAGE in
+    bytes) oid=$("$REAL_GIT" show ":$path" | jq '.title="wrong"' | "$REAL_GIT" hash-object -w --stdin)
+           "$REAL_GIT" update-index --cacheinfo "100644,$oid,$path" ;;
+    mode) "$REAL_GIT" update-index --chmod=-x VERSION ;;
+    parent) exec "$REAL_GIT" commit-tree "$2" -p master ;;
+    missing) "$REAL_GIT" read-tree map/stamp ;;
+    extra) "$REAL_GIT" update-index --force-remove README.md ;;
+    subtree)
+      empty=$("$REAL_GIT" mktree </dev/null)
+      tree=$({ "$REAL_GIT" ls-tree "$2"; printf '040000 tree %s\tempty\n' "$empty"; } | "$REAL_GIT" mktree)
+      exec "$REAL_GIT" commit-tree "$tree" "${@:3}" ;;
+  esac
+  exec "$REAL_GIT" commit-tree "$("$REAL_GIT" write-tree)" "${@:3}"
+fi
+exec "$REAL_GIT" "${args[@]}"
+GIT
+  chmod +x "$work/interpose/git"
+  release_stamp() {
+    PATH="$work/interpose:$PATH" BP3_DECIDER=human run_bp3 "$host" release --map stamp --no-gh --no-deploy
+  }
+  for damage in bytes mode parent missing extra subtree; do
+    rc=0; out=$(DAMAGE=$damage release_stamp) || rc=$?
+    [ "$rc" = 1 ] || fail "stamp $damage: $out"
+    jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null || fail "$damage: $out"
+    [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
+    [ -z "$(git tag)" ] || fail "partial tag"
+  done
+  # The index writer cannot preserve an empty source subtree: refuse
+  # rather than silently deleting it during the transformation.
+  empty=$(git mktree </dev/null)
+  tree=$({ git ls-tree map/stamp; printf '040000 tree %s\tkeep\n' "$empty"; } | git mktree)
+  with_empty=$(git commit-tree "$tree" -p "$source_sha" -m "keep empty")
+  git update-ref refs/heads/map/stamp "$with_empty" "$source_sha"
+  rc=0; out=$(release_stamp) || rc=$?
+  [ "$rc" = 1 ] || fail "deleted empty tree: $out"
+  jq -e '.error.code=="E_VERIFY_FAILED"' <<<"$out" >/dev/null || fail "$out"
+  [ "$(git rev-parse master)" = "$original" ] || fail "partial stamp"
+  git update-ref refs/heads/map/stamp "$source_sha" "$with_empty"
+  for race in source target tag; do
+    rc=0; out=$(COMPETE=$race release_stamp) || rc=$?
+    [ "$rc" = 1 ] || fail "race $race: $out"
+    jq -e '.error.code=="E_STALE_WORLD" and .error.facts.attempts==1' <<<"$out" >/dev/null || fail "$out"
+    case $race in
+      source)
+        [ "$(git rev-parse map/stamp)" = "$original" ] || fail "missing source race"
+        git update-ref refs/heads/map/stamp "$source_sha" "$original" ;;
+      target)
+        [ "$(git rev-parse master)" = "$source_sha" ] || fail "target overwritten"
+        git update-ref refs/heads/master "$original" "$source_sha" ;;
+      tag)
+        [ "$(git rev-parse v0.1.0)" = "$original" ] || fail "tag overwritten"
+        git tag -d v0.1.0 >/dev/null ;;
+    esac
+    [ "$(git rev-parse master)" = "$original" ] || fail "unexpected target"
+    [ "$(git rev-parse map/stamp)" = "$source_sha" ] || fail "unexpected source"
+    [ -z "$(git tag)" ] || fail "unexpected tag"
+  done
+  # The source is still a host even when the clean caller looks like self.
+  git switch -qc caller
+  mkdir -p src/quest bin
+  touch src/quest/marker bin/bp3
+  git add . && git commit -qm caller
+  release_stamp | jq -e '.ok' >/dev/null
+  git switch -q master
+  [ "$(git rev-parse master^)" = "$source_sha" ] || fail "wrong stamp parent"
+  [ -x VERSION ] || fail "mode"
+  grep -qx 0.1.0 VERSION || fail "version"
+  jq -e '.status=="landed"' docs/quests/piece/quest.json >/dev/null
+  jq -e '.status=="landed"' docs/maps/stamp/map.json >/dev/null
+)
+ok
+
 echo "release-door tests: ok ($checks checks)"

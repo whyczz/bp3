@@ -918,7 +918,8 @@ let case_map_chapters_decode_check_and_sqlite_engine_migration _ =
    | Ok _ -> assert_failure "expected unknown chapter key error for chapters.nodes in map.json"
    | Error es -> assert_bool "mentions unknown key" (List.exists (contains_sub ~sub:"unknown key chapters.nodes") es));
   (* Real migrated docs/maps/sqlite-engine/map.json parses cleanly with typed chapters and zero duplicate metadata *)
-  let ic = open_in_bin "../../docs/maps/sqlite-engine/map.json" in
+  let fixture = "docs/maps/sqlite-engine/map.json" in
+  let ic = open_in_bin (if Sys.file_exists fixture then fixture else "../../" ^ fixture) in
   let real_raw = Fun.protect ~finally:(fun () -> close_in ic) (fun () -> really_input_string ic (in_channel_length ic)) in
   let real_spec = must_parse real_raw in
   let ch = Option.get real_spec.chapters in
@@ -1215,8 +1216,228 @@ let case_reconcile_stacked_status_and_commitless_human_quests _ =
        ~map_branch:None ~target_branch:(Some "master")
        ~rollup:"active" ~landed_commits:[ "c1" ] ~promoted:false ~fm_status:(Some "proposed"))
 
+let reviewed_spec () =
+  let first = List.hd (must_parse predictor_map_json).quests in
+  let a = {first with q_slug="a"; q_track="t"; q_depends_on=[]} in
+  let b = {a with q_slug="b"; q_depends_on=["a"]} in
+  let c = {a with q_slug="c"; q_track="integration"; q_depends_on=["b"]} in
+  let spec = mk_spec [a;b;c] in
+  {spec with tracks={tr_id="integration"; tr_title="last"; tr_context=""} :: spec.tracks}
+
+let case_policy _ =
+  let open Quest_map in
+  let spec = reviewed_spec () in
+  assert_equal (Ok (Some "c")) (integration_terminal spec);
+  let changed = {spec with quests=List.map (fun q ->
+    if q.q_slug="b" then {q with q_depends_on=[]} else q) spec.quests} in
+  assert_bool "two sinks" (Result.is_error (integration_terminal changed));
+  let ordinary = mk_spec [] in
+  assert_equal (Ok None) (integration_terminal ordinary);
+  let open Map_store in
+  let approved = Some (spec,Some "c") in
+  let choose ?(candidate=approved) ?(allow_pin=false) pin =
+    select_policy ~slug:"prop" ~target:"master" ~tip:(Some "approved")
+      ~approved ~candidate ~checkout:approved ~pin ~allow_pin in
+  assert_bool "missing pin" (Result.is_error (choose None));
+  let pin = Result.get_ok (choose ~allow_pin:true None) in
+  assert_equal (Ok pin) (choose pin);
+  assert_bool "erased track" (Result.is_error (choose ~candidate:(Some (ordinary,None)) pin));
+  assert_bool "edited graph" (Result.is_error (choose ~candidate:(Some (changed,Some "c")) pin));
+  let p = Option.get pin in
+  let event = mk_ev ~id:2 ~edge:"wave_start" ~sha:p.revision () in
+  let real = {event with me_reason=policy_reason p; me_decider=Some "bp3.policy"} in
+  let forged = {real with me_edge="start"; me_id=1} in
+  assert_equal (Ok None) (policy_of_events "prop" [forged]);
+  assert_equal (Ok pin) (policy_of_events "prop" [forged;real]);
+  assert_bool "duplicate bootstrap" (Result.is_error (policy_of_events "prop" [real;real]))
+
+let case_combined _ =
+  let open Quest_map in
+  let source = String.make 40 'a' and reference = String.make 40 'b' in
+  let fixture = String.make 64 'c' and environment = String.make 64 'd' in
+  let snapshot quest phase revision =
+    let path = "blueprints/blueprint.v1.json" in
+    let bytes = Printf.sprintf {|{"version":1,"components":[{"id":"db","facets":[],"checks":[{
+      "id":"budget","metric":{"name":"logical_scans","comparison":"absolute"},
+      "direction":"at_most","limit":100,"repeats":3,"max_spread":10,
+      "workload":{"operation":"read","fixture":"%s","environment":"%s","phase":"%s",
+        "load":{"volume":100,"concurrency":2,"mix":[{"operation":"read","weight":80},
+        {"operation":"write","weight":20}]}},"contributors":[{"quest":"left","node":"scan"},
+        {"quest":"right","node":"scan"}]}]}]}|} fixture environment phase in
+    let blueprint = Blueprint.{revision; repo_path=Layout.quest_dir quest ^ "/" ^ path;
+                               mode="100644";bytes} in
+    let bytes = Printf.sprintf {|{"version":1,"quest":"%s","status":"proposed","date":"2026-12-18",
+      "title":"Fixture","tldr":"t","bump":"none","chapters":{"design":{
+        "correctness_radius":"low","perf_radius":"high","blueprint":{
+        "pin":{"path":"%s","sha256":"%s"},"components":["db"],"checks":[{"component":"db","check":"budget"}]}},
+        "nodes":[{"id":"scan","title":"scan","kind":"code","intent":"i","output":"o",
+        "acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+      quest path (Blueprint.sha256 bytes) in
+    {book=Blueprint.{revision;repo_path=Store.quest_json_path quest;mode="100644";bytes};
+     blueprint=Some blueprint} in
+  let row q phase = q,snapshot q phase reference,snapshot q phase source in
+  let left = row "left" "mixed" and right = row "right" "recovery" in
+  let members = ["left";"right"] and landed = ["left","scan";"right","scan"] in
+  let contract = combined_contract ~source ~reference ~members in
+  let ok = function Ok x -> x | Error e -> assert_failure (String.concat "; " e) in
+  let both = ok (contract ~landed [left;right]) in
+  assert_equal 2 (List.length both.definitions);
+  let q,b,a = left in
+  let missing = q,b,{a with blueprint=None} in
+  let reject rows = assert_bool "invalid contract" (Result.is_error (contract ~landed rows)) in
+  reject [missing;right]; reject [left]; reject [left;left];
+  reject [(q,b,snapshot q "recovery" source);right];
+  assert_bool "missing contributor" (Result.is_error (contract ~landed:["left","scan"] [left;right]));
+  let series q phase value =
+    let digest = List.assoc (q,"db","budget") both.definitions in
+    let side n = Printf.sprintf {|{"fixture":"%s","environment":"%s","operation":"read",
+      "phase":"%s","concurrency":2,"offered":[{"operation":"read","count":80},
+      {"operation":"write","count":20}],"value":%d}|} fixture environment phase n in
+    let pairs = List.init 3 (fun i -> Printf.sprintf {|{"index":%d,"baseline":%s,"candidate":%s}|}
+      (i+1) (side 10) (side value)) in
+    Printf.sprintf {|{"quest":"%s","component":"db","check":"budget","definition_digest":"%s",
+      "unit":"count","pairs":[%s]}|} q digest (String.concat "," pairs) in
+  let pass ?(token="attempt") c rows =
+    ok (combined_checks c ~binding:"attempt" (Printf.sprintf
+      {|{"binding":"%s","revision":"%s","baseline":"%s","series":[%s]}|}
+      token source reference (String.concat "," rows))) in
+  let mixed = series "left" "mixed" and recovery = series "right" "recovery" 90 in
+  let independent key item =
+    let bindings = List.filter (fun (owner,_) -> owner = key) both.bindings in
+    let expected = Workload_evidence.{binding="isolated";revision=source;baseline=Some reference} in
+    let raw = Printf.sprintf {|{"binding":"isolated","revision":"%s","baseline":"%s","series":[%s]}|}
+      source reference item in
+    Workload_evidence.satisfied (ok (Workload_evidence.evaluate ~approved:bindings ~expected (Some raw))) in
+  assert_bool "isolated passes" (independent "left" (mixed 90) && independent "right" recovery);
+  assert_bool "all observations" (pass both [mixed 90;recovery]);
+  assert_bool "mixed breach" (not (pass both [mixed 101;recovery]));
+  assert_bool "missing recovery" (not (pass both [mixed 90]));
+  assert_bool "stale" (not (pass ~token:"old" both [mixed 90;recovery]));
+  let digest = List.assoc ("right","db","budget") both.definitions in
+  let changed = String.split_on_char '"' recovery |> List.map (fun s -> if s=digest then "old" else s)
+                |> String.concat "\"" in
+  assert_bool "changed definition" (not (pass both [mixed 90;changed]));
+  let empty s =
+    let json = Yojson.Safe.from_string s.book.bytes in
+    let change = function
+      | "chapters", `Assoc fs -> "chapters", `Assoc (List.remove_assoc "design" fs)
+      | other -> other in
+    let bytes = Yojson.Safe.to_string (`Assoc (List.map change (Yojson.Safe.Util.to_assoc json))) in
+    {book={s.book with bytes};blueprint=None} in
+  let none = ok (combined_contract ~members:[q] ~landed ~reference ~source [q,empty b,empty a]) in
+  assert_bool "verified empty" (pass none [] && not (pass none [mixed 90]))
+
+let case_landing _ =
+  let open Store_db in
+  let sha = String.make 40 'a' in
+  let event ev_seq ev_edge ev_to_st ev_commit_sha =
+    { ev_id=ev_seq;ev_repo_id=1;ev_quest="q";ev_node="n";ev_seq;ev_ts="";ev_edge;
+      ev_from_st="";ev_to_st;ev_cycle=1;ev_commit_sha;ev_verdict=None;ev_reason="";
+      ev_harness="";ev_model="";ev_decider="human";ev_bp3_version="";ev_run_id="";
+      ev_checkpoint=None;ev_extra_json="{}" } in
+  let check kind n_last_commit events =
+    let row = { n_repo_id=1;n_quest="q";n_node="n";n_kind=Store.node_kind_to_string kind;
+      n_lane="standard";n_depends_on=[];n_state="landed";n_cycle=1;
+      n_seq=List.length events;n_last_commit;n_created_at="" } in
+    Quest_map_io.landing ~kind row events in
+  let approval = event 1 "approve" "landed" None in
+  let bound = {approval with ev_extra_json=Printf.sprintf {|{"approved_commit":"%s"}|} sha} in
+  let settle n = event n "run_settled" "" None in
+  let handoff = event 1 "handoff" "handed_off" (Some sha) in
+  let grade = {(event 2 "grade" "landed" (Some sha)) with ev_verdict=Some "ship"} in
+  assert_equal (Some (Quest_map.Approval None)) (check Human_gate None [approval;settle 2]);
+  assert_equal (Some (Quest_map.Approval (Some sha))) (check Human_actor None [bound;settle 2]);
+  assert_equal None (check Human_actor (Some (String.make 40 'b')) [bound]);
+  assert_equal (Some (Quest_map.Revision sha)) (check Code (Some sha) [handoff;grade;settle 3]);
+  assert_equal None (check Code (Some sha) [handoff;settle 2])
+
+let case_graded_tip ctx =
+  let root = bracket_tmpdir ctx in
+  let git args = match Map_store.git_read root "fixture" args with
+    | Ok s -> String.trim s | Error _ -> assert_failure "git fixture" in
+  ignore (git ["init";"-q"]);
+  let commit path bytes =
+    let file = Filename.concat root path in
+    Out_channel.with_open_bin file (fun oc -> output_string oc bytes);
+    ignore (git ["add";path]);
+    ignore (git ["-c";"user.email=test@example.org";"-c";"user.name=test";
+                 "commit";"-qm";"fixture"]);
+    git ["rev-parse";"HEAD"] in
+  let a = commit "code" "first" in
+  let b = commit "code" "second" in
+  let check tip = Quest_map_io.check_tip ~root ~owner:"a" ~tip [a;b] |> Result.is_ok in
+  assert_bool "landed" (check b);
+  List.iter (fun dir -> Unix.mkdir (Filename.concat root dir) 0o700)
+    ["docs";"docs/quests";"docs/quests/a"];
+  let feedback = commit "docs/quests/a/feedback.json" "{}" in
+  assert_bool "feedback" (check feedback);
+  let rollback = commit "code" "first" in
+  assert_bool "ungraded rollback to earlier landed tree" (not (check rollback));
+  let approval base tip merge =
+    Quest_map_io.approval_tip ~root ~owner:"a" ~wave:1 ~merge ~before:3 ~branch:(Some tip)
+      [mk_ev ~id:1 ~edge:"quest_started" ~quest:"a" ~wave:1 ~sha:base ()] in
+  assert_equal (Ok (None,[])) (approval a a b);
+  let merge ?tree tip = git ["-c";"user.email=test@example.org";"-c";"user.name=test";
+    "commit-tree";(Option.value tree ~default:tip)^"^{tree}";"-p";b;"-p";tip;"-m";"merge"] in
+  assert_equal (Ok (Some feedback,[b;feedback])) (approval b feedback (merge feedback));
+  assert_bool "valid feedback parents cannot authorize a rollback tree"
+    (Result.is_error (approval b feedback (merge ~tree:rollback feedback)));
+  assert_bool "ungraded approval work" (Result.is_error (approval b rollback (merge rollback)));
+  assert_bool "missing approval despite reachable grade" (Result.is_error
+    (Quest_map_io.check_approvals ~root ~owner:"a" ~tip:b
+      ["code",Quest_map.Revision b;"gate",Quest_map.Approval (Some feedback)]));
+  assert_equal (Ok false) (Quest_map_io.ancestry ~root b a);
+  assert_bool "missing object is not a negative ancestry result"
+    (Result.is_error (Quest_map_io.ancestry ~root (String.make 40 '0') b))
+
+let case_assembled _ =
+  let open Quest_map in
+  let spec = reviewed_spec () in
+  let spec = {spec with quests=List.map (fun q -> match q.q_slug with
+    | "b" -> {q with q_depends_on=[]}
+    | "c" -> {q with q_depends_on=["a";"b"]}
+    | _ -> q) spec.quests} in
+  let a = {owner="a";wave=1;event_id=2;merge="ma";parents=["base";"ta"];
+           tip=Some "ta";nodes=["build",Revision "ra"]} in
+  let b = {a with owner="b";event_id=3;merge="mb";parents=["ma";"tb"];
+           tip=Some "tb";nodes=["run",Revision "rb"]} in
+  let proof = {opened=4;completed=5;number=1;checked="mb";topology=graph_digest spec} in
+  let eligible ?(receipt=Some proof) ?(head="mb") ?(wave=2) rows =
+    terminal_eligibility ~external_states:[] ~spec ~terminal:"c" ~wave ~base:"base" ~head ~active:true
+      ~unlocked:false ~proof:receipt rows |> Result.is_ok in
+  assert_bool "assembled" (eligible [a;b]);
+  let extra = {(List.hd spec.quests) with q_slug="middle";q_depends_on=[]} in
+  let extended = {spec with quests=extra::spec.quests} in
+  assert_bool "missing middle despite connected parents"
+    (Result.is_error (assembled ~external_states:[] ~spec:extended ~through:1
+       ~base:"base" ~head:"mb" [a;b]));
+  let ext = {spec with quests={extra with q_depends_on=["outside"]}::spec.quests} in
+  let valid external_states = Result.is_ok (schedule ~external_states ext) in
+  assert_bool "resolved external" (valid ["outside",Dep_ref.Resolved Landed]);
+  List.iter (fun facts -> assert_bool "external required" (not (valid facts)))
+    [[];["outside",Dep_ref.Unknown_target];["outside",Dep_ref.Resolved Canceled]];
+  List.iter (fun rows -> assert_bool "invalid chain" (not (eligible rows)))
+    [[b];[a;a;b];[a;{b with parents=["base";"tb"]}];[a;{b with parents=["ma";"ta"]}];
+     [a;{b with wave=2}];[a;{b with event_id=6}];[a;{b with nodes=[]}]];
+  assert_bool "wrong wave" (not (eligible ~wave:3 [a;b]));
+  assert_bool "stale HEAD" (not (eligible ~head:"other" [a;b]));
+  assert_bool "missing receipt" (not (eligible ~receipt:None [a;b]));
+  List.iter (fun receipt -> assert_bool "bad proof" (not (eligible ~receipt:(Some receipt) [a;b])))
+    [{proof with checked="old"};{proof with number=2};{proof with topology="old"};
+     {proof with completed=3}];
+  let feedback = {b with nodes=["approve",Approval None]} in
+  assert_bool "feedback merge" (eligible [a;feedback]);
+  let approval = {feedback with merge="ma";tip=None;parents=[]} in
+  assert_bool "commitless approval" (eligible ~head:"ma"
+    ~receipt:(Some {proof with checked="ma"}) [a;approval])
+
 let suite =
   "quest_map" >::: [
+    "case_landing" >:: case_landing;
+    "case_graded_tip" >:: case_graded_tip;
+    "case_assembled" >:: case_assembled;
+    "case_combined" >:: case_combined;
+    "case_policy" >:: case_policy;
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;

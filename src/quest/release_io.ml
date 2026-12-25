@@ -658,6 +658,57 @@ let commits_since prev_tag source_tip =
   if code <> 0 || out = "" then []
   else String.split_on_char '\n' out |> List.map String.trim |> List.filter (fun s -> s <> "")
 
+let stamp_failure path =
+  cli_error Names.e_verify_failed (`Assoc ["stamp",json_str path])
+    "Release commit differs from the deterministic status and version stamps" 1
+
+(* Rebuild just the ancestor trees of changed blobs. An index cannot
+   represent an empty subtree, even if that subtree was present in S. *)
+let expected_stamp_tree ~root ~base_tree files =
+  let run ~input args =
+    match run_capture ~env:["GIT_NO_REPLACE_OBJECTS=1"] ~input ("git" :: "-C" :: root :: args) with
+    | out,0 when Code_lookup_io.object_id out -> Ok out
+    | _ -> stamp_failure "expected tree" in
+  let read = Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~cwd:root in
+  let rec replace tree parts blob =
+    match parts with
+    | [] -> stamp_failure "path"
+    | name::rest ->
+        let* entries = read ~path:name ["ls-tree";"-z";tree] in
+        let rows = String.split_on_char '\000' entries |> List.filter ((<>) "") in
+        let named row = match String.index_opt row '\t' with
+          | None -> false
+          | Some i -> String.sub row (i+1) (String.length row-i-1) = name in
+        match List.partition named rows with
+        | [entry], others ->
+            let* header =
+              let meta = String.sub entry 0 (String.index entry '\t') in
+              match String.split_on_char ' ' meta, rest with
+              | [("100644"|"100755") as mode;"blob";_], [] -> Ok (mode ^ " blob " ^ blob)
+              | ["040000";"tree";child], _::_ ->
+                  let+ oid = replace child rest blob in "040000 tree " ^ oid
+              | _ -> stamp_failure name in
+            let input = String.concat "\000" ((header ^ "\t" ^ name)::others) ^ "\000" in
+            run ~input ["mktree";"-z";"--missing"]
+        | _ -> stamp_failure name in
+  List.fold_left (fun acc (path,bytes) ->
+    let* tree = acc in
+    let* blob = run ~input:bytes ["hash-object";"-w";"--stdin"] in
+    replace tree (String.split_on_char '/' path) blob) (Ok base_tree) files
+
+let verify_stamp ~root ~base_tree ~parents ~files ~commit =
+  let read = Code_lookup_io.git ~env:(Unix.environment ()) ~run:Code_lookup_io.run_git ~cwd:root in
+  let* header = read ~path:commit ["cat-file";"commit";commit] in
+  let rec parent_lines = function
+    | [] | ""::_ -> []
+    | line::rest when String.starts_with ~prefix:"parent " line ->
+        String.sub line 7 (String.length line - 7) :: parent_lines rest
+    | _::rest -> parent_lines rest in
+  let* tree = expected_stamp_tree ~root ~base_tree files in
+  match String.split_on_char '\n' header with
+  | first::rest when first = "tree " ^ tree && parent_lines rest = parents -> Ok ()
+  | _ -> stamp_failure "tree or parents"
+
 let plumbing_commit ~base_tree ~parents ~files ~msg =
   !Gitx.write_guard ();
   let idx = tmp_path "rel-index" in
@@ -674,8 +725,15 @@ let plumbing_commit ~base_tree ~parents ~files ~msg =
       result_iter (fun (path, content) ->
         let blob, code = git_out ~input:content [ "hash-object"; "-w"; "--stdin" ] in
         if code <> 0 || blob = "" then fail ("hash-object " ^ path)
-        else if run_status ~env (git [ "update-index"; "--add"; "--cacheinfo";
-                                       "100644," ^ blob ^ "," ^ path ]) <> 0 then
+        else
+          let* mode =
+            match git_out ["ls-tree";base_tree;"--";path] with
+            | "",0 -> Ok "100644"
+            | line,0 when String.starts_with ~prefix:"100755 blob " line -> Ok "100755"
+            | line,0 when String.starts_with ~prefix:"100644 blob " line -> Ok "100644"
+            | _ -> fail ("invalid mode " ^ path) in
+          if run_status ~env (git [ "update-index"; "--add"; "--cacheinfo";
+                                       mode ^ "," ^ blob ^ "," ^ path ]) <> 0 then
           fail ("update-index " ^ path)
         else Ok ()) files in
     let tree, code = git_out ~env [ "write-tree" ] in
@@ -786,10 +844,12 @@ let plumbing_mktag ~commit ~tag ~message =
       "Failed to create annotated tag object via git mktag." 1
   else Ok out
 
-let try_atomic_cas_update ~target ~new_tip ~old_target_tip ~tag_opt ~tag_obj_opt =
+let try_atomic_cas_update ~source ~target ~new_tip ~old_target_tip ~tag_opt ~tag_obj_opt =
   !Gitx.write_guard ();
   let buf = Buffer.create 256 in
   Buffer.add_string buf "start\n";
+  Option.iter (fun (refname, sha) ->
+    Printf.bprintf buf "verify %s %s\n" refname sha) source;
   Printf.bprintf buf "update refs/heads/%s %s %s\n" target new_tip old_target_tip;
   (match tag_opt, tag_obj_opt with
    | Some t, Some obj -> Printf.bprintf buf "create refs/tags/%s %s\n" t obj
@@ -887,7 +947,9 @@ let format_table_verdict v =
             "commit"; "release_kind"; "repo"; "release_url";
             "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
             "branch_deleted"; "ready_to_release"; "preview_digest"; "approver"; "dry_run" ] in
-      List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
+      let proof_keys = if List.mem_assoc "reviewed_pass" fs then
+        ["target_ref";"target_tip";"graph_digest";"reviewed_pass";"stamp_plan"] else [] in
+      List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) (base_keys @ proof_keys);
       (match List.assoc_opt "closed_tickets" fs with
        | Some (`List cs) when cs <> [] ->
            let ids = List.map (function
@@ -1053,8 +1115,7 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
     | None, None -> "chore(release): " ^ subject in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
-  let* opts = parse_args argv in
+let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err) result =
   if opts.help then (print_string help_release; Ok 0)
   else if opts.map <> None then
     let* () =
@@ -1177,6 +1238,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           Ok (full, "", [], None, None, [])
       | _ -> cli_usage "invalid release arguments" in
 
+    let check tips = guard ~root:(current_root ()) ~quests:(Option.to_list opts.quest) ~tips ~target in
     (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
     let repo_lc = Option.map (fun (cfg : Backpack.t) -> cfg.lifecycle) manifest_opt in
     let* effective_lifecycle =
@@ -1257,6 +1319,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
         match ref_tip target_ref with
         | Some s -> Ok s
         | None -> cli_not_found "branch" target in
+      let* () = check [source_tip;target_tip] in
       let target_wts = worktrees_on_branch target_ref in
       let blockers = collect_worktree_blockers (current_root () :: target_wts) in
       let prev_sv = Release.latest_semver_tag (list_v_tags ()) in
@@ -1445,9 +1508,10 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           if opts.quest <> None then Store.check_write_ready_r ()
           else Ok () in
 
+        let* () = check [new_tip] in
         let* ack_row_id = claim_release_ack_r ~scope ~id auth in
 
-        match try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
+        match try_atomic_cas_update ~source:None ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
         | Error err_s ->
             rollback_release_ack_opt ack_row_id;
             if attempt >= max_attempts then
@@ -1538,5 +1602,9 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
       end in
     try_release 1
 
-let run ?on_map ?on_release_deploy argv id =
-  unwrap_cli_result (run_result ?on_map ?on_release_deploy argv id)
+let run ~fence ~guard ?on_map ?on_release_deploy argv id =
+  let execute opts () = run_result ~guard ?on_map ?on_release_deploy opts id in
+  unwrap_cli_result (
+    let* opts = parse_args argv in
+    if opts.help || opts.dry_run || opts.publish_only then execute opts ()
+    else fence ~root:(current_root ()) (execute opts))
