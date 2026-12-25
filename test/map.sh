@@ -480,8 +480,11 @@ GIT
     chmod +x "$cap/cancel/git"
     real=$(command -v git)
     saved_path=$PATH
-    original="$saved_path" PATH="$cap/cancel:$PATH" real="$real" candidate="$bin" once="$cap/once" \
-      BP3_DECIDER=human refused proof_cmd release --map proof --no-gh --no-deploy
+    if original="$saved_path" PATH="$cap/cancel:$PATH" real="$real" candidate="$bin" once="$cap/once" \
+      BP3_DECIDER=human proof_cmd release --map proof --no-gh --no-deploy >"$cap/canceled"; then
+      fail "promotion after cancellation"
+    fi
+    jq -e '.ok==false and .error.code=="E_ILLEGAL_EDGE"' "$cap/canceled" >/dev/null
     jq -e '.ok' "$cap/once/result" >/dev/null
     proof_cmd map r proof | jq -e '.map_events[-1].edge=="cancel"' >/dev/null
     test "$(git rev-parse master)" = "$approved"
@@ -511,12 +514,20 @@ GIT
     hook=$(git rev-parse --git-path hooks/reference-transaction)
     cat >"$hook" <<'HOOK'
 #!/bin/sh
+# A failed or interrupted parent must not leave Git waiting forever.
+barrier() {
+  touch "$BARRIER/$1" || exit 1
+  n=400
+  while ! test -f "$BARRIER/$2"; do
+    test -d "$BARRIER" && test "$n" -gt 0 || exit 1
+    n=$((n-1))
+    sleep 0.05
+  done
+}
 if test "$1" = prepared && grep -q 'refs/heads/master' && test -n "$BARRIER"; then
-  touch "$BARRIER/ready"
-  while ! test -e "$BARRIER/go"; do sleep 0.05; done
+  barrier ready go
 elif test "$1" = committed && test -n "$BARRIER"; then
-  touch "$BARRIER/done"
-  while ! test -e "$BARRIER/exit"; do sleep 0.05; done
+  barrier done exit
 fi
 HOOK
     chmod +x "$hook"
