@@ -817,13 +817,18 @@ case " $* " in
       "$real" update-ref refs/heads/master "$tip" || exit 1
     fi ;;
   *' rev-parse --absolute-git-dir ')
-    if test "$nested" = pointer && test "$2" = .; then
+    if test "$nested" = pointer || test "$nested" = regular; then
+      if test "$2" != .; then exec "$real" "$@"; fi
       "$real" "$@" || exit 1
-      mv .git "$replace/pointer" && mkdir .git &&
-        "$real" -C "$replace/other" worktree move "$replace/linked" "$replace/desk/.git/new"
-      exit $?
+      mv .git "$replace/pointer" || exit 1
+      if test "$nested" = regular; then
+        mv "$replace/linked/.git" "$replace/linked/notes" . || exit 1
+        exec "$real" -C "$replace/other" worktree repair "$replace/desk" >/dev/null
+      fi
+      mkdir .git || exit 1
+      exec "$real" -C "$replace/other" worktree move "$replace/linked" "$replace/desk/.git/new"
     fi
-    if test -n "$replace" && test "$nested" != pointer && test "$2" = "$replace/desk"; then
+    if test -n "$replace" && test "$2" = "$replace/desk"; then
       "$real" "$@" || exit 1
       test -f "$admin/locked" && test -f "$admin/HEAD.lock" && test -f "$admin/index.lock" || exit 1
       if test "$nested" = yes; then
@@ -1021,7 +1026,7 @@ EOF
   grep -q index.lock "$dir/conflict"
   test ! -e "$dir/desk"
 
-  for nested in no yes pointer; do
+  for nested in no yes pointer regular; do
   abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
   git clone -q --local . "$dir/other"
@@ -1040,8 +1045,8 @@ EOF
     original="$dir/desk"
     replacement="$dir/desk/nested/new"
   fi
-  if test "$nested" = pointer; then
-    replacement="$dir/desk/.git/new"
+  if test "$nested" = pointer || test "$nested" = regular; then
+    if test "$nested" = pointer; then replacement="$dir/desk/.git/new"; fi
     grep -Fx "gitdir: $admin" "$dir/pointer" >/dev/null
     test -f "$dir"/.dispose-*/registration
     test ! -s "$dir"/.dispose-*/registration
