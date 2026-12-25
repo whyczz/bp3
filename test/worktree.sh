@@ -817,7 +817,13 @@ case " $* " in
       "$real" update-ref refs/heads/master "$tip" || exit 1
     fi ;;
   *' rev-parse --absolute-git-dir ')
-    if test -n "$replace" && test "$2" = "$replace/desk"; then
+    if test "$nested" = pointer && test "$2" = .; then
+      "$real" "$@" || exit 1
+      mv .git "$replace/pointer" && mkdir .git &&
+        "$real" -C "$replace/other" worktree move "$replace/linked" "$replace/desk/.git/new"
+      exit $?
+    fi
+    if test -n "$replace" && test "$nested" != pointer && test "$2" = "$replace/desk"; then
       "$real" "$@" || exit 1
       test -f "$admin/locked" && test -f "$admin/HEAD.lock" && test -f "$admin/index.lock" || exit 1
       if test "$nested" = yes; then
@@ -927,7 +933,11 @@ EOF
   abandon_review
   # Retire leaves, not the containing directory: a late registration
   # under that directory must never travel into the archive.
-  inode() { stat -f '%i' "$1" 2>/dev/null || stat -c '%i' "$1"; }
+  if stat -c '%i' . >/dev/null 2>&1; then
+    inode() { stat -c '%i' "$1"; }
+  else
+    inode() { stat -f '%i' "$1"; }
+  fi
   nested_id=$(inode "$dir/desk/nested")
   (
     cd "$dir/desk"
@@ -1011,7 +1021,7 @@ EOF
   grep -q index.lock "$dir/conflict"
   test ! -e "$dir/desk"
 
-  for nested in no yes; do
+  for nested in no yes pointer; do
   abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
   git clone -q --local . "$dir/other"
@@ -1030,10 +1040,18 @@ EOF
     original="$dir/desk"
     replacement="$dir/desk/nested/new"
   fi
-  test "$admin" = "$(git -C "$original" rev-parse --absolute-git-dir)"
+  if test "$nested" = pointer; then
+    replacement="$dir/desk/.git/new"
+    grep -Fx "gitdir: $admin" "$dir/pointer" >/dev/null
+    test -f "$dir"/.dispose-*/registration
+    test ! -s "$dir"/.dispose-*/registration
+  else
+    test "$admin" = "$(git -C "$original" rev-parse --absolute-git-dir)"
+    test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
+  fi
   test -f "$admin/locked" && test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
   git -C "$dir/other" worktree prune --expire now
-  test -f "$replacement/.git" && test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
+  test -f "$replacement/.git" || fail "split foreign registration"
   test "$foreign" = "$(git -C "$replacement" rev-parse --absolute-git-dir)"
   test staged = "$(git -C "$replacement" show :notes)"
   grep -qx unstaged "$replacement/notes"

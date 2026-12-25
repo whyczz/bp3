@@ -206,13 +206,14 @@ let retire_review ~root ~path ~dir ~identity ~check =
      a directory swapped for a leaf after the inode comparison. *)
   let children dir = List.filter (fun (rel,_,_,_,_,_,_) ->
     rel<>"." && Filename.dirname rel=dir) manifest in
+  let retain_leaf name dest expected =
+    Unix.close (Unix.openfile dest [Unix.O_CREAT;Unix.O_EXCL;Unix.O_WRONLY] 0o600);
+    Unix.rename name dest;
+    if inode dest=expected then Ok () else refuse () in
   let rec retain (rel,kind,dev,ino,_,_,_) =
     let name = Filename.basename rel and dest = Filename.concat archive rel in
     let* () = if inode name=(dev,ino) then Ok () else refuse () in
-    if kind<>Unix.S_DIR then (
-      Unix.close (Unix.openfile dest [Unix.O_CREAT;Unix.O_EXCL;Unix.O_WRONLY] 0o600);
-      Unix.rename name dest;
-      if inode dest=(dev,ino) then Ok () else refuse ())
+    if kind<>Unix.S_DIR then retain_leaf name dest (dev,ino)
     else
       let* () = with_cwd_opt (Some name) (fun () ->
         let entries = children rel in
@@ -232,9 +233,9 @@ let retire_review ~root ~path ~dir ~identity ~check =
         Unix.mkdir archive 0o700;
         let* () = children "." |> List.fold_left (fun acc ((rel,_,_,_,_,_,_) as child) ->
           let* () = acc in if rel="./.git" then Ok () else retain child) (Ok ()) in
-        if not (owned ".") || not (owned path) || Sys.readdir "."<>[|".git"|] then refuse () else
-        (Unix.rename ".git" registration;
-         if inode registration=pointer_id then Ok () else refuse ())
+        if not (owned ".") || not (owned path) || Sys.readdir "."<>[|".git"|] ||
+           git_in "." ["rev-parse";"--absolute-git-dir"]<>(admin,0)
+        then refuse () else retain_leaf ".git" registration pointer_id
       end)
     with Unix.Unix_error _ | Sys_error _ -> refuse () in
   let leaves = List.filter (fun (_,kind,_,_,_,_,_) -> kind<>Unix.S_DIR) in
