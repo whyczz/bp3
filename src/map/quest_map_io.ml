@@ -1216,6 +1216,15 @@ let preceding_wave db ~repo_id ~root ~slug ~wave ~policy events =
         Ok (c.source,c.rows,Some proof)
   | _ -> not_ready slug "Missing current preceding wave pass"
 
+let terminal_roster db ~repo_id ~quest declaration =
+  let entry name kind lane deps =
+    Store.canon_node_id name,kind,lane,List.sort_uniq compare (List.map Store.canon_node_id deps) in
+  let declared (n:Quest_spec.node_spec) =
+    entry n.id (Store.node_kind_to_string n.kind) n.lane n.depends_on in
+  let live (n:Store_db.node_row) = entry n.n_node n.n_kind n.n_lane n.n_depends_on in
+  List.sort compare (List.map declared (Quest_spec.nodes declaration)) =
+  List.sort compare (List.map live (Store_db.list_nodes_in db ~repo_id ~quest))
+
 let terminal_in db ~repo_id ~root ~quest ~base ~request (row,policy,spec,events) =
   let slug = row.Map_store.mr_slug and wave = row.mr_current_wave in
   let reference = policy.Map_store.revision in
@@ -1250,6 +1259,7 @@ let terminal_in db ~repo_id ~root ~quest ~base ~request (row,policy,spec,events)
         match Store_db.read_quest_events_in db ~repo_id ~quest with
         | e::_ when q.q_status="active" && e.ev_edge="create" && e.ev_commit_sha=Some head &&
                     q.q_goal_type=declaration.goal_type &&
+                    terminal_roster db ~repo_id ~quest declaration &&
                     List.sort_uniq compare q.q_depends_on=List.sort_uniq compare declaration.depends_on &&
                     Util.get_str_opt (Store_db.event_to_json e) "spec_sha256"=Some digest -> Ok true
         | _ -> not_ready slug "Existing terminal initialization differs from the approved request" in
@@ -1261,11 +1271,30 @@ let terminal_in db ~repo_id ~root ~quest ~base ~request (row,policy,spec,events)
   let last_event = List.fold_left (fun _ e -> e.Quest_map.me_id) 0 events in
   Ok {map=slug;head;digest;wave;last_event;initialized;starts}
 
+let ordinary_membership ~root ~quest (row:Map_store.map_row) =
+  let slug = row.mr_slug and read_tip = Map_store.fresh_tip ~root in
+  let* authority = Map_store.approval_root ~read_tip root in
+  let* refs = match authority with
+    | Map_store.Default default ->
+        let* target = Map_store.target_branch ~read_tip root default in
+        let+ head = read_tip target in [head]
+    | Map_store.Ambiguous heads -> Ok heads in
+  let* candidate = read_tip row.mr_branch in
+  let inspect acc revision =
+    let* found = acc in
+    let* book = Map_store.map_at ~root slug revision in
+    match book with
+    | Some (spec,terminal) when List.exists (fun q -> q.Quest_map.q_slug=quest) spec.quests ->
+        if terminal<>None then Map_store.invalid slug "Pin the reviewed map before starting its members"
+        else Ok true
+    | _ -> Ok found in
+  List.fold_left inspect (Ok false) (candidate::refs)
+
 let terminal_preflight ~root ~quest ~base ~request =
   let* maps = Map_store.list_maps ~root in
   Map_store.with_repo_read_r ~root ~default:(Ok None) (fun db repo_id ->
     let check acc (row:Map_store.map_row) =
-      let* () = acc in
+      let* shared = acc in
       let slug = row.mr_slug in
       let events = Map_store.events_in db repo_id slug in
       let* pin = Map_store.policy_of_events slug events in
@@ -1273,18 +1302,19 @@ let terminal_preflight ~root ~quest ~base ~request =
       | Some p,status when p.terminal=quest && status<>Quest_map.Map_active ->
           Map_store.illegal_map_edge_r ~slug ~status ~edge:"quest_started"
       | None,Quest_map.Map_active ->
-          let+ _ = Map_store.resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
-      | _ -> Ok () in
-    let* () = List.fold_left check (Ok ()) maps in
+          let+ member = ordinary_membership ~root ~quest row in shared || member
+      | _ -> Ok shared in
+    let* shared = List.fold_left check (Ok false) maps in
     let* matches = reviewed_memberships db ~repo_id ~root ~quest in
     if not (List.exists (fun (_,p,_,_) -> p.Map_store.terminal=quest) matches) then Ok None
     else match matches with
-      | [m] -> let+ start = terminal_in db ~repo_id ~root ~quest ~base ~request m in Some start
+      | [m] when not shared ->
+          let+ start = terminal_in db ~repo_id ~root ~quest ~base ~request m in Some start
       | _ -> not_ready quest "Ambiguous terminal membership")
   |> Result.join
 
 let guard_wave ~root (wp:Quest_map.wave_plan_result) =
-  let guard plan (item:Quest_map.wave_launch_item) =
+  let guard (plan:Quest_map.wave_plan_result) (item:Quest_map.wave_launch_item) =
     let quest = item.wl_slug in
     let base = Some (Layout.map_branch wp.wp_map_id) in
     let checked =
@@ -1292,9 +1322,15 @@ let guard_wave ~root (wp:Quest_map.wave_plan_result) =
       match start with
       | None when item.wl_track="integration" -> not_ready wp.wp_map_id "Start and pin the integration map"
       | Some s when s.starts<>[] -> not_ready wp.wp_map_id "Terminal already started"
-      | _ -> Ok () in
+      | _ -> Ok start in
     match checked with
-    | Ok () -> plan
+    | Ok (Some s) when not s.initialized ->
+        let launch (i:Quest_map.wave_launch_item) =
+          if i.wl_slug<>quest then i else
+          {i with wl_desk_cmd=Printf.sprintf "bp3 q c %s --file %s --prepare-desk --base %s"
+            quest (Store.quest_json_path quest) (Layout.map_branch s.map)} in
+        {plan with wp_launchable=List.map launch plan.wp_launchable}
+    | Ok _ -> plan
     | Error e ->
         let error = Quest_map.{d_level=Err;d_code=e.ce_code;d_message=e.ce_guidance;
                                d_facts=["quest",json_str quest]} in

@@ -115,6 +115,14 @@ EOF
     printf '%s\n' '#!/bin/sh' "echo installed >>\"\$PREFIX/calls\"" >scripts/install-bp3.sh
     chmod +x scripts/install-bp3.sh
   fi
+  if [[ $scenario == terminal ]]; then
+    mkdir -p docs/maps/other
+    jq '.id="other" | .tracks=[.tracks[0]] | .quests=[(.quests[1] + {track:"core",depends_on:[]})]' \
+      docs/maps/proof/map.json >docs/maps/other/map.json
+    jq '.chapters.nodes += [(.chapters.nodes[0] + {id:"node-second",depends_on:["node-terminal"]})]' \
+      docs/quests/q2/quest.json >new
+    mv new docs/quests/q2/quest.json
+  fi
   git add . && git commit -qm approved
   approved=$(git rev-parse HEAD)
   git switch -qc map/proof
@@ -163,7 +171,7 @@ EOF
     seal
     jq '{phase:"gate",attempt,gate:"gate.json",checks:null}' "$cap/open" >"$index"
   }
-  if [[ $scenario == evidence ]]; then
+  if [[ $scenario == terminal ]]; then
   terminal_snapshot() {
     proof_cmd q r q2 || :
     proof_cmd harness desk list --format json
@@ -178,8 +186,13 @@ EOF
   refused proof_cmd q c --file "$book"
   refused proof_cmd harness d prepare --quest q2 --base master
   refused proof_cmd worktree prepare --quest q2 --base map/proof
+  refused proof_cmd worktree create "$cap/raw" --branch quest/q2
+  refused proof_cmd harness desk prepare q2 node-terminal --run R1
+  test ! -e "$cap/raw"
   terminal_snapshot >"$cap/after"
   cmp "$cap/before" "$cap/after"
+  fi
+  if [[ $scenario == evidence ]]; then
   refused pass
   opening
   capture
@@ -306,8 +319,9 @@ EOF
   attempt | jq -e '.event=="wave_pass" and .next_wave==2' >/dev/null
   proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="wave_pass" and .reason=="green")]|length==2' >/dev/null
 
-  if [[ $scenario == evidence ]]; then
-  proof_cmd map wave proof --branch map/proof | jq -e 'any(.launchable[]; .slug=="q2")' >/dev/null
+  if [[ $scenario == terminal ]]; then
+  proof_cmd map wave proof --branch map/proof | jq -e 'any(.launchable[]; .slug=="q2" and
+    .desk_cmd=="bp3 q c q2 --file docs/quests/q2/quest.json --prepare-desk --base map/proof")' >/dev/null
   terminal_snapshot >"$cap/before"
   refused proof_cmd q c q2 --base map/proof
   refused proof_cmd q create --file "$book" --prepare-desk
@@ -326,6 +340,19 @@ EOF
   capture
   attempt >/dev/null
 
+  git branch map/other "$approved"
+  proof_cmd map start other >/dev/null
+  refused proof_cmd q c --file "$book" --base map/proof
+  proof_cmd map cancel other --reason fixture >/dev/null
+  proof_cmd q c --file "$book" --base map/proof >/dev/null
+  proof_cmd q q2 dep node-second --depends-on "" --reason drift >/dev/null
+  terminal_snapshot >"$cap/before"
+  refused proof_cmd harness desk prepare --quest q2 --base map/proof
+  terminal_snapshot >"$cap/after"
+  cmp "$cap/before" "$cap/after"
+  exit 0
+  fi
+  if [[ $scenario == evidence ]]; then
   # Rehearse a legacy activation without importing a pre-pin reason as proof.
   (
     ledger=legacy
@@ -346,6 +373,8 @@ EOF
     git branch -f map/proof "$sha"
     git switch -q map/proof
     refused pass
+    proof_cmd q c unrelated >/dev/null
+    refused proof_cmd q c --file docs/quests/q2/quest.json --base map/proof
     proof_cmd map start proof >/dev/null
     opening
     capture
@@ -376,7 +405,9 @@ EOF
     mv "$cap/combined" "$evidence_dir/retained.json"
     jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$cap/open" >"$index"
   }
-  if [[ $scenario == challenge ]]; then
+  # Exercise checkout refusal in the install repo; the later positive
+  # pass must still work after the hooks are removed.
+  if [[ $scenario == install ]]; then
   opening
   capture
   refused attempt
@@ -405,6 +436,8 @@ EOF
     test ! -e "$evidence_dir/desk"
   done
   rm "$hook"
+  fi
+  if [[ $scenario == challenge ]]; then
   combined
   refused proof_cmd q q2 c other --kind code --depends-on node-terminal
   attempt >"$cap/pending"
@@ -489,7 +522,7 @@ EOF
   review " padded " ship
   refused attempt
   fi
-  if [[ $scenario == install || $scenario == recovery ]]; then
+  if [[ $scenario == install || $scenario == recovery || $scenario == preview ]]; then
     review "$scenario" ship
     attempt | jq -e '.technical_eligibility' >/dev/null
   else
@@ -643,6 +676,7 @@ HOOK
     test "$(git rev-parse master)" = "$stamped"
     exit 0
   fi
+  if [[ $scenario == preview ]]; then
   # Preview is repeatable and cannot claim or confer release authority.
   proof_cmd map r proof | jq '.map_events' >"$cap/events"
   for _ in 1 2; do
@@ -676,6 +710,7 @@ HOOK
   jq -e '.error.code=="E_NOT_FAST_FORWARD"' "$cap/diverged" >/dev/null
   git branch -f master "$approved"
   proof_cmd map r proof | jq '.map_events' | cmp "$cap/events" -
+  else
   # Reject a real CAS under unchanged refs. The same pass cannot be replayed.
   hook=$(git rev-parse --git-path hooks/reference-transaction)
   printf '%s\n' '#!/bin/sh' "test \"\$1\" != prepared" >"$hook"
@@ -742,6 +777,8 @@ HOOK
   git merge -q --no-ff -m outside quest/q2
   refused replace --supersedes "$sha"
 
+  exit 0
+  fi
   # A commitless member is protected by name, even through another map.
   ledger=shared
   git switch -q master
@@ -789,7 +826,7 @@ EOF
 }
 
 # Separate repos and ledgers, including independent positive proof chains.
-for scenario in evidence challenge promotion recovery install; do
+for scenario in evidence terminal challenge promotion preview recovery install; do
   proof_cases "$scenario" &
   proof_pids+=("$!")
 done

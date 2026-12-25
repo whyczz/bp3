@@ -1977,26 +1977,53 @@ let prepare_map_desk ~root slug flags =
           cli_error Names.e_worktree desk "Map branch changed during cleanup" 1
         else Error refusal
 
-let record_map_hooks_for_desk rest =
-  let root = current_root () in
-  let rec find_base = function
-    | "--base" :: b :: _ -> Some b
-    | _ :: tl -> find_base tl
-    | [] -> None in
-  match rest with
-  | "prepare" :: "--quest" :: quest :: flags when valid_slug quest ->
-      maybe_record_map_quest_started ~root ~quest (find_base flags)
+let guard_raw_desk ~branch ~path ~quest =
+  let path_quest = Option.bind path (fun p ->
+    let full = Worktree.canon_best (Worktree.abs_path p) in
+    let full = String.split_on_char '/' full |> List.fold_left (fun path -> function
+      | "" | "." -> path | ".." -> Filename.dirname path
+      | part -> Filename.concat path part) "/" in
+    let name = Filename.basename full in
+    if valid_slug name && full=Worktree.canon_best (Layout.quest_desk_dir (Worktree.repo_desks_dir ()) name)
+    then Some name else None) in
+  let branch_quest = Option.bind branch (fun b ->
+    match String.split_on_char '/' b with
+    | [kind;q] when kind=Layout.work_branch_kind -> Some q
+    | ["bp3";kind;q;_] when kind=Layout.node_ref_kind -> Some q
+    | _ -> None) in
+  [quest;branch_quest;path_quest] |> List.filter_map Fun.id |> List.sort_uniq compare
+  |> List.iter (fun quest ->
+    ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
+      ~quest ~base:None ~request:`Bare)))
+
+let guard_writer = function
+  | "create" :: path :: flags ->
+      let branch,_ = unwrap_cli_result (Worktree.parse_create_flags flags) in
+      guard_raw_desk ~branch ~path:(Some path) ~quest:None
+  | "prepare" :: quest :: _ :: flags when valid_slug quest ->
+      let run,commit,path = unwrap_cli_result (Worktree.parse_prepare_flags flags) in
+      Option.iter (fun id ->
+        if String.starts_with ~prefix:"quest-" id then
+          guard_raw_desk ~branch:None ~path:None ~quest:(Some (String.sub id 6 (String.length id-6)))) run;
+      let previous = Option.bind run Worktree.load_record in
+      Option.iter (fun r ->
+        if not r.Worktree.r_detached then
+          guard_raw_desk ~branch:(Some r.r_ref) ~path:(Some r.r_path) ~quest:(Some r.r_quest)) previous;
+      guard_raw_desk ~branch:None ~path ~quest:(if commit=None then Some quest else None)
   | _ -> ()
 
 let run_worktree_cmd rest =
-  (match rest with
-   | "prepare" :: "--quest" :: quest :: flags ->
-       check_creatable quest;
-       let base = unwrap_cli_result (Worktree.parse_opt_base_flag ~label:"prepare --quest" flags) in
-       ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root:(current_root ())
-         ~quest ~base ~request:`Desk))
-   | _ -> ());
   match rest with
+  | "prepare" :: "--quest" :: quest :: flags ->
+      check_creatable quest;
+      let root = current_root () in
+      let base = unwrap_cli_result (Worktree.parse_opt_base_flag ~label:"prepare --quest" flags) in
+      ignore (unwrap_cli_result (Quest_map_io.terminal_preflight ~root ~quest ~base ~request:`Desk));
+      let v = unwrap_cli_result (Worktree.with_desk_lock (fun () ->
+        Worktree.do_prepare_quest ?base quest)) in
+      maybe_record_map_quest_started ~root ~quest base;
+      print_verdict ~fmt:"json" v;
+      0
   | "prepare" :: "--map" :: slug :: flags when valid_slug slug ->
       let root = current_root () in
       let v = unwrap_cli_result (Map_store.with_promotion_lock ~root (fun () ->
@@ -2011,8 +2038,8 @@ let run_worktree_cmd rest =
        | _ -> print_verdict ~fmt:"json" v);
       0
   | _ ->
+      guard_writer rest;
       let v = Worktree.run rest in
-      record_map_hooks_for_desk rest;
       print_verdict ~fmt:"json" v;
       0
 
