@@ -820,7 +820,11 @@ case " $* " in
     if test -n "$replace" && test "$2" = "$replace/desk"; then
       "$real" "$@" || exit 1
       test -f "$admin/locked" && test -f "$admin/HEAD.lock" && test -f "$admin/index.lock" || exit 1
-      mv "$2" "$replace/original" && "$real" -C "$replace/other" worktree move "$replace/linked" "$2"
+      if test "$nested" = yes; then
+        "$real" -C "$replace/other" worktree move "$replace/linked" "$2/nested/new"
+      else
+        mv "$2" "$replace/original" && "$real" -C "$replace/other" worktree move "$replace/linked" "$2"
+      fi
       exit $?
     fi ;;
   *' worktree list --porcelain -z '*)
@@ -921,6 +925,10 @@ EOF
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
   grep -q preserve "$dir/desk/private.ignored"
   abandon_review
+  # Retire leaves, not the containing directory: a late registration
+  # under that directory must never travel into the archive.
+  inode() { stat -f '%i' "$1" 2>/dev/null || stat -c '%i' "$1"; }
+  nested_id=$(inode "$dir/desk/nested")
   (
     cd "$dir/desk"
     touch "$dir/holding"
@@ -946,6 +954,8 @@ EOF
   wait "$holder"
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
   grep -q preserve "$dir/desk/private.ignored"
+  test "$nested_id" != "$(inode "$dir"/.dispose-*/files/nested)"
+  test -L "$dir"/.dispose-*/files/nested/link
   test -f "$dir"/.dispose-*/registration
   abandon_review
   if PATH="$work/review-bin:$PATH" real="$real" edit="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
@@ -1001,6 +1011,7 @@ EOF
   grep -q index.lock "$dir/conflict"
   test ! -e "$dir/desk"
 
+  for nested in no yes; do
   abandon_review
   admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
   git clone -q --local . "$dir/other"
@@ -1009,17 +1020,24 @@ EOF
   echo staged >"$dir/linked/notes"
   git -C "$dir/linked" add notes
   echo unstaged >"$dir/linked/notes"
-  if PATH="$work/review-bin:$PATH" real="$real" replace="$dir" admin="$admin" "$review_bin" "${wave[@]}" >"$work/refused"; then
+  if PATH="$work/review-bin:$PATH" real="$real" replace="$dir" admin="$admin" nested="$nested" "$review_bin" "${wave[@]}" >"$work/refused"; then
     fail "accepted raw checkout replacement"
   fi
   jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
-  test "$admin" = "$(git -C "$dir/original" rev-parse --absolute-git-dir)"
+  original="$dir/original"
+  replacement="$dir/desk"
+  if test "$nested" = yes; then
+    original="$dir/desk"
+    replacement="$dir/desk/nested/new"
+  fi
+  test "$admin" = "$(git -C "$original" rev-parse --absolute-git-dir)"
   test -f "$admin/locked" && test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
   git -C "$dir/other" worktree prune --expire now
-  test -f "$dir/desk/.git" && test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
-  test "$foreign" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
-  test staged = "$(git -C "$dir/desk" show :notes)"
-  grep -qx unstaged "$dir/desk/notes"
+  test -f "$replacement/.git" && test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
+  test "$foreign" = "$(git -C "$replacement" rev-parse --absolute-git-dir)"
+  test staged = "$(git -C "$replacement" show :notes)"
+  grep -qx unstaged "$replacement/notes"
+  done
 
   review_gate
   "$review_bin" "${wave[@]}" >"$work/pending"
