@@ -1,0 +1,1000 @@
+{
+  "version": 1,
+  "quest": "2026-12-24-ocaml-taste-review",
+  "status": "proposed",
+  "date": "2026-12-24",
+  "title": "OCaml taste review",
+  "tldr": "Catch OCaml design and code mistakes before owner rereads. Verify who reviewed which bytes and measure the extra cost before rollout.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "The supervisor plan inherited unwrapped module names from a historical migration. Even a second design walk missed that a wrapper could remove the prefixes. An independent reviewer also identified refusal and diagnostic hazards. Passing structural checks did not mean the design had survived a caller-level challenge. Small OCaml fixes can also miss craft altogether.",
+      "goal": "Spend bounded extra review effort where the owner is not reading. Use one OCaml lens before design locks, at independent planning exit, during cold craft and on the assembled result. Prove coverage without treating style as correctness or reviewer volume as quality.",
+      "demo": [
+        "Frame a new library and an existing unwrapped library side by side. Show src/agent/spec.ml → Spec.compile → Agent.Spec.compile as an alternative for the first. Name the caller a migration would break in the second. No blanket wrapping rule.",
+        "Change one .mli on a mechanical retry. Show correctness plus one cold craft role. Drop the craft answer: no grade. Repeat with docs alone: preserve the configured base lane.",
+        "Trace a domain Error after the first insert in a synthetic caller of Db.with_tx_immediate. Static craft cites the normal return; correctness runs a refusal probe. Reassemble two green nodes with a broken downstream caller and require a fresh integrated review.",
+        "Compare the four blinded arms on eight matched cases. Display confirmed misses, false alarms, waste, verified time and billed usage. An incomplete trial must not turn on a recurring reviewer."
+      ],
+      "success_picture": [
+        "Every applicable planning run has an independent result for the exact final Book or review copy, including recursive children. Missing evidence says incomplete. Planning advice cannot approve a node.",
+        "A materially changed OCaml path on a graded node cannot lose a craft reviewer to micro or a previous mechanical verdict. No duplicate craft calls. Preserve cold isolation and terminal map verification.",
+        "Only a separately authorized, complete and qualifying pilot permits the bp3 manifest change. #164 closes on release, not on creation of this Book."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "bp3 at 20534a67, alpha, no domains or uses_tools. Read #164 plus closed #24 and #30. Three entry passes inspected current dispatch, pure craft, the unlanded draft/ocaml-taste-pass lens and provisional engineering-blueprints@4300d985. The approved supervisor revision 20534a67 improves c1b6b4b0; the original motivation is documented in 2d8adfb6. These are design examples, not claims of shipped supervisor bugs. Existing Repo Book claims on independent judges and deterministic verification are dated 2026-11-19.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/quest/dune",
+          "src/map/dune",
+          "taste/dune",
+          "src/db/db.ml",
+          "src/quest/json_decode.ml",
+          "src/quest/backpack.ml",
+          "src/quest/pass.ml",
+          "src/quest/pass_io.ml",
+          "src/quest/brief.ml",
+          "src/cli/bp3_cli.ml",
+          "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml",
+          "src/warden/warden.ml",
+          "extensions/bp3/tiers.ts",
+          "extensions/bp3/subagent.ts",
+          "skills/quest/SKILL.md",
+          "skills/map/SKILL.md",
+          "skills/red-ink/SKILL.md",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-map/SKILL.md",
+          "skills/pitch/SKILL.md",
+          "test/unit/test_pass.ml",
+          "test/pass.sh",
+          "docs/quests/2026-12-24-bring-yap-home/quest.json",
+          "docs/quests/2026-12-24-improved-auto-warden/quest.json",
+          "docs/quests/2026-12-24-bp3-agent-supervisor-mvp/quest.json",
+          "docs/quests/integrated-review/quest.json",
+          "docs/maps/engineering-blueprints/map.json",
+          "src/quest/render.ml",
+          "taste/compare.ml",
+          "taste/evals.ml",
+          "test/eval_consumer/parity.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://dune.readthedocs.io/en/stable/reference/dune/library.html",
+            "takeaway": "Dune wrapping scopes module names. Compare new callers to compatibility costs before picking a layout."
+          },
+          {
+            "source": "https://www.sqlite.org/lang_transaction.html",
+            "takeaway": "Trace actual COMMIT and ROLLBACK paths. A domain refusal is not a database rollback."
+          },
+          {
+            "source": "https://arxiv.org/abs/2306.05685",
+            "takeaway": "Judge order, verbosity and self-preference can distort model comparisons. Hide arms and balance presentation order."
+          },
+          {
+            "source": "https://platform.openai.com/docs/guides/evaluation-best-practices",
+            "takeaway": "Use representative, labeled edge cases and blinded comparison rather than an impression of review quality."
+          }
+        ],
+        "constraints_challenged": [
+          "The most frequent local pattern is not necessarily a constraint. Test compatibility in both directions.",
+          "A rendered brief digest covers the instructions, not necessarily the referenced files or an actual invocation. Never count rendering as review.",
+          "The existing static craft role and terminal independent review already own judgment. Do not invent another mandatory role or let an advisory example invent a blocking rule.",
+          "The portable skill owner is changing. Reuse its bp3 sources after migration, not the retired checkout. Do not wait for the supervisor, improved Auto-Warden or the frozen hill climber.",
+          "Borrow the same-case, same-revision, distinct-run checks in taste/evals.ml. The topic-set scorer in taste/compare.ml does not decide source quality. Use fixture comparison like test/eval_consumer/parity.ml, not a public library change."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Whole-quest hold: before /induct verify owner-released engineering-blueprints including integrated-review and 2026-12-24-bring-yap-home are reachable from the intended master, source tag/build/installed versions agree and skills/auto-red-ink and skills/code-writer have canonical bp3 sources. Inspect the actual cast, integration, dispatch, metrics, approved revision resolver and installed skill contracts. Rebind all provisional names. Re-review and commit the released blueprint snapshot, references and correctness/performance ratings required by that release before activation. Do not execute from an active map desk.",
+        "Start with bp3 itself. Use its signed OCaml, Dune, Bash and Pi test surfaces and approved command families. Leave downstream defaults off, standalone portable use without bp3 intact and default pass counts unchanged for unconfigured repos. Keep #164 separate from the supervisor, review-retrospective and portable migration Books.",
+        "Owner selected extra craft on actual OCaml changes including tests, deletions and renames, plus a separate assembly check. Keep docs-only fast paths. Enable recurring bp3 spend only after the pilot, via one reviewed activation commit."
+      ],
+      "out": [
+        "No automatic model substitution, automatic release or new service. No generic policy language, independent grading engine, replacement of the correctness gate or widening of a candidate’s authority. No migration of existing unwrapped libraries for symmetry.",
+        "No public bp3 taste library or CLI changes, automatic provider selection, optimization loop or archived solution mining. No live calls from CI. Approval of this plan does not approve provider spending."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Proposed, bp3-local after rollout: append {\"id\":\"ocaml-taste\",\"model\":\"pro\",\"prompt_file\":\"docs/passes/ocaml-taste.md\"} to planning.passes.exit. Add one optional execution.ocaml_craft model tier (pro for the proposed bp3 policy) using the existing tier decoder. Absent means no new grading calls. bp3 enables both together; neither replaces an existing role or couples eligibility to the current working directory.",
+        "Planning takes workflow, stable repo identity, baseline revision, exact selected target paths and bytes, referenced blueprint bytes, policy/lens and catalog versions, and trusted child completion. Grade takes approved policy, exact node/cycle/attempt, review basis, candidate SHA, Git change set, base roles and released proof. Assembly takes the accepted base and resulting tip and an executable consumer obligation.",
+        "Pilot inputs: frozen tasks and case IDs, hidden answer keys, controls, order schedule, fixed models/settings, approved usage accounting and deadline. Read only sanitized examples. Keep live author solutions, grader conversations and raw owner transcripts out of Git and cold packets.",
+        "Proposed under existing bp3 pass: pass render quest|map|red-ink --stage exit with existing target flags. Standalone /auto-red-ink invokes the red-ink renderer on its actual Book copy, never starts the interactive FSM. Filter to the one configured lens there. Existing render does not run agents. The configured Pi coordinator validates its own observed dispatch/completion; no command takes user-authored JSON as proof of execution."
+      ],
+      "outputs": [
+        "Controller receipt {workflow,subject_digest,brief_digest,child_id,attempt,requested,observed,exit,payload_digest,status} is immutable. The reviewer returns {scope,caller,probe,observation,evidence,findings}. Require a real caller, failure path and evidence even when findings is empty. N/A requires scope evidence. Derive reviewed | not_applicable | incomplete from the verified completion. The author records dispositions keyed to receipt and finding separately in the private decision record, never in the reviewed files or receipt.",
+        "Example: review new library → compare wrapped vs prefixed call sites → retain public Agent.Spec.compile → test client links alongside quest Store. Contrast an established unwrapped library with demonstrated callers: keep it. Preferences are nonblocking.",
+        "Cold result remains the released role challenge, not the planning result. Report base lane, reason for extra craft, selected roles, requested and observed settings, and evidence coverage in existing handoff/audit output. The existing aggregate verdict alone controls node state.",
+        "Pilot report: paired case outcomes, unresolved labels, costs and coverage by arm plus enable | hold | inconclusive with reasons. Machine output contains only safe facts; no new top-level door."
+      ],
+      "error_codes": [
+        "Preserve existing E_USAGE, E_INVALID_CONFIG and evidence refusals. Duplicate, missing, stale, unbound, unsupported or failed review never maps to clean. Use released refusal vocabulary for invalid proof and untrusted policy. An absent capability in a configured workflow is visible incomplete, not a fallback to author self-review.",
+        "Read/list views follow repository TTY/JSON selection; existing write and brief commands remain machine-first. No new flags for bypassing policy. Pilot cap or incomplete accounting stops the trial without approving rollout.",
+        "Opted-in handoff: keep E_DOC_ONLY_NODE for non-doc research/explore paths and E_MISSING_ANCESTOR for ancestry failure. E_INVALID_SPEC with reason=ocaml_craft_required refuses material ungraded changes; E_IO with reason=review_range_unavailable on Git failure. Exit 1 with JSON including node and commit; no handoff, grade desk or ledger update. --allow-protected cannot waive coverage."
+      ]
+    },
+    "design": {
+      "summary": "One question drives the design: can the next caller safely use this interface? Give the author a relevant example, ask a fresh reviewer to disprove one assumption, then measure the verified outcome. Use existing control points, not another lifecycle.",
+      "data_models": [
+        "OCaml subject = changed old or new repository-relative path ending .ml, .mli, .mll, .mly, .ml.in or .mli.in, or basename dune, dune-project, dune-workspace or dune.inc at any depth. Include tests, renames, copies, mode and type changes and removals. Include declared generated sources and referenced Dune includes from approved inputs; if a material source cannot be resolved, require review or block, never guess docs-only. No heuristic line-count exemption.",
+        "No policy: return the base roster. Configured scope = Unaffected of checked_paths | Required of basis_and_paths | Unresolved of reason. Approved execution policy plus immutable base roles → required roles. Add Craft once using the approved tier only when absent. Preserve existing tiers, correctness, red-chair, owner checks, required workloads and order. No new lane. A missing diff is not an empty diff.",
+        "Planning subject digest = hash of a canonical manifest of workflow, repo, base, selected relative paths and content digests, versions, settings and exact review inputs. Map includes all affected candidate child copies in stable path order and referenced pins. Reject traversal, symlink, missing/duplicate targets and moved base. Distinguish digest of reviewed bytes from existing prompt digest.",
+        "Finding = claim + exact source citation + demonstrated consequence + smallest alternative + regression probe. The catalog advises; only a declared applicable rule can block. Do not promote a minor to major. No finding quota.",
+        "Pilot v1: eight sealed case families, six defect cases and two legitimate controls. Identical input per family across A=current post-prerequisite workflow, B=A+author guidance, C=A+independent intervention, D=B+C. C means new planning review and/or enhanced craft where applicable, not deleting legacy mandatory roles. Keep one distinct author per run and fresh isolated judges; no solution, prior grade or arm name in scoring packets.",
+        "Scoring input: sealed manifest plus one sanitized record per attempted (case_id, arm), including revision, distinct run ID, control flag, intervention receipts, label status, detection and residual outcomes, false blocks, changes and repairs, verified elapsed, requested/effective settings, billed categories, cost and evidence digest. No keys, solutions or transcripts in participant workspaces. Derive totals from records, never infer pairs from totals."
+      ],
+      "state_machine": [
+        "Planning: use guidance before layout. Complete ordinary exit work and settle edits first. The outer coordinator sets aside ocaml-taste before fan-out. Render again on the final copy and dispatch only the fresh taste child. Never send the earlier stub or repeat other reviewers for this retry. Verify completion against the subject before adoption. Keep receipt and dispositions outside the Book. A fix invalidates the receipt; allow one taste-only recheck. Drift or unresolved material concerns after two attempts stops adoption. Standalone uses its ordinary review, not the interactive FSM.",
+        "Implementation: resolve approved policy and actual range → prepare bound roles → collect independent challenges → verify and aggregate once. Missing evidence follows the released retry/park path. Re-evaluate every fix, including c2+ mechanical. A changed SHA invalidates proof; no hints from peers or reuse of children.",
+        "Integration: verify the combined consumer under the existing gate and require a fresh static cross-component challenge on the exact assembled SHA. A repair changes the SHA and repeats both. Do not add a parallel wave-pass or let a model approve promotion.",
+        "Rollout: inert on master until preregistration → isolated fixtures → explicit spend approval → matched trial → deterministic score → conditional opt-in → delivery proof. Hold or inconclusive stops before activation. No retroactive changes to already approved grade policy.",
+        "Pilot limits proposed for separate approval: 32 cells, no automatic reruns, at most one repair per cell, 120 minutes elapsed from first dispatch, at most 1,000,000 additional billed tokens. Conservatively charge every live pilot call including controls, repairs and scoring against the cap. Require enforceable provider limits or reserve an upper bound for all in-flight calls before dispatch; if unsupported, stop before spending. Track input/output/cache categories once; report per-arm spend and deltas vs A. Missing usage, pricing or identity, exhausted budget or unpaired cases → inconclusive. No cost estimate presented as a bill.",
+        "Freeze the candidate tree at demo.1, including scorer, activation verifier, baseline and lens. Precompute approved backpack.json bytes from exactly two changes: append the specified exit entry and set execution.ocaml_craft to pro. D uses those bytes. Between freeze and activation allow only the two named pilot.3 reports and this exact manifest replacement. Bind pilot consent to frozen tree and patch digests, then recurring consent to those plus results and score digests. Check each delta and its parent before handoff. Never exempt a whole activation commit or mutable scorer.",
+        "Until activation, all new call paths are fixture-only. No provisioning in unconfigured repos. The stricter gross pilot allowance is a conservative safety bound on the approved incremental ceiling, not authorization to bill. A manifest, skill, policy or tier mismatch requires revalidation, never silent substitution."
+      ],
+      "functions": [
+        "Use the released engineering catalog to compare a real filename, internal reference and caller. Add a small example only for a missing probe. Preserve stable practice IDs and version a changed pack. Illustrate when legacy compatibility outweighs wrapping. Include one failure trace through transaction refusal, invalid decoding or resource cleanup rather than a style checklist.",
+        "Pass.render_brief keeps custom craft injection. Pass_io.resolve_target_book chooses a review copy first. Bind an immutable subject, not a mutable path. Require one fresh isolated child per applicable final exit. Validate independent completion and recheck the target before accepting or adopting. Reject duplicate findings, unsupported file references and any claimed identity in model text.",
+        "Centralize the additive roster function alongside the released grade basis. Feed it a NUL-safe Git change list from the existing handoff, with no shell interpolation. First submission covers all commits attributable to the node, not just HEAD^; later use prior bound submission and approved resume boundaries, keeping mandatory signed-scope scrutiny. Use the released ledger and ancestry evidence to distinguish other nodes. For ambiguous scope take the conservative union; invalid ancestry or unreadable objects stop.",
+        "For the provisional 4300d985 names: Grade_evidence.Basis.resolve owns policy; Grade_evidence.verify and aggregate own identity, source proof and severity. Brief renders only what that role may see. Share binding with Metrics_io and Warden, never recalculate old roles from the live config. Keep Budget and scoring in test-only code.",
+        "Integration for a standalone graded quest: identify a terminal code node depending on all contributing nodes. Require a combined consumer check in acceptance and broaden its craft review to the full assembled range, even when its own patch only adds fixtures. If the plan lacks a covering terminal node, require a reviewed plan change before claiming coverage. For maps use the released final independent reviewer and mandatory checks on the combined tip. Do not let a node receipt stand for either assembled review.",
+        "Preregister D vs A: at least two fewer residual defect cases of six. Also require at least one rescue vs B (guidance alone) to justify recurring review. No newly harmed pairs vs either A or B, including controls; zero false blocks by D on both controls. Median verified elapsed D ≤ 1.5× A (median over eight times per arm from dispatch through verified repair including waits). Require all 32 complete within budget with verified interventions and no unresolved labels. Count each case once after repairs. Report initial detection, B and C contrasts, advisory noise, churn, real owner corrections or unknown, not inferred savings or significance.",
+        "Render.commit_touched_paths at 20534a67:43 handles one commit and returns [] on Git failure. Use a fallible object-to-object NUL-delimited range reader before any skip on opted-in submissions. Resolve the trusted start from the approved baseline and landed dependencies, not the candidate. Include all uncertain changes; refuse if no trusted base. Preserve protected-file checks.",
+        "Keep arm A on a frozen post-prerequisite baseline and vary only the two interventions for B/C/D. Hide keys and other arms from participants using isolated fixture inputs, not just instructions. Blind adjudicators to arm labels, randomize output order, and mark disputed non-executable judgments unresolved. A missing price, observer or bound makes the trial inconclusive."
+      ],
+      "layout": [
+        "Existing Pass and Pass_io own planning inputs. Keep a focused pure review module in src/quest only if the evidence contract needs one; avoid a top-level Taste module that suggests the unrelated Bp3.Taste public library. No directory-wide renames.",
+        "Use existing grade, brief, metrics, Warden and terminal map owners. Paths below are planning anchors, not permission to fork provisional source. Prefer pure OUnit2 matrices under test/unit, one isolated process replay for orchestration. Sequence shared registrations and gates.",
+        "Author and skill instructions live only under skills/ after migration. Register durable coverage in test/unit/test_skills.ml and thin registered shell fixtures. No editing installed skills."
+      ],
+      "names": [
+        "ocaml-taste is a planning pass ID. craft remains the grade role. A probe is one concrete attempt to falsify an assumption; static reviewers trace code, correctness executes tests. An arm is one predeclared review approach in the pilot.",
+        "Subject means the exact material reviewed. Receipt means controller-observed completion tied to that subject, not the rendered prompt. Preserve existing terms for grade receipts and node handoffs."
+      ],
+      "concepts": [
+        "Show the counterexample, not how strongly the reviewer feels. A normal return containing Error can commit; prove the caller reaches the write before alleging a defect. A string diagnostic can expose a rejected value; trace whether it actually reaches a public boundary.",
+        "Use existing engineering guidance before generation, then independent evidence at review. Machine validation proves binding and evidence shape, not that the agent exercised sound judgment."
+      ],
+      "diagrams": [
+        {
+          "title": "Where the extra work belongs",
+          "format": "ascii",
+          "lines": [
+            "author:     released examples -> proposed interface + failure test",
+            "planning:   exact Book/copy -> independent exit -> verified disposition",
+            "code:       changed paths + approved roles -> existing cast",
+            "assembly:   combined SHA -> external consumer + fresh challenge",
+            "rollout:    blinded score + budget -> enable bp3 only | hold"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Append a prompt to the manifest and declare the problem solved.",
+          "why_rejected": "It cannot show that a reviewer saw the final bytes, cover the standalone workflow or close the mechanical retry gap."
+        },
+        {
+          "option": "Add a new mandatory grader on every lane.",
+          "why_rejected": "Duplicates craft, charges docs-only work, and complicates independent proof. Extend the trusted existing roster only when needed."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Final copy differs from the reviewed copy or a map child changes.",
+          "mitigation": "Recompute the complete manifest. Invalidate and rerun; never reuse a previous result as current."
+        },
+        {
+          "scenario": "The reviewer is eloquent but wrong.",
+          "mitigation": "Require a negative control, verify the consequence and keep unsupported preferences nonblocking. Evaluate outcomes blind."
+        },
+        {
+          "scenario": "The pilot encounters unknown usage or a provider substitution.",
+          "mitigation": "Stop without switching. Mark inconclusive and leave rollout off."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Scope of extra spend",
+        "before": "Current micro and mechanical_delta normally require correctness only.",
+        "after": "Union craft into applicable graded changes; retain the existing docs-only roster and every already required reviewer. Include renames and tests.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Calibration before defaults",
+        "before": "A few useful reviews are encouraging, not a controlled comparison.",
+        "after": "Owner selected the eight-case, four-arm pilot as a rollout gate, not live authorization. No provider call until an explicit spend decision.",
+        "date": "2026-12-24"
+      },
+      {
+        "topic": "Source ownership",
+        "before": "The prototype is an uncommitted custom exit lens, and two needed skills are currently external.",
+        "after": "Read the prototype as evidence only. After bring-yap-home, update the unified source once. Preserve portable behavior outside configured bp3 projects.",
+        "date": "2026-12-24"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Four planning workflows can drift into four prompts.",
+          "evidence": "src/quest/pass_io.ml:111; ticket #164",
+          "disposition": "settled",
+          "resolution": "Use one lens, one manifest and one verification path; standalone consumes the actual copy."
+        },
+        {
+          "id": "simplifier.simplify",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A fresh-looking prompt is not a completed review.",
+          "evidence": "src/quest/pass_io.ml:296",
+          "disposition": "settled",
+          "resolution": "Require observed child completion and invalidate changed subjects."
+        },
+        {
+          "id": "simplifier.cut",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A fourth grade role and second integration lifecycle would duplicate existing owners.",
+          "evidence": "src/quest/backpack.ml:111; docs/quests/integrated-review/quest.json",
+          "disposition": "settled",
+          "resolution": "Reuse craft and the final challenge. Scope existing evidence instead of spinning up parallel gates."
+        },
+        {
+          "id": "constraints.stack",
+          "rule_id": "constraints.stack",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A prototype can silently broaden downstream spend or grade authority.",
+          "evidence": "context.json#chapters.rules; backpack.json",
+          "disposition": "settled",
+          "resolution": "Stay inside existing signed families. Explicitly activate bp3 only after pilot. Do not change the signed stack or invent taste grades."
+        },
+        {
+          "id": "common-sense.calibration",
+          "rule_id": "common-sense.calibration",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "More findings do not imply better code.",
+          "evidence": "context.json#chapters.claims; pilot.1",
+          "disposition": "settled",
+          "resolution": "Preregister D versus A and retain clean controls and false positive costs."
+        },
+        {
+          "id": "source.facade",
+          "rule_id": "source.facade",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The original owner objection could turn into a blanket wrapping rule.",
+          "evidence": "src/quest/dune:2; taste/dune; 2d8adfb6",
+          "disposition": "settled",
+          "resolution": "Compare new namespace and legacy caller examples; only evidence-backed consequences are actionable."
+        },
+        {
+          "id": "source.proof",
+          "rule_id": "source.proof",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A proposed mid-transaction refusal or unsafe message is not evidence of an existing bug.",
+          "evidence": "src/db/db.ml:276; src/quest/json_decode.ml:71",
+          "disposition": "settled",
+          "resolution": "Use known-failing synthetic callers and guarded controls. Require a source trace and a separately executed test."
+        },
+        {
+          "id": "craft.simple-made-easy-density",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Three overlapping skill nodes repeat the same contracts.",
+          "evidence": "skills.1; test/unit/test_skills.ml",
+          "disposition": "settled",
+          "resolution": "Merge author and terminal work. Keep planning separate: one combined node triggered chapter.node_fanout_large across ten paths. Exercise both distinct deliveries in one staged matrix. Remove duplicate optional summaries."
+        },
+        {
+          "id": "simplifier.ownership",
+          "rule_id": "simplifier.ownership",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Reviewer observations, immutable receipts and author decisions have different owners.",
+          "evidence": "plan.2; src/quest/pass_io.ml:294",
+          "disposition": "settled",
+          "resolution": "Separate the three. Finish ordinary dispositions before the bounded taste-only recheck."
+        },
+        {
+          "id": "source.range",
+          "rule_id": "source.range",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A one-commit skip or a failed Git read can conceal changed sources.",
+          "evidence": "src/quest/render.ml:43; src/cli/bp3_cli.ml:747; 4300d985:src/quest/grade_evidence.ml:199",
+          "disposition": "settled",
+          "resolution": "Check a fallible full range before skip and exercise a disguised research handoff."
+        },
+        {
+          "id": "source.deletion",
+          "rule_id": "source.deletion",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Candidate-only proof cannot demonstrate a deleted interface.",
+          "evidence": "4300d985:src/quest/grade_evidence.ml:60; grade.2",
+          "disposition": "settled",
+          "resolution": "Bind evidence to the exact side and object. Test old blob and reject unrelated surviving text."
+        },
+        {
+          "id": "source.trial",
+          "rule_id": "source.trial",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A bundle may beat current practice while tying cheaper advice.",
+          "evidence": "pilot.1; pilot.2",
+          "disposition": "settled",
+          "resolution": "Require a rescue over guidance and prove capacity before spend."
+        },
+        {
+          "id": "source.activation",
+          "rule_id": "source.activation",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Aggregates hide harmed pairs; an unchecked activation commit can replace its own scorer.",
+          "evidence": "demo.1; pilot.3; enable.1",
+          "disposition": "settled",
+          "resolution": "Freeze scorer and precise manifest delta. Publish paired records, reproduce the score, and retain a safe stop outcome."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-guide-1-teach-caller-and-failure-probes",
+        "node": "guide.1",
+        "title": "teach-caller-and-failure-probes",
+        "tldr": "Give the author one relevant example and a counterexample instead of a universal naming convention.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Give the author one relevant example and a counterexample instead of a universal naming convention.",
+        "output": "src/quest/engineering_catalog.ml, test/unit/test_engineering_catalog.ml",
+        "acceptance": {
+          "objective": "Give the author one relevant example and a counterexample instead of a universal naming convention.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_engineering_catalog.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "The lookup returns a new-library counterexample and an existing-consumer control. A refusal after a write is distinct from a thrown exception. No practice forces a rename or prescribes a grade. Released pack identity checks still pass.",
+          "trace": [
+            "src/quest/engineering_catalog.ml",
+            "test/unit/test_engineering_catalog.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Released OCaml practices, actual Dune stanzas and small transaction and decoder examples."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Compare released ocaml-layout, ocaml-names and ocaml-decode to the missing operations first. Extend only uncovered examples. Version the changed pack with stable IDs, preserve discovery and update any pinned catalog fixtures atomically.",
+              "Select a relevant practice before layout and implementation. Trace filename → internal call → client, then one failed effect. Advice never becomes an acceptance threshold or stack permission."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-pilot-1-freeze-blind-review-cases",
+        "node": "pilot.1",
+        "title": "freeze-blind-review-cases",
+        "tldr": "Define a matched eight-case pilot with independent answer keys and clean controls before observing outcomes.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Define a matched eight-case pilot with independent answer keys and clean controls before observing outcomes.",
+        "output": "test/unit/test_review_pilot.ml, test/unit/dune, docs/quests/2026-12-24-ocaml-taste-review/pilot.md",
+        "acceptance": {
+          "objective": "Define a matched eight-case pilot with independent answer keys and clean controls before observing outcomes.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_review_pilot.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "A scorer that rewards more findings, counts a duplicate twice, drops a missing arm, leaks its labels, accepts an unpaired fix or ignores a harmed clean control fails. Check exact threshold, zero improvement, unknown usage and cap cases before live work.",
+          "trace": [
+            "test/unit/test_review_pilot.ml",
+            "test/unit/dune",
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Ticket #164, approved synthetic examples, independently selected holdouts and a frozen released baseline."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Preregister the four arms, cell order, rubric, model/effort pins, time and cost rules, stop conditions and acceptance thresholds in pilot.md. Use an adversarially chosen held-out variant per case; public tests use toy records, never the sealed answers.",
+              "Cover new namespace collision vs legitimate existing unwrapped callers, normal Error after insert, rejected diagnostic leakage, narrowed interface, lifetime or dependency escape, and cross-node assembly. Include a second clean guarded-failure case. Source historical problems from pre-fix revisions, not their solutions.",
+              "Use the existing test runner. Score fixed records with pure functions, not a new production service or Bp3.Taste API.",
+              "Balance two tasks per planning path, including micro, mechanical retry and linked-client cases. Keep common mandatory roles in every arm. B and D expose extra author guidance; C and D enhance independent review. Freeze task and arm receipt expectations. Reject duplicate or mismatched case IDs, reused runs and unexpected interventions."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-plan-1-bind-proposed-review-inputs",
+        "node": "plan.1",
+        "title": "bind-proposed-review-inputs",
+        "tldr": "Bind the actual proposed Book, selected child copies and practice versions before an independent review.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-guide-1-teach-caller-and-failure-probes"
+        ],
+        "intent": "Bind the actual proposed Book, selected child copies and practice versions before an independent review.",
+        "output": "src/quest/pass.ml, src/quest/pass_io.ml, test/unit/test_pass.ml, test/unit/test_cli_doors.ml, docs/passes/ocaml-taste.md",
+        "acceptance": {
+          "objective": "Bind the actual proposed Book, selected child copies and practice versions before an independent review.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_pass.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Two same-path edits with unchanged prompt have different subjects. A changed child or blueprint invalidates the map binding. Test simultaneous renders, hostile paths and stale files. Existing no-opt-in pass lists and entry skip rules stay intact.",
+          "trace": [
+            "src/quest/pass.ml",
+            "src/quest/pass_io.ml",
+            "test/unit/test_pass.ml",
+            "test/unit/test_cli_doors.ml",
+            "docs/passes/ocaml-taste.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Configured exit lens, trusted baseline, draft target and optional review copies."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Use the existing custom pass path, not a new entry role. Derive the subject manifest from one bounded snapshot. Emit content digests and an immutable per-attempt brief location with the ordinary three-line stub. Never overwrite a live attempt.",
+              "Use actual approved practice references. The first unaided draft is not its own policy source. Handle full standalone reviews by preparing the expected sibling copy. Prefer the candidate Map Book and each referenced child copy. Preserve no-policy and other custom pass behavior.",
+              "Label the opted-in taste stub deferred; ordinary fan-out excludes it. The coordinator selects the one deferred item from a fresh render; preserve the other passes and order."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-plan-2-verify-planning-review-receipts",
+        "node": "plan.2",
+        "title": "verify-planning-review-receipts",
+        "tldr": "Require observed child completion on the reviewed bytes, not a prompt stub or synthetic clean verdict.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-plan-1-bind-proposed-review-inputs"
+        ],
+        "intent": "Require observed child completion on the reviewed bytes, not a prompt stub or synthetic clean verdict.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/tiers.ts, extensions/bp3/test/ocaml-review.test.ts, test/pi-ext.sh",
+        "acceptance": {
+          "objective": "Require observed child completion on the reviewed bytes, not a prompt stub or synthetic clean verdict.",
+          "prove_by": [
+            "./test/pi-ext.sh",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Injected spawner proves one cold dispatch per applicable target and none for unconfigured callers. Passing bytes plus no child, child with edited copy, wrong digest, unsupported provider or failed exit all leave incomplete. Clean and N/A results require real evidence.",
+          "trace": [
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/tiers.ts",
+            "extensions/bp3/test/ocaml-review.test.ts",
+            "test/pi-ext.sh"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The configured subject binding, launcher-created child ID, independent completion and observed source references."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Extend the existing trusted coordinator path narrowly for this pass. Generate a fresh ID, disallow caller-supplied resumption, bind the verified prompt and manifest to the launch. Use a read-only leaf and no sibling context. Recheck frozen inputs against the selected target before accepting the result.",
+              "Keep an attempt-scoped receipt separate from Book content: authenticated by the actual controller observation, not child-supplied identifiers. Correlate the one result to dispatch, exit, supported settings, source ranges and cited failure trace. No parsed transcript as authority. Use the existing private brief area, not a new global log.",
+              "Reject stale, substituted, truncated or empty completions. Replayed IDs and foreign paths fail. Use actual documented Pi capabilities and re-read released SDK docs before implementation. If identity is not observable on a host, report incomplete there.",
+              "Bind the payload by digest. Reject unexpected fields before status selection. Test substitution of payload, references and claimed identity separately."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-grade-1-resolve-ocaml-review-scope",
+        "node": "grade.1",
+        "title": "resolve-ocaml-review-scope",
+        "tldr": "Derive additive craft coverage from the approved roster and actual changed paths, not patch size.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-guide-1-teach-caller-and-failure-probes"
+        ],
+        "intent": "Derive additive craft coverage from the approved roster and actual changed paths, not patch size.",
+        "output": "src/quest/backpack.ml, src/quest/grade_evidence.ml, test/unit/test_backpack.ml, test/unit/test_store.ml",
+        "acceptance": {
+          "objective": "Derive additive craft coverage from the approved roster and actual changed paths, not patch size.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_backpack.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Matrix covers additions, delete-only, rename out, tests, Dune, micro, mixed change, high risk, c2+ mechanical, docs-only and unresolved basis. Missing config has no effect. No duplicate craft and no lost correctness or red-chair.",
+          "trace": [
+            "src/quest/backpack.ml",
+            "src/quest/grade_evidence.ml",
+            "test/unit/test_backpack.ml",
+            "test/unit/test_store.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Optional execution.ocaml_craft tier, released review basis, effective base roles and typed changed paths."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Extend the strict manifest decoder, equality, rendering, config and affected record constructors in one change. Keep defaults and unrelated repos unchanged. Implement one pure policy function near Grade_evidence.Basis, never in a prompt.",
+              "Unit-test old and new paths and file kinds. Record the matching reason separately from the base lane. Preserve already configured roles and tiers exactly. Leave dispatch inert until all admission checks agree."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-grade-2-bind-required-craft-at-handoff",
+        "node": "grade.2",
+        "title": "bind-required-craft-at-handoff",
+        "tldr": "Use the same immutable change set and roster for preparation, retry, proof verification and cast.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-grade-1-resolve-ocaml-review-scope"
+        ],
+        "intent": "Use the same immutable change set and roster for preparation, retry, proof verification and cast.",
+        "output": "src/quest/grade_evidence.ml, src/quest/brief.ml, src/cli/bp3_cli.ml, test/unit/test_store.ml, test/unit/test_brief.ml, src/quest/render.ml, test/unit/test_render.ml, test/unit/test_cli_doors.ml",
+        "acceptance": {
+          "objective": "Use the same immutable change set and roster for preparation, retry, proof verification and cast.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_store.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "A one-line interface change after a mechanical verdict prepares correctness plus craft. Dropping craft or substituting an old result cannot cast. A docs-only retry retains its base roster. Cover multiple author commits, owner resume, intervening nodes, newly changed policy, direct bypass and invalid deletion proof. Deleted api.mli accepts the bound base excerpt only on the correct side. Research cannot hide a change under a later docs commit.",
+          "trace": [
+            "src/quest/grade_evidence.ml",
+            "src/quest/brief.ml",
+            "src/cli/bp3_cli.ml",
+            "test/unit/test_store.ml",
+            "test/unit/test_brief.ml",
+            "src/quest/render.ml",
+            "test/unit/test_render.ml",
+            "test/unit/test_cli_doors.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Approved manifest and rule bytes, Git object IDs, node ancestry, signed resume facts and released grade owner."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Use the post-release resolver once per binding. Bind base, head, change-path digest, scope reason, effective roles and practice versions to the contract digest. Revalidate the same inputs on resume and cast. Use actual released owner files in place of provisional paths.",
+              "Check before every material skip including Direct, grade-disabled and research/explore with an earlier .mli and a docs-only tip. Require a reviewed graded plan for material code under opt-in. Preserve genuine human-only and administrative edges. Test Git failure and paths containing tabs or newlines. Verify refusal JSON and unchanged desk and node state.",
+              "Craft receives a static caller, test and failed-effect challenge; require source proof even on ship through the released contract. No gate commands, correctness observations, author conclusions or peer findings in craft. Validate findings against declared craft IDs and severity; preferences advisory.",
+              "For the new craft obligation bind source proof to base or head, corresponding object and a relevant changed path or independently established consumer. A deletion may cite an exact old-side excerpt. Reject nonexistent head excerpts, a foreign base or unrelated README. Extend the released verifier and brief together without weakening other roles or historical attempts."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-grade-3-report-bound-review-coverage",
+        "node": "grade.3",
+        "title": "report-bound-review-coverage",
+        "tldr": "Keep metrics and Warden consistent with the roles actually bound to each review cycle.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-grade-2-bind-required-craft-at-handoff"
+        ],
+        "intent": "Keep metrics and Warden consistent with the roles actually bound to each review cycle.",
+        "output": "src/quest/metrics.ml, src/quest/metrics_io.ml, src/warden/warden.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Keep metrics and Warden consistent with the roles actually bound to each review cycle.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_metrics.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Replay a docs cycle, an applicable mechanical cycle missing craft, a valid fresh retry and a legacy cycle under newer settings. Dispatch, cast, measured role coverage and no-session Warden expectations agree. Missing craft stays incomplete.",
+          "trace": [
+            "src/quest/metrics.ml",
+            "src/quest/metrics_io.ml",
+            "src/warden/warden.ml",
+            "test/unit/test_metrics.ml",
+            "test/unit/test_warden.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Immutable roster and binding facts, observed claimant and usage evidence including failed attempts."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Read bound roles before any historical fallback. Legacy cycles retain legacy semantics. Do not infer an extra role from newer configuration. Keep transport failures, null usage, digest mismatches and partial coverage visible.",
+              "Use the exact existing telemetry ownership paths. Do not turn missing evidence into zero cost or redefine grade.wall_s."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-join-1-verify-assembled-ocaml-client",
+        "node": "join.1",
+        "title": "verify-assembled-ocaml-client",
+        "tldr": "Test a client of the combined result and challenge one cross-component assumption on the same tip.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-grade-3-report-bound-review-coverage"
+        ],
+        "intent": "Test a client of the combined result and challenge one cross-component assumption on the same tip.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/quest/grade_evidence.ml, test/unit/test_map.ml, test/unit/test_store.ml",
+        "acceptance": {
+          "objective": "Test a client of the combined result and challenge one cross-component assumption on the same tip.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_map.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Two individually plausible modules conflict only when linked. Failure blocks completion; after repair both gate and review must bind the new tip. Prior node proofs, a replayed review, a moved tip or a missing client cannot clear it.",
+          "trace": [
+            "src/map/quest_map.ml",
+            "src/map/quest_map_io.ml",
+            "src/quest/grade_evidence.ml",
+            "test/unit/test_map.ml",
+            "test/unit/test_store.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Exact integrated tip, accepted range, mandatory consumer checks, released final independent review and terminal standalone node."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Use the released terminal map challenge, not another wave event. Retain its independent mandate and full proof; include the actual OCaml client and interface boundary in its scope. For standalone use the final covering graded node, checking full ancestry and full-feature scope.",
+              "Require the compiled consumer from the correctness gate and static cross-boundary evidence from the independent review. Never delegate compilation to a static grader. Missing terminal coverage is not ship."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-skills-1-review-four-planning-paths",
+        "node": "skills.1",
+        "title": "review-four-planning-paths",
+        "tldr": "Use one lens and one verified receipt on the final bytes across all four planning paths.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-plan-2-verify-planning-review-receipts"
+        ],
+        "intent": "Prevent duplicate and premature dispatch during nested planning.",
+        "output": "skills/quest/SKILL.md, skills/map/SKILL.md, skills/red-ink/SKILL.md, skills/auto-red-ink/SKILL.md, skills/pitch/SKILL.md, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Every adoption requires the right review subject and an explicit disposition.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_skills.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Test each caller’s required order, correct copy, stale recheck and no extra launch on nesting. Installed opt-in proof belongs in demo.1; Markdown presence alone is insufficient.",
+          "trace": [
+            "skills/quest/SKILL.md",
+            "skills/map/SKILL.md",
+            "skills/red-ink/SKILL.md",
+            "skills/auto-red-ink/SKILL.md",
+            "skills/pitch/SKILL.md",
+            "test/unit/test_skills.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "One configured lens, rendered target binding and a private completion receipt."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Call the shared exit pass from each skill, including standalone headless review before copying over the original. No interactive FSM side effects from headless mode. Delegate nested pitch or recursive reviews to one outer owner per subject; retain all existing non-taste checks.",
+              "Require the verifier output before claiming a reviewed plan. Use explicit unresolved or incomplete status and preserve the original if blocked. Record a concrete disposition per finding. In unconfigured or non-bp3 portable use keep existing behavior.",
+              "When framing a standalone OCaml quest require a covering terminal graded node with a named consumer obligation. In a map name the combined consumer at the released integration gate."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-skills-2-bind-author-and-terminal-guidance",
+        "node": "skills.2",
+        "title": "bind-author-and-terminal-guidance",
+        "tldr": "Teach authors how to use examples and integrators how to distinguish node proof from assembled proof.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-skills-1-review-four-planning-paths",
+          "node-join-1-verify-assembled-ocaml-client"
+        ],
+        "intent": "Carry the approved role roster and terminal obligation through execution.",
+        "output": "test/unit/test_skills.ml, skills/code-writer/SKILL.md, skills/induct-quest/SKILL.md, skills/using-bp3/SKILL.md, skills/induct-map/SKILL.md",
+        "acceptance": {
+          "objective": "Exercise the staged skill contracts without relaxing any existing mandatory reviewer.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_skills.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Source and staged instructions direct one eligible micro fix to bound craft without replacing the correctness gate. A non-opted project gets no new call. Verify no prior grade content leaks into the new brief. Static contracts reject instructions to treat an earlier reviewer or per-node success as integration proof. No new approval shortcut or duplicate terminal lifecycle.",
+          "trace": [
+            "test/unit/test_skills.ml",
+            "skills/code-writer/SKILL.md",
+            "skills/induct-quest/SKILL.md",
+            "skills/using-bp3/SKILL.md",
+            "skills/induct-map/SKILL.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The released catalog, effective role receipt, eligible grade plan and prior workflow instructions.",
+              "Combined consumer proof, final challenge and existing approval or release rules."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Use one relevant caller and failure cue in the author workflow instead of another handbook. Do not teach the author a hidden answer. Keep static reviewers cold; coordinator dispatches only the bound roster, never guesses it from the lane string.",
+              "Replace hard-coded correctness-only guidance with the base/required distinction. Include no-authority and unavailable-provider cases.",
+              "Carry the combined consumer obligation from framing to the existing terminal gate. Route uncovered standalone changes back for a reviewed plan amendment."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-demo-1-replay-review-delivery",
+        "node": "demo.1",
+        "title": "replay-review-delivery",
+        "tldr": "Prove the four plan paths, cold roster and combined-head review in isolated fixtures before requesting spend.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-pilot-1-freeze-blind-review-cases",
+          "node-skills-2-bind-author-and-terminal-guidance"
+        ],
+        "intent": "Prove the four plan paths, cold roster and combined-head review in isolated fixtures before requesting spend.",
+        "output": "test/pi-e2e.sh, test/pass.sh, test/suites.tsv, test/unit/test_review_pilot.ml, docs/quests/2026-12-24-ocaml-taste-review/demo/replay.md, test/unit/dune, test/unit/review_pilot.ml",
+        "acceptance": {
+          "objective": "Prove the four plan paths, cold roster and combined-head review in isolated fixtures before requesting spend.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_review_pilot.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "A report with four prompts and zero completions fails. Each path has one verified child on the exact candidate, including a nested map case; drift and missing proof fail visibly. The old default fixture stays unchanged. No CI cost.",
+          "trace": [
+            "test/pi-e2e.sh",
+            "test/pass.sh",
+            "test/suites.tsv",
+            "test/unit/test_review_pilot.ml",
+            "docs/quests/2026-12-24-ocaml-taste-review/demo/replay.md",
+            "test/unit/dune",
+            "test/unit/review_pilot.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Isolated home, staged skills, fixture policy and frozen synthetic Books, child completions and before/after Git histories."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Drive the real renderer, launcher adapter with a scripted child and receipt verifier via the installed boundary. Stage the candidate configuration only in disposable repos. Test /quest, /map, /red-ink and standalone /auto-red-ink. No real provider, user state or credentials.",
+              "Include an adversarial stale-copy case, same-label branch change, malformed evidence, ambiguous target and an unrelated host. Separate fixture proof from a live reviewer demonstration. Verify scorer refuses deliberately corrupted pilot cells.",
+              "Force an ordinary disposition edit, a taste finding and a second unchanged review. Assert one call per ordinary reviewer and two taste calls; further edits stop adoption without a third. Test no edits and exactly one taste completion.",
+              "Freeze a test-only scorer and activation checker usable offline. Drive a finite schedule from the existing dispatch boundary with the same adapter as replay. No live calls from dune runtest. Dry-run the exact activation diff against synthetic records. Reject swapped outcomes with identical totals, edited scorer, implementation drift, prompt changes and an extra manifest field. Guidance tying the bundle must hold paid rollout."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-pilot-2-authorize-bounded-review-trial",
+        "node": "pilot.2",
+        "title": "authorize-bounded-review-trial",
+        "tldr": "Obtain explicit owner authorization for the sealed pilot, exact settings and enforceable spend limits.",
+        "kind": "human-actor",
+        "lane": "micro",
+        "depends_on": [
+          "node-demo-1-replay-review-delivery"
+        ],
+        "intent": "Obtain explicit owner authorization for the sealed pilot, exact settings and enforceable spend limits.",
+        "output": "Owner decision on the sealed trial and its spending ceiling.",
+        "acceptance": {
+          "objective": "Obtain explicit owner authorization for the sealed pilot, exact settings and enforceable spend limits.",
+          "prove_by": [
+            "Use the normal human-actor approval path only after explicit informed consent for this pilot."
+          ],
+          "done_when": "A human decision explicitly names the frozen pilot and budget. No inferred consent from planning LGTM, no unattended approval, no rollout from denial.",
+          "trace": [
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Sealed case and scorer digests, exact model identities, rates, reserve and deadline, isolation proof and full proposed ceiling."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Present the verified plan and maximum debit. This is the only live-spend authorization; no credentials in the Book. If the owner declines or capacity is not provable, do not launch or activate.",
+              "Supply a dry-run inventory by arm: mandatory and conditional calls, maximum input/output and repair reserves, rates, concurrency and worst-case elapsed schedule. Gross allowance averages 31,250 billed tokens per cell. If mandatory coverage cannot fit both ceilings, stop before spend and reframe rather than shrinking the sample."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-pilot-3-score-blinded-review-outcomes",
+        "node": "pilot.3",
+        "title": "score-blinded-review-outcomes",
+        "tldr": "Run the authorized four-arm comparison and preserve a reproducible, sanitized rollout decision.",
+        "kind": "research",
+        "lane": "standard",
+        "depends_on": [
+          "node-pilot-2-authorize-bounded-review-trial"
+        ],
+        "intent": "Run the authorized four-arm comparison and preserve a reproducible, sanitized rollout decision.",
+        "output": "docs/quests/2026-12-24-ocaml-taste-review/pilot-results.json, docs/quests/2026-12-24-ocaml-taste-review/pilot-report.md",
+        "acceptance": {
+          "objective": "Run the authorized four-arm comparison and preserve a reproducible, sanitized rollout decision.",
+          "prove_by": [
+            "Recompute the preregistered score from the 32 paired records or show the stop reason and remaining coverage. Verify no private records or solution text are committed."
+          ],
+          "done_when": "Reproduce a complete 32-cell decision with witnessed coverage of all paths, or a verified stop report with explicit gaps. No incomplete trial unlocks recurring spend.",
+          "trace": [
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot-results.json",
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot-report.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "32 predeclared cells in isolated disposable environments, frozen pins, sealed expected outcomes and external budget guard."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Run only the authorized schedule. Counterbalance order; isolate authors, reviewers and blinded adjudicators. Use deterministic checks for executable outcomes. Keep keys and raw evidence private. Commit sanitized per-cell records and the derived report. No live grades, paid reruns or publication of solutions.",
+              "Report owner corrections as observed or unknown, not invented. Compare test outcomes, blocked clean controls, cost, role counts, elapsed time through verification and all repairs. Use released probes for exact-model verification. Produce an explicit hold on quality failure or inconclusive on missing data.",
+              "Complete or stopped are valid research records. On early stop include attempted and missing cells, reserved and actual usage, reason and last verified point. Missing accounting produces inconclusive, not zero. On hold or inconclusive leave pilot.4 unapproved, park and seek owner-directed reframe or cancellation. Never relax a threshold or automatically rerun. Turn recurring confirmed misses into sanitized regression cases in subsequent work, not more prompt prose."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-pilot-4-accept-review-evidence",
+        "node": "pilot.4",
+        "title": "accept-review-evidence",
+        "tldr": "Review the measured result and permit activation only when the predeclared quality and cost checks pass.",
+        "kind": "human-actor",
+        "lane": "micro",
+        "depends_on": [
+          "node-pilot-3-score-blinded-review-outcomes"
+        ],
+        "intent": "Review the measured result and permit activation only when the predeclared quality and cost checks pass.",
+        "output": "Owner disposition of recurring review spend.",
+        "acceptance": {
+          "objective": "Review the measured result and permit activation only when the predeclared quality and cost checks pass.",
+          "prove_by": [
+            "Obtain explicit owner decision on measured recurring spend. Failing evidence cannot be waived."
+          ],
+          "done_when": "No paid rollout is approved on unverifiable or failing evidence. Require explicit owner disposition of recurring spend.",
+          "trace": [
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot-report.md"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Sealed trial decision and non-secret evidence."
+            ]
+          },
+          "design": {
+            "functions": [
+              "If the trial is negative or incomplete, stop and reframe rather than relaxing thresholds. No authority to waive technical checks.",
+              "Require a recomputed enable decision before requesting recurring-spend consent. Bind consent to the tested candidate, exact patch and result digests. Otherwise leave this edge uncast."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-enable-1-enable-qualified-bp3-reviews",
+        "node": "enable.1",
+        "title": "enable-qualified-bp3-reviews",
+        "tldr": "Turn on the proven planning and craft policies in bp3 only, keeping downstream defaults unchanged.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-pilot-4-accept-review-evidence"
+        ],
+        "intent": "Turn on the proven planning and craft policies in bp3 only, keeping downstream defaults unchanged.",
+        "output": "backpack.json",
+        "acceptance": {
+          "objective": "Turn on the proven planning and craft policies in bp3 only, keeping downstream defaults unchanged.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_review_pilot.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "A missing, modified or negative report, candidate drift, or absent authorization cannot activate. A passing fixture exercises the full workflow in isolation; new approved bases opt in, old bindings do not change. Clean unrelated docs carry no new craft call.",
+          "trace": [
+            "backpack.json",
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot-results.json",
+            "docs/quests/2026-12-24-ocaml-taste-review/pilot-report.md",
+            "test/unit/test_review_pilot.ml"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Qualifying report matched to current policy, approved recurring spend and isolated proof."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Use the frozen checker from demo.1. Verify approved score and evidence from pilot.4. Only tracked change: preregistered backpack.json replacement. Verify exact delta and no edits to scorer, tests, prompt or skills. Use the protected-file procedure only for this authorized delta if required.",
+              "Run make check-full with the configured repo and an unchanged downstream fixture. Confirm no change to legacy grade evidence and no new caller dependency on the prototype desk."
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "closes_tickets": [
+    164
+  ],
+  "blast_radius": {
+    "surfaces": [
+      "planning exit coverage and author guidance",
+      "cold grade roster, proof, metrics and Warden",
+      "assembled review and bp3-local rollout"
+    ],
+    "backwards_compat": "Existing configurations stay off. Existing mandatory roles, owner gates, grade bindings and historical metrics retain their meanings. No retroactive regrading or grade waiver.",
+    "rollback": "Before opt-in, leave the pilot candidate inert. After opt-in, revert only the new defaults through a reviewed commit for future approvals. Active bindings retain their approved policy until resolved by the existing workflow. Preserve all evidence."
+  }
+}
