@@ -1985,15 +1985,22 @@ let desk_path p =
 
 let guard_raw_desk ~branch ~path ~quest =
   let open Syntax.Result_syntax in
+  (* Slugs are lowercase ASCII. Reserve case aliases before the directory
+     exists, including a nested checkout that would create its ancestors. *)
   let path_quest = Option.bind path (fun p ->
-    let full = desk_path p in
-    let name = Filename.basename full in
-    if valid_slug name && full=desk_path (Layout.quest_desk_dir (Worktree.repo_desks_dir ()) name)
-    then Some name else None) in
+    let full = String.lowercase_ascii (desk_path p) in
+    let parent = Filename.concat (Worktree.repo_desks_dir ()) Layout.quests_desks_subdir
+      |> desk_path |> String.lowercase_ascii in
+    let prefix = parent ^ "/" in
+    if not (String.starts_with ~prefix full) then None else
+    let start = String.length prefix in
+    let stop = Option.value (String.index_from_opt full start '/') ~default:(String.length full) in
+    let name = String.sub full start (stop-start) in
+    if valid_slug name then Some name else None) in
   let branch_quest = Option.bind branch (fun b ->
-    match String.split_on_char '/' b with
-    | [kind;q] when kind=Layout.work_branch_kind -> Some q
-    | ["bp3";kind;q;_] when kind=Layout.node_ref_kind -> Some q
+    match String.split_on_char '/' (String.lowercase_ascii b) with
+    | kind::q::_ when kind=Layout.work_branch_kind -> Some q
+    | "bp3"::kind::q::_ when kind=Layout.node_ref_kind -> Some q
     | _ -> None) in
   let check acc quest =
     let* () = acc in

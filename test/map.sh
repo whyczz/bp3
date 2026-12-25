@@ -194,6 +194,9 @@ EOF
     cd docs
     run=$("${relative[@]}" worktree derive q2 node-terminal R1 | jq -er .path)
     refused "${relative[@]}" worktree create "${run%/runs/*}/quests/q2" --branch scratch-writer
+    refused "${relative[@]}" worktree create "${run%/runs/*}/Quests/q2" --branch scratch-writer
+    refused "${relative[@]}" worktree create "${run%/runs/*}/quests/Q2/sub" --branch scratch-writer
+    refused "${relative[@]}" worktree create "$cap/raw" --branch Quest/Q2
     test ! -e ../desks
   )
   terminal_snapshot >"$cap/after"
