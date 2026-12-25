@@ -335,7 +335,7 @@
           "claim": "Preflight alone would expose an unsafe intermediate path.",
           "evidence": "src/quest/main.ml:191–216 · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
           "disposition": "settled",
-          "resolution": "Separate read-only checks from guarded effects for reviewability. Only start.2 enables eligible writes, all together."
+          "resolution": "Separate read-only checks from guarded effects for reviewability. Owner-relaxed for node ordering (#165): start.1 refuses ineligible terminal requests and lets eligible terminal writes continue on the existing path until start.2 wraps all eligible paths behind locked reservation and recovery."
         },
         {
           "id": "exit-11",
@@ -456,7 +456,7 @@
         "depends_on": [
           "node-wave-2-record-wave-proof"
         ],
-        "intent": "Expose refusal reasons in the wave projection. Resolve bare, declarative, alias and desk requests to one preflight. Refuse ineligible requests now; keep eligible terminal writes closed until start.2 wires the whole operation.",
+        "intent": "Expose refusal reasons in the wave projection. Resolve bare, declarative, alias and desk requests to one preflight. Refuse ineligible requests now; allow eligible terminal writes through the existing path until start.2 wraps them in locked reservation and recovery (owner-relaxed, Ticket #165).",
         "output": "src/quest/main.ml, src/map/quest_map_io.ml, test/map.sh",
         "acceptance": {
           "objective": "Prevent side effects from ineligible requests.",
