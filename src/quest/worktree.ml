@@ -908,6 +908,11 @@ let terminal_identity ~common ~owner ~head r =
   | Some current when Some current=id -> Ok current
   | _ -> terminal_conflict r
 
+let terminal_ref_lock ~common r = Filename.concat common ("refs/heads/"^r.r_ref^".lock")
+
+let terminal_locks ~common ~admin r =
+  [Filename.concat admin "HEAD.lock";Filename.concat admin "index.lock";terminal_ref_lock ~common r]
+
 (* Preserve the allocation identity across loss of the response. Only release
    the Git lock after the desk and start are durable together. *)
 let finish_terminal ~common ~owner r =
@@ -927,8 +932,7 @@ let finish_terminal ~common ~owner r =
           List.iter (fun path ->
             try if inode path=lock_id then Unix.unlink path
             with Unix.Unix_error (Unix.ENOENT,_,_) -> ())
-            [Filename.concat admin "HEAD.lock";Filename.concat admin "index.lock";
-             Filename.concat common ("refs/heads/"^r.r_ref^".lock")];
+            (terminal_locks ~common ~admin r);
           if inode src<>lock_id then terminal_conflict r else (Unix.unlink src; Ok ())
         end
       with Unix.Unix_error _ -> terminal_conflict r
@@ -948,9 +952,7 @@ let with_terminal_locks ~common r (admin,_,_,_,lock_id) f =
         if ours path && ours marker then Ok () else terminal_conflict r
       with Unix.Unix_error _ -> terminal_conflict r in
     Fun.protect ~finally:(fun () -> if ours path then Unix.unlink path) next in
-  lock (Filename.concat admin "HEAD.lock") (fun () ->
-    lock (Filename.concat admin "index.lock") (fun () ->
-      lock (Filename.concat common ("refs/heads/"^r.r_ref^".lock")) f))
+  List.fold_right (fun path next () -> lock path next) (terminal_locks ~common ~admin r) f ()
 
 (* Never delete the branch: a foreign checkout can acquire it between
    any occupancy probe and update-ref. Pin the actual loose ref inode, not
@@ -1008,9 +1010,13 @@ let retire_terminal ~root ~common ~owner ~identity ~check r =
   let* () =
     try
       let staging = Filename.temp_dir ~temp_dir:receipt ~perms:0o700 "pending-" "" in
-      let pin = Filename.concat staging "gitdir" in
-      let* () = pin_file r (Filename.concat admin "gitdir") pin in
-      Unix.rename pin (Filename.concat receipt "gitdir");
+      let retain name =
+        let pin = Filename.concat staging name in
+        let* () = pin_file r (Filename.concat admin name) pin in
+        Unix.rename pin (Filename.concat receipt name);
+        Ok () in
+      let* () = retain "gitdir" in
+      let* () = retain "locked" in
       Unix.rmdir staging;
       Ok ()
     with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
@@ -1026,12 +1032,25 @@ let retained_branch ~root ~common ~receipt ~head r =
     then Ok () else terminal_conflict r
   with Unix.Unix_error _ -> terminal_conflict r
 
+(* Loss after retirement leaves the old shared ref lock outside the
+   archived registration. Its reservation link survives that move. *)
+let recover_terminal_lock ~common ~owner ~receipt r =
+  let marker = Filename.concat receipt "locked" and lock = terminal_ref_lock ~common r in
+  try
+    ignore (Unix.lstat lock);
+    if same_regular marker lock && String.trim (read_file_or marker "")=owner &&
+       same_regular marker lock then (Unix.unlink lock; Ok ())
+    else terminal_conflict r
+  with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
+     | Unix.Unix_error _ -> terminal_conflict r
+
 let allocate_terminal ~root ~common ~owner ~head ~retained r =
   let receipt = terminal_receipt ~common ~owner in
   let* args = if not retained then
     let+ () = vacant_terminal ~root r in ["-b";r.r_ref;r.r_path;head]
   else
     let* () = retained_branch ~root ~common ~receipt ~head r in
+    let* () = recover_terminal_lock ~common ~owner ~receipt r in
     let+ () = archive_registration ~common ~receipt r in
     [r.r_path;r.r_ref] in
   if git_in_ok root (["worktree";"add";"--quiet";"--lock";"--reason";owner] @ args)
@@ -1068,6 +1087,7 @@ let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
         | Ok () -> Ok ()
         | Error err when fresh ->
             let* () = retire_terminal ~root ~common ~owner ~identity ~check r in
+            let* () = retained_branch ~root ~common ~receipt ~head r in
             Error err
         | Error err -> Error err) in
       let+ () = finish_terminal ~common ~owner r in

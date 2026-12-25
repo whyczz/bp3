@@ -749,6 +749,8 @@ if test "$scenario" = locked; then
 fi
 case " $* " in
   *' show-ref --verify --quiet refs/heads/quest/sink ') touch "$base/armed" ;;
+  *' rev-parse --verify refs/heads/quest/sink ')
+    if test "$scenario" = retire && test ! -e "$desk" && test -f .git/refs/heads/quest/sink.lock; then stop; fi ;;
   *' worktree add '*)
     case "$scenario" in
       activation)
@@ -758,10 +760,10 @@ case " $* " in
       swap)
         "$real" branch -D quest/sink >"$base/swapped"
         "$real" branch quest/sink master ;;
-      cancel|dirty|drift|replace)
+      cancel|dirty|drift|replace|retire)
         "$real" "$@"
         if test "$scenario" = dirty; then echo keep >"$desk/local"; fi
-        if test "$scenario" = drift || test "$scenario" = replace; then
+        if test "$scenario" != cancel && test "$scenario" != dirty; then
           "$real" commit --allow-empty -qm drift
         else
           PATH="$original" "$candidate" map cancel last --reason race >"$base/canceled"
@@ -772,7 +774,7 @@ esac
 exec "$real" "$@"
 GIT
   chmod +x "$work/start-bin/git"
-  for scenario in reserve seed allocate locked init cancel dirty drift replace foreign activation; do
+  for scenario in reserve seed allocate locked init cancel dirty drift replace retire foreign activation; do
     base="$work/start-$scenario"
     dir="$base/repo"
     mkdir "$base"; cp -R "$source" "$dir"
@@ -817,12 +819,15 @@ GIT
         fi
         case "$scenario" in
           dirty) grep -q keep "$desk/local"; continue ;;
-          drift|cancel|replace)
+          drift|cancel|replace|retire)
             test ! -e "$desk"
             test "$(git rev-parse quest/sink)" = "$(git rev-parse master)"
             if test "$scenario" = cancel; then continue; fi
             git reset --hard -q master
-            if test "$scenario" = replace; then
+            if test "$scenario" = retire; then
+              test -f .git/refs/heads/quest/sink.lock
+              test .git/refs/heads/quest/sink.lock -ef .git/bp3-terminal-*/locked
+            elif test "$scenario" = replace; then
               if PATH="$work/start-bin:$PATH" real="$real" scenario=swap base="$base" \
                 "$review_bin" "${start[@]}" >"$base/refused"; then fail "dispatched on replacement ref"; fi
               test -s "$base/swapped"; test -f "$desk/.git"
@@ -830,22 +835,19 @@ GIT
               "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="quest_started")' >/dev/null
               test "$(git -C "$desk" rev-parse HEAD)" = "$(git rev-parse master)"
               continue
-            fi
-            git worktree add -q "$base/competitor" quest/sink
-            echo keep >>"$base/competitor/fixture-gate"
-            if "$review_bin" "${start[@]}" >/dev/null; then fail "reclaimed busy branch"; fi
-            test "$(git -C "$base/competitor" rev-parse HEAD)" = "$(git rev-parse master)"
-            grep -q keep "$base/competitor/fixture-gate"
-            git -C "$base/competitor" restore fixture-gate
-            git worktree remove "$base/competitor"
-            touch .git/refs/heads/quest/sink.lock
-            if "$review_bin" "${start[@]}" >"$base/locked"; then
-              jq -e '.dispatch' "$base/locked" >/dev/null
+            elif test "$scenario" = drift; then
+              git worktree add -q "$base/competitor" quest/sink
+              echo keep >>"$base/competitor/fixture-gate"
+              if "$review_bin" "${start[@]}" >/dev/null; then fail "reclaimed busy branch"; fi
+              test "$(git -C "$base/competitor" rev-parse HEAD)" = "$(git rev-parse master)"
+              grep -q keep "$base/competitor/fixture-gate"
+              git -C "$base/competitor" restore fixture-gate
+              git worktree remove "$base/competitor"
+              echo foreign >.git/refs/heads/quest/sink.lock
+              if "$review_bin" "${start[@]}" >"$base/locked"; then fail "ignored foreign ref lock"; fi
+              grep -q foreign .git/refs/heads/quest/sink.lock
               rm .git/refs/heads/quest/sink.lock
-              "$review_bin" "${start[@]}" | jq -e '.dispatch==false' >/dev/null
-              continue
-            fi
-            rm .git/refs/heads/quest/sink.lock ;;
+            fi ;;
           locked)
             admin=$(git -C "$desk" rev-parse --absolute-git-dir)
             test "$admin/HEAD.lock" -ef "$admin/locked"
