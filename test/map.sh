@@ -450,6 +450,10 @@ EOF
   review " padded " ship
   refused attempt
   fi
+  if [[ $scenario == install || $scenario == recovery ]]; then
+    review "$scenario" ship
+    attempt | jq -e '.technical_eligibility' >/dev/null
+  else
   review independent ship
   cp "$index" "$cap/valid"
   jq '.attempt+=1' "$cap/valid" >"$index"
@@ -460,6 +464,7 @@ EOF
   review another ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
   if [[ $scenario == challenge ]]; then exit 0; fi
+  fi
   promote() { BP3_DECIDER=human proof_cmd release --map proof --no-gh "$@"; }
   if [[ $scenario == install ]]; then
     git switch -q master
@@ -494,6 +499,7 @@ HOOK
     owner=$!
     wait_file "$cap/ready"
     refused proof_cmd map cancel proof --reason raced
+    refused proof_cmd q d q2 --reason raced
     refused proof_cmd q q2 c repair --kind code --depends-on node-terminal
     touch "$cap/go"
     wait_file "$cap/done"
@@ -508,6 +514,7 @@ HOOK
     git tag -d "$tag" >/dev/null
     refused promote --no-deploy
     refused proof_cmd map cancel proof --reason interrupted
+    refused proof_cmd q d q2 --reason interrupted
     git update-ref "refs/tags/$tag" "$obj"
     echo dirty >>final
     promote --no-deploy | jq -e --arg s "$stamped" '.ok and .recovered and .commit==$s' >/dev/null
@@ -524,8 +531,11 @@ HOOK
       .ok and .dry_run and .strategy=="fast_forward" and .commit==$source and
       .target_tip==$base and .target_ref=="refs/heads/master" and .reviewed_pass>0 and
       (.graph_digest|length)>0 and (.stamp_plan|length)==3 and
-      all(.stamp_plan[]; (.sha256|length)==64) and (.ready_to_release|not)' >/dev/null
+      all(.stamp_plan[]; (.sha256|length)==64) and .ready_to_release and (.worktree_blockers==[])' >/dev/null
   done
+  refused proof_cmd release --map proof --no-gh --no-deploy --ack-session absent --ack-step 1 \
+    --preview-digest 00000000000000000000000000000000
+  preview | jq -e '.ready_to_release' >/dev/null
   git branch alternate "$approved"
   refused proof_cmd release --map proof --dry-run --target alternate
   refused proof_cmd release q2 --dry-run
@@ -547,6 +557,15 @@ HOOK
   jq -e '.error.code=="E_NOT_FAST_FORWARD"' "$cap/diverged" >/dev/null
   git branch -f master "$approved"
   proof_cmd map r proof | jq '.map_events' | cmp "$cap/events" -
+  git switch -q --detach "$sha"
+  git branch -f map/proof "$sha^"
+  refused promote --no-deploy
+  git branch -f map/proof "$sha"
+  git switch -q map/proof
+  refused preview
+  refused promote --no-deploy
+  review restored-source ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
   # Reject a real CAS under unchanged refs. The same pass cannot be replayed.
   hook=$(git rev-parse --git-path hooks/reference-transaction)
   printf '%s\n' '#!/bin/sh' "test \"\$1\" != prepared" >"$hook"
@@ -650,6 +669,13 @@ EOF
   proof_cmd map r reviewed | jq -e '.map_events==[]' >/dev/null
   proof_cmd map start reviewed >/dev/null
   refused proof_cmd release --map ordinary --dry-run
+
+  # Ordinary maps can record a reachable declared merge without a quest ledger.
+  ledger=legacy-merge
+  proof_cmd map start ordinary >/dev/null
+  proof_cmd map merged ordinary --quest q1 --commit HEAD --reason recorded >/dev/null
+  BP3_DECIDER=human proof_cmd release --map ordinary --no-gh --no-deploy |
+    jq -e '.ok and .map_status=="landed" and .promoted_quests==["q1"]' >/dev/null
 }
 
 # Separate repos and ledgers, including independent positive proof chains.

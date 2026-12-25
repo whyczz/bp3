@@ -243,7 +243,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
     ("spec", json_str file_path); ("nodes", `List node_summaries);
   ] @ lc_fields @ desk_fields)
 
-let do_quest_delete quest fl id =
+let delete_locked quest fl id =
   reject_fast fl;
   reject_approve_flags fl;
   check_slug quest;
@@ -260,8 +260,15 @@ let do_quest_delete quest fl id =
       "An node is blocked; a human decision is required (BP3_DECIDER=human)." 1;
   let event = mk_event ~edge:"delete" ~from:qs.st ~to_:"deleted" ~cycle:1
     ~commit:None ~verdict:None ~reason ~id () in
+  unwrap_cli_result (Map_store.check_member_cancellation ~root:(current_root ()) ~quest);
   ignore (cancel_quest ~slug:quest ~event);
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "deleted")]
+
+(* Serialize the lifecycle read and cancellation with claim, CAS and
+   settlement. The durable check also covers a crashed lock holder. *)
+let do_quest_delete quest fl id =
+  unwrap_cli_result (Map_store.with_promotion_lock ~root:(current_root ()) (fun () ->
+    Ok (delete_locked quest fl id)))
 
 (* Node deps (mvp.3): declared at node create, editable
    through the dep verb, always read back from ledger

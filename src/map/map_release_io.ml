@@ -180,11 +180,14 @@ let consume ~root ~slug ~events ~policy ~proof (c:Map_store.promotion) =
 let record_promotion ~root ~slug ~claim ~reason ~id ~auth (c:Map_store.promotion) =
   let record quest =
     match fold_quest quest with
+    | None when claim=None -> Ok ()
     | None -> Map_store.invalid slug "Missing promoted quest"
-    | Some (_,qs,_,_,text) ->
+    | Some (row,qs,_,_,text) ->
         match Release_io.quest_promoted_info text with
         | Some facts when claim=None || facts=(c.tag,Some c.stamped,Some c.target_branch) -> Ok ()
         | Some _ -> stale slug "Conflicting quest promotion; reconcile manually"
+        | None when claim<>None && row.Store_db.q_status<>"active" ->
+            stale slug "Conflicting member lifecycle; reconcile manually"
         | None ->
             Release_io.append_quest_promote_line ~quest ~from_st:qs.st ~commit:c.stamped
               ~tag:c.tag ~bump_str:c.bump ~target:c.target_branch ~release_kind:c.release_kind
@@ -197,7 +200,10 @@ let record_promotion ~root ~slug ~claim ~reason ~id ~auth (c:Map_store.promotion
    dies earlier the child sees EOF and aborts. A recovering process must
    itself verify under ref locks before concluding that no update happened. *)
 let reviewed_cas ~map_ref (c:Map_store.promotion) =
-  !Gitx.write_guard ();
+  let* () =
+    try !Gitx.write_guard (); Ok ()
+    with Verdict (code,json) ->
+      Result.map_error (fun err -> `Refused err) (Store.cli_error_of_db_error code json) in
   let args = Array.of_list (git ["update-ref";"--stdin"]) in
   let transaction () =
     let ((ic,oc) as pipes) = Unix.open_process_args "git" args in
@@ -223,6 +229,7 @@ let reviewed_cas ~map_ref (c:Map_store.promotion) =
   Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigpipe prior; invalidate_ref_caches ())
     (fun () -> try transaction () with
       | Unix.Unix_error _ | Sys_error _ -> Error "uncertain commit")
+  |> Result.map_error (function "uncertain commit" -> `Uncertain | s -> `Git s)
 
 let verified_refs (c:Map_store.promotion) tip tag_object =
   let tag = match c.tag with
@@ -542,7 +549,7 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
         ("deploy_status", json_str "skipped");
         ("deployments", `List []);
       ] @ preview @ [
-        ("ready_to_release", `Bool (blockers = [] && reviewed=None));
+        ("ready_to_release", `Bool (blockers = []));
         ("worktree_blockers", `List (List.map Release_io.worktree_blocker_to_json blockers));
         ("preview_digest", json_str preview_digest);
         ("dry_run", `Bool true);
@@ -584,19 +591,22 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
       let cas = match claim with
         | Some _ -> reviewed_cas ~map_ref promotion
         | None -> Release_io.try_atomic_cas_update ~source:(Some (map_ref,source_tip))
-            ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt in
+            ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt
+            |> Result.map_error (fun s -> `Git s) in
       match cas with
-      | Error err_s ->
+      | Error `Uncertain -> stale slug "Uncertain Git acknowledgement; reconcile the claim"
+      | Error ((`Refused _ | `Git _) as failure) ->
           let* () = match claim with
             | None -> Ok ()
-            | Some _ when err_s="uncertain commit" ->
-                stale slug "Uncertain Git acknowledgement; reconcile the claim"
             | Some pending -> Map_store.fail_claim ~root ~slug pending in
           Release_io.rollback_release_ack_opt ack_row_id;
+          (match failure with
+           | `Refused e -> Error e
+           | `Git err_s ->
           cli_error Names.e_stale_world
               (`Assoc [ ("target", json_str target); ("tag", Release_io.opt_json tag_opt);
                         ("attempts", `Int attempt); ("detail", json_str err_s) ])
-              "Source or target moved, or tag creation failed. Recheck both refs before retrying." 1
+              "Source or target moved, or tag creation failed. Recheck both refs before retrying." 1)
       | Ok () ->
           let* () = match claim with
             | None -> Release_io.sync_clean_worktrees target_wts; Ok ()
@@ -666,17 +676,29 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
     end in
   try_release 1
 
-(* A mutating refusal must not leave a stale pass reusable after refs are
-   restored. Bind invalidation to the exact snapshot, not a newer opening. *)
-let spend_stale ~root ~slug ~events row =
-  Map_store.with_repo_write_r ~root (fun db repo_id ->
-    if Map_store.events_in db repo_id slug<>events then Ok () else
-    let wave = row.Map_store.mr_current_wave-1 in
-    let* pass = Map_store.reviewed_pass ~slug ~wave events in
-    match pass with
-    | Some ({me_commit_sha=Some source;_},attempt,_,_) ->
-        Ok (Map_store.spend_in db ~repo_id ~slug ~wave ~source ~attempt)
-    | _ -> Ok ())
+(* Check the subject before ordinary readiness, auth and checkout errors
+   can mask an observed change. Only spend the inspected pass. *)
+let check_bindings ~root ~slug ~events row =
+  let wave = row.Map_store.mr_current_wave-1 in
+  let* policy = Map_store.policy_of_events slug events in
+  let* pass = Map_store.reviewed_pass ~slug ~wave events in
+  match policy,pass with
+  | Some policy,Some ({me_commit_sha=Some source;_},attempt,_,subject) ->
+      Map_store.with_repo_write_r ~root (fun db repo_id ->
+        let now = Map_store.events_in db repo_id slug in
+        let* current = Map_store.reviewed_pass ~slug ~wave now in
+        if current<>pass then Ok () else
+        let check () =
+          let* () = Map_store.ensure_policy db ~repo_id ~root ~slug row in
+          let* c = Quest_map_io.wave_candidate db ~repo_id ~root ~slug ~wave ~policy now in
+          if c.subject=subject && c.source=source then Ok ()
+          else stale slug "Terminal candidate changed" in
+        match check () with
+        | Ok () -> Ok ()
+        | Error e ->
+            Map_store.spend_in db ~repo_id ~slug ~wave ~source ~attempt;
+            Error e)
+  | _ -> Ok ()
 
 let run ?on_release_deploy (opts:Release_io.opts) id =
   let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
@@ -699,9 +721,10 @@ let run ?on_release_deploy (opts:Release_io.opts) id =
   match pending with
   | Some claim -> recover ~root ~slug ~opts ~id claim
   | None ->
-      match release ?on_release_deploy opts id ~slug ~events,row with
-      | Error e,Some active when not opts.dry_run &&
-          List.mem e.ce_code [Names.e_stale_world;Names.e_not_fast_forward;Names.e_invalid_spec;
-            Names.e_commit_mismatch;Names.e_not_found;Names.e_not_ready;Names.e_invalid_config] ->
-          let* () = spend_stale ~root ~slug ~events active in Error e
-      | result,_ -> result
+      let check () = match row with
+        | Some r when not opts.dry_run -> check_bindings ~root ~slug ~events r
+        | _ -> Ok () in
+      let* () = check () in
+      match release ?on_release_deploy opts id ~slug ~events with
+      | Error e -> let* () = check () in Error e
+      | result -> result

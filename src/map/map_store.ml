@@ -377,9 +377,22 @@ let unclaimed slug events =
   | Some (id,_) -> cli_error Names.e_not_ready (`Assoc ["map",json_str slug;"claim",`Int id])
       "Reconcile the pending promotion before changing the map." 1
 
+let check_member_cancellation ~root ~quest =
+  with_repo_read_r ~root ~default:(Ok ()) (fun db repo_id ->
+    List.fold_left (fun acc row ->
+      let* () = acc in
+      let slug = row.mr_slug in
+      let* claim = outstanding slug (events_in db repo_id slug) in
+      match claim with
+      | Some (_,p) when List.mem quest p.members ->
+          cli_error Names.e_not_ready (`Assoc ["map",json_str slug;"quest",json_str quest])
+            "Member promotion pending; reconcile before cancellation." 1
+      | _ -> Ok ()) (Ok ()) (active_in db repo_id))
+  |> Result.join
+
 let ensure_policy db ~repo_id ~root ~slug row =
-  let* () = unclaimed slug (events_in db repo_id slug) in
   let events = events_in db repo_id slug in
+  let* () = unclaimed slug events in
   let+ _ = resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
 
 let pin_in db ~repo_id ~slug ~wave events policy =
