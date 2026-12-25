@@ -811,6 +811,13 @@ case " $* " in
     if test -n "$drift" && test -f "$drift/review.md" && test "$2" = "$drift/desk"; then
       "$real" update-ref refs/heads/master "$tip" || exit 1
     fi ;;
+  *' rev-parse --absolute-git-dir ')
+    if test -n "$replace" && test "$2" = "$replace/desk"; then
+      "$real" "$@" || exit 1
+      test -f "$admin/locked" && test -f "$admin/HEAD.lock" && test -f "$admin/index.lock" || exit 1
+      mv "$2" "$replace/original" && mv "$replace/other" "$2"
+      exit $?
+    fi ;;
   *' worktree list --porcelain -z '*)
     if test -n "$held"; then
       touch "$held/write"
@@ -988,6 +995,26 @@ EOF
   test ! -e "$dir/staged"
   grep -q index.lock "$dir/conflict"
   test ! -e "$dir/desk"
+
+  abandon_review
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  git worktree add -q --detach "$dir/other" master
+  foreign=$(git -C "$dir/other" rev-parse --absolute-git-dir)
+  echo staged >"$dir/other/notes"
+  git -C "$dir/other" add notes
+  echo unstaged >"$dir/other/notes"
+  if PATH="$work/review-bin:$PATH" real="$real" replace="$dir" admin="$admin" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "accepted raw checkout replacement"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  test "$admin" = "$(git -C "$dir/original" rev-parse --absolute-git-dir)"
+  test -f "$admin/locked" && test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
+  for archive in "$dir"/.dispose-*/files; do
+    test -f "$archive/.git" && test ! -e "$archive/../registration" || fail "split foreign registration"
+    test "$foreign" = "$(git -C "$archive" rev-parse --absolute-git-dir)"
+    test staged = "$(git -C "$archive" show :notes)"
+    grep -qx unstaged "$archive/notes"
+  done
 
   review_gate
   "$review_bin" "${wave[@]}" >"$work/pending"

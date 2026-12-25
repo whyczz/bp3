@@ -178,7 +178,7 @@ let review_manifest ?registration path =
     cli_error Names.e_worktree (`Assoc ["path",json_str path]) "Cannot inspect retained review files." 1
 
 let retire_review ~root ~path ~dir ~identity ~check =
-  let admin,_,directory,pointer_id,lock_id = identity in
+  let admin,admin_id,directory,pointer_id,lock_id = identity in
   let archive = Filename.concat dir "files" and registration = Filename.concat dir "registration" in
   let refuse () = cli_error Names.e_worktree (`Assoc ["path",json_str dir])
       ("Inspect retained review files at "^dir) 1 in
@@ -195,16 +195,27 @@ let retire_review ~root ~path ~dir ~identity ~check =
   if observed<>manifest then refuse () else
   let* () = missing registration in
   let* () = missing archive in
-  let lock = Filename.concat admin "locked" and pointer = Filename.concat path ".git" in
+  let lock = Filename.concat admin "locked" in
   let inode file = let s = Unix.lstat file in s.st_dev,s.st_ino in
+  let owned checkout =
+    inode admin=admin_id && inode lock=lock_id && inode checkout=directory &&
+    inode (Filename.concat checkout ".git")=pointer_id in
+  (* Git locks do not fence raw directory renames. Move the entire checkout
+     first; never split a replacement or restore over a new public occupant. *)
   let* () =
     try
-      if inode lock<>lock_id || inode path<>directory || inode pointer<>pointer_id then refuse ()
-      else begin
-        Unix.rename pointer registration;
-        if inode registration<>pointer_id || inode path<>directory then refuse ()
-        else (Unix.rename path archive; Ok ())
-      end
+      if not (owned path) || git_in path ["rev-parse";"--absolute-git-dir"]<>(admin,0)
+      then refuse ()
+      else (Unix.rename path archive; if owned archive then Ok () else refuse ())
+    with Unix.Unix_error _ -> refuse () in
+  let* isolated = review_manifest archive in
+  if isolated<>manifest then refuse () else
+  let* () = missing path in
+  let* () =
+    try
+      if not (owned archive) then refuse () else
+      (Unix.rename (Filename.concat archive ".git") registration;
+       if inode registration=pointer_id then Ok () else refuse ())
     with Unix.Unix_error _ -> refuse () in
   let verify () =
     let* () = missing path in
