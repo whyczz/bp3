@@ -108,6 +108,13 @@ proof_cases() {
  "quests":[{"slug":"q1","track":"core","summary":"a","owns":["source"]},
            {"slug":"q2","track":"integration","summary":"b","depends_on":["q1"],"owns":["final"]}]}
 EOF
+  if [[ $scenario == install ]]; then
+    mkdir -p src/quest bin scripts
+    touch bin/bp3
+    echo 'let bp3_version = "0.0.0"' >src/quest/gitx.ml
+    printf '%s\n' '#!/bin/sh' "echo installed >>\"\$PREFIX/calls\"" >scripts/install-bp3.sh
+    chmod +x scripts/install-bp3.sh
+  fi
   git add . && git commit -qm approved
   approved=$(git rev-parse HEAD)
   git switch -qc map/proof
@@ -453,6 +460,63 @@ EOF
   review another ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
   if [[ $scenario == challenge ]]; then exit 0; fi
+  promote() { BP3_DECIDER=human proof_cmd release --map proof --no-gh "$@"; }
+  if [[ $scenario == install ]]; then
+    git switch -q master
+    export PREFIX="$cap" BP3_RELEASE_ARTIFACT="$bin"
+    refused proof_cmd release --map proof --no-gh
+    test ! -e "$cap/calls"
+    promote | jq -e --arg p "$cap" '.ok and .installed_prefix==$p' >/dev/null
+    if promote >"$cap/again"; then fail "double promotion"; fi
+    jq -e '.error.code=="E_ILLEGAL_EDGE"' "$cap/again" >/dev/null
+    test "$(tr -d '\n' <"$cap/calls")" = installed
+    exit 0
+  fi
+  if [[ $scenario == recovery ]]; then
+    hook=$(git rev-parse --git-path hooks/reference-transaction)
+    cat >"$hook" <<'HOOK'
+#!/bin/sh
+if test "$1" = prepared && grep -q 'refs/heads/master' && test -n "$BARRIER"; then
+  touch "$BARRIER/ready"
+  while ! test -e "$BARRIER/go"; do sleep 0.05; done
+elif test "$1" = committed && test -n "$BARRIER"; then
+  touch "$BARRIER/done"
+  while ! test -e "$BARRIER/exit"; do sleep 0.05; done
+fi
+HOOK
+    chmod +x "$hook"
+    wait_file() {
+      for ((i=0; i<400; i++)); do test ! -f "$1" || return 0; sleep 0.05; done
+      fail "missing barrier $1"
+    }
+    BARRIER="$cap" HOME="$work/proof-home" BP3_DB="$work/proof.sqlite" BP3_ROOT="$PWD" \
+      BP3_DESKS_DIR="$work/proof-desks" BP3_DECIDER=human "$bin" release --map proof --no-gh --no-deploy >"$cap/result" &
+    owner=$!
+    wait_file "$cap/ready"
+    refused proof_cmd map cancel proof --reason raced
+    refused proof_cmd q q2 c repair --kind code --depends-on node-terminal
+    touch "$cap/go"
+    wait_file "$cap/done"
+    kill -9 "$owner"
+    wait "$owner" 2>/dev/null || :
+    touch "$cap/exit"
+    rm "$hook"
+    stamped=$(git rev-parse master)
+    test "$(git rev-parse master^)" = "$sha"
+    tag=$(git tag)
+    obj=$(git rev-parse "refs/tags/$tag")
+    git tag -d "$tag" >/dev/null
+    refused promote --no-deploy
+    refused proof_cmd map cancel proof --reason interrupted
+    git update-ref "refs/tags/$tag" "$obj"
+    echo dirty >>final
+    promote --no-deploy | jq -e --arg s "$stamped" '.ok and .recovered and .commit==$s' >/dev/null
+    grep -q dirty final
+    refused promote --no-deploy
+    proof_cmd map r proof | jq -e '[.map_events[]|select(.edge=="promote")]|length==1' >/dev/null
+    test "$(git rev-parse master)" = "$stamped"
+    exit 0
+  fi
   # Preview is repeatable and cannot claim or confer release authority.
   proof_cmd map r proof | jq '.map_events' >"$cap/events"
   for _ in 1 2; do
@@ -483,11 +547,19 @@ EOF
   jq -e '.error.code=="E_NOT_FAST_FORWARD"' "$cap/diverged" >/dev/null
   git branch -f master "$approved"
   proof_cmd map r proof | jq '.map_events' | cmp "$cap/events" -
-  if BP3_DECIDER=human proof_cmd release --map proof --no-gh --no-deploy >"$cap/closed"; then
-    fail "reviewed write without claim fence"
-  fi
+  # Reject a real CAS under unchanged refs. The same pass cannot be replayed.
+  hook=$(git rev-parse --git-path hooks/reference-transaction)
+  printf '%s\n' '#!/bin/sh' "test \"\$1\" != prepared" >"$hook"
+  chmod +x "$hook"
+  if promote --no-deploy >"$cap/failed"; then fail "ignored failed CAS"; fi
+  rm "$hook"
+  jq -e '.error.code=="E_STALE_WORLD"' "$cap/failed" >/dev/null
+  if promote --no-deploy >"$cap/closed"; then fail "replayed spent proof"; fi
   jq -e '.error.code=="E_NOT_READY"' "$cap/closed" >/dev/null
   test "$(git rev-parse master)" = "$approved"
+  test -z "$(git tag)"
+  review after-cas ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
   prior=$sha
   replace() { proof_cmd map merged proof --quest q2 --commit HEAD --reason repair "$@"; }
   refused replace
@@ -581,7 +653,7 @@ EOF
 }
 
 # Separate repos and ledgers, including independent positive proof chains.
-for scenario in evidence challenge promotion; do
+for scenario in evidence challenge promotion recovery install; do
   proof_cases "$scenario" &
   proof_pids+=("$!")
 done
@@ -761,6 +833,9 @@ bp3_cmd harness desk release --quest q1 >/dev/null
 bp3_cmd harness desk release --map demo >/dev/null
 
 # 12. bp3 release --map <slug> end-to-end fixture (full map promote only; --partial removed)
+# Dedicated repositories, desks and DBs; propagate failures at the common join.
+(
+set -euo pipefail
 rrepo="$work/rel_repo"
 rdesks="$work/rel_desks"
 mkdir -p "$rrepo/plans" "$rrepo/docs/maps/rel-demo" "$rrepo/docs/icebox" "$rdesks"
@@ -1029,6 +1104,9 @@ out_movr=$(lcbp3 release --map lc-alpha --bump major --dry-run)
 echo "$out_movr" | jq -e '.ok == true and .declared_bump == "major" and .bump == "major" and .tag == "v2.0.0" and (has("warnings") | not)' >/dev/null || fail "map explicit major dry-run: $out_movr"
 lcbp3 harness desk release --map lc-alpha >/dev/null
 
+) &
+proof_pids+=("$!")
+
 # 18. First-class shared_context (prose, diagrams[].lines, metadata) — valid, --fast parity, renderers, and strict refusal
 mkdir -p "$repo/docs/maps/sc-demo"
 cat > "$repo/docs/maps/sc-demo/map.json" <<'EOF'
@@ -1108,6 +1186,8 @@ done
 rm -rf "$repo/docs/maps/sc-demo"
 
 # 19. JSON-only map quests, hybrid status fallback, JSON icebox W_ICEBOX_PROMOTED, and JSON-first map release
+(
+set -euo pipefail
 jrepo="$work/json_map_repo"
 jdesks="$work/json_map_desks"
 mkdir -p "$jrepo/plans" "$jrepo/docs/maps/json-demo" "$jrepo/docs/quests/jq1" "$jrepo/docs/quests/jq2" "$jrepo/docs/quests/jq3" "$jrepo/docs/quests/jq-hyb" "$jrepo/docs/icebox" "$jdesks"
@@ -1318,6 +1398,9 @@ echo "$tm_rel" | jq -e --argjson a "$mt1" --argjson b "$mt2" --argjson c "$mt3" 
   '.ok == true and .tag == "v0.1.0" and .closed_tickets == [$a,$b] and .skipped_tickets == [{"id":$c,"reason":"already_done"},{"id":88888,"reason":"not_found"}]' >/dev/null || fail "tmap release: $tm_rel"
 tmbp3 ticket read "$mt1" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed map tmap (v0.1.0)"' >/dev/null || fail "mt1 not closed by map release"
 tmbp3 ticket read "$mt2" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed map tmap (v0.1.0)"' >/dev/null || fail "mt2 not closed by map release"
+
+) &
+proof_pids+=("$!")
 
 # 21. Artifact-accurate --branch <ref>, explicit --file <path>, canonical graph_digest, and fail-closed Ref isolation (#96)
 arepo="$work/art_repo"

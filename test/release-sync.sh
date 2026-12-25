@@ -18,7 +18,8 @@ ok() { checks=$((checks + 1)); }
 qbin="$root/_build/default/src/quest/main.exe"
 [ -x "$qbin" ] || fail "missing built binary $qbin"
 
-export BP3_HARNESS=agy BP3_MODEL=test-model
+export BP3_HARNESS=agy BP3_MODEL=test-model HOME="$work/home"
+mkdir -p "$HOME"
 export BP3_AGY_SETTINGS="$work/agy-settings.json"
 export BP3_GLOBAL_HOME="$work/home"
 export BP3_DB="$work/bp3.sqlite"
@@ -61,6 +62,13 @@ jq -e '.tag == "v0.3.0" and .version == "0.3.0"' "$prefix/share/bp3/RELEASE" >/d
 grep -q 'GENERATED from skills/quest/SKILL.md (v0.3.0) by:' "$work/home/.gemini/config/skills/quest/SKILL.md" || fail "missing global agy (v0.3.0) stamp"
 grep -q 'GENERATED from skills/quest/SKILL.md (v0.3.0) by:' "$work/home/.claude/skills/quest/SKILL.md" || fail "missing global claude (v0.3.0) stamp"
 grep -q 'GENERATED from skills/quest/SKILL.md (v0.3.0) by:' "$work/home/.pi/agent/skills/quest/SKILL.md" || fail "missing global pi (v0.3.0) stamp"; ok
+
+# A retry cannot reinstall over a changed local artifact.
+echo sentinel >>"$prefix/share/bp3/RELEASE"
+if (cd "$self_repo" && PREFIX="$prefix" BP3_RELEASE_ARTIFACT="$qbin" BP3_DECIDER=human BP3_ROOT="$self_repo" "$qbin" release q-sync --no-gh >"$work/repeat"); then
+  fail "promoted quest installed again"
+fi
+grep -qx sentinel "$prefix/share/bp3/RELEASE"
 
 # --no-install skips updating a second prefix
 prefix2="$work/prefix-noinstall"

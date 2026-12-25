@@ -331,7 +331,54 @@ let resolve_policy ?base ~root ~slug ~branch ~allow_pin events =
   if policy <> None && branch <> canonical then invalid slug "Use the canonical integration branch"
   else Ok policy
 
+type promotion = {
+  source : string; target_branch : string; base_tip : string; stamped : string;
+  tag : string option; tag_object : string option; members : string list;
+  bump : string; release_kind : string;
+}
+
+let promotion_reason p =
+  let optional = function None -> `Null | Some s -> json_str s in
+  `Assoc ["v",`Int 1;"kind",json_str "promotion";"source",json_str p.source;
+          "target",json_str p.target_branch;"base",json_str p.base_tip;"tip",json_str p.stamped;
+          "tag",optional p.tag;"object",optional p.tag_object;
+          "members",`List (List.map json_str p.members);"bump",json_str p.bump;
+          "release_kind",json_str p.release_kind] |> Yojson.Safe.to_string
+
+(* No writer can follow a claim except its settlement. Only an engine
+   opening after the policy pin can establish that fence. *)
+let outstanding slug events =
+  let* policy = policy_of_events slug events in
+  match policy,List.rev events with
+  | Some p,({Quest_map.me_edge="wave_start";me_decider=Some "bp3.promotion";_} as e)::_ ->
+      let decode =
+        let open Json_decode in
+        let+ source = req_non_empty_string "source"
+        and+ target_branch = req_non_empty_string "target"
+        and+ base_tip = req_non_empty_string "base"
+        and+ stamped = req_non_empty_string "tip"
+        and+ tag = opt_field "tag" (non_empty_string ~field:"tag")
+        and+ tag_object = opt_field "object" (non_empty_string ~field:"object")
+        and+ members = string_list_field ~allow_empty:false "members"
+        and+ bump = req_non_empty_string "bump"
+        and+ release_kind = req_non_empty_string "release_kind" in
+        {source;target_branch;base_tip;stamped;tag;tag_object;members;bump;release_kind} in
+      (match Json_decode.run_string decode e.me_reason with
+       | Ok c when promotion_reason c=e.me_reason && c.target_branch=p.target &&
+           e.me_commit_sha=Some c.stamped && Option.is_some c.tag=Option.is_some c.tag_object ->
+           Ok (Some (e.me_id,c))
+       | _ -> invalid slug "Malformed promotion claim")
+  | _ -> Ok None
+
+let unclaimed slug events =
+  let* claim = outstanding slug events in
+  match claim with
+  | None -> Ok ()
+  | Some (id,_) -> cli_error Names.e_not_ready (`Assoc ["map",json_str slug;"claim",`Int id])
+      "Reconcile the pending promotion before changing the map." 1
+
 let ensure_policy db ~repo_id ~root ~slug row =
+  let* () = unclaimed slug (events_in db repo_id slug) in
   let events = events_in db repo_id slug in
   let+ _ = resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
 
@@ -361,6 +408,7 @@ let check_can_start ~root ~slug ~base =
       illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
   | _ ->
       let* events = list_events ~root slug in
+      let* () = unclaimed slug events in
       let branch = Layout.map_branch slug in
       let* source = fresh_tip ~root branch in
       let* _ = resolve_policy ~base ~root ~slug ~branch ~allow_pin:(existing = None) events in
@@ -405,6 +453,7 @@ let start_locked ~allocation ~explicit ~root ~slug ~branch ~decider ~reason : (m
   with_repo_write_r ~root (fun db repo_id ->
       let row = get_map_in db ~repo_id slug in
       let events = events_in db repo_id slug in
+      let* () = unclaimed slug events in
       let* policy = resolve_policy ~root ~slug ~branch ~allow_pin:(explicit || row = None) events in
       match row with
       | Some r when r.mr_status = Quest_map.Map_active ->
@@ -670,6 +719,7 @@ let with_wave ~root ~slug f =
     let* row = active_row_in db ~repo_id ~slug ~edge:"wave-pass" in
     let events = events_in db repo_id slug in
     let* policy = policy_of_events slug events in
+    let* () = unclaimed slug events in
     (* A pinned gate must first identify the opening to spend on drift. *)
     let* () = match policy with
       | Some _ -> Ok ()
@@ -695,7 +745,29 @@ let cancel_map ~root ~slug ~decider ~reason : (map_row, cli_err) result =
         ~wave:r.mr_current_wave ~decider ~reason ();
       Ok { r with mr_status = Quest_map.Map_canceled })
 
-let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason : (unit, cli_err) result =
+let spend_in db ~repo_id ~slug ~wave ~source ~attempt =
+  ignore (append_wave_in db ~repo_id ~slug ~wave ~commit_sha:source
+            ~note:"Release consumed terminal proof" (Invalidated attempt))
+
+let reserve_promotion db ~repo_id ~slug ~wave ~attempt claim =
+  spend_in db ~repo_id ~slug ~wave ~source:claim.source ~attempt;
+  append_event_in db ~repo_id ~slug ~edge:"wave_start" ~wave ~commit_sha:claim.stamped
+    ~decider:"bp3.promotion" ~reason:(promotion_reason claim) ();
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let check_claim db ~repo_id ~slug claim =
+  let* pending = outstanding slug (events_in db repo_id slug) in
+  if pending=claim then Ok ()
+  else cli_error Names.e_stale_world (`Assoc ["map",json_str slug]) "Promotion claim changed." 1
+
+let fail_claim ~root ~slug claim =
+  with_repo_write_r ~root (fun db repo_id ->
+    let* row = active_row_in db ~repo_id ~slug ~edge:"promote" in
+    let+ () = check_claim db ~repo_id ~slug (Some claim) in
+    append_event_in db ~repo_id ~slug ~edge:"wave_start" ~wave:(row.mr_current_wave-1)
+      ~decider:"bp3.failed" ~reason:"Promotion failed; repeat gate and review" ())
+
+let promote_map ~root ~slug ~claim ~branch ~commit_sha ~decider ~reason : (unit, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->
       let ts = Db.now_ts () in
       let* wave =
@@ -703,7 +775,11 @@ let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason : (unit, cli_er
         | Some r when r.mr_status = Quest_map.Map_landed || r.mr_status = Quest_map.Map_canceled ->
             illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"promote"
         | Some r ->
-            let* () = ensure_policy db ~repo_id ~root ~slug r in
+            let* () = check_claim db ~repo_id ~slug claim in
+            let* () = match claim with
+              | Some (_,c) when c.stamped=commit_sha -> Ok ()
+              | Some _ -> invalid slug "Promotion tip does not match claim"
+              | None -> ensure_policy db ~repo_id ~root ~slug r in
             Db.exec_params db
               "UPDATE maps SET status = 'landed', landed_at = ? WHERE repo_id = ? AND slug = ?;"
               [
@@ -712,6 +788,7 @@ let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason : (unit, cli_er
                 Sqlite3.Data.TEXT slug;
               ];
             Ok r.mr_current_wave
+        | None when claim<>None -> invalid slug "Lost promotion claim"
         | None ->
             let* _ = resolve_policy ~root ~slug ~branch ~allow_pin:false [] in
             Db.exec_params db
