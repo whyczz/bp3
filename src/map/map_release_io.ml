@@ -137,9 +137,10 @@ let guard_alternate ~except ~root ~quests ~tips:proposed ~target =
     List.fold_left (inspect db repo_id) (Ok ()) (Map_store.active_in db repo_id))
   |> Result.join
 
-let terminal_proof db ~repo_id ~root ~slug ~source ~target ~target_tip ~promoted policy =
+let terminal_proof ~expected db ~repo_id ~root ~slug ~source ~target ~target_tip ~promoted policy =
   let open Quest_map_io in
-  let* row = Map_store.require_active_in ~root db ~repo_id ~slug ~edge:"promote" in
+  let* row = Map_store.active_row_in db ~repo_id ~slug ~edge:"promote" in
+  let* () = Map_store.ensure_policy ?expected db ~repo_id ~root ~slug row in
   let events = Map_store.events_in db repo_id slug in
   let wave = row.mr_current_wave - 1 in
   let* proof = Map_store.reviewed_pass ~slug ~wave events in
@@ -162,12 +163,12 @@ let stale slug = Quest_map_io.wave_error slug Names.e_stale_world
    replacement at the same tip. Db.with_tx_immediate commits Result errors. *)
 let consume ~root ~slug ~events ~policy ~proof (c:Map_store.promotion) =
   Map_store.with_repo_write_r ~root (fun db repo_id ->
-    let* row = Map_store.require_active_in ~root db ~repo_id ~slug ~edge:"promote" in
+    let* row = Map_store.active_row_in db ~repo_id ~slug ~edge:"promote" in
     let now = Map_store.events_in db repo_id slug in
     if now<>events then stale slug "Map changed during promotion" else
     let wave = row.mr_current_wave-1 in
     let _,attempt,_ = proof in
-    match terminal_proof db ~repo_id ~root ~slug ~source:c.source ~target:c.target_branch
+    match terminal_proof ~expected:(Some (c.source,c.base_tip)) db ~repo_id ~root ~slug ~source:c.source ~target:c.target_branch
             ~target_tip:c.base_tip ~promoted:c.members policy with
     | Ok current when current=proof ->
         let id = Map_store.reserve_promotion db ~repo_id ~slug ~wave ~attempt c in
@@ -269,7 +270,19 @@ let sync_reviewed ~slug (c:Map_store.promotion) paths =
        run ["read-tree";"-u";"-m";c.base_tip;c.stamped] then Ok ()
     else stale slug "Promotion committed; reconcile changed target checkout manually") paths
 
-let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
+(* On an observed mismatch persist the failure of THIS comparison. Never
+   query live refs a second time to decide whether the mismatch happened. *)
+let binding_result ~root ~slug inspected result =
+  match inspected,result with
+  | Some (wave,pass,source,attempt,_),Error e ->
+      Map_store.with_repo_write_r ~root (fun db repo_id ->
+        let now = Map_store.events_in db repo_id slug in
+        let* current = Map_store.reviewed_pass ~slug ~wave now in
+        if current=pass then Map_store.spend_in db ~repo_id ~slug ~wave ~source ~attempt;
+        Error e)
+  | _ -> result
+
+let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspected =
   let* manifest_opt = Release_io.load_manifest () in
   let manifest_target =
     match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
@@ -280,12 +293,17 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
 
   let root = current_root () in
 
-  let* policy = Map_store.resolve_policy ~root ~slug ~branch:map_branch ~allow_pin:false events in
-  let* source = Map_store.fresh_tip ~root map_branch in
-  let* source_tip =
-    match source with
-    | Some s -> Ok s
-    | None -> cli_not_found "branch" map_branch in
+  let expected = Option.map (fun (_,_,s,_,t) -> s,t) inspected in
+  let binding result = binding_result ~root ~slug inspected result in
+  let* policy = Map_store.resolve_policy ?expected ~root ~slug ~branch:map_branch ~allow_pin:false events
+                |> binding in
+  let read_tip branch select =
+    let* live = Map_store.fresh_tip ~root branch in
+    match live,expected with
+    | Some tip,Some pair when tip<>select pair -> stale slug "Reviewed ref changed"
+    | Some tip,_ -> Ok tip
+    | None,_ -> cli_not_found "branch" branch in
+  let* source_tip = binding (read_tip map_branch fst) in
 
   let map_wts = map_desk_dirs ~slug map_ref in
   let* () =
@@ -374,22 +392,21 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
   let source_commit_ts = Release_io.commit_epoch source_tip in
 
   let try_release attempt =
-    let* live_target = Map_store.fresh_tip ~root target in
-    let* target_tip =
-      match live_target with
-      | Some s -> Ok s
-      | None -> cli_not_found "branch" target in
+    let* () = match policy with
+      | Some p when target<>p.target -> stale slug "Use the pinned target"
+      | _ -> Ok () in
+    let* target_tip = binding (read_tip target snd) in
     let guard tips = guard_alternate ~except:(Some slug) ~root ~quests:promoted ~tips ~target in
     let* () = guard [source_tip;target_tip] in
     let* reviewed = match policy with
       | None -> Ok None
       | Some p ->
           let check db repo_id =
-            let+ proof = terminal_proof db ~repo_id ~root ~slug ~source:source_tip
+            let+ proof = terminal_proof ~expected db ~repo_id ~root ~slug ~source:source_tip
                 ~target ~target_tip ~promoted p in Some proof in
           Map_store.with_repo_read_r ~root
             ~default:(Quest_map_io.not_ready slug "Missing active reviewed map") check
-          |> Result.join in
+          |> Result.join |> binding in
     let target_wts = Release_io.worktrees_on_branch target_ref in
     let blockers =
       Release_io.collect_worktree_blockers (current_root () :: target_wts @ map_wts) in
@@ -676,29 +693,16 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events =
     end in
   try_release 1
 
-(* Check the subject before ordinary readiness, auth and checkout errors
-   can mask an observed change. Only spend the inspected pass. *)
-let check_bindings ~root ~slug ~events row =
+let inspected_pass ~slug ~events row =
   let wave = row.Map_store.mr_current_wave-1 in
-  let* policy = Map_store.policy_of_events slug events in
   let* pass = Map_store.reviewed_pass ~slug ~wave events in
-  match policy,pass with
-  | Some policy,Some ({me_commit_sha=Some source;_},attempt,_,subject) ->
-      Map_store.with_repo_write_r ~root (fun db repo_id ->
-        let now = Map_store.events_in db repo_id slug in
-        let* current = Map_store.reviewed_pass ~slug ~wave now in
-        if current<>pass then Ok () else
-        let check () =
-          let* () = Map_store.ensure_policy db ~repo_id ~root ~slug row in
-          let* c = Quest_map_io.wave_candidate db ~repo_id ~root ~slug ~wave ~policy now in
-          if c.subject=subject && c.source=source then Ok ()
-          else stale slug "Terminal candidate changed" in
-        match check () with
-        | Ok () -> Ok ()
-        | Error e ->
-            Map_store.spend_in db ~repo_id ~slug ~wave ~source ~attempt;
-            Error e)
-  | _ -> Ok ()
+  match pass with
+  | Some ({me_commit_sha=Some source;_},attempt,_,subject) ->
+      (match Json_decode.run_string (Json_decode.req_non_empty_string "target") subject with
+       | Ok target -> Ok (Some (wave,pass,source,attempt,target))
+       | Error _ -> Map_store.invalid slug "Missing reviewed target")
+  | _ -> Ok None
+
 
 let run ?on_release_deploy (opts:Release_io.opts) id =
   let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
@@ -721,10 +725,7 @@ let run ?on_release_deploy (opts:Release_io.opts) id =
   match pending with
   | Some claim -> recover ~root ~slug ~opts ~id claim
   | None ->
-      let check () = match row with
-        | Some r when not opts.dry_run -> check_bindings ~root ~slug ~events r
-        | _ -> Ok () in
-      let* () = check () in
-      match release ?on_release_deploy opts id ~slug ~events with
-      | Error e -> let* () = check () in Error e
-      | result -> result
+      let* inspected = match row with
+        | Some r when not opts.dry_run -> inspected_pass ~slug ~events r
+        | _ -> Ok None in
+      release ?on_release_deploy opts id ~slug ~events ~inspected

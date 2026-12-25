@@ -211,13 +211,13 @@ let independent name = name <> "" && not (List.exists (fun prefix ->
 
 type approval_root = Default of string | Ambiguous of string option list
 
-let custom_default root =
+let custom_default ~read_tip root =
   let* names = git_read root "branches"
       ["for-each-ref"; "--format=%(refname:strip=2)"; "refs/heads/"] in
   let branches = List.filter independent (String.split_on_char '\n' names) in
   let inspect acc branch =
     let* heads, targets = acc in
-    let* tip = fresh_tip ~root branch in
+    let* tip = read_tip branch in
     let* target = committed_target root tip in
     Ok (tip::heads, target::targets) in
   let* heads, targets = List.fold_left inspect (Ok ([],[])) branches in
@@ -235,14 +235,14 @@ let custom_default root =
        | Error msg -> bad_config msg)
   | _ -> bad_config "Conflicting, missing or managed approval target"
 
-let approval_root root =
-  let* master = fresh_tip ~root "master" in
+let approval_root ~read_tip root =
+  let* master = read_tip "master" in
   if master <> None then Ok (Default "master") else
-  let* main = fresh_tip ~root "main" in
-  if main <> None then Ok (Default "main") else custom_default root
+  let* main = read_tip "main" in
+  if main <> None then Ok (Default "main") else custom_default ~read_tip root
 
-let target_branch root default =
-  let* head = fresh_tip ~root default in
+let target_branch ~read_tip root default =
+  let* head = read_tip default in
   let* configured = committed_target root head in
   let trusted = Option.value configured ~default in
   if not (independent trusted) then bad_config "A managed branch cannot approve itself"
@@ -298,10 +298,15 @@ let select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_
       invalid slug "Missing approved integration map"
   | _ -> Ok None
 
-let resolve_policy ?base ~root ~slug ~branch ~allow_pin events =
+let resolve_policy ?base ?expected ~root ~slug ~branch ~allow_pin events =
+  let require_tip select tip = match expected with
+    | Some pair when Some (select pair)<>tip ->
+        cli_error Names.e_stale_world (`Assoc ["map",json_str slug]) "Reviewed ref changed" 1
+    | _ -> Ok () in
   let* pin = policy_of_events slug events in
   let canonical = Layout.map_branch slug in
   let* source = fresh_tip ~root canonical in
+  let* () = require_tip fst source in
   let revision = match source with Some _ -> source | None -> base in
   let* candidate = map_at ~root slug revision in
   let path = Filename.concat root (Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file) in
@@ -311,11 +316,18 @@ let resolve_policy ?base ~root ~slug ~branch ~allow_pin events =
       policy_book slug bytes
     else Ok None in
   let candidate = if revision = None && allow_pin && pin = None then checkout else candidate in
-  let* authority = approval_root root in
+  let read_tip name =
+    let* tip = fresh_tip ~root name in
+    let* () = match pin with
+      | Some p when p.target=name -> require_tip snd tip
+      | _ -> Ok () in
+    Ok tip in
+  let* authority = approval_root ~read_tip root in
   let* policy = match authority with
     | Default default ->
-        let* target = target_branch root default in
+        let* target = target_branch ~read_tip root default in
         let* tip = fresh_tip ~root target in
+        let* () = require_tip snd tip in
         let* approved = map_at ~root slug tip in
         select_policy ~slug ~target ~tip ~approved ~candidate ~checkout ~pin ~allow_pin
     | Ambiguous heads ->
@@ -390,10 +402,10 @@ let check_member_cancellation ~root ~quest =
       | _ -> Ok ()) (Ok ()) (active_in db repo_id))
   |> Result.join
 
-let ensure_policy db ~repo_id ~root ~slug row =
+let ensure_policy ?expected db ~repo_id ~root ~slug row =
   let events = events_in db repo_id slug in
   let* () = unclaimed slug events in
-  let+ _ = resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
+  let+ _ = resolve_policy ?expected ~root ~slug ~branch:row.mr_branch ~allow_pin:false events in ()
 
 let pin_in db ~repo_id ~slug ~wave events policy =
   match policy with

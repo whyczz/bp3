@@ -566,6 +566,34 @@ HOOK
   refused promote --no-deploy
   review restored-source ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
+  # Return a genuinely displaced ref value, restoring the branch BEFORE
+  # bp3 receives it. Error settlement must not trust a second observation.
+  mkdir "$cap/interpose"
+  cat >"$cap/interpose/git" <<'GIT'
+#!/bin/sh
+set -eu
+case " $* " in
+  *' for-each-ref '*' refs/heads/master ')
+    if mkdir "$barrier" 2>/dev/null; then
+      "$real" update-ref refs/heads/master "$moved" "$base"
+      observed=$("$real" "$@")
+      "$real" update-ref refs/heads/master "$base" "$moved"
+      printf '%s\n' "$observed"
+      exit 0
+    fi ;;
+esac
+exec "$real" "$@"
+GIT
+  chmod +x "$cap/interpose/git"
+  real=$(command -v git)
+  PATH="$cap/interpose:$PATH" real="$real" moved="$unrelated" base="$approved" barrier="$cap/moved" \
+    refused promote --no-deploy
+  test -d "$cap/moved"
+  test "$(git rev-parse master)" = "$approved"
+  refused preview
+  refused promote --no-deploy
+  review after-restoration ship
+  attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
   # Reject a real CAS under unchanged refs. The same pass cannot be replayed.
   hook=$(git rev-parse --git-path hooks/reference-transaction)
   printf '%s\n' '#!/bin/sh' "test \"\$1\" != prepared" >"$hook"
