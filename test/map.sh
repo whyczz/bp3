@@ -463,10 +463,40 @@ EOF
   refused attempt
   review another ship
   attempt | jq -e '.event=="wave_pass" and .next_wave==3' >/dev/null
-  if [[ $scenario == challenge ]]; then exit 0; fi
+  if [[ $scenario == challenge ]]; then
+    # Cancel after the release lifecycle read, before proof validation.
+    mkdir "$cap/cancel"
+    cat >"$cap/cancel/git" <<'GIT'
+#!/bin/sh
+set -eu
+case " $* " in
+  *' for-each-ref '*' refs/heads/map/proof ')
+    if mkdir "$once" 2>/dev/null; then
+      PATH="$original" "$candidate" map cancel proof --reason race </dev/null >"$once/result"
+    fi ;;
+esac
+exec "$real" "$@"
+GIT
+    chmod +x "$cap/cancel/git"
+    real=$(command -v git)
+    saved_path=$PATH
+    original="$saved_path" PATH="$cap/cancel:$PATH" real="$real" candidate="$bin" once="$cap/once" \
+      BP3_DECIDER=human refused proof_cmd release --map proof --no-gh --no-deploy
+    jq -e '.ok' "$cap/once/result" >/dev/null
+    proof_cmd map r proof | jq -e '.map_events[-1].edge=="cancel"' >/dev/null
+    test "$(git rev-parse master)" = "$approved"
+    exit 0
+  fi
   fi
   promote() { BP3_DECIDER=human proof_cmd release --map proof --no-gh "$@"; }
   if [[ $scenario == install ]]; then
+    git branch -D master >/dev/null
+    refused promote --no-deploy
+    git branch master "$approved"
+    refused preview
+    refused promote --no-deploy
+    review restored-target ship
+    attempt | jq -e '.technical_eligibility' >/dev/null
     git switch -q master
     export PREFIX="$cap" BP3_RELEASE_ARTIFACT="$bin"
     refused proof_cmd release --map proof --no-gh

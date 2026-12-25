@@ -276,18 +276,16 @@ let binding_result ~root ~slug inspected result =
   match inspected,result with
   | Some (wave,pass,source,attempt,_),Error e ->
       Map_store.with_repo_write_r ~root (fun db repo_id ->
+        let* _ = Map_store.active_row_in db ~repo_id ~slug ~edge:"promote" in
         let now = Map_store.events_in db repo_id slug in
+        let* () = Map_store.unclaimed slug now in
         let* current = Map_store.reviewed_pass ~slug ~wave now in
         if current=pass then Map_store.spend_in db ~repo_id ~slug ~wave ~source ~attempt;
         Error e)
   | _ -> result
 
 let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspected =
-  let* manifest_opt = Release_io.load_manifest () in
-  let manifest_target =
-    match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
-  let* target = Release_io.detect_target_branch (Release_io.first_some opts.target manifest_target) in
-  let target_ref = "refs/heads/" ^ target in
+
   let map_branch = Layout.map_branch slug in
   let map_ref = "refs/heads/" ^ map_branch in
 
@@ -297,6 +295,14 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
   let binding result = binding_result ~root ~slug inspected result in
   let* policy = Map_store.resolve_policy ?expected ~root ~slug ~branch:map_branch ~allow_pin:false events
                 |> binding in
+  let* manifest_opt = Release_io.load_manifest () in
+  let manifest_target = Option.bind manifest_opt (fun cfg -> cfg.Backpack.release_target) in
+  let* target = match policy with
+    | Some p when Option.fold ~none:false ~some:((<>) p.target) opts.target ->
+        stale slug "Use the pinned target"
+    | Some p -> Ok p.target
+    | None -> Release_io.detect_target_branch (Release_io.first_some opts.target manifest_target) in
+  let target_ref = "refs/heads/" ^ target in
   let read_tip branch select =
     let* live = Map_store.fresh_tip ~root branch in
     match live,expected with
@@ -392,9 +398,6 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
   let source_commit_ts = Release_io.commit_epoch source_tip in
 
   let try_release attempt =
-    let* () = match policy with
-      | Some p when target<>p.target -> stale slug "Use the pinned target"
-      | _ -> Ok () in
     let* target_tip = binding (read_tip target snd) in
     let guard tips = guard_alternate ~except:(Some slug) ~root ~quests:promoted ~tips ~target in
     let* () = guard [source_tip;target_tip] in
