@@ -20,6 +20,7 @@ type tool_event = {
   te_name : string;
   te_cmd_head : string;
   te_error : bool;
+  te_err_sig : string;
   te_start : float;
   te_end : float;
   te_step : int;
@@ -274,6 +275,157 @@ let cmd_head s =
     Buffer.add_char buf (if c = '\n' || c = '\r' || c = '\t' then ' ' else c)
   done;
   Buffer.contents buf
+
+(* Normalize volatile tokens (temp dir names, ISO timestamps, durations,
+   long hex SHAs/UUIDs, PIDs) for failure-signature grouping (Ticket #157). *)
+let normalize_volatile s =
+  let n = String.length s in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_hex c = is_digit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') in
+  let is_alnum c = is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_' in
+  let is_path_sep_stop = function
+    | ' ' | '\t' | '\n' | '\r' | '\'' | '"' | ':' | ')' | ']' | '}' | ',' | ';' -> true
+    | _ -> false in
+  let starts_at i p =
+    let pl = String.length p in
+    i + pl <= n && String.sub s i pl = p in
+  let skip_seg i =
+    let rec go j = if j < n && s.[j] <> '/' && not (is_path_sep_stop s.[j]) then go (j + 1) else j in
+    go i in
+  let match_tmp_dir i =
+    if starts_at i "/private/var/folders/" || starts_at i "/var/folders/" then
+      let p0 = if starts_at i "/private" then i + 21 else i + 13 in
+      let p1 = skip_seg p0 in
+      if p1 < n && s.[p1] = '/' then
+        let p2 = skip_seg (p1 + 1) in
+        if p2 + 3 <= n && String.sub s p2 3 = "/T/" then
+          Some (skip_seg (p2 + 3))
+        else Some p2
+      else None
+    else if starts_at i "/tmp/" then
+      let p1 = skip_seg (i + 5) in
+      if p1 > i + 5 then Some p1 else None
+    else None in
+  let match_iso_ts i =
+    if i + 19 <= n
+       && is_digit s.[i] && is_digit s.[i + 1] && is_digit s.[i + 2] && is_digit s.[i + 3]
+       && s.[i + 4] = '-' && is_digit s.[i + 5] && is_digit s.[i + 6]
+       && s.[i + 7] = '-' && is_digit s.[i + 8] && is_digit s.[i + 9]
+       && (s.[i + 10] = 'T' || s.[i + 10] = ' ')
+       && is_digit s.[i + 11] && is_digit s.[i + 12] && s.[i + 13] = ':'
+       && is_digit s.[i + 14] && is_digit s.[i + 15] && s.[i + 16] = ':'
+       && is_digit s.[i + 17] && is_digit s.[i + 18] then
+      let rec tail j =
+        if j < n && (is_digit s.[j] || s.[j] = '.' || s.[j] = 'Z' || s.[j] = '+' || s.[j] = '-' || s.[j] = ':')
+        then tail (j + 1)
+        else j in
+      Some (tail (i + 19))
+    else None in
+  let match_duration i =
+    if (i = 0 || not (is_alnum s.[i - 1])) && is_digit s.[i] then
+      let rec digs j = if j < n && is_digit s.[j] then digs (j + 1) else j in
+      let j = digs i in
+      let j = if j + 1 < n && s.[j] = '.' && is_digit s.[j + 1] then digs (j + 1) else j in
+      if j + 2 <= n && s.[j] = 'm' && s.[j + 1] = 's'
+         && (j + 2 = n || not (is_alnum s.[j + 2])) then Some (j + 2)
+      else if j < n && s.[j] = 's' && (j + 1 = n || not (is_alnum s.[j + 1])) then Some (j + 1)
+      else None
+    else None in
+  let match_pid i =
+    if (i = 0 || not (is_alnum s.[i - 1]))
+       && i + 4 <= n
+       && (String.lowercase_ascii (String.sub s i 3) = "pid")
+       && (s.[i + 3] = '=' || s.[i + 3] = ':' || s.[i + 3] = ' ') then
+      let rec skip_sp j = if j < n && s.[j] = ' ' then skip_sp (j + 1) else j in
+      let d0 = skip_sp (i + 4) in
+      let rec digs j = if j < n && is_digit s.[j] then digs (j + 1) else j in
+      let d1 = digs d0 in
+      if d1 > d0 then Some d1 else None
+    else None in
+  let match_hex_or_uuid i =
+    if i > 0 && is_alnum s.[i - 1] then None
+    else
+      let rec go j hex_cnt =
+        if j < n && (is_hex s.[j] || (s.[j] = '-' && hex_cnt > 0 && j + 1 < n && is_hex s.[j + 1])) then
+          go (j + 1) (if is_hex s.[j] then hex_cnt + 1 else hex_cnt)
+        else (j, hex_cnt) in
+      let (j, hex_cnt) = go i 0 in
+      if hex_cnt >= 7 && (j = n || not (is_alnum s.[j])) then Some j else None in
+  let buf = Buffer.create n in
+  let rec loop i =
+    if i >= n then ()
+    else
+      match match_tmp_dir i with
+      | Some next -> Buffer.add_string buf "<tmp>"; loop next
+      | None ->
+          match match_iso_ts i with
+          | Some next -> Buffer.add_string buf "<ts>"; loop next
+          | None ->
+              match match_pid i with
+              | Some next -> Buffer.add_string buf "pid=<n>"; loop next
+              | None ->
+                  match match_duration i with
+                  | Some next -> Buffer.add_string buf "<dur>"; loop next
+                  | None ->
+                      match match_hex_or_uuid i with
+                      | Some next -> Buffer.add_string buf "<hex>"; loop next
+                      | None -> Buffer.add_char buf s.[i]; loop (i + 1) in
+  loop 0;
+  collapse_ws (Buffer.contents buf)
+
+let error_line_cues = [
+  "fail"; "error"; "assert"; "expected"; "exception"; "fatal"; "panic";
+  "unbound"; "syntax"; "no such file"; "permission denied"; "command not found";
+  "cannot"; "refused"; "traceback"; "e_";
+]
+
+let is_generic_exit_line lower =
+  String.starts_with ~prefix:"command exited with code " lower
+  || String.starts_with ~prefix:"exit code " lower
+  || String.starts_with ~prefix:"exit status " lower
+  || lower = "error" || lower = "failed"
+
+let error_signature ~cmd ~result_text =
+  let cleaned = strip_agy_tool_headers result_text in
+  let lines =
+    String.split_on_char '\n' cleaned
+    |> List.map String.trim
+    |> List.filter (fun l -> l <> "") in
+  let non_generic =
+    List.filter (fun l -> not (is_generic_exit_line (String.lowercase_ascii l))) lines in
+  let has_cue l =
+    let low = String.lowercase_ascii l in
+    List.exists (contains low) error_line_cues in
+  let signal_lines =
+    match List.filter has_cue non_generic with
+    | a :: b :: _ -> [ a; b ]
+    | [ a ] -> [ a ]
+    | [] ->
+        (match non_generic with
+         | [] -> (match lines with a :: _ -> [ a ] | [] -> [])
+         | [ a ] -> [ a ]
+         | a :: rest ->
+             let last = List.hd (List.rev rest) in
+             if a = last then [ a ] else [ a; last ]) in
+  let raw_summary =
+    signal_lines
+    |> List.map normalize_volatile
+    |> List.filter (fun s -> s <> "")
+    |> String.concat " | "
+    |> clip ~max_chars:120 in
+  let low_sum = String.lowercase_ascii raw_summary in
+  let needs_cmd_disc =
+    raw_summary = ""
+    || String.length raw_summary < 12
+    || is_generic_exit_line low_sum in
+  let combined =
+    if needs_cmd_disc && String.trim cmd <> "" then
+      let norm_cmd = normalize_volatile (strip_leading_cd cmd) in
+      let h = String.sub (Digest.to_hex (Digest.string norm_cmd)) 0 12 in
+      if raw_summary = "" then "cmd:" ^ h else raw_summary ^ "|cmd:" ^ h
+    else if raw_summary = "" then "err"
+    else raw_summary in
+  clip ~max_chars:160 combined
 
 (* The grade join's two rules, on any harness's transcript: the first
    prompt names the node and the commit's first 7 characters, and the

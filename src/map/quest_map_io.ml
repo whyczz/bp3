@@ -374,6 +374,44 @@ let resolve_dep_for_chapter ~root dep : Dep_ref.target_status Dep_ref.resolution
   | Dep_ref.Unknown_target -> Dep_ref.Unknown_target
   | Dep_ref.Ambiguous_target -> Dep_ref.Ambiguous_target
 
+let inspect_desk_merge_at path : Quest_map.desk_merge_state option =
+  match Git_discover.discover path with
+  | None -> None
+  | Some info ->
+      let mh_path = Filename.concat info.Git_discover.git_dir "MERGE_HEAD" in
+      if not (Git_discover.is_file mh_path) then None
+      else
+        let merge_head =
+          match Git_discover.read_first_line mh_path with
+          | Some s when s <> "" -> s
+          | _ -> "" in
+        if merge_head = "" then None
+        else
+          let head =
+            match Git_discover.read_head info with
+            | Some (Git_discover.Branch (_, sha_opt)) -> sha_opt
+            | Some (Git_discover.Detached sha) -> Some sha
+            | None -> None in
+          let out, code = Worktree.git_in path [ "diff"; "--name-only"; "--diff-filter=U" ] in
+          let unmerged =
+            if code <> 0 || out = "" then []
+            else
+              String.split_on_char '\n' out
+              |> List.map String.trim
+              |> List.filter (fun s -> s <> "")
+              |> List.sort_uniq String.compare in
+          Some {
+            Quest_map.dm_desk = path;
+            dm_head = head;
+            dm_merge_head = merge_head;
+            dm_unmerged_files = unmerged;
+          }
+
+let inspect_desk_merge ~branch =
+  match Worktree.worktrees_holding_branch branch with
+  | [ path ] -> inspect_desk_merge_at path
+  | _ -> None
+
 let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_map.live_facts, cli_err) result =
   let* repo_cfg_opt =
     match Backpack.load_opt root with
@@ -432,9 +470,15 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
     | Some br ->
         map_events
         |> List.filter_map (fun (e : Quest_map.map_event) ->
-             if e.me_edge = "quest_merged" then e.me_commit_sha else None)
+             if e.me_edge = "quest_merged" || e.me_edge = "wave_pass" then e.me_commit_sha else None)
         |> List.sort_uniq String.compare
         |> List.map (fun sha -> (sha, is_ancestor sha br)) in
+  let desk_merge =
+    if fast then None
+    else
+      match map_branch with
+      | Some br -> inspect_desk_merge ~branch:br
+      | None -> None in
   {
     Quest_map.lf_quest_states = List.rev q_states;
     lf_external_states = ext_states;
@@ -449,6 +493,7 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
     lf_current_wave = Option.map (fun r -> r.Map_store.mr_current_wave) runtime_row;
     lf_map_events = List.map (Map_store.public_event spec.id) map_events;
     lf_merge_verified = merge_verified;
+    lf_desk_merge = desk_merge;
   }
 
 let collect_facts_with ~fast ~root ~spec ~map_branch =
@@ -481,11 +526,11 @@ let help_map =
   bp3 map r|read [<slug>] [--branch <ref> | --file <path>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole SQLite active map)\n\
   bp3 map diagram [<slug>] [--branch <ref> | --file <path>] [--format ascii|mermaid|json]  generated DAG diagram\n\
   bp3 map check [<slug>] [--branch <ref> | --file <path>] [--format json|table]     validate acyclicity, refs, merge drift, and same-wave owns overlaps\n\
-  bp3 map wave [<slug>] [--branch <ref> | --file <path>] [--format json|table]      hard-gated wave launch plan\n\
+  bp3 map wave [<slug>] [--branch <ref> | --file <path>] [--format json|table]      current members, unrecorded integrations and ready_for_gate\n\
   bp3 map start <slug> [--branch <ref>]                                             activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
   bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
   bp3 map merged <slug> --quest <q> --commit <sha> [--supersedes <previous-merge>] --reason \"...\"  record merge or reviewed correction on map/<slug>\n\
-  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 ordinary Stage B pass; reviewed maps also require --evidence FILE (open or gate)\n\
+  bp3 map wave-pass <slug> --wave <N> --commit <sha> [--skip-verify] --reason \"...\" pass a complete wave at clean verified map HEAD (exact retries are no-ops; --skip-verify requires owner auth; reviewed maps require --evidence FILE)\n\
     Reviewed gate output ends with checks: ok N/N (positive decimal N) or run-suites: ok N/N (required for make check-full; timing suffix allowed).\n\
   bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
@@ -652,12 +697,17 @@ let do_check args =
   if ck.ck_ok then 0 else 1
 
 let decider_is_human () =
-  match Sys.getenv_opt "BP3_DECIDER" with
+  match Db.getenv_opt "BP3_DECIDER" with
   | Some "human" -> true
   | _ -> false
 
+let decider_can_skip_verify () =
+  match Db.getenv_opt "BP3_DECIDER" with
+  | Some ("human" | "human-lgtm-from-llm-session") -> true
+  | _ -> false
+
 let current_decider () =
-  match Sys.getenv_opt "BP3_DECIDER" with
+  match Db.getenv_opt "BP3_DECIDER" with
   | Some s when String.trim s <> "" -> String.trim s
   | _ -> "agent"
 
@@ -670,16 +720,21 @@ type write_flags = {
   wf_evidence : string option;
   wf_supersedes : string option;
   wf_reason : string option;
+  wf_skip_verify : bool;
 }
 
 let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
   let init = {
     wf_slug = None; wf_branch = None; wf_quest = None;
-    wf_commit = None; wf_wave = None; wf_reason = None; wf_evidence = None; wf_supersedes = None;
+    wf_commit = None; wf_wave = None; wf_reason = None;
+    wf_evidence = None; wf_supersedes = None; wf_skip_verify = false;
   } in
   let allow flag = List.mem flag allowed in
   let rec loop acc = function
     | [] -> Ok acc
+    | ("--skip-verify" as f) :: rest when allow f ->
+        if acc.wf_skip_verify then cli_usage "duplicate flag --skip-verify"
+        else loop { acc with wf_skip_verify = true } rest
     | ("--branch" as f) :: v :: rest when allow f ->
         if acc.wf_branch <> None then cli_usage "duplicate flag --branch"
         else loop { acc with wf_branch = Some v } rest
@@ -951,8 +1006,6 @@ let do_unlock_r args : (int, cli_err) result =
   ] in
   Render.print_verdict ~fmt:"json" payload;
   0
-
-
 
 type phase = Open | Gate of int * string * string option | Review of int * string
 
@@ -1524,7 +1577,117 @@ let record_merge ~root ~slug ~quest ~commit_sha ~supersedes ~reason ~caller =
       | _ -> not_ready slug "Expected a matching correction and --supersedes current merge" in
     Map_store.append_event_in db ~repo_id ~slug ~edge:"quest_merged" ~wave ~quest
       ~commit_sha ~decider ~reason ();
-    Ok row)
+    Ok (row, wave))
+
+(* Always validate writes against the committed integration book, even
+   when the caller is in the main checkout. *)
+let checkpoint_plan ~root ~slug =
+  let* branch = resolve_map_branch_r ~root ~slug None in
+  match branch with
+  | None -> cli_not_found "map branch" slug
+  | Some branch ->
+      let* tip = resolve_commit_r ("refs/heads/" ^ branch) in
+      let* lm, facts, _, checks =
+        load_and_evaluate_r ~root ~fast:false ~slug_opt:(Some slug) ~source:(Ref tip) in
+      if List.exists (fun d -> d.Quest_map.d_code = Names.e_stale_world) checks.ck_errors then
+        cli_error Names.e_stale_world (`Assoc [ "branch", json_str branch ])
+          "Previously passed commit missing from map history. Reconcile before continuing." 1
+      else Ok (tip, facts.lf_map_events, Quest_map.wave_plan lm.lm_spec facts)
+
+(* Do not reuse the tip cache across the transaction boundary. *)
+let check_branch_tip ~branch ~tip =
+  let current =
+    match Git_discover.discover (current_root ()) with
+    | Some info -> (
+        match Git_discover.resolve_branch info branch with
+        | Some sha -> Some sha
+        | None when Sys.file_exists (Filename.concat info.common_dir "reftable") -> (
+            match git_out [ "rev-parse"; "--verify"; "refs/heads/" ^ branch ] with
+            | sha, 0 when sha <> "" -> Some sha
+            | _ -> None)
+        | None -> None)
+    | None -> None
+  in
+  match current with
+  | Some sha when sha = tip -> Ok ()
+  | _ -> cli_error Names.e_stale_world (`Assoc [ "branch", json_str branch ])
+           "Integration branch moved. Re-read the wave and rerun verification." 1
+
+(* Check before creating a quest or worktree; bind the post-prepare event
+   to that same plan. A legacy early desk is not proof of wave membership. *)
+let prepare_quest_start ~root ~slug ~quest =
+  let* row = Map_store.get_map ~root slug in
+  match row with
+  | None -> Ok (fun () -> Ok ())
+  | Some r when r.mr_status <> Quest_map.Map_active ->
+      Map_store.illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"quest_started"
+  | Some r ->
+      let* tip, events, plan = checkpoint_plan ~root ~slug in
+      let verify branch =
+        if branch <> Layout.map_branch slug || not (List.mem quest plan.wp_members)
+           || List.exists (fun it -> it.Quest_map.wl_slug = quest) plan.wp_manual_ready then
+          cli_error Names.e_not_ready
+            (`Assoc [ "quest", json_str quest; "map", json_str slug; "wave", `Int plan.wp_wave ])
+            "Prepare only unlocked current wave members. Re-read map wave." 1
+        else check_branch_tip ~branch ~tip in
+      let+ () = verify r.mr_branch in
+      fun () -> Map_store.record_quest_started ~root ~slug ~quest ~wave:plan.wp_wave
+                  ~commit_sha:tip ~events ~verify
+
+let check_integration ~quest ~commit_sha ~tip =
+  let invalid () =
+    cli_error Names.e_not_ready
+      (`Assoc [ "quest", json_str quest; "commit", json_str commit_sha ])
+      "Require a landed quest and all its commits in the recorded integration on the map branch." 1 in
+  match read_quest_ledger quest with
+  | Some l when l.ls_rollup = "landed" && is_ancestor commit_sha tip ->
+      (match l.ls_landed_commits with
+       | [] when commit_sha = tip -> Ok ()
+       | [] -> invalid ()
+       | commits when List.for_all (fun sha -> is_ancestor sha commit_sha) commits -> Ok ()
+       | _ -> invalid ())
+  | _ -> invalid ()
+
+let merge_in_progress_err ~branch (dm : Quest_map.desk_merge_state) =
+  cli_error Names.e_merge_conflict
+    (`Assoc [
+      ("branch", json_str branch);
+      ("desk", json_str dm.dm_desk);
+      ("merge_head", json_str dm.dm_merge_head);
+      ("unmerged_files", `List (List.map json_str dm.dm_unmerged_files));
+    ])
+    "Unfinished merge in map desk; finish resolving conflicts and commit, or run git merge --abort." 1
+
+let check_desk_clean_for_merge ~branch =
+  match Worktree.worktrees_holding_branch branch with
+  | [ path ] -> (
+      match inspect_desk_merge_at path with
+      | Some dm -> merge_in_progress_err ~branch dm
+      | None -> (
+          match Worktree.git_in path [ "status"; "--porcelain" ] with
+          | "", 0 -> Ok ()
+          | _ ->
+              cli_error Names.e_dirty_tree
+                (`Assoc [ ("branch", json_str branch); ("desk", json_str path) ])
+                "Clean the map desk before recording quest_merged." 1))
+  | _ -> Ok ()
+
+let check_gate_head ~branch ~tip ~commit_sha =
+  let facts = `Assoc [ "branch", json_str branch; "commit", json_str commit_sha ] in
+  let* () =
+    if commit_sha <> tip then
+      cli_error Names.e_stale_world facts "Pass must name the verified map branch HEAD." 1
+    else
+      match Worktree.worktrees_holding_branch branch with
+      | [ path ] -> (
+          match inspect_desk_merge_at path with
+          | Some dm -> merge_in_progress_err ~branch dm
+          | None -> (
+              match Worktree.git_in path [ "status"; "--porcelain" ] with
+              | "", 0 -> Ok ()
+              | _ -> cli_error Names.e_dirty_tree facts "Clean the map desk and rerun the gate." 1))
+      | _ -> cli_error Names.e_not_ready facts "Require one checked-out integration desk." 1 in
+  check_branch_tip ~branch ~tip
 
 let do_merged_r args : (int, cli_err) result =
   let* fl = parse_write_flags ~cmd:"merged" ~allowed:[ "--quest"; "--commit"; "--supersedes"; "--reason" ] args in
@@ -1533,18 +1696,36 @@ let do_merged_r args : (int, cli_err) result =
   let* raw_commit = require_opt ~msg:"bp3 map merged requires --commit <sha>" fl.wf_commit in
   let* reason = require_non_empty_reason_r ~cmd:"merged" fl.wf_reason in
   let root = current_root () in
-  let* lm = load_map_by_slug_r ~root slug in
-  let* () = require_quest_in_map_r lm quest in
   let* commit_sha = resolve_commit_r raw_commit in
-  let+ row =
-    record_merge ~root ~slug ~quest ~commit_sha ~supersedes:fl.wf_supersedes ~reason
-      ~caller:(Store.decider_of_string (Sys.getenv_opt "BP3_DECIDER")) in
+  let* existing_events = Map_store.list_events ~root slug in
+  let* policy_opt = Map_store.policy_of_events slug existing_events in
+  let+ row, wave, idempotent =
+    match policy_opt, fl.wf_supersedes with
+    | None, None ->
+        let* tip, events, plan = checkpoint_plan ~root ~slug in
+        let proof = check_integration ~quest ~commit_sha ~tip in
+        let verify branch =
+          let* () = check_desk_clean_for_merge ~branch in
+          let* () = proof in
+          if not (List.mem quest plan.wp_unrecorded)
+             || List.exists (fun it -> it.Quest_map.wl_slug = quest) plan.wp_manual_ready then
+            cli_error Names.e_not_ready (`Assoc [ "quest", json_str quest ])
+              "Only an unlocked, integrated member of the current wave can be recorded." 1
+          else check_branch_tip ~branch ~tip in
+        Map_store.record_merged ~root ~slug ~quest ~wave:plan.wp_wave ~commit_sha
+          ~events ~verify ~decider:(current_decider ()) ~reason
+    | _ ->
+        let+ row, wave =
+          record_merge ~root ~slug ~quest ~commit_sha ~supersedes:fl.wf_supersedes ~reason
+            ~caller:(Store.decider_of_string (Db.getenv_opt "BP3_DECIDER")) in
+        (row, wave, false) in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
     ("status", json_str (Quest_map.map_status_to_string row.mr_status));
     ("event", json_str "quest_merged");
-    ("wave", `Int row.mr_current_wave);
+    ("idempotent", `Bool idempotent);
+    ("wave", `Int wave);
     ("quest", json_str quest);
     ("commit", json_str commit_sha);
   ] in
@@ -1993,42 +2174,86 @@ let reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha 
         |> Result.map_error (phase_error ~slug ~phase:"gate" ~attempt:(Some attempt))
 
 let do_wave_pass_r args : (int, cli_err) result =
-  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason"; "--evidence" ] args in
+  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason"; "--evidence"; "--skip-verify" ] args in
   let* slug = require_opt ~msg:"bp3 map wave-pass requires <slug>" fl.wf_slug in
   let* wave = require_opt ~msg:"bp3 map wave-pass requires --wave <N>" fl.wf_wave in
   let* raw_commit = require_opt ~msg:"bp3 map wave-pass requires --commit <sha>" fl.wf_commit in
   let* reason = require_non_empty_reason_r ~cmd:"wave-pass" fl.wf_reason in
-  let root = current_root () in
-  let directory = Filename.concat (Worktree.canon_best (Worktree.repo_desks_dir ())) "waves" in
+  let* () =
+    if fl.wf_skip_verify && not (decider_can_skip_verify ()) then
+      cli_error Names.e_human_required
+        (`Assoc [ ("map", json_str slug); ("wave", `Int wave); ("edge", json_str "wave_pass") ])
+        "Bypassing full-suite wave verification requires explicit owner authorization (BP3_DECIDER=human or BP3_DECIDER=human-lgtm-from-llm-session)." 1
+    else Ok () in
   let decider = current_decider () in
-  let transact retry = Map_store.with_wave ~root ~slug (fun db ~repo_id row events policy ->
-    match policy,fl.wf_evidence with
-    | None,None ->
-        let* _ = load_map_by_slug_r ~root slug in
+  let stored_reason =
+    if not fl.wf_skip_verify then reason
+    else if String.starts_with ~prefix:Quest_map.skip_verify_prefix reason then reason
+    else Quest_map.skip_verify_prefix ^ reason in
+  let root = current_root () in
+  let* existing_events = Map_store.list_events ~root slug in
+  let* policy_opt = Map_store.policy_of_events slug existing_events in
+  let* payload =
+    match policy_opt, fl.wf_evidence with
+    | None, None ->
         let* commit_sha = resolve_commit_r raw_commit in
-        let next = Map_store.ordinary_pass_in db ~repo_id row ~wave ~commit_sha ~decider ~reason in
-        Ok (wave_result slug wave next commit_sha "wave_pass" [])
-    | None,Some _ -> cli_usage "Ordinary wave-pass has no --evidence"
-    | Some _,None -> not_ready slug "Reviewed wave-pass requires --evidence FILE"
-    | Some policy,Some path ->
-        if not (Code_lookup_io.object_id raw_commit) then
-          wave_error slug Names.e_commit_mismatch "Reviewed waves require the full source SHA"
-        else
-          let coordinator = Option.bind (Sys.getenv_opt "PI_SESSION_ID") Hooks.sanitize_session_id in
-          reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha:raw_commit ~reason
-          ~path ~directory ~row ~events ~policy) in
-  (* Commit the reservation before any Git or brief I/O. Only the caller
-     that consumes it under the second write lock receives the stub. *)
-  let run retry = match fl.wf_evidence with
-    | None -> transact retry
-    | Some _ -> Worktree.with_desk_lock ~root (fun () -> transact retry) in
-  let* stage = run None in
-  let* result = match stage with `Retry raw -> run (Some raw) | done_ -> Ok done_ in
-  let+ payload = match result with
-    | `Ready payload -> Ok payload
-    | `Retry _ -> not_ready slug "Review reservation lost" in
+        let* tip, events, plan = checkpoint_plan ~root ~slug in
+        let verify branch =
+          match plan.wp_merge_in_progress with
+          | Some dm -> merge_in_progress_err ~branch dm
+          | None ->
+              if not plan.wp_ready_for_gate || plan.wp_wave <> wave then
+                cli_error Names.e_not_ready
+                  (`Assoc [ "wave", `Int wave; "members", `List (List.map json_str plan.wp_members) ])
+                  "No complete recorded wave. Re-read map wave and finish all members before passing." 1
+              else check_gate_head ~branch ~tip ~commit_sha in
+        let+ row, _, idempotent =
+          Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~events ~verify
+            ~decider ~reason:stored_reason in
+        let sv_fields =
+          if fl.wf_skip_verify then
+            [
+              ("skip_verify", `Bool true);
+              ("full_suite_verify", json_str "skipped");
+              ("skip_verify_auth", json_str decider);
+              ("skip_verify_reason", json_str reason);
+            ]
+          else [] in
+        `Assoc ([
+          ("ok", `Bool true);
+          ("map", json_str row.mr_slug);
+          ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+          ("event", json_str "wave_pass");
+          ("idempotent", `Bool idempotent);
+          ("wave", `Int wave);
+          ("next_wave", `Int row.mr_current_wave);
+          ("commit", json_str commit_sha);
+        ] @ sv_fields)
+    | None, Some _ -> cli_usage "Ordinary wave-pass has no --evidence"
+    | Some _, _ when fl.wf_skip_verify -> not_ready slug "Reviewed wave-pass does not allow --skip-verify"
+    | Some _, None -> not_ready slug "Reviewed wave-pass requires --evidence FILE"
+    | Some _, Some path ->
+        let directory = Filename.concat (Worktree.canon_best (Worktree.repo_desks_dir ())) "waves" in
+        let transact retry = Map_store.with_wave ~root ~slug (fun db ~repo_id row events policy ->
+          match policy with
+          | None -> cli_usage "Ordinary wave-pass has no --evidence"
+          | Some policy ->
+              if not (Code_lookup_io.object_id raw_commit) then
+                wave_error slug Names.e_commit_mismatch "Reviewed waves require the full source SHA"
+              else
+                let coordinator = Option.bind (Db.getenv_opt "PI_SESSION_ID") Hooks.sanitize_session_id in
+                reviewed_wave db ~retry ~coordinator ~repo_id ~root ~slug ~wave ~commit_sha:raw_commit ~reason
+                  ~path ~directory ~row ~events ~policy) in
+        (* Commit the reservation before any Git or brief I/O. Only the caller
+           that consumes it under the second write lock receives the stub. *)
+        let run retry = Worktree.with_desk_lock ~root (fun () -> transact retry) in
+        let* stage = run None in
+        let* result = match stage with `Retry raw -> run (Some raw) | done_ -> Ok done_ in
+        (match result with
+         | `Ready payload -> Ok payload
+         | `Retry _ -> not_ready slug "Review reservation lost") in
   Render.print_verdict ~fmt:"json" payload;
-  0
+  Ok 0
 
 let do_cancel_r args : (int, cli_err) result =
   let* fl = parse_write_flags ~cmd:"cancel" ~allowed:[ "--reason" ] args in

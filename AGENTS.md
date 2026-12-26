@@ -73,11 +73,11 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--prepare-desk [--base <ref>]]   # atomic declarative quest + nodes init (+ optional 1-shot desk prep returning {desk, ready[]}; E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
 ./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json#chapters.<id> + context.json (preflight_research, 10 red-ink dims, node tldr & vague-name lint)
 ./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate|human-actor] [--target "..."] [--max-iterations N]
-./bin/bp3 q r <quest>                  # rollup JSON/table/tree: nodes (with tldr), states, legal edges, yolo_approvals
+./bin/bp3 q r <quest>                  # rollup JSON/table/tree: nodes (with tldr, approval), states, legal edges, approvals, yolo_approvals
 ./bin/bp3 q <quest> n <node> r         # read one node (includes ledger-projected revisions[] and grades[])
 ./bin/bp3 q <quest> n <node> e handoff --commit <sha> [--prepare-grades [--attempt N]] [--allow-protected] [--outcome hit|missed|inconclusive] --reason "..."   # checks clean tree, dep ancestry (E_MISSING_ANCESTOR), protected/docs-only (E_PROTECTED_FILE / E_DOC_ONLY_NODE); --prepare-grades prepares detached grade desk + sibling brief files + 3-line prompt_stub
 ./bin/bp3 q <quest> n <node> e iterate --note "..."                    # explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)
-./bin/bp3 q approve [<quest> [<node>]] [--show] [--expect-seq <n>] [--commit <sha>] --reason "..."  # compact auto-resolved approve (or `bp3 q <quest> approve <node> --reason "..."`, short alias for `n <node> e approve --reason "..."`; human-gate: human or yolo; human-actor: human only)
+./bin/bp3 q approve [<quest> [<node>]] [--show] [--expect-seq <n>] [--commit <sha>] --reason "..."  # compact auto-resolved approve (or `bp3 q <quest> approve <node> --reason "..."`, short alias for `n <node> e approve --reason "..."`; human-gate: human, human-lgtm-from-llm-session, or yolo; human-actor: human or human-lgtm-from-llm-session after explicit owner LGTM in-session)
 ./bin/bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--rule-ids a,b] [--release-desk <run_id>] --reason "..."   # auto-lands on ship under default land: auto; --release-desk verifies HEAD+clean before casting, releases desk, returns quest_ready + quest_fin
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
 ./bin/bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>] [--out <path>]   # role-scoped cold brief from the bound commit (context.json#chapters.grading / chapters.craft + quest.json); --out writes file + returns 3-line digest-verified prompt_stub
@@ -122,9 +122,13 @@ to the exact commit reviewed.
   bites, transfer cues) and get the nod before implementation.
 - Up to ten review rounds by default (`max_cycles: 10`, owner
   2026-11-21: "increase the rounds to 10, i do not want to be
-  involved"; was 3 since 2026-11-19): a `needs_fix` below the cap
-  returns the node to todo for another round; one at the cap
-  escalates to the human.
+  involved"; was 3 since 2026-11-19): a `needs_fix` below the node's
+  effective `cycle_cap` returns the node to todo for another round;
+  one at the cap escalates to the human (`kind: "cycle_cap"`). Each
+  human `e resume` (`BP3_DECIDER=human`) from a `cycle_cap` block
+  doubles only that node's effective cap geometrically (`10 -> 20 ->
+  40 -> 80`, Ticket #158), preserving cumulative cycle numbering and
+  never doubling on unrelated blocks.
 - Ledger is truth (`ledger_events` in `bp3.sqlite` is the sole stored
   state truth; `revisions[]` and `grades[]` are projected read-only;
   zero hidden `refs/heads/bp3/*` branches are created). Only clean

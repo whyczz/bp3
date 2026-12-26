@@ -3,7 +3,7 @@
 # Candidates come from _bp3_candidates (words after bp3, last word is the
 # current one); completion fails silently on any error.
 
-_bp3_flags=(--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --fast --depends-on --mode --chapter --rule-ids --prepare-desk --base --prepare-grades --attempt --release-desk --show --expect-seq)
+_bp3_flags=(--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --fast --depends-on --mode --chapter --rule-ids --prepare-desk --base --prepare-grades --attempt --release-desk --show --expect-seq --skip-verify --skip-verify-map --skip-verify-reason)
 _bp3_edges=(handoff grade land approve iterate block resume)
 _bp3_quest_verbs=(c r d create read delete check)
 _bp3_chapter_values=(shape scope contract design decisions red_chair nodes)
@@ -84,6 +84,19 @@ _bp3_tools() {
   "$cmd" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
 }
 
+_bp3_taste_flags() {
+  case "$1:$2" in list:|status:|compare:) printf '%s\n' --format ;; esac
+  printf '%s\n' -h --help
+}
+
+_bp3_taste_targets() {
+  local cmd
+  cmd="$(_bp3_cmd)" || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  "$cmd" taste list --format json 2>/dev/null |
+    jq -r --arg verb "$1" '.providers[]? | if $verb=="status" then .repo else .tastes[] end' 2>/dev/null || true
+}
+
 _bp3_registry_entries() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
@@ -108,7 +121,7 @@ _bp3_has_positional_after() {
     tok="${ws[$i]}"
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     case "$tok" in
-      --format|--reason|--commit|--verdict|--verify-verdict|--target|--type|--kind|--max-iterations|--outcome|--note|--file|--depends-on|--mode|--chapter|--rule-ids|--base|--attempt|--release-desk|--expect-seq|--branch|--quest|--to|--from|--repo|--limit|--keep|--provides|--last)
+      --format|--reason|--commit|--verdict|--verify-verdict|--target|--type|--kind|--max-iterations|--outcome|--note|--file|--depends-on|--mode|--chapter|--rule-ids|--base|--attempt|--release-desk|--expect-seq|--skip-verify-map|--skip-verify-reason|--branch|--quest|--to|--from|--repo|--limit|--keep|--provides|--last)
         skip=1 ;;
       -*|'') ;;
       *) return 0 ;;
@@ -125,6 +138,17 @@ _bp3_format_values_for() {
   local w1="${ws[1]:-}" w2="${ws[2]:-}" w3="${ws[3]:-}"
   if [ "$in_sp_flag" -eq 1 ]; then
     _bp3_words "${_bp3_sp_format_values[@]}"
+  elif [ "$w1" = 'taste' ]; then
+    case "$w2" in
+      list) _bp3_words "${_bp3_collection_fmt_values[@]}" ;;
+      status)
+        if _bp3_has_positional_after 3 "$end" "${ws[@]}"; then
+          _bp3_words "${_bp3_tool_fmt_values[@]}"
+        else
+          _bp3_words "${_bp3_collection_fmt_values[@]}"
+        fi ;;
+      compare) _bp3_words "${_bp3_tool_fmt_values[@]}" ;;
+    esac
   elif [ "$w1" = 'red-ink' ] && [ "$w2" = 'status' ]; then
     _bp3_words "${_bp3_red_ink_fmt_values[@]}"
   elif [ "$w1" = 'tool' ] && [ "$w2" = 'teach' ]; then
@@ -206,11 +230,25 @@ _bp3_candidates() {
     return 0
   fi
 
-  local in_sp=0 in_brief=0 w
-  for w in "${words[@]}"; do
-    if [ "$w" = 'scratchpad' ]; then in_sp=1; fi
-    if [ "$w" = 'brief' ]; then in_brief=1; fi
-  done
+  local in_sp=0 in_brief=0 w taste_fmt='' i
+  if [ "${words[1]:-}" = 'q' ]; then
+    for w in "${words[@]}"; do
+      if [ "$w" = 'scratchpad' ]; then in_sp=1; fi
+      if [ "$w" = 'brief' ]; then in_brief=1; fi
+    done
+  elif [ "${words[1]:-}" = 'taste' ]; then
+    # Only completed arguments count; --format= may itself be the current word.
+    for ((i = 3; i < n; i++)); do
+      case "${words[$i]}" in
+        --format) if ((i + 1 < n)); then taste_fmt="${words[$((i + 1))]}"; fi ;;
+        --format=*) taste_fmt="${words[$i]#--format=}" ;;
+      esac
+    done
+    if [ -n "$taste_fmt" ]; then
+      case "$cur" in --format=*) return 0 ;; esac
+      if [ "$prev_last" = '--format' ]; then return 0; fi
+    fi
+  fi
 
   case "$prev_last" in
     --format)
@@ -236,7 +274,7 @@ _bp3_candidates() {
     --role) _bp3_words "${_bp3_role_values[@]}" | _bp3_filter "$cur"; return 0 ;;
     --stage) _bp3_words "${_bp3_stage_values[@]}" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--expect-seq|--ack-session|--ack-step|--preview-digest|--to|--from|--repo|--limit|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
+    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--expect-seq|--skip-verify-map|--skip-verify-reason|--ack-session|--ack-step|--preview-digest|--to|--from|--repo|--limit|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
   esac
 
   case "$cur" in
@@ -267,6 +305,8 @@ _bp3_candidates() {
           install) printf '%s\n' --harness -h --help | _bp3_filter "$cur" ;;
           *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
         esac
+      elif [ "${words[1]}" = 'taste' ]; then
+        _bp3_taste_flags "${words[2]:-}" "$taste_fmt" | _bp3_filter "$cur"
       elif [ "${words[1]}" = 'registry' ]; then
         case "${words[2]:-}" in
           list) printf '%s\n' --type --format -h --help | _bp3_filter "$cur" ;;
@@ -280,7 +320,7 @@ _bp3_candidates() {
       elif [ "${words[1]}" = 'log' ]; then
         printf '%s\n' --last --from --to --repo --kind --milestones --branches --mine --author --limit --format -h --help | _bp3_filter "$cur"
       elif [ "${words[1]}" = 'release' ]; then
-        printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --ack-session --ack-step --preview-digest --format -h --help | _bp3_filter "$cur"
+        printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --progress --ack-session --ack-step --preview-digest --format -h --help | _bp3_filter "$cur"
       elif [ "${words[1]}" = 'red-ink' ]; then
         case "${words[2]:-}" in
           start) printf '%s\n' --quest --map --map-only -h --help | _bp3_filter "$cur" ;;
@@ -301,7 +341,7 @@ _bp3_candidates() {
       elif [ "${words[1]}" = 'db' ] && [ "${words[2]:-}" = 'backup' ]; then printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
       elif { [ "${words[1]}" = 'harness' ] && { [ "${words[2]:-}" = 'desk' ] || [ "${words[2]:-}" = 'd' ]; } && [ "${words[3]:-}" = 'list' ]; } || { [ "${words[1]}" = 'worktree' ] && [ "${words[2]:-}" = 'list' ]; }; then
         printf '%s\n' --quest --all --format -h --help | _bp3_filter "$cur"
-      elif [ "${words[1]}" = 'q' ] && [ "${words[2]:-}" = 'check' ]; then printf '%s\n' --file --chapter --format -h --help | _bp3_filter "$cur"
+      elif [ "${words[1]}" = 'q' ] && [ "${words[2]:-}" = 'check' ]; then printf '%s\n' --file --chapter --probe --format -h --help | _bp3_filter "$cur"
       elif [ "${words[1]}" = 'q' ] && [ "${words[2]:-}" = 'approve' ]; then printf '%s\n' --show --expect-seq --commit --reason --format -h --help | _bp3_filter "$cur"
       elif [ "$in_sp" -eq 1 ]; then _bp3_words "${_bp3_sp_flags[@]}" | _bp3_filter "$cur"
       elif [ "$in_brief" -eq 1 ]; then _bp3_words "${_bp3_brief_flags[@]}" | _bp3_filter "$cur"
@@ -310,7 +350,6 @@ _bp3_candidates() {
   esac
 
   local -a a=()
-  local i
   for ((i = 1; i < n; i++)); do a+=("${words[$i]}"); done
 
   local has_g=0
@@ -325,7 +364,21 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q code map red-ink pass tool registry log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q code map red-ink pass tool registry taste log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${a[1]}" = 'taste' ]; then
+      if [ "${#a[@]}" -eq 1 ]; then
+        printf '%s\n' list status review compare -h --help | _bp3_filter "$cur"
+      else
+        {
+          case "${a[2]}" in
+            status|review|compare)
+              if [ "$taste_fmt" != list ] && ! _bp3_has_positional_after 3 "$((n - 1))" "${a[@]}"; then
+                _bp3_taste_targets "${a[2]}"
+              fi ;;
+          esac
+          _bp3_taste_flags "${a[2]}" "$taste_fmt"
+        } | _bp3_filter "$cur"
+      fi
     elif [ "${#a[@]}" -ge 1 ] && [ "${a[1]}" = 'log' ]; then
       printf '%s\n' --last --from --to --repo --kind --milestones --branches --mine --author --limit --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[1]}" = 'registry' ]; then
@@ -384,7 +437,7 @@ _bp3_candidates() {
         start) { _bp3_maps; printf '%s\n' --branch --reason -h --help; } | _bp3_filter "$cur" ;;
         unlock) { _bp3_maps; printf '%s\n' --quest --reason -h --help; } | _bp3_filter "$cur" ;;
         merged) { _bp3_maps; printf '%s\n' --quest --commit --reason -h --help; } | _bp3_filter "$cur" ;;
-        wave-pass) { _bp3_maps; printf '%s\n' --wave --commit --reason -h --help; } | _bp3_filter "$cur" ;;
+        wave-pass) { _bp3_maps; printf '%s\n' --wave --commit --skip-verify --reason -h --help; } | _bp3_filter "$cur" ;;
         cancel) { _bp3_maps; printf '%s\n' --reason -h --help; } | _bp3_filter "$cur" ;;
       esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[1]}" = 'warden' ]; then
@@ -464,7 +517,7 @@ _bp3_candidates() {
     if [ "${#a[@]}" -eq 1 ]; then
       _bp3_quests | _bp3_filter "$cur"
     else
-      printf '%s\n' --file --chapter --format -h --help | _bp3_filter "$cur"
+      printf '%s\n' --file --chapter --probe --format -h --help | _bp3_filter "$cur"
     fi
     return 0
   fi

@@ -116,7 +116,8 @@ legacy_start() (
   cat >"$work/legacy/git" <<'SH'
 #!/bin/sh
 case "$*" in
-  *"cat-file blob $MAP_OBJECT") "$REAL_GIT" "$@" | awk '{gsub(/integration/,"aggregation");print}';;
+  *"cat-file blob $MAP_OBJECT"|*"show "*":docs/maps/flow/map.json") "$REAL_GIT" "$@" | awk '{gsub(/integration/,"aggregation");print}';;
+  *"status --porcelain"*) "$REAL_GIT" "$@" | awk '!/docs\/maps\/flow\/map\.json$/';;
   *) exec "$REAL_GIT" "$@";;
 esac
 SH

@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-induct-waves",
+  "date": "2026-12-22",
+  "human_feedback": "No post-release feedback yet. Owner requested a retry, not release.",
+  "warden_summary": {
+    "by_rule": {
+      "context_bloat": 1,
+      "cycle_outlier": 1,
+      "human_steer": 2,
+      "multi_active_quest": 1
+    },
+    "by_layer": {
+      "git": 2,
+      "session": 3
+    },
+    "total": 5,
+    "sessions_scanned": 6,
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "TP",
+        "evidence": "repo:docs/quests — 8 active quests in two units. Existing map left untouched."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "evidence": "ledger:node-map-1-guard-wave-checkpoints:c3 — Three reviews: premature downstream starts, then concurrent sibling starts. Fixed and tested on the quest branch."
+      },
+      {
+        "rule_id": "human_steer",
+        "classification": "TP",
+        "evidence": "session:01a29b65#step:328 — One mid-node continuation request. No change to acceptance or permission."
+      },
+      {
+        "rule_id": "human_steer",
+        "classification": "TP",
+        "evidence": "session:01a29b65#step:350 — Two mid-node inputs. Retry after host-load timeouts, not approvals."
+      },
+      {
+        "rule_id": "context_bloat",
+        "classification": "TP",
+        "evidence": "session:01a29b65#step:334 — 253k tokens in the checkpoint review window; bounded output used for retries."
+      }
+    ],
+    "verification": [
+      "42905626: receipt 41/41, red-first red (map). Concurrent eligible siblings started exactly once, locked and downstream starts refused.",
+      "2dcb26d4: author and independent grader both passed 41/41 after host timeouts. Red-first red (skills). Grader observed 59.9s of 60s for skills; monitor without relaxing gates.",
+      "4/4 grades and handoffs measured; 0 partial. Empty grader response on engine c3 retried on a fresh desk.",
+      "demo/demo.sh passed; recording exit 0. Real sandbox map regression and six synthetic skill outcomes. No live map run, push or release."
+    ]
+  },
+  "human_involvement": "Human-log: two entries, a request to remove per-wave stops and a request to retry. No owner approvals cast.",
+  "proposals": []
+}

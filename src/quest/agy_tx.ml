@@ -194,7 +194,7 @@ let parse ?(conv_id = "") ?full_text text =
                  bump_clock ts;
                  let status = str "status" j in
                  let is_err = status = "ERROR" in
-                 let content = str "content" j in
+                 let content = tool_result_text j in
                  let at = Tx.seconds ts in
                  (match at with Some a -> marks := (a, false) :: !marks | None -> ());
                  results := (step, content, is_err) :: !results;
@@ -203,8 +203,10 @@ let parse ?(conv_id = "") ?full_text text =
                       pending := rest;
                       let end_s = Option.value at ~default:start_s in
                       if end_s > start_s then tool_spans := (start_s, end_s) :: !tool_spans;
+                      let err_sig = if is_err then Tx.error_signature ~cmd ~result_text:content else "" in
                       tool_events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
-                                       te_error = is_err; te_start = start_s; te_end = end_s;
+                                       te_error = is_err; te_err_sig = err_sig;
+                                       te_start = start_s; te_end = end_s;
                                        te_step = pstep; te_turn = pturn } :: !tool_events
                   | [] -> ())
              | _ -> ())

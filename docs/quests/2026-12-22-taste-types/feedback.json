@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-types",
+  "date": "2026-12-23",
+  "human_feedback": "No post-land feedback. Wave 1 Stage A only.",
+  "warden_summary": {
+    "by_rule": {
+      "cycle_outlier": 1,
+      "desk_leak": 1,
+      "grade_inversion": 2,
+      "multi_active_quest": 1,
+      "tool_retry_loop": 3
+    },
+    "by_layer": {
+      "git": 5,
+      "session": 3
+    },
+    "total": 8,
+    "sessions_scanned": 13,
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "TP",
+        "evidence": "repo:docs/quests — 8 proposed quests in two units. Confirmed by q r; other unit untouched."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "evidence": "metrics:node-1-isolate-preview — 838s grading vs 462s author. Preview c2 repeated the full gate after skills exceeded 60s."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "evidence": "metrics:node-1-isolate-preview:c2 — 608s on c2; skills passed alone in 54.7s, then receipt passed 41/41. Recovered the two completed verdicts after the wait expired."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "evidence": "metrics:node-types-2-install-facade — 379s grading vs 217s author. Correctness reran the full gate after a subject-only correction."
+      },
+      {
+        "rule_id": "tool_retry_loop",
+        "classification": "TP",
+        "evidence": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-runs-2026-12-22-taste-types-node-1-isolate-preview-grade-node-1-isolate-preview-c2-a1--/2026-12-23T02-53-55-569Z_762ec644-6398-4efb-b480-bbed03626e95.jsonl#step:17 — Environment check then two failed gates. Identified the skills timeout and verified the full gate again; no limits changed."
+      },
+      {
+        "rule_id": "tool_retry_loop",
+        "classification": "TP",
+        "evidence": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-2026-12-22-taste-types--/2026-12-23T01-58-09-496Z_997d5c41-d001-4442-86a7-7418aef05827.jsonl#step:18 — Three attempts to parse incomplete large JSON reads. No edits to the Map Book."
+      },
+      {
+        "rule_id": "tool_retry_loop",
+        "classification": "TP",
+        "evidence": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-2026-12-22-taste-types--/2026-12-23T02-26-22-152Z_a0431903-1a69-43a2-a2a3-2f4b0d158710.jsonl#step:18 — Three partial JSON read/offset errors; removed read continuation markers before parsing both chunks."
+      },
+      {
+        "rule_id": "desk_leak",
+        "classification": "TP",
+        "evidence": "desk:/tmp/bp3-desks/bp3-3951d199/runs/2026-12-22-taste-types/node-types-2-install-facade/grade-node-types-2-install-facade-c2-a1 — Clean at 87802da; no verdict. Left open for controller cleanup under the desk boundary. Only a2 counted."
+      }
+    ],
+    "verification": [
+      "Owner gate: human-lgtm-from-llm-session, event 184, dated sign-off in context.json. Library only, no alias or CLI. Zero unattended approvals. No open questions or review copies.",
+      "87802da: make check, eval-consumer, standalone install negatives (wrong_answer, swapped_ids), selector and pinned parity passed. Correctness a2 receipt 41/41; first attempt was empty_verdict.",
+      "780f268: receipt 41/41. Exact 65536-byte literal DEL round trip regression, malformed encoding and all four bounds tested. Installed caller round trip exercised by the preview node.",
+      "43354181b78e13d3d4a0e384147e1443fdbb844c: receipt 41/41, 14 unit cases, eval-consumer passed. Malformed displayed UTF-8 refused; hidden answers ignored. All three shipping receipts red-first red (ocaml).",
+      "demo/demo.sh passed in routine mode. demo/demo.cast exit 0 with Cap 220495857581abad01d70d8b537d02ed20e7af3a (read-only blobs). Pending, correct, ignored-tags, empty-tags, swapped-routes, unmatched, permuted, combined all matched including routes/unmatched/tags ordering.",
+      "Two simulated messages; day_read alone Blocked(advice_requested), then Ready with hook. Identical definitions across samples and fresh processes; no preview files.",
+      "Metrics 6/6 grades and 6/6 handoffs, 0 partial, 11 verbatim briefs and 0 edited. No active scratchpad items. No wave-auto fixes, host writes, integration or release."
+    ]
+  },
+  "human_involvement": "Four logged inputs: go, try and two coordinator dispatches including recovery. Only the pre-existing planned library approval applies.",
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "test/skills.sh",
+      "evidence": "metrics:node-1-isolate-preview:c2; tx:762ec644#step:17; docs/quests/2026-12-22-induct-waves/feedback.json",
+      "proposal": "Time the repeated isolated install phases to locate the 60s timeout before changing any budget. Outside Wave 1 ownership.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

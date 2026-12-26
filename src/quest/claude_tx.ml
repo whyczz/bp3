@@ -68,6 +68,13 @@ let is_human_user content j =
 
 (* ~until (epoch seconds) reads only the lines stamped at or before it:
    the part of a transcript a harness report covers. *)
+let result_text content =
+  match content with
+  | `String s -> s
+  | `List blocks -> String.concat "" (List.filter_map (fun b -> match member "text" b with
+      | `String s -> Some s | _ -> None) blocks)
+  | _ -> ""
+
 let parse ?until text =
   let order = ref [] and by_id = Hashtbl.create 64 and tools = Hashtbl.create 64 in
   let call_meta = Hashtbl.create 64 and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
@@ -112,10 +119,12 @@ let parse ?until text =
                                     let is_err = Tx.bool_of "is_error" b in
                                     if is_err then incr tool_errors;
                                     results := (tid, at) :: !results;
+                                    let rtxt = result_text (member "content" b) in
                                     (match Hashtbl.find_opt call_meta tid with
                                      | Some (name, cmd, start_s, step, turn) ->
+                                         let err_sig = if is_err then Tx.error_signature ~cmd ~result_text:rtxt else "" in
                                          events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
-                                                     te_error = is_err; te_start = start_s;
+                                                     te_error = is_err; te_err_sig = err_sig; te_start = start_s;
                                                      te_end = at; te_step = step; te_turn = turn } :: !events
                                      | None -> ()) end) blocks
                   | _ -> ())
@@ -287,13 +296,6 @@ type session = {
   s_user_steps : (int * float) list;     (* (line_1based, epoch_s) of human prompt lines *)
 }
 
-let result_text content =
-  match content with
-  | `String s -> s
-  | `List blocks -> String.concat "" (List.filter_map (fun b -> match member "text" b with
-      | `String s -> Some s | _ -> None) blocks)
-  | _ -> ""
-
 let parse_session text =
   let order = ref [] and by_id = Hashtbl.create 256 and tools = Hashtbl.create 256 in
   let call_meta = Hashtbl.create 256 and events = ref [] and user_steps = ref [] in
@@ -362,17 +364,18 @@ let parse_session text =
                      if str "type" b = "tool_result" then begin
                        let tid = str "tool_use_id" b in
                        let is_err = Tx.bool_of "is_error" b in
+                       let t = result_text (member "content" b) in
                        (match at with
                         | Some a ->
                             marks := (a, false) :: !marks; results_at := (tid, a) :: !results_at;
                             (match Hashtbl.find_opt call_meta tid with
                              | Some (name, cmd, start_s, step, turn) ->
+                                 let err_sig = if is_err then Tx.error_signature ~cmd ~result_text:t else "" in
                                  events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
-                                             te_error = is_err; te_start = start_s;
+                                             te_error = is_err; te_err_sig = err_sig; te_start = start_s;
                                              te_end = a; te_step = step; te_turn = turn } :: !events
                              | None -> ())
                         | None -> ());
-                       let t = result_text (member "content" b) in
                        if contains t "handed_off" then results := (tid, t) :: !results end) blocks
              | _ -> ())
         | _ -> ())

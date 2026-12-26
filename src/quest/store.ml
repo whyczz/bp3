@@ -25,17 +25,19 @@ let check_creatable_r s =
 
 let check_creatable s = unwrap_cli_result (check_creatable_r s)
 
-type decider = Agent | Human | Human_approved_llm_yolo
+type decider = Agent | Human | Human_approved_llm_yolo | Human_lgtm_from_llm_session
 
 let decider_of_string = function
   | Some "human" -> Human
   | Some "human-approved-llm-yolo" -> Human_approved_llm_yolo
+  | Some "human-lgtm-from-llm-session" -> Human_lgtm_from_llm_session
   | _ -> Agent
 
 let decider_to_string = function
   | Agent -> "agent"
   | Human -> "human"
   | Human_approved_llm_yolo -> "human-approved-llm-yolo"
+  | Human_lgtm_from_llm_session -> "human-lgtm-from-llm-session"
 
 type identity = {
   harness : string; model : string; decider : decider; decider_human : bool;
@@ -43,7 +45,7 @@ type identity = {
 }
 
 let run_id_of_env () =
-  match Sys.getenv_opt "BP3_RUN_ID" with Some v when v <> "" -> Some v | _ -> None
+  match Db.getenv_opt "BP3_RUN_ID" with Some v when v <> "" -> Some v | _ -> None
 
 let effective_run_id () = run_id_of_env ()
 
@@ -57,19 +59,19 @@ let stamp_run_id = function
   | v -> v
 
 let identity () =
-  let h = Sys.getenv_opt "BP3_HARNESS" in
+  let h = Db.getenv_opt "BP3_HARNESS" in
   (match h with
    | Some v when v <> "" ->
        if not (List.mem v ["muse-code"; "codex"; "muse"; "human"; "claude"; "pi"; "agy"]) then
          err Names.e_identity (`Assoc [("harness", json_str v)])
            "BP3_HARNESS must be one of muse-code, codex, muse, human, claude, pi, agy." 2
    | _ -> ());
-  let decider = decider_of_string (Sys.getenv_opt "BP3_DECIDER") in
+  let decider = decider_of_string (Db.getenv_opt "BP3_DECIDER") in
   let decider_human = (decider = Human) in
   let harness = match h with Some v when v <> "" -> v | _ -> "unknown" in
   let model =
     if decider_human then "none"
-    else match Sys.getenv_opt "BP3_MODEL" with Some v when v <> "" -> v | _ -> "unknown" in
+    else match Db.getenv_opt "BP3_MODEL" with Some v when v <> "" -> v | _ -> "unknown" in
   let incomplete = harness = "unknown" || model = "unknown" in
   { harness; model; decider; decider_human; incomplete; run_id = run_id_of_env () }
 
@@ -207,6 +209,8 @@ type node_state = {
   mutable blocked_reason : string;
   mutable blocked_checkpoint : string option;
   mutable blocked_since : string;
+  mutable blocked_by_cycle_cap : bool;
+  mutable cycle_cap_resumes : int;
   mutable last_commit : string option;
   mutable node_type : string;
   mutable node_kind : node_kind;
@@ -222,11 +226,46 @@ let fresh_state () = {
   st = "todo"; cycle = 1; bound = None; has_bound = false;
   grade_ok = false; verify_ok = false;
   blocked_reason = ""; blocked_checkpoint = None; blocked_since = "";
+  blocked_by_cycle_cap = false; cycle_cap_resumes = 0;
   last_commit = None; node_type = "default"; node_kind = Code;
   approved_decider = None; approved_reason = "";
   explore_target = None; explore_max_iterations = None;
   explore_iterations = 0; explore_outcome = None;
 }
+
+let effective_cycle_cap ~base_cap ~cap_resumes =
+  if base_cap <= 0 then base_cap
+  else
+    let rec loop cap n =
+      if n <= 0 then cap
+      else if cap > max_int / 2 then max_int
+      else loop (cap * 2) (n - 1) in
+    loop base_cap cap_resumes
+
+let next_cycle_cap ~base_cap ~cap_resumes =
+  effective_cycle_cap ~base_cap ~cap_resumes:(cap_resumes + 1)
+
+let cap_info_of_base ~base_cap (s : node_state) =
+  let eff_cap = effective_cycle_cap ~base_cap ~cap_resumes:s.cycle_cap_resumes in
+  let next_esc =
+    if eff_cap <= 0 || s.st = "landed" || s.st = "deleted" then None
+    else if s.st = "blocked" && s.blocked_by_cycle_cap then
+      Some (next_cycle_cap ~base_cap ~cap_resumes:s.cycle_cap_resumes)
+    else Some eff_cap in
+  (base_cap, eff_cap, next_esc)
+
+let effective_knobs_opt ~quest_type ~node_type =
+  let path =
+    if node_type = "default" || node_type = "" then "plans/" ^ quest_type ^ ".yaml"
+    else "plans/node-" ^ node_type ^ ".yaml" in
+  let full = Filename.concat (current_root ()) path in
+  if Sys.file_exists full then Some (plan_knobs_from_text (read_file_or full ""))
+  else None
+
+let node_cap_info ~quest_type (s : node_state) =
+  match effective_knobs_opt ~quest_type ~node_type:s.node_type with
+  | Some knobs -> Some (cap_info_of_base ~base_cap:knobs.max_cycles s)
+  | None -> None
 
 let get_opt = Util.get_str_opt
 
@@ -286,6 +325,7 @@ let fold_ledger text =
              | _ -> ()
            with Yojson.Safe.Util.Type_error _ -> ())
         end;
+        let prev_st = s.st in
         if to_ <> "" then s.st <- to_;
         s.cycle <- cyc;
         if edge <> "resume" then
@@ -305,16 +345,28 @@ let fold_ledger text =
            (edge = "verify" && get_str j "verdict" "" = "fail") then begin
           s.grade_ok <- false; s.verify_ok <- false
         end;
-        if edge = "resume" then begin s.bound <- None; s.has_bound <- false; s.grade_ok <- false; s.verify_ok <- false end;
+        if edge = "resume" then begin
+          if prev_st = "blocked" && s.blocked_by_cycle_cap
+             && get_str j "decider" "" = decider_to_string Human then
+            s.cycle_cap_resumes <- s.cycle_cap_resumes + 1;
+          s.blocked_by_cycle_cap <- false;
+          s.bound <- None; s.has_bound <- false; s.grade_ok <- false; s.verify_ok <- false
+        end;
         if edge = "approve" && to_ = "landed" then begin
           s.approved_decider <- get_opt j "decider";
           s.approved_reason <- get_str j "reason" ""
         end;
-        if to_ = "blocked" then begin
+        if to_ = "blocked" && edge <> "dep" then begin
           s.blocked_reason <- get_str j "reason" "";
           s.blocked_checkpoint <- get_opt j "checkpoint";
-          s.blocked_since <- get_str j "ts" ""
-        end
+          s.blocked_since <- get_str j "ts" "";
+          s.blocked_by_cycle_cap <-
+            (match get_opt j "block_kind" with
+             | Some "cycle_cap" -> true
+             | Some _ -> false
+             | None -> edge = "grade")
+        end else if to_ <> "" && to_ <> "blocked" then
+          s.blocked_by_cycle_cap <- false
       with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ ->
         err Names.e_invalid_plan (`Assoc []) "Malformed ledger line." 1
   );
@@ -603,10 +655,13 @@ let resolve_commit_in ~root ref_ =
   let s = String.trim ref_ in
   if s = "" then None
   else
-    let out, code =
-      run_capture [ "git"; "-C"; root; "rev-parse"; "--verify"; "-q"; s ^ "^{commit}" ]
-    in
-    if code = 0 && out <> "" then Some out else None
+    match Gitx.resolve_commit_fast ~root s with
+    | `Resolved opt -> opt
+    | `Fallback ->
+        let out, code =
+          run_capture [ "git"; "-C"; root; "rev-parse"; "--verify"; "-q"; s ^ "^{commit}" ]
+        in
+        if code = 0 && out <> "" then Some out else None
 
 let quest_intro_commit ~root ~quest =
   let out, code =
@@ -936,12 +991,50 @@ let ts_epoch s =
 
 let deps_of_text text = let (_, _, deps) = fold_ledger text in deps
 
+type skip_verify_audit = {
+  sva_map : string;
+  sva_reason : string;
+  sva_auth : string;
+}
+
+let skip_verify_audit_of_json j : skip_verify_audit option =
+  if get_opt j "full_suite_verify" = Some "skipped" then
+    match get_opt j "skip_verify_map", get_opt j "skip_verify_reason", get_opt j "skip_verify_auth" with
+    | Some m, Some r, Some a when String.trim m <> "" && String.trim r <> "" && String.trim a <> "" ->
+        Some { sva_map = String.trim m; sva_reason = String.trim r; sva_auth = String.trim a }
+    | _ -> None
+  else None
+
+let skip_verify_json_fields (sv : skip_verify_audit) =
+  [
+    ("full_suite_verify", json_str "skipped");
+    ("skip_verify_map", json_str sv.sva_map);
+    ("skip_verify_reason", json_str sv.sva_reason);
+    ("skip_verify_auth", json_str sv.sva_auth);
+  ]
+
+let pending_handoff_skip_verify ~commit text : skip_verify_audit option =
+  String.split_on_char '\n' text
+  |> List.fold_left (fun acc raw_ln ->
+         let ln = String.trim raw_ln in
+         if ln = "" then acc
+         else
+           try
+             let j = Yojson.Safe.from_string ln in
+             let edge = fold_edge (get_str j "edge" "") in
+             if edge = "handoff" && get_opt j "commit" = Some commit then
+               skip_verify_audit_of_json j
+             else acc
+           with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> acc)
+       None
+
 type revision_entry = {
   rev_cycle : int;
   rev_commit : string;
   rev_ts : string;
   rev_reason : string;
   rev_outcome : string option;
+  rev_skip_verify : skip_verify_audit option;
 }
 
 type grade_entry = {
@@ -953,6 +1046,7 @@ type grade_entry = {
   gr_ts : string;
   gr_reason : string;
   gr_run_id : string option;
+  gr_skip_verify : skip_verify_audit option;
 }
 
 type node_history = {
@@ -982,6 +1076,7 @@ let history_of_text text =
                 rev_ts = get_str j "ts" "";
                 rev_reason = get_str j "reason" "";
                 rev_outcome = get_opt j "outcome";
+                rev_skip_verify = skip_verify_audit_of_json j;
               } in
               (line_cycle, entry :: rev_revs, rev_grades)
           | None -> (line_cycle, rev_revs, rev_grades)
@@ -997,6 +1092,7 @@ let history_of_text text =
                 gr_ts = get_str j "ts" "";
                 gr_reason = get_str j "reason" "";
                 gr_run_id = get_opt j "run_id";
+                gr_skip_verify = skip_verify_audit_of_json j;
               } in
               (line_cycle, rev_revs, entry :: rev_grades)
           | None -> (line_cycle, rev_revs, rev_grades)

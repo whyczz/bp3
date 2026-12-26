@@ -28,7 +28,7 @@ let parse_id s =
   | _ -> Db.usage ("ticket id must be a positive integer: " ^ s)
 
 let non_empty_env name =
-  match Sys.getenv_opt name with
+  match Db.getenv_opt name with
   | Some s when String.trim s <> "" -> Some s
   | _ -> None
 

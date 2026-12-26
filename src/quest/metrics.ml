@@ -186,6 +186,7 @@ type edge = {
   e_decider : string;
   e_mechanical : bool;
   e_session_id : string option;
+  e_skip_verify : Store.skip_verify_audit option;
 }
 
 (* Edge and state names fold as the engine folds them (Store), so the
@@ -213,7 +214,8 @@ let edges_of_text text =
                     e_to = (match member "to" j with `String s -> Store.fold_state_name s | _ -> "");
                     e_decider = (match member "decider" j with `String s -> s | _ -> "");
                     e_mechanical;
-                    e_session_id }
+                    e_session_id;
+                    e_skip_verify = Store.skip_verify_audit_of_json j }
            with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None)
 
 let role_rank = function
@@ -346,14 +348,68 @@ let author_spans ~node all =
    samples; skipped_lines counts transcript lines the reader could not
    use (never read as 0). author_bad_usage is the author side of
    mismatched: a window holding a usage-less line writes nothing. *)
+type role_claimant = {
+  rc_session : string option;
+  rc_attempt : int option;
+  rc_status : string;    (* "verified" | "empty_verdict" | "transport_failed" | "mismatched" *)
+  rc_reason : string option;
+  rc_digest : string option;
+  rc_expected_digest : string option;
+  rc_expected_digest_source : string option;
+  rc_observed_digest : string option;
+  rc_observed_digest_source : string option;
+  rc_step : int option;
+  rc_tool_call_id : string option;
+}
+
 type role_join = {
   rj_cycle : int;
   rj_role : string;
-  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" | "empty_verdict" *)
+  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" | "empty_verdict" | "transport_failed" *)
   rj_claimants : int;
   rj_reason : string option;
   rj_attempt : int option;
   rj_digest : string option;
+  rj_session : string option;
+  rj_step : int option;
+  rj_tool_call_id : string option;
+  rj_claimant_status : string option;
+  rj_expected_digest : string option;
+  rj_expected_digest_source : string option;
+  rj_observed_digest : string option;
+  rj_observed_digest_source : string option;
+  rj_claimant_details : role_claimant list;
+}
+
+let mk_role_join ~cycle ~role ~status ~claimants
+    ?reason ?attempt ?digest ?session ?step ?tool_call_id
+    ?claimant_status ?expected_digest ?expected_digest_source
+    ?observed_digest ?observed_digest_source ?(claimant_details = []) () =
+  {
+    rj_cycle = cycle;
+    rj_role = role;
+    rj_status = status;
+    rj_claimants = claimants;
+    rj_reason = reason;
+    rj_attempt = attempt;
+    rj_digest = digest;
+    rj_session = session;
+    rj_step = step;
+    rj_tool_call_id = tool_call_id;
+    rj_claimant_status = claimant_status;
+    rj_expected_digest = expected_digest;
+    rj_expected_digest_source = expected_digest_source;
+    rj_observed_digest = observed_digest;
+    rj_observed_digest_source = observed_digest_source;
+    rj_claimant_details = claimant_details;
+  }
+
+type author_join = {
+  aj_cycle : int;
+  aj_status : string;    (* "missing" | "ambiguous" | "bad_usage" *)
+  aj_reason : string option;  (* "session_not_found" | "time_window" | "empty_window" | "unbound" *)
+  aj_claimants : int;
+  aj_session : string option;
 }
 
 type tally = {
@@ -364,33 +420,73 @@ type tally = {
   author_bad_usage : int;
   brief_verbatim : int; brief_edited : int;   (* brief.2: beside the buckets, never one of them *)
   role_joins : role_join list;                (* orthogonal per-role diagnostics, serialized only when non-empty *)
+  author_joins : author_join list;            (* orthogonal per-handoff author diagnostics, serialized only when non-empty *)
 }
 
 let zero = { grades = 0; checked = 0; unchecked = 0; self_checked = 0; ambiguous = 0;
              mismatched = 0; owner_graded = 0; written = 0; skipped = 0; skipped_lines = 0;
              handoffs = 0; authored = 0; author_missing = 0; author_ambiguous = 0;
-             author_bad_usage = 0; brief_verbatim = 0; brief_edited = 0; role_joins = [] }
+             author_bad_usage = 0; brief_verbatim = 0; brief_edited = 0; role_joins = [];
+             author_joins = [] }
 
 let buckets_add_up t =
   t.checked + t.unchecked + t.self_checked + t.ambiguous + t.mismatched + t.owner_graded = t.grades
   && t.authored + t.author_missing + t.author_ambiguous + t.author_bad_usage = t.handoffs
 
+let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> []
+let opt_int k = function Some n -> [ (k, `Int n) ] | None -> []
+
+let role_claimant_to_json rc =
+  `Assoc (
+    [ ("status", `String rc.rc_status) ]
+    @ opt_str "session_id" rc.rc_session
+    @ opt_int "attempt" rc.rc_attempt
+    @ opt_str "reason" rc.rc_reason
+    @ opt_str "digest" rc.rc_digest
+    @ opt_str "expected_digest" rc.rc_expected_digest
+    @ opt_str "expected_digest_source" rc.rc_expected_digest_source
+    @ opt_str "observed_digest" rc.rc_observed_digest
+    @ opt_str "observed_digest_source" rc.rc_observed_digest_source
+    @ opt_int "step" rc.rc_step
+    @ opt_str "tool_call_id" rc.rc_tool_call_id)
+
 let role_join_to_json rj =
-  let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> [] in
-  let opt_int k = function Some n -> [ (k, `Int n) ] | None -> [] in
+  let details_field =
+    if rj.rj_claimant_details = [] then []
+    else [ ("claimant_details", `List (List.map role_claimant_to_json rj.rj_claimant_details)) ] in
   `Assoc (
     [ ("cycle", `Int rj.rj_cycle);
       ("role", `String rj.rj_role);
       ("status", `String rj.rj_status);
       ("claimants", `Int rj.rj_claimants) ]
+    @ opt_str "claimant_status" rj.rj_claimant_status
     @ opt_str "reason" rj.rj_reason
     @ opt_int "attempt" rj.rj_attempt
-    @ opt_str "digest" rj.rj_digest)
+    @ opt_str "digest" rj.rj_digest
+    @ opt_str "expected_digest" rj.rj_expected_digest
+    @ opt_str "expected_digest_source" rj.rj_expected_digest_source
+    @ opt_str "observed_digest" rj.rj_observed_digest
+    @ opt_str "observed_digest_source" rj.rj_observed_digest_source
+    @ opt_str "session_id" rj.rj_session
+    @ opt_int "step" rj.rj_step
+    @ opt_str "tool_call_id" rj.rj_tool_call_id
+    @ details_field)
+
+let author_join_to_json aj =
+  `Assoc (
+    [ ("cycle", `Int aj.aj_cycle);
+      ("status", `String aj.aj_status);
+      ("claimants", `Int aj.aj_claimants) ]
+    @ opt_str "reason" aj.aj_reason
+    @ opt_str "session_id" aj.aj_session)
 
 let tally_json t =
   let role_joins_field =
     if t.role_joins = [] then []
     else [ ("role_joins", `List (List.map role_join_to_json t.role_joins)) ] in
+  let author_joins_field =
+    if t.author_joins = [] then []
+    else [ ("author_joins", `List (List.map author_join_to_json t.author_joins)) ] in
   `Assoc ([ ("grades", `Int t.grades); ("checked", `Int t.checked); ("unchecked", `Int t.unchecked);
             ("self_checked", `Int t.self_checked);
             ("ambiguous", `Int t.ambiguous); ("mismatched", `Int t.mismatched);
@@ -400,7 +496,8 @@ let tally_json t =
             ("author_missing", `Int t.author_missing); ("author_ambiguous", `Int t.author_ambiguous);
             ("author_bad_usage", `Int t.author_bad_usage);
             ("brief_verbatim", `Int t.brief_verbatim); ("brief_edited", `Int t.brief_edited) ]
-          @ role_joins_field)
+          @ role_joins_field
+          @ author_joins_field)
 
 (* ---------- the node-cost deriver (derive.1) ---------- *)
 

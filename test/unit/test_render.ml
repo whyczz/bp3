@@ -131,14 +131,14 @@ let case_node_verdict_emits_history_while_node_json_stays_slim _ =
   let s = { (Store.fresh_state ()) with Store.st = "landed"; cycle = 2; last_commit = Some "bbbb222" } in
   let h : Store.node_history = {
     revisions = [
-      { rev_cycle = 1; rev_commit = "aaaa111"; rev_ts = "2026-12-03T01:00:00Z"; rev_reason = "c1"; rev_outcome = None };
-      { rev_cycle = 2; rev_commit = "bbbb222"; rev_ts = "2026-12-03T01:10:00Z"; rev_reason = "c2"; rev_outcome = None };
+      { rev_cycle = 1; rev_commit = "aaaa111"; rev_ts = "2026-12-03T01:00:00Z"; rev_reason = "c1"; rev_outcome = None; rev_skip_verify = None };
+      { rev_cycle = 2; rev_commit = "bbbb222"; rev_ts = "2026-12-03T01:10:00Z"; rev_reason = "c2"; rev_outcome = None; rev_skip_verify = None };
     ];
     grades = [
       { gr_cycle = 1; gr_commit = Some "aaaa111"; gr_verdict = "needs_fix"; gr_mechanical = true;
-        gr_rule_ids = [ "craft.railway" ]; gr_ts = "2026-12-03T01:05:00Z"; gr_reason = "fix"; gr_run_id = Some "r1" };
+        gr_rule_ids = [ "craft.railway" ]; gr_ts = "2026-12-03T01:05:00Z"; gr_reason = "fix"; gr_run_id = Some "r1"; gr_skip_verify = None };
       { gr_cycle = 2; gr_commit = Some "bbbb222"; gr_verdict = "ship"; gr_mechanical = false;
-        gr_rule_ids = []; gr_ts = "2026-12-03T01:12:00Z"; gr_reason = "ok"; gr_run_id = None };
+        gr_rule_ids = []; gr_ts = "2026-12-03T01:12:00Z"; gr_reason = "ok"; gr_run_id = None; gr_skip_verify = None };
     ];
   } in
   let slim = Render.node_json ~include_changes:false "q1" "node-a" s [] (Store.timing_of_text "") in
@@ -194,7 +194,7 @@ let case_render_table_quests_formats_aligned_quest_rows _ =
   assert_equal ~printer:Fun.id "quest  state  rollup  nodes  ready\n" empty
 
 let revision rev_cycle rev_commit rev_ts rev_reason : Store.revision_entry =
-  { rev_cycle; rev_commit; rev_ts; rev_reason; rev_outcome = None }
+  { rev_cycle; rev_commit; rev_ts; rev_reason; rev_outcome = None; rev_skip_verify = None }
 
 let select_handoff _ =
   let open Node_reading in
@@ -286,6 +286,29 @@ let packet_bytes _ =
   assert_equal slice (decode (member "excerpt" excerpt));
   let hex = binary |> member "full_diff" |> member "hex" |> to_string in
   assert_equal "64696666202d2d67697420612f7820622f780a4749542062696e6172792070617463680aff" hex
+let case_node_json_surfaces_approval_decider_distinctly _ =
+  let open Yojson.Safe.Util in
+  let unapproved = { (Store.fresh_state ()) with Store.node_kind = Store.Human_actor; st = "todo" } in
+  let j0 = Render.node_json ~include_changes:false "q1" "a1" unapproved [] (Store.timing_of_text "") in
+  assert_equal `Null (member "approval" j0);
+  let approved_lgtm = {
+    (Store.fresh_state ()) with
+    Store.node_kind = Store.Human_actor; st = "landed";
+    approved_decider = Some "human-lgtm-from-llm-session";
+    approved_reason = "owner LGTM in chat";
+  } in
+  let j1 = Render.node_json ~include_changes:false "q1" "a1" approved_lgtm [] (Store.timing_of_text "") in
+  let ap1 = member "approval" j1 in
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (ap1 |> member "decider" |> to_string);
+  assert_equal ~printer:Fun.id "owner LGTM in chat" (ap1 |> member "reason" |> to_string);
+  let approved_human = {
+    (Store.fresh_state ()) with
+    Store.node_kind = Store.Human_gate; st = "landed";
+    approved_decider = Some "human";
+    approved_reason = "direct terminal sign-off";
+  } in
+  let j2 = Render.node_json ~include_changes:false "q1" "g1" approved_human [] (Store.timing_of_text "") in
+  assert_equal ~printer:Fun.id "human" (j2 |> member "approval" |> member "decider" |> to_string)
 
 let () =
   run_test_tt_main
@@ -312,4 +335,5 @@ let () =
        "case_node_json_include_changes_false_skips_git_diff_and_emits_null" >:: case_node_json_include_changes_false_skips_git_diff_and_emits_null;
        "case_node_verdict_emits_history_while_node_json_stays_slim" >:: case_node_verdict_emits_history_while_node_json_stays_slim;
        "case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden" >:: case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden;
+       "case_node_json_surfaces_approval_decider_distinctly" >:: case_node_json_surfaces_approval_decider_distinctly;
      ])

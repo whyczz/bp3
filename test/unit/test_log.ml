@@ -475,6 +475,12 @@ let case_cli_parse_args_trim_format _ =
   | Ok q -> assert_equal ~printer:Fun.id "table" q.fmt
   | Error e -> assert_failure ("unexpected error: " ^ e.ce_code)
 
+let case_parse_git_config_regexp _ =
+  assert_equal [ "a@b.com"; "Alice Smith" ]
+    (Log_io.parse_git_config_regexp "user.name Global\nuser.email a@b.com\nuser.name Alice Smith\n");
+  assert_equal [ "only@x.io" ] (Log_io.parse_git_config_regexp "user.email only@x.io\n");
+  assert_equal [] (Log_io.parse_git_config_regexp "")
+
 let () =
   run_test_tt_main
     ("log"
@@ -484,6 +490,7 @@ let () =
             "case_strip_tag_heading" >:: case_strip_tag_heading;
             "case_author_filter_fail_closed" >:: case_author_filter_fail_closed;
             "case_git_plumbing_parsers" >:: case_git_plumbing_parsers;
+            "case_parse_git_config_regexp" >:: case_parse_git_config_regexp;
             "case_link_assemble_and_render" >:: case_link_assemble_and_render;
             "case_cli_parse_args_trim_format" >:: case_cli_parse_args_trim_format;
             "case_io_absent_v4_corrupt_and_unknown_repo" >:: case_io_absent_v4_corrupt_and_unknown_repo;

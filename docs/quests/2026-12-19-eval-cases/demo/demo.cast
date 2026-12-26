@@ -1,0 +1,12 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1797744561,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.017, "o", "+ dune build @install && dune install --prefix <scratch>/prefix bp3\r\n"]
+[0.033, "o", "Done: 18% (5/27, 22 left) (jobs: 0) | [0.0s] [0.5x]"]
+[0.014, "o", "\r                                                   \rDone: 44% (16/36, 20 left) (jobs: 1) | [0.0s] [0.4x]"]
+[0.020, "o", "\r                                                    \rDone: 66% (24/36, 12 left) (jobs: 3) | [0.0s] [0.6x]"]
+[0.014, "o", "\r                                                    \rDone: 77% (28/36, 8 left) (jobs: 1) | [0.1s] [1.0x]"]
+[0.020, "o", "\r                                                   \rDone: 83% (30/36, 6 left) (jobs: 1) | [0.1s] [1.2x]"]
+[0.014, "o", "\r                                                   \rDone: 91% (33/36, 3 left) (jobs: 1) | [0.1s] [1.1x]"]
+[0.069, "o", "\r                                                   \r"]
+[0.038, "o", "+ ocamlc -I prefix/lib/bp3/evals bp3.cma replay.ml -o replay && ./replay\r\n"]
+[0.064, "o", "r1 before review: Pending\r\nr2 ignoring tags: Pass\r\nr2 expecting no tags: Fail Tags\r\nr1 vs r1 without an answer: Error Same_run\r\nr1 vs replay r2 at revision 3: Ok Improved\r\n"]
+[0.008, "x", "0"]

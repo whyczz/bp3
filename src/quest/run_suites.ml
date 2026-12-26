@@ -29,9 +29,8 @@ guards). A relative --table is read from the caller's directory.
 Usage:
   scripts/run-suites [--tier unit,fixture,slow] [--only a,b] [--table f]
                      [--jobs n] [--list] [--report]
---jobs n sets the maximum concurrent suites (positive decimal integer).
-It overrides BP3_SUITE_JOBS, which defaults to the host's recommended
-parallelism. Example: BP3_SUITE_JOBS=2 make check-full
+--jobs n sets the maximum concurrent suites (positive decimal integer;
+defaults to the host's recommended parallelism).
 --list prints the selected names in table order and runs nothing.
 --report adds an actual-vs-budget table after the run.
 Exit 0 when every selected suite passed, 1 when any failed, 2 on a
@@ -93,14 +92,12 @@ let () =
   List.iter (fun t -> if not (Suites.valid_tier t) then usage ("unknown tier: " ^ t ^ " (unit, fixture or slow)")) tier_list;
   if !only = Some "" then usage "--only needs a value";
   if not (Sys.file_exists !table) then usage ("no suite table: " ^ !table);
-  let parse_jobs source v = match int_of_string_opt v with
+  let parse_jobs v = match int_of_string_opt v with
     | Some n when n > 0 && Suites.all_digits v -> n
-    | _ -> usage (source ^ " must be a positive integer") in
+    | _ -> usage "--jobs must be a positive integer" in
   let jobs = match !jobs with
-    | Some v -> parse_jobs "--jobs" v
-    | None -> (match Sys.getenv_opt "BP3_SUITE_JOBS" with
-        | Some v -> parse_jobs "BP3_SUITE_JOBS" v
-        | None -> max 1 (Domain.recommended_domain_count ())) in
+    | Some v -> parse_jobs v
+    | None -> max 1 (Domain.recommended_domain_count ()) in
   let sel =
     try
       let rows = Suites.parse_table ~file:!table (read_file !table) in

@@ -31,10 +31,6 @@ let is_doc_only_path ~quest path =
              (match quest with Some q -> slug <> q | None -> true)
          | _ -> false)
 
-let classify_drift ~quest drifted_files =
-  if List.for_all (is_doc_only_path ~quest) drifted_files then Doc_only
-  else Code
-
 let makefile_has_target ~target text =
   let prefix = target ^ ":" in
   String.split_on_char '\n' text
@@ -274,39 +270,97 @@ let classify_remote = function
 
 (* ---------- version file rewriting ---------- *)
 
-let is_bp3_version_line l =
-  let t = String.trim l in
-  let prefix = "let bp3_version = \"" in
-  let plen = String.length prefix and tlen = String.length t in
-  tlen > plen && String.sub t 0 plen = prefix && t.[tlen - 1] = '"'
+let extract_bp3_version_literal line =
+  let t = String.trim line in
+  match Util.strip_prefix ~prefix:"let bp3_version = \"" t with
+  | None -> None
+  | Some rest ->
+      let len = String.length rest in
+      if len < 2 || rest.[len - 1] <> '"' then None
+      else
+        let ver = String.sub rest 0 (len - 1) in
+        if ver <> String.trim ver then None
+        else
+          match parse_semver_str ver with
+          | Some _ -> Some ver
+          | None -> None
 
 let sync_bp3_version ~new_version text =
-  let lines = String.split_on_char '\n' text in
-  let matches = ref 0 in
-  let updated =
-    List.map
-      (fun l ->
-        if is_bp3_version_line l then begin
-          incr matches;
-          Printf.sprintf "let bp3_version = \"%s\"" new_version
-        end else l)
-      lines in
-  match !matches with
-  | 1 -> Ok (String.concat "\n" updated)
+  let (matches, rev_updated) =
+    String.split_on_char '\n' text
+    |> List.fold_left
+         (fun (count, acc) l ->
+           match extract_bp3_version_literal l with
+           | Some _ ->
+               (count + 1, Printf.sprintf "let bp3_version = \"%s\"" new_version :: acc)
+           | None -> (count, l :: acc))
+         (0, []) in
+  match matches with
+  | 1 -> Ok (String.concat "\n" (List.rev rev_updated))
   | 0 -> Error "src/quest/gitx.ml: let bp3_version = \"...\" line not found"
   | n -> Error (Printf.sprintf "src/quest/gitx.ml: expected 1 bp3_version line, found %d" n)
+
+let is_strict_version_file blob =
+  let n = String.length blob in
+  let s =
+    if n > 0 && blob.[n - 1] = '\n' then String.sub blob 0 (n - 1) else blob in
+  not (String.contains s '\n')
+  && s = String.trim s
+  && parse_semver_str s <> None
+
+let is_version_candidate ~repo_mode path =
+  (repo_mode = "self" && path = "src/quest/gitx.ml")
+  || (repo_mode <> "self" && path = "VERSION")
+
+let is_pure_version_bump ~repo_mode ~path ~before ~after =
+  match before, after with
+  | Some b, Some a ->
+      if repo_mode = "self" && path = "src/quest/gitx.ml" then
+        (match sync_bp3_version ~new_version:"0.0.0" b,
+               sync_bp3_version ~new_version:"0.0.0" a with
+         | Ok nb, Ok na -> String.equal nb na
+         | _ -> false)
+      else if repo_mode <> "self" && path = "VERSION" then
+        is_strict_version_file b && is_strict_version_file a
+      else false
+  | _ -> false
+
+let classify_drift ~quest ~repo_mode ~blob_pair drifted_files =
+  let is_safe path =
+    if is_doc_only_path ~quest path then true
+    else if is_version_candidate ~repo_mode path then
+      let (before, after) = blob_pair path in
+      is_pure_version_bump ~repo_mode ~path ~before ~after
+    else false in
+  if List.for_all is_safe drifted_files then Doc_only
+  else Code
 
 (* ---------- "What changed" renderers ---------- *)
 
 let short_sha sha =
   if String.length sha >= 7 then String.sub sha 0 7 else sha
 
-let render_what_changed_for ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects =
+let breaking_flags ~declared_bump ~bump ~clamp_warn =
+  (declared_bump = Major || bump = Major, clamp_warn <> None)
+
+let render_breaking_section ~breaking ~clamped =
+  if not breaking then ""
+  else
+    let note =
+      if clamped then
+        "This release includes breaking changes (declared major bump, clamped to minor under pre-prod lifecycle)."
+      else
+        "This release includes breaking changes (major bump)." in
+    "## Breaking changes\n- " ^ note ^ "\n\n"
+
+let render_what_changed_for ?(breaking = false) ?(clamped = false)
+    ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects () =
   let title =
     if meta.title <> "" then Printf.sprintf "%s — %s" tag meta.title else tag in
   let buf = Buffer.create 256 in
   Printf.bprintf buf "# %s\n\n" title;
   if meta.tldr <> "" then Printf.bprintf buf "%s\n\n" meta.tldr;
+  Buffer.add_string buf (render_breaking_section ~breaking ~clamped);
   Buffer.add_string buf "## What changed\n";
   (match nodes with
    | _ :: _ ->
@@ -328,9 +382,11 @@ let render_what_changed_for ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_met
   Printf.bprintf buf "Previous tag: %s\n" (Option.value prev_tag ~default:"none");
   { tag; title; body = Buffer.contents buf }
 
-let render_what_changed ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects =
-  render_what_changed_for ~quest_path:(Printf.sprintf "docs/quests/%s/quest.json" quest)
-    ~quest ~tag ~prev_tag ~meta ~nodes ~commit_subjects
+let render_what_changed ?(breaking = false) ?(clamped = false)
+    ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects () =
+  render_what_changed_for ~breaking ~clamped
+    ~quest_path:(Printf.sprintf "docs/quests/%s/quest.json" quest)
+    ~quest ~tag ~prev_tag ~meta ~nodes ~commit_subjects ()
 
 let render_commit_what_changed ~sha ~subject ~body ~tag ~prev_tag ~commit_subjects =
   let subj = String.trim subject in
@@ -356,14 +412,16 @@ type map_quest_summary = {
   mq_summary : string;
 }
 
-let render_map_what_changed ~map_id ~map_title ~map_tldr ~map_path
-    ~tag ~prev_tag ~promoted ~commit_subjects =
+let render_map_what_changed ?(breaking = false) ?(clamped = false)
+    ~map_id ~map_title ~map_tldr ~map_path
+    ~tag ~prev_tag ~promoted ~commit_subjects () =
   let title =
     if String.trim map_title <> "" then Printf.sprintf "%s — %s" tag (String.trim map_title)
     else Printf.sprintf "%s — %s" tag map_id in
   let buf = Buffer.create 256 in
   Printf.bprintf buf "# %s\n\n" title;
   if String.trim map_tldr <> "" then Printf.bprintf buf "%s\n\n" (String.trim map_tldr);
+  Buffer.add_string buf (render_breaking_section ~breaking ~clamped);
   Buffer.add_string buf "## What changed\n";
   (match promoted with
    | _ :: _ ->
@@ -410,6 +468,7 @@ type preview_scope = {
   ps_no_gh : bool;
   ps_no_deploy : bool;
   ps_remote : string;
+  ps_skip_verify : bool;
 }
 
 type ack_proof = {
@@ -423,7 +482,7 @@ type ack_proof = {
 type release_auth = Manual_human | Chat_ack of ack_proof
 
 let preview_scope_to_json (s : preview_scope) =
-  `Assoc [
+  `Assoc ([
     ("repo", `String s.ps_repo);
     ("mode", `String s.ps_mode);
     ("target_id", `String s.ps_target_id);
@@ -434,7 +493,14 @@ let preview_scope_to_json (s : preview_scope) =
     ("no_gh", `Bool s.ps_no_gh);
     ("no_deploy", `Bool s.ps_no_deploy);
     ("remote", `String s.ps_remote);
-  ]
+  ] @ (if s.ps_skip_verify then [ ("skip_verify", `Bool true) ] else []))
+
+let append_skip_verify_note ~reason (notes : release_notes) =
+  let r = String.trim reason in
+  let suffix =
+    Printf.sprintf "\n## Verification override\n- Merged-tree verification skipped (--skip-verify): %s\n"
+      (if r = "" then "owner override" else r) in
+  { notes with body = notes.body ^ suffix }
 
 let preview_digest_of_scope (s : preview_scope) =
   let canonical = Yojson.Safe.to_string (preview_scope_to_json s) in

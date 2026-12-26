@@ -1,0 +1,6 @@
+; Linkable CLI dispatch library extracted from src/quest/main.ml so unit tests
+; can run any bp3 door in-process via Bp3_cli.run_captured with zero forks.
+(library
+ (name bp3_cli)
+ (wrapped false)
+ (libraries bp3_quest bp3_warden bp3_db bp3_repo bp3_ticket bp3_skills bp3_map bp3_red_ink bp3_tool bp3_registry bp3_log yojson unix str))

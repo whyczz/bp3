@@ -18,7 +18,8 @@ let lifecycle_to_string = function
   | Prod -> "prod"
 
 let lifecycle_posture = function
-  | Alpha -> "cheapest code: free renames and hard rewrites, no backwards compat required, blast_radius skipped"
+  | Alpha ->
+      "MOVE FAST: prefer the simplest breaking change (free renames and hard rewrites; no backwards-compat shims, migration helpers, or rollback tooling for hypothetical users; blast_radius skipped); ship before dogfooding via the installed command and call out breaks in release notes; keep explicit owner approval for destructive data/config changes"
   | Beta -> "dogfooding: rewrites allowed, no strict backwards compat (trailing version may matter), blast_radius required"
   | Prod -> "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
 

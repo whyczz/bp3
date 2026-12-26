@@ -178,7 +178,7 @@ let consume ~root ~slug ~events ~policy ~proof (c:Map_store.promotion) =
         Map_store.spend_in db ~repo_id ~slug ~wave ~source:c.source ~attempt;
         Error e)
 
-let record_promotion ~root ~slug ~claim ~reason ~id ~auth (c:Map_store.promotion) =
+let record_promotion ~root ~slug ~claim ~reason ?(skip_verify = false) ~id ~auth (c:Map_store.promotion) =
   let record quest =
     match fold_quest quest with
     | None when claim=None -> Ok ()
@@ -192,7 +192,7 @@ let record_promotion ~root ~slug ~claim ~reason ~id ~auth (c:Map_store.promotion
         | None ->
             Release_io.append_quest_promote_line ~quest ~from_st:qs.st ~commit:c.stamped
               ~tag:c.tag ~bump_str:c.bump ~target:c.target_branch ~release_kind:c.release_kind
-              ~reason ~id ~auth in
+              ~reason ~skip_verify ~id ~auth in
   let* () = result_iter record c.members in
   Map_store.promote_map ~root ~slug ~claim ~branch:(Layout.map_branch slug)
     ~commit_sha:c.stamped ~decider:(Store.decider_to_string id.decider) ~reason
@@ -396,6 +396,9 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
   let map_status_after = Quest_map.map_status_to_string Quest_map.Map_landed in
   let repo_name = Release_io.repo_slug_of manifest_opt in
   let source_commit_ts = Release_io.commit_epoch source_tip in
+  let progress =
+    Release_io.mk_progress ~dry_run:opts.dry_run ~force:opts.progress
+      ~heartbeat_s:(Release_io.resolve_heartbeat_s ()) () in
 
   let try_release attempt =
     let* target_tip = binding (read_tip target snd) in
@@ -439,6 +442,7 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
       ps_no_gh = opts.no_gh;
       ps_no_deploy = opts.no_install;
       ps_remote = opts.remote;
+      ps_skip_verify = opts.skip_verify;
     } in
     let preview_digest = Release.preview_digest_of_scope scope in
     let* () =
@@ -451,43 +455,24 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
           ~computed_digest:preview_digest ~source_commit_ts in
 
     let* (strategy, drift, base_tree, parents, verified_merged) =
-      if is_ancestor target_tip source_tip then
-        Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
-      else
-        let* () =
-          if opts.ff_only || reviewed<>None then
-            cli_error Names.e_not_fast_forward
-              (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                        ("source_tip", json_str source_tip) ])
-              ("Target branch " ^ target ^ " moved ahead of " ^ map_branch ^ " (--ff-only).") 1
-          else Ok () in
-        match Release_io.git_merge_tree ~ours:target_tip ~theirs:source_tip with
-        | Error (`Conflict cs) ->
-            cli_error Names.e_merge_conflict
-              (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                        ("source_tip", json_str source_tip);
-                        ("conflicts", `List (List.map json_str cs)) ])
-              ("In-memory merge of " ^ map_branch ^ " into " ^ target ^ " conflicted; resolve conflicts and retry.") 1
-        | Error (`Git_error detail) ->
-            cli_error Names.e_stale_world
-              (`Assoc [ ("target", json_str target); ("detail", json_str detail) ])
-              "git merge-tree failed while preparing map CAS merge." 1
-        | Ok merged_tree ->
-            let d = match Release_io.git_drifted_files ~source_tip ~target_tip with
-              | Ok drifted -> Release.classify_drift ~quest:None drifted
-              | Error () -> Release.Code in
-            let* verified =
-              if opts.dry_run then Ok "none"
-              else Release_io.verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
-            Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
+      Release_io.prepare_merge_and_verify ~quest:None ~target ~source_label:map_branch
+        ~source_tip ~target_tip ~ff_only:(opts.ff_only || reviewed <> None) ~dry_run:opts.dry_run
+        ~skip_verify:(if reviewed <> None then false else opts.skip_verify) ~attempt ~progress in
 
     let commits = Release_io.commits_since prev_tag source_tip in
+    let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
     let notes =
-      Release.render_map_what_changed
-        ~map_id:slug ~map_title:lm.lm_spec.title ~map_tldr:lm.lm_spec.tldr
-        ~map_path:lm.lm_path
-        ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
-        ~promoted:promoted_summaries ~commit_subjects:commits in
+      let base_notes =
+        Release.render_map_what_changed ~breaking ~clamped
+          ~map_id:slug ~map_title:lm.lm_spec.title ~map_tldr:lm.lm_spec.tldr
+          ~map_path:lm.lm_path
+          ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
+          ~promoted:promoted_summaries ~commit_subjects:commits () in
+      if opts.skip_verify && verified_merged = "skipped" then
+        Release.append_skip_verify_note ~reason:(Option.value opts.reason ~default:"") base_notes
+      else base_notes in
+    let skip_verify_fields =
+      if opts.skip_verify then [ ("skip_verify", `Bool true) ] else [] in
 
     (* Ticket validation only. Stamps use exact blobs from the base tree. *)
     let* promoted_qjs =
@@ -574,7 +559,8 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
         ("preview_digest", json_str preview_digest);
         ("dry_run", `Bool true);
         ("notes", json_str notes.Release.body);
-      ] @ ticket_fields
+      ] @ skip_verify_fields
+        @ ticket_fields
         @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
       Release_io.emit_verdict ~fmt:opts.fmt v;
       Ok 0
@@ -598,6 +584,10 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
       let* () = guard [new_tip] in
       let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
+      progress.Release_io.pr_emit
+        (match tag_opt with
+         | Some t -> Printf.sprintf "cas: updating %s and tagging %s..." target t
+         | None -> Printf.sprintf "cas: updating %s..." target);
       let promotion = Map_store.{source=source_tip;target_branch=target;base_tip=target_tip;
         stamped=new_tip;tag=tag_opt;tag_object=tag_obj_opt;members=promoted;
         bump=Release.bump_to_string bump;release_kind} in
@@ -636,7 +626,7 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
           let reason = match opts.reason with
             | Some r when r <> "" -> r
             | _ -> "release map " ^ slug in
-          let* () = record_promotion ~root ~slug ~claim ~reason ~id ~auth promotion in
+          let* () = record_promotion ~root ~slug ~claim ~reason ~skip_verify:opts.skip_verify ~id ~auth promotion in
           let decider = Store.decider_to_string id.decider in
           let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:new_tip in
           let (ticket_fields, ticket_warnings) =
@@ -646,12 +636,13 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
             | Some t, Some r ->
                 Release_io.push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                   ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
+                  ~progress
             | _ -> Ok None in
           let (released_desks, kept_desks, branch_deleted, warnings) =
             Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
           let* (installed_prefix, pd) =
             Release_io.run_post_tag_deploy ?on_release_deploy ~opts ~target_wts ~tag_opt
-              ~next_ver ~new_tip ~decider () in
+              ~next_ver ~new_tip ~decider ~progress () in
           if pd.pd_status = "failed" then begin
             let v =
               Release_io.deploy_failure_verdict ~tag_opt ~commit:new_tip
@@ -688,7 +679,8 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
             ] @ Release_io.auth_verdict_fields ~id auth @ [
               ("dry_run", `Bool false);
               ("notes", json_str notes.Release.body);
-            ] @ ticket_fields
+            ] @ skip_verify_fields
+              @ ticket_fields
               @ cleanup_fields ~extra_warnings:(clamp_warnings @ ticket_warnings) released_desks kept_desks branch_deleted warnings) in
             Release_io.emit_verdict ~fmt:opts.fmt v;
             Ok 0

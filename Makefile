@@ -37,7 +37,7 @@ lint:
 	./scripts/check-bump
 	./scripts/check-concepts
 	files=$$(./scripts/shell-files) && [ -n "$$files" ] && shellcheck $$files
-	./scripts/check-skills skills .pi/skills .agents/skills .claude/skills
+	$(DUNE_BUILD) src/quest/main.exe && ./bin/bp3 skills check --frontmatter skills .pi/skills .agents/skills .claude/skills
 
 # aliases kept for muscle memory: both are the inner loop
 check-fast: check

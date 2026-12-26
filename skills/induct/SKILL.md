@@ -1,13 +1,21 @@
 ---
 name: induct
-description: "Route /induct to unattended single-quest execution (induct-quest) or one unattended wave of a bp3 quest map (induct-map) by default."
+description: "Route /induct to unattended single-quest execution (induct-quest) or all remaining waves of a bp3 map (induct-map) by default."
 ---
 
 # Induct (router)
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
-Dispatch `/induct [target] [budget]` without duplicating either procedure (unattended no-human rails are the default):
+Dispatch `/induct [target] [budget] [--one-wave] [--skip-verify --reason "<text>"]`: unattended no-human rails are the default.
+Required owner decisions still pause the run. Parse flags separately from
+the target and budget. Both named and sole active maps run **all remaining waves**
+by default. Forward `--one-wave` to `induct-map` only when requested; reject it
+for a single quest. Forward `--skip-verify --reason "<text>"` to `induct-map`
+only when explicitly invoked by the owner on a **named** map with a nonblank
+`--reason` (reject missing/blank `--reason`, omitted map target, single-quest
+targets, or autonomous self-invocation; never inherit across restarts or
+release). Preserve the original budget and single-quest behavior.
 
 | Target | Route |
 |---|---|

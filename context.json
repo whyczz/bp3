@@ -333,7 +333,8 @@
           "bp3 tool",
           "bp3 registry",
           "bp3 log",
-          "bp3 code"
+          "bp3 code",
+          "bp3 taste"
         ],
         "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
         "driven_harnesses": [
@@ -483,6 +484,24 @@
           "who": "owner",
           "owner_words": "I approve read-only bp3 code list, show and\n read as taught, preserving existing code identifiers.",
           "signed": "Read-only `bp3 code` (`list`, `show` and later `read` over registered handoffs), preserving existing `code` identifiers."
+        },
+        {
+          "date": "2026-12-20",
+          "who": "owner",
+          "owner_words": "Yes — sign bp3.evals and run Wave 1",
+          "signed": "Public OCaml library `bp3.evals` in package `bp3` (repo-owned `evals/`, typed `.mli` interfaces, no new third-party runtime dependency or command). Wave 1: `2026-12-19-eval-cases` only. Does not authorize Cap changes, package publication to a registry or a release."
+        },
+        {
+          "date": "2026-12-22",
+          "who": "owner",
+          "owner_words": "Approved bp3.taste library surface; proceed with Wave 1",
+          "signed": "Replace the public OCaml library `bp3.evals` with `bp3.taste` in package `bp3` and move the breaking module paths under `Bp3.Taste`, without an alias. Library only; no CLI or other approvals."
+        },
+        {
+          "date": "2026-12-23",
+          "who": "owner",
+          "owner_words": "Approve bp3 taste list, status, review and compare, provider bindings and wire protocol v1; proceed with Wave 5",
+          "signed": "bp3-taste human map event 222: bp3 taste list, status [repo], review <repo>.<taste> and compare <repo>.<taste>; owner-installed provider bindings and wire protocol v1. No live provider authorization."
         }
       ]
     },
@@ -1746,6 +1765,16 @@
           "severity": "major",
           "enforcement": "design",
           "example": "Pass ~db_path and ~domains explicitly into pure checks instead of reading Sys.getenv_opt or probing globals mid-pipeline"
+        },
+        {
+          "id": "craft.in-process-unit-tests",
+          "scope": "tests",
+          "when": "Adding or expanding tests for domain logic, parsers, FSM transitions, SQLite stores, static skill/doc invariants, or CLI dispatch matrices",
+          "prefer": "Compiled in-process OCaml OUnit2 tests under test/unit/*.ml (running inside dune test with zero subprocess forks, using pure-FS stubs or Bp3_cli.run_captured) and thin <=150-line black-box CLI/git/PTY smoke scripts in test/*.sh",
+          "avoid": "Stuffing edge-case assertion matrices, static markdown grep loops, or hundreds of ./bin/bp3 + jq subprocess forks into test/*.sh or spawning git init inside test/unit/*.ml when a pure-FS stub suffices",
+          "severity": "major",
+          "enforcement": "grader",
+          "example": "Test FSM, SQLite, and CLI edge-case matrices in test/unit/*.ml; keep test/*.sh to a thin binary-boundary smoke fixture"
         }
       ]
     }

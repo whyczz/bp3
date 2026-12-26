@@ -93,9 +93,11 @@ echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "commit bump n
 
 # --- 2. Dry-run & human gate & dirty tree & missing bump ---
 land_one_node "$r1" q-nobump n1 "feat: nobump" "MISSING"
-# Strictly scoped: BP3_DECIDER=human-approved-llm-yolo is rejected by bp3 release (E_HUMAN_REQUIRED)
+# Strictly scoped: BP3_DECIDER=human-approved-llm-yolo and human-lgtm-from-llm-session are rejected by bp3 release (E_HUMAN_REQUIRED)
 if out=$(BP3_DECIDER=human-approved-llm-yolo run_bp3 "$r1" release q-nobump 2>&1); then fail "yolo decider allowed release"; fi
 echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "yolo decider release code: $out"; ok
+if out=$(BP3_DECIDER=human-lgtm-from-llm-session run_bp3 "$r1" release q-nobump 2>&1); then fail "session lgtm decider allowed release"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "session lgtm decider release code: $out"; ok
 if out=$(BP3_DECIDER=human run_bp3 "$r1" release q-nobump 2>&1); then fail "missing bump accepted"; fi
 echo "$out" | jq -e '.error.code == "E_BUMP_MISSING"' >/dev/null || fail "missing bump code: $out"; ok
 
@@ -850,5 +852,327 @@ GIT
   jq -e '.status=="landed"' docs/maps/stamp/map.json >/dev/null
 )
 ok
+# --- 15. Fast version-bump drift (#137) & conditional TTY stderr phase progress (#138) ---
+
+# 15a. Host-mode stacked release after pure VERSION bump skips BP3_RELEASE_VERIFY_CMD=false (drift_kind=doc_only, verified_merged=lint)
+r10="$work/stacked-host-ver"
+make_host_repo "$r10"
+printf '0.5.0\n' > "$r10/VERSION"
+printf 'lint:\n\t@true\n' > "$r10/Makefile"
+git -C "$r10" add VERSION Makefile && git -C "$r10" commit -qm "chore: host VERSION and Makefile lint"
+git -C "$r10" tag -a v0.5.0 -m "v0.5.0"
+base_r10=$(git -C "$r10" rev-parse master)
+
+git -C "$r10" checkout -q -b quest/qh1 "$base_r10"
+land_one_node "$r10" qh1 n1 "feat: qh1" "minor"
+git -C "$r10" checkout -q -b quest/qh2 quest/qh1
+land_one_node "$r10" qh2 n1 "feat: qh2 stacked" "minor"
+git -C "$r10" checkout -q master
+
+out_qh1=$(BP3_DECIDER=human run_bp3 "$r10" release qh1 --no-gh --no-deploy) || fail "qh1 release failed: $out_qh1"
+echo "$out_qh1" | jq -e '.ok == true and .tag == "v0.6.0" and .strategy == "fast_forward"' >/dev/null || fail "qh1 json: $out_qh1"
+[ "$(cat "$r10/VERSION")" = "0.6.0" ] || fail "qh1 VERSION mismatch"
+
+# Stacked qh2: master drifted only by qh1/quest.json (status=landed) + pure VERSION 0.5.0->0.6.0 -> doc_only + fast lint!
+out_qh2=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r10" release qh2 --no-gh --no-deploy 2>"$work/qh2.err") || fail "stacked host VERSION qh2 failed: $out_qh2"
+echo "$out_qh2" | jq -e '.ok == true and .tag == "v0.7.0" and .strategy == "merge" and .drift_kind == "doc_only" and .verified_merged == "lint"' >/dev/null || fail "qh2 json: $out_qh2"
+[ ! -s "$work/qh2.err" ] || fail "non-TTY stderr must emit 0 bytes, got: $(cat "$work/qh2.err")"
+[ "$(cat "$r10/VERSION")" = "0.7.0" ] || fail "qh2 VERSION mismatch"; ok
+
+# Host-mode negative: multi-line/corrupt VERSION drift fails closed to Code (E_VERIFY_FAILED)
+m_r10=$(git -C "$r10" rev-parse master)
+git -C "$r10" checkout -q -b quest/qh3 "$m_r10"
+land_one_node "$r10" qh3 n1 "feat: qh3" "patch"
+git -C "$r10" checkout -q master
+printf '0.7.1\nextra\n' > "$r10/VERSION"
+git -C "$r10" add VERSION && git -C "$r10" commit -qm "chore: corrupt multiline VERSION"
+if out_qh3=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r10" release qh3 --no-gh --no-deploy 2>&1); then fail "corrupt VERSION drift accepted"; fi
+echo "$out_qh3" | jq -e '.error.code == "E_VERIFY_FAILED" and .error.facts.drift_kind == "code"' >/dev/null || fail "corrupt VERSION code: $out_qh3"; ok
+
+# 15b. Self-mode stacked release: pure bp3_version bump -> Doc_only (lint); non-version edit in gitx.ml -> Code (E_VERIFY_FAILED)
+r11="$work/stacked-self-gitx"
+make_host_repo "$r11"
+mkdir -p "$r11/src/quest" "$r11/bin"
+printf '(* header *)\nlet bp3_version = "0.2.0"\nlet helper = 1\n' > "$r11/src/quest/gitx.ml"
+cp "$root/bin/bp3" "$r11/bin/bp3"
+printf 'lint:\n\t@true\n' > "$r11/Makefile"
+git -C "$r11" add . && git -C "$r11" commit -qm "chore: self repo base"
+git -C "$r11" tag -a v0.2.0 -m "v0.2.0"
+base_r11=$(git -C "$r11" rev-parse master)
+
+git -C "$r11" checkout -q -b quest/qs1 "$base_r11"
+land_one_node "$r11" qs1 n1 "feat: qs1" "minor"
+git -C "$r11" checkout -q -b quest/qs2 quest/qs1
+land_one_node "$r11" qs2 n1 "feat: qs2 stacked" "minor"
+git -C "$r11" checkout -q master
+
+out_qs1=$(BP3_DECIDER=human run_bp3 "$r11" release qs1 --no-gh --no-deploy) || fail "qs1 release failed: $out_qs1"
+echo "$out_qs1" | jq -e '.ok == true and .tag == "v0.3.0"' >/dev/null || fail "qs1 json: $out_qs1"
+grep -q 'let bp3_version = "0.3.0"' "$r11/src/quest/gitx.ml" || fail "qs1 gitx.ml not bumped"
+
+# Stacked qs2 skips BP3_RELEASE_VERIFY_CMD=false with drift_kind=doc_only and verified_merged=lint
+out_qs2=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r11" release qs2 --no-gh --no-deploy) || fail "stacked self gitx qs2 failed: $out_qs2"
+echo "$out_qs2" | jq -e '.ok == true and .tag == "v0.4.0" and .strategy == "merge" and .drift_kind == "doc_only" and .verified_merged == "lint"' >/dev/null || fail "qs2 json: $out_qs2"
+grep -q 'let bp3_version = "0.4.0"' "$r11/src/quest/gitx.ml" || fail "qs2 gitx.ml not bumped"; ok
+
+# Non-version edit in src/quest/gitx.ml on master MUST fail closed to Code and trigger E_VERIFY_FAILED
+m_r11=$(git -C "$r11" rev-parse master)
+git -C "$r11" checkout -q -b quest/qs3 "$m_r11"
+land_one_node "$r11" qs3 n1 "feat: qs3" "patch"
+git -C "$r11" checkout -q master
+printf '(* header *)\nlet bp3_version = "0.4.1"\nlet helper = 2\n' > "$r11/src/quest/gitx.ml"
+git -C "$r11" add src/quest/gitx.ml && git -C "$r11" commit -qm "fix: real code change in gitx.ml"
+if out_qs3=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r11" release qs3 --no-gh --no-deploy 2>&1); then fail "non-version gitx.ml edit accepted"; fi
+echo "$out_qs3" | jq -e '.error.code == "E_VERIFY_FAILED" and .error.facts.drift_kind == "code"' >/dev/null || fail "non-version gitx.ml code: $out_qs3"; ok
+
+# 15c. PTY-attached stderr emits phase lines strictly for executed phases while redirected stdout stays pure JSON; --dry-run stays quiet on PTY
+bare_pty="$work/pty-bare.git"
+git init -q --bare "$bare_pty"
+r12="$work/pty-progress"
+make_host_repo "$r12"
+git -C "$r12" remote add origin "https://github.com/whyczz/demo-gh.git"
+git -C "$r12" config "url.$bare_pty.insteadOf" "https://github.com/whyczz/demo-gh.git"
+git -C "$r12" push -q -u origin master
+mkdir -p "$work/gh-state-pty"
+m_r12=$(git -C "$r12" rev-parse master)
+
+# Prepare q-pty-merge (diverged code drift -> verify + cas + publish, no deploy)
+git -C "$r12" checkout -q -b quest/q-pty-merge "$m_r12"
+land_one_node "$r12" q-pty-merge n1 "feat: pty merge" "minor"
+git -C "$r12" checkout -q master
+echo "code drift" > "$r12/drift-code.txt"
+git -C "$r12" add drift-code.txt && git -C "$r12" commit -qm "chore: code drift on master"
+git -C "$r12" push -q origin master
+
+# Helper: run bp3 release with stderr on a real PTY while redirecting stdout to a file.
+run_pty_stderr() { # dir stdout_file args...
+  local d=$1 out_f=$2; shift 2
+  # shellcheck disable=SC2016 # intentional positional args inside sh -c
+  (cd "$d" && BP3_ROOT="$d" script -q /dev/null sh -c 'bin=$1; out=$2; shift 2; "$bin" "$@" >"$out"' _ "$qbin" "$out_f" "$@" </dev/null) | tr -d '\r'
+}
+
+# --dry-run on PTY emits pure JSON and zero progress lines on stderr
+bs=$(printf '\010')
+pty_dry_out="$work/pty-dry.stdout"
+pty_dry_err=$(run_pty_stderr "$r12" "$pty_dry_out" release q-pty-merge --dry-run)
+pty_dry_err=$(printf '%s' "$pty_dry_err" | sed "1s/^\^D${bs}${bs}//")
+jq -e '.ok == true and .dry_run == true' "$pty_dry_out" >/dev/null || fail "PTY dry-run stdout not clean JSON: $(cat "$pty_dry_out")"
+if printf '%s\n' "$pty_dry_err" | grep -qF "bp3 release:"; then
+  fail "PTY --dry-run emitted progress lines on stderr: $pty_dry_err"
+fi; ok
+
+# Real PTY release with merge + verify + GitHub publish + --no-deploy
+pty_m_out="$work/pty-merge.stdout"
+pty_m_err=$(BP3_DECIDER=human BP3_RELEASE_VERIFY_CMD="true" GH_STATE="$work/gh-state-pty" PATH="$work/fakebin:$PATH" \
+  run_pty_stderr "$r12" "$pty_m_out" release q-pty-merge --no-deploy)
+jq -e '.ok == true and .tag == "v0.1.0" and .strategy == "merge" and .verified_merged == "custom" and .release_kind == "github"' "$pty_m_out" >/dev/null || fail "PTY merge stdout not clean JSON: $(cat "$pty_m_out")"
+printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: verify:" || fail "PTY merge stderr missing verify tick: $pty_m_err"
+printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: cas:" || fail "PTY merge stderr missing cas tick: $pty_m_err"
+printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: publish:" || fail "PTY merge stderr missing publish tick: $pty_m_err"
+if printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: deploy:"; then
+  fail "PTY merge --no-deploy emitted phantom deploy tick: $pty_m_err"
+fi; ok
+
+# Real PTY fast-forward release with --no-gh --no-deploy emits ONLY cas (zero verify/publish/deploy ticks)
+land_one_node "$r12" q-pty-ff n1 "feat: pty ff" "patch"
+pty_ff_out="$work/pty-ff.stdout"
+pty_ff_err=$(BP3_DECIDER=human run_pty_stderr "$r12" "$pty_ff_out" release q-pty-ff --no-gh --no-deploy)
+jq -e '.ok == true and .tag == "v0.1.1" and .strategy == "fast_forward"' "$pty_ff_out" >/dev/null || fail "PTY ff stdout not clean JSON: $(cat "$pty_ff_out")"
+printf '%s\n' "$pty_ff_err" | grep -qF "bp3 release: cas:" || fail "PTY ff stderr missing cas tick: $pty_ff_err"
+if printf '%s\n' "$pty_ff_err" | grep -qE "bp3 release: (verify|publish|deploy):"; then
+  fail "PTY ff --no-gh --no-deploy emitted phantom skipped-phase tick: $pty_ff_err"
+fi; ok
+
+# Real PTY --publish-only emits ONLY publish (zero verify/cas/deploy ticks) while stdout stays pure JSON
+pty_po_out="$work/pty-po.stdout"
+pty_po_err=$(BP3_DECIDER=human GH_STATE="$work/gh-state-pty" PATH="$work/fakebin:$PATH" \
+  run_pty_stderr "$r12" "$pty_po_out" release q-pty-ff --publish-only)
+jq -e '.ok == true and .publish_only == true and .tag == "v0.1.1"' "$pty_po_out" >/dev/null || fail "PTY publish-only stdout not clean JSON: $(cat "$pty_po_out")"
+printf '%s\n' "$pty_po_err" | grep -qF "bp3 release: publish:" || fail "PTY publish-only stderr missing publish tick: $pty_po_err"
+if printf '%s\n' "$pty_po_err" | grep -qE "bp3 release: (verify|cas|deploy):"; then
+  fail "PTY publish-only emitted phantom non-publish tick: $pty_po_err"
+fi; ok
+
+# Real PTY self-mode release WITH deploy enabled emits cas + deploy (zero verify/publish ticks)
+mkdir -p "$r11/scripts"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$r11/scripts/install-bp3.sh"
+chmod +x "$r11/scripts/install-bp3.sh"
+git -C "$r11" add scripts/install-bp3.sh && git -C "$r11" commit -qm "chore: stub install script"
+land_one_node "$r11" qs-deploy n1 "feat: deploy tick" "patch"
+pty_dep_out="$work/pty-dep.stdout"
+pty_dep_err=$(BP3_DECIDER=human PREFIX="$work/pty-prefix" BP3_RELEASE_ARTIFACT="$qbin" \
+  run_pty_stderr "$r11" "$pty_dep_out" release qs-deploy --no-gh)
+jq -e '.ok == true and .tag == "v0.4.1" and .deploy_status == "ok"' "$pty_dep_out" >/dev/null || fail "PTY deploy stdout not clean JSON: $(cat "$pty_dep_out")"
+printf '%s\n' "$pty_dep_err" | grep -qF "bp3 release: cas:" || fail "PTY deploy stderr missing cas tick: $pty_dep_err"
+printf '%s\n' "$pty_dep_err" | grep -qF "bp3 release: deploy:" || fail "PTY deploy stderr missing deploy tick: $pty_dep_err"
+if printf '%s\n' "$pty_dep_err" | grep -qE "bp3 release: (verify|publish):"; then
+  fail "PTY deploy emitted phantom verify/publish tick: $pty_dep_err"
+fi; ok
+
+# 15d. Piped non-TTY --progress streams flushed phase + elapsed heartbeat BEFORE child exits (#153),
+#      preserves silent default non-TTY and silent --dry-run --progress, never leaks raw child output.
+r12p="$work/piped-progress"
+make_host_repo "$r12p"
+
+# Help documents --progress with a Pi example
+help_out=$(run_bp3 "$r12p" release --help)
+printf '%s\n' "$help_out" | grep -qF -- "--progress" || fail "release --help missing --progress"
+printf '%s\n' "$help_out" | grep -qF "Pi example:" || fail "release --help missing Pi example"; ok
+
+# Prepare slow verification script gated by a sentinel file so we prove live observability BEFORE exit
+cat > "$work/slow-verify.sh" <<'EOF'
+#!/bin/sh
+echo "RAW_SECRET_CHILD_LOG=hunter2"
+echo "RAW_SECRET_STDERR=topsecret" >&2
+touch "$VERIFY_STARTED"
+i=0
+while [ ! -f "$VERIFY_GO" ] && [ "$i" -lt 200 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+rc=$(cat "$VERIFY_EXIT" 2>/dev/null || echo 0)
+exit "$rc"
+EOF
+chmod +x "$work/slow-verify.sh"
+
+# Helper: build a diverged quest on r12p that triggers code-drift verification
+prep_diverged_quest() {
+  local qname=$1 base_sha
+  base_sha=$(git -C "$r12p" rev-parse master)
+  git -C "$r12p" checkout -q -b "quest/$qname" "$base_sha"
+  land_one_node "$r12p" "$qname" n1 "feat: $qname" "patch"
+  git -C "$r12p" checkout -q master
+  echo "drift-$qname" > "$r12p/drift-$qname.txt"
+  git -C "$r12p" add "drift-$qname.txt" && git -C "$r12p" commit -qm "chore: drift $qname"
+}
+
+prep_diverged_quest q-pipe-prog
+
+# --dry-run --progress emits 0 bytes on piped stderr (and PTY stderr)
+dry_prog_out="$work/dry-prog.out"; dry_prog_err="$work/dry-prog.err"
+(cd "$r12p" && BP3_ROOT="$r12p" "$qbin" release q-pipe-prog --dry-run --progress >"$dry_prog_out" 2>"$dry_prog_err" </dev/null)
+jq -e '.ok == true and .dry_run == true' "$dry_prog_out" >/dev/null || fail "dry-run --progress stdout invalid: $(cat "$dry_prog_out")"
+[ ! -s "$dry_prog_err" ] || fail "piped --dry-run --progress emitted stderr: $(cat "$dry_prog_err")"
+# preview_digest matches with and without --progress
+dry_plain_out="$work/dry-plain.out"
+(cd "$r12p" && BP3_ROOT="$r12p" "$qbin" release q-pipe-prog --dry-run >"$dry_plain_out" 2>/dev/null </dev/null)
+d_plain=$(jq -r '.preview_digest' "$dry_plain_out")
+d_prog=$(jq -r '.preview_digest' "$dry_prog_out")
+[ "$d_plain" = "$d_prog" ] || fail "preview_digest changed with --progress: $d_plain vs $d_prog"; ok
+
+# Piped --progress on slow verify: observe BOTH phase update AND elapsed heartbeat BEFORE child finishes
+v_started="$work/v1.started"; v_go="$work/v1.go"; v_exit="$work/v1.exit"
+p_out="$work/pipe-prog.out"; p_err="$work/pipe-prog.err"
+rm -f "$v_started" "$v_go" "$v_exit" "$p_out" "$p_err"
+(cd "$r12p" && BP3_ROOT="$r12p" BP3_DECIDER=human BP3_RELEASE_HEARTBEAT_S=0.2 \
+  VERIFY_STARTED="$v_started" VERIFY_GO="$v_go" VERIFY_EXIT="$v_exit" \
+  BP3_RELEASE_VERIFY_CMD="sh $work/slow-verify.sh" \
+  "$qbin" release q-pipe-prog --no-gh --no-deploy --progress >"$p_out" 2>"$p_err" </dev/null) &
+rel_pid=$!
+
+seen_hb=0
+for _ in $(seq 1 80); do
+  if [ -f "$p_err" ] \
+     && grep -qF "bp3 release: verify: running custom (drift=code)..." "$p_err" \
+     && grep -qE "bp3 release: verify: custom still running, elapsed [0-9]+s" "$p_err"; then
+    seen_hb=1
+    break
+  fi
+  sleep 0.05
+done
+# Verify child is STILL blocked (sentinel not created yet) when heartbeat was observed
+[ "$seen_hb" -eq 1 ] || { touch "$v_go"; wait "$rel_pid" || true; fail "heartbeat not observed before child exit; stderr=$(cat "$p_err" 2>/dev/null)"; }
+[ ! -f "$v_go" ] || fail "sentinel unexpectedly present"
+echo 0 > "$v_exit"
+touch "$v_go"
+wait "$rel_pid" || fail "piped --progress release failed; stdout=$(cat "$p_out") stderr=$(cat "$p_err")"
+jq -e '.ok == true and .tag == "v0.0.1" and .verified_merged == "custom"' "$p_out" >/dev/null || fail "piped --progress stdout not single JSON: $(cat "$p_out")"
+grep -qF "bp3 release: cas:" "$p_err" || fail "piped --progress missing cas tick: $(cat "$p_err")"
+if grep -qE "RAW_SECRET_CHILD_LOG|RAW_SECRET_STDERR|hunter2|topsecret|slow-verify\.sh" "$p_err"; then
+  fail "piped --progress leaked raw child output or verify command to stderr: $(cat "$p_err")"
+fi; ok
+
+# Failure path with --progress: heartbeat observed before failing exit, stops cleanly, stdout stays single E_VERIFY_FAILED JSON
+prep_diverged_quest q-pipe-fail
+v2_started="$work/v2.started"; v2_go="$work/v2.go"; v2_exit="$work/v2.exit"
+pf_out="$work/pipe-fail.out"; pf_err="$work/pipe-fail.err"
+rm -f "$v2_started" "$v2_go" "$v2_exit" "$pf_out" "$pf_err"
+(cd "$r12p" && BP3_ROOT="$r12p" BP3_DECIDER=human BP3_RELEASE_HEARTBEAT_S=0.2 \
+  VERIFY_STARTED="$v2_started" VERIFY_GO="$v2_go" VERIFY_EXIT="$v2_exit" \
+  BP3_RELEASE_VERIFY_CMD="sh $work/slow-verify.sh" \
+  "$qbin" release q-pipe-fail --no-gh --no-deploy --progress >"$pf_out" 2>"$pf_err" </dev/null) &
+rel_fail_pid=$!
+
+seen_fail_hb=0
+for _ in $(seq 1 80); do
+  if [ -f "$pf_err" ] && grep -qE "bp3 release: verify: custom still running, elapsed [0-9]+s" "$pf_err"; then
+    seen_fail_hb=1
+    break
+  fi
+  sleep 0.05
+done
+[ "$seen_fail_hb" -eq 1 ] || { echo 1 > "$v2_exit"; touch "$v2_go"; wait "$rel_fail_pid" || true; fail "fail-path heartbeat not observed before exit"; }
+echo 1 > "$v2_exit"
+touch "$v2_go"
+fail_rc=0; wait "$rel_fail_pid" || fail_rc=$?
+[ "$fail_rc" -eq 1 ] || fail "expected exit 1 on failed verify, got $fail_rc"
+jq -e '.ok == false and .error.code == "E_VERIFY_FAILED"' "$pf_out" >/dev/null || fail "fail-path stdout not E_VERIFY_FAILED JSON: $(cat "$pf_out")"
+if grep -qE "RAW_SECRET_CHILD_LOG|hunter2" "$pf_err"; then
+  fail "fail-path leaked raw child output to stderr: $(cat "$pf_err")"
+fi; ok
+
+# Default non-TTY without --progress emits 0 bytes on stderr even with slow verify
+ps_out="$work/pipe-silent.out"; ps_err="$work/pipe-silent.err"
+(cd "$r12p" && BP3_ROOT="$r12p" BP3_DECIDER=human BP3_RELEASE_HEARTBEAT_S=0.2 \
+  BP3_RELEASE_VERIFY_CMD="sleep 0.35" \
+  "$qbin" release q-pipe-fail --no-gh --no-deploy >"$ps_out" 2>"$ps_err" </dev/null)
+jq -e '.ok == true and .tag == "v0.0.2"' "$ps_out" >/dev/null || fail "default silent piped release stdout invalid: $(cat "$ps_out")"
+[ ! -s "$ps_err" ] || fail "default non-TTY release emitted stderr without --progress: $(cat "$ps_err")"; ok
+
+# --- 16. Alpha MOVE FAST verb-removal fixture (#136): major->minor clamp + ## Breaking changes vs unchanged beta/prod ---
+r13="$work/alpha-move-fast"
+make_host_repo "$r13"
+printf '{"version":1,"repo":"alpha-fx","lifecycle":"alpha","execution":{"gate":"true"}}\n' > "$r13/backpack.json"
+printf '0.1.0\n' > "$r13/VERSION"
+git -C "$r13" add backpack.json VERSION && git -C "$r13" commit -qm "chore: alpha backpack and VERSION"
+git -C "$r13" tag -a v0.1.0 -m "v0.1.0"
+
+# Alpha verb-removal quest: declared bump=major, NO blast_radius, NO compat shim -> ships in 1 authorized release
+mkdir -p "$r13/docs/quests/q-drop-verb"
+cat > "$r13/docs/quests/q-drop-verb/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-drop-verb", "status": "proposed", "date": "2026-12-18",
+  "title": "Remove legacy CLI verb", "tldr": "Drop deprecated verb cleanly with zero compat shim.",
+  "bump": "major",
+  "chapters": {"nodes": [{"id": "n1", "title": "drop-verb", "tldr": "Remove legacy verb directly without shim.", "kind": "direct", "intent": "remove verb", "output": "work.txt",
+    "acceptance": {"objective": "verb removed", "prove_by": ["true"], "done_when": "green"}}]}
+}
+EOF
+git -C "$r13" add docs/quests/q-drop-verb/ && git -C "$r13" commit -qm "docs: frame q-drop-verb"
+run_bp3 "$r13" q c q-drop-verb --file docs/quests/q-drop-verb/quest.json >/dev/null
+printf 'verb removed\n' > "$r13/work.txt"
+git -C "$r13" add work.txt && git -C "$r13" commit -qm "feat!: remove legacy CLI verb"
+drop_sha=$(git -C "$r13" rev-parse HEAD)
+run_bp3 "$r13" q q-drop-verb n n1 e handoff --commit "$drop_sha" --reason "removed verb" >/dev/null
+out_alpha=$(BP3_DECIDER=human run_bp3 "$r13" release q-drop-verb --no-gh --no-deploy) || fail "alpha verb-removal release failed: $out_alpha"
+echo "$out_alpha" | jq -e '.ok == true and .lifecycle == "alpha" and .declared_bump == "major" and .bump == "minor" and .tag == "v0.2.0" and (.warnings | any(.code == "W_PRE_PROD_MAJOR_CLAMPED"))' >/dev/null || fail "alpha verb-removal json: $out_alpha"
+alpha_notes=$(echo "$out_alpha" | jq -r .notes)
+printf '%s\n' "$alpha_notes" | grep -qF "## Breaking changes" || fail "alpha notes missing Breaking changes: $alpha_notes"
+printf '%s\n' "$alpha_notes" | grep -qF "clamped to minor under pre-prod lifecycle" || fail "alpha notes missing clamp detail: $alpha_notes"
+awk '/^## Breaking changes$/{b=NR} /^## What changed$/{w=NR} END{exit !(b>0 && w>0 && b<w)}' <<< "$alpha_notes" || fail "Breaking changes must precede What changed: $alpha_notes"
+# Minor alpha quest omits ## Breaking changes
+land_one_node "$r13" q-minor-alpha n1 "feat: small polish" "minor"
+out_alpha_minor=$(BP3_DECIDER=human run_bp3 "$r13" release q-minor-alpha --no-gh --no-deploy) || fail "alpha minor release failed: $out_alpha_minor"
+echo "$out_alpha_minor" | jq -e '.ok == true and .tag == "v0.3.0" and (.notes | contains("## Breaking changes") | not)' >/dev/null || fail "alpha minor should omit Breaking changes: $out_alpha_minor"
+# Prod major quest keeps major bump (0 clamp warning) and still emits ## Breaking changes
+printf '{"version":1,"repo":"prod-fx","lifecycle":"prod","execution":{"gate":"true"}}\n' > "$r13/backpack.json"
+git -C "$r13" add backpack.json && git -C "$r13" commit -qm "chore: switch to prod lifecycle"
+land_one_node "$r13" q-prod-major n1 "feat!: prod breaking change" "major"
+out_prod_major=$(BP3_DECIDER=human run_bp3 "$r13" release q-prod-major --no-gh --no-deploy) || fail "prod major release failed: $out_prod_major"
+echo "$out_prod_major" | jq -e '.ok == true and .lifecycle == "prod" and .declared_bump == "major" and .bump == "major" and .tag == "v1.0.0" and ((.warnings // []) | any(.code == "W_PRE_PROD_MAJOR_CLAMPED") | not)' >/dev/null || fail "prod major json: $out_prod_major"
+prod_notes=$(echo "$out_prod_major" | jq -r .notes)
+printf '%s\n' "$prod_notes" | grep -qF "## Breaking changes" || fail "prod major notes missing Breaking changes: $prod_notes"
+if printf '%s\n' "$prod_notes" | grep -qF "clamped to minor"; then fail "prod major notes must not mention clamp: $prod_notes"; fi
+awk '/^## Breaking changes$/{b=NR} /^## What changed$/{w=NR} END{exit !(b>0 && w>0 && b<w)}' <<< "$prod_notes" || fail "prod Breaking changes must precede What changed: $prod_notes"; ok
 
 echo "release-door tests: ok ($checks checks)"

@@ -853,6 +853,46 @@ let case_map_events_fold_unlock_and_merge_drift _ =
   assert_bool "W_MAP_MERGE_DRIFT emitted for unverified merge sha"
     (List.exists (fun (d : Quest_map.diag) -> d.d_code = "W_MAP_MERGE_DRIFT") wp1.wp_warnings)
 
+let case_desk_merge_in_progress_blocks_ready_for_gate _ =
+  let spec = must_parse {|{
+    "version": 1, "id": "m-mip", "title": "MIP", "tldr": "t", "context": "c", "status": "proposed",
+    "tracks": [{"id": "t1", "title": "T1"}],
+    "quests": [{"slug": "q1", "track": "t1", "summary": "s", "owns": ["src/**"]}]
+  }|} in
+  let events = [
+    mk_ev ~id:1 ~edge:"start" ~wave:1 ();
+    mk_ev ~id:2 ~edge:"quest_merged" ~wave:1 ~quest:"q1" ~sha:"sha1" ();
+  ] in
+  let base_facts = {
+    Quest_map.empty_facts with
+    lf_quest_states = [ ("q1", Quest_map.Landed_in_map) ];
+    lf_map_branch = Some "map/m-mip";
+    lf_runtime_status = Some Quest_map.Map_active;
+    lf_current_wave = Some 1;
+    lf_map_events = events;
+    lf_merge_verified = [ ("sha1", true) ];
+  } in
+  let dm = {
+    Quest_map.dm_desk = "/tmp/desk-m-mip";
+    dm_head = Some "aaaa11112222";
+    dm_merge_head = "bbbb333344445555";
+    dm_unmerged_files = [ "src/learning/dune"; "src/cli/dispatch.ml" ];
+  } in
+  let wp_blocked = Quest_map.wave_plan spec { base_facts with lf_desk_merge = Some dm } in
+  assert_bool "merge_in_progress blocks ready_for_gate" (not wp_blocked.wp_ready_for_gate);
+  let j_blocked = Quest_map.wave_plan_json wp_blocked in
+  let mip = Yojson.Safe.Util.(j_blocked |> member "merge_in_progress") in
+  assert_equal ~printer:Fun.id "/tmp/desk-m-mip" Yojson.Safe.Util.(mip |> member "desk" |> to_string);
+  assert_equal ~printer:Fun.id "bbbb333344445555" Yojson.Safe.Util.(mip |> member "merge_head" |> to_string);
+  assert_equal [ "src/learning/dune"; "src/cli/dispatch.ml" ]
+    Yojson.Safe.Util.(mip |> member "unmerged_files" |> to_list |> List.map to_string);
+  let tbl = Quest_map.render_table_wave wp_blocked in
+  assert_bool "table renders merge_in_progress" (contains_sub ~sub:"merge_in_progress:" tbl);
+  assert_bool "table lists unmerged file" (contains_sub ~sub:"src/learning/dune" tbl);
+  let wp_clean = Quest_map.wave_plan spec base_facts in
+  assert_bool "clean desk restores ready_for_gate" wp_clean.wp_ready_for_gate;
+  assert_equal `Null Yojson.Safe.Util.(Quest_map.wave_plan_json wp_clean |> member "merge_in_progress")
+
 let law_unlock_iff_launchable_manual =
   QCheck2.Test.make ~count:150 ~name:"law_unlock_iff_launchable_manual"
     QCheck2.Gen.(pair bool bool)
@@ -1430,6 +1470,712 @@ let case_assembled _ =
   let approval = {feedback with merge="ma";tip=None;parents=[]} in
   assert_bool "commitless approval" (eligible ~head:"ma"
     ~receipt:(Some {proof with checked="ma"}) [a;approval])
+(* ---------- Migrated test/map.sh CLI/SQLite matrices via Bp3_cli (0 forks) ---------- *)
+
+let rec mkdir_p p =
+  if p = "" || p = "/" || p = "." || (try Sys.is_directory p with Sys_error _ -> false) then ()
+  else begin
+    mkdir_p (Filename.dirname p);
+    try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let rec rm_rf p =
+  if not (Sys.file_exists p) then ()
+  else
+    let is_d = try (Unix.lstat p).Unix.st_kind = Unix.S_DIR with Unix.Unix_error _ -> false in
+    if is_d then begin
+      (try Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p) with Sys_error _ -> ());
+      (try Unix.rmdir p with Unix.Unix_error _ -> ())
+    end else
+      (try Unix.unlink p with Unix.Unix_error _ -> ())
+
+let write_file p s =
+  mkdir_p (Filename.dirname p);
+  let oc = open_out_bin p in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc s)
+
+let with_tmp_dir prefix f =
+  let d = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.int 1_000_000)) in
+  mkdir_p d;
+  Fun.protect ~finally:(fun () -> rm_rf d) (fun () -> f d)
+
+let mk_stub_repo dir =
+  mkdir_p (Filename.concat dir ".git/objects");
+  write_file (Filename.concat dir ".git/HEAD") "ref: refs/heads/master\n";
+  write_file (Filename.concat dir "plans/default.yaml")
+    "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\nland: auto\n"
+
+let mk_quest_json ?(status = "proposed") ?(bump = "minor") slug =
+  Printf.sprintf
+    {|{"version":1,"quest":"%s","status":"%s","date":"2026-11-30","title":"%s","tldr":"t","bump":"%s","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+    slug status slug bump
+
+let err_code s =
+  Yojson.Safe.Util.(Yojson.Safe.from_string s |> member "error" |> member "code" |> to_string)
+
+let case_bp3_cli_map_fsm_and_check_matrix _ =
+  with_tmp_dir "bp3-map-unit" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let db = Filename.concat work "bp3.sqlite" in
+      ignore (Grade_fixture.init_git_repo ~repo_name:"map-fx" repo);
+      write_file (Filename.concat repo "backpack.json") {|{"version":1,"repo":"map-fx","lifecycle":"alpha"}|};
+      write_file (Filename.concat repo "docs/quests/q-ext/quest.json") (mk_quest_json ~status:"landed" "q-ext");
+      List.iter (fun q -> write_file (Filename.concat repo (Printf.sprintf "docs/quests/%s/quest.json" q)) (mk_quest_json q))
+        [ "q1"; "q2"; "q-manual"; "q-human"; "q3" ];
+      write_file (Filename.concat repo "docs/icebox/2026-11-30-ice.json")
+        {|{"version":1,"slug":"2026-11-30-ice","status":"frozen","date":"2026-11-30","promoted":null,"title":"ice"}|};
+      let demo_map = {|{
+        "version": 1, "id": "demo", "title": "Demo Map",
+        "tldr": "Two waves plus manual, human-actor, planned, and icebox.",
+        "context": "CLI FSM matrix.", "status": "proposed", "overlap_files": ["README.md"],
+        "tracks": [{"id": "core", "title": "Track 0"}, {"id": "ops", "title": "Track 1"}],
+        "quests": [
+          {"slug": "q1", "label": "0.1", "track": "core", "summary": "Core", "depends_on": ["q-ext"], "owns": ["src/core/**", "README.md"]},
+          {"slug": "q2", "label": "1.1", "track": "ops", "summary": "Ops", "depends_on": [], "owns": ["src/ops/**", "README.md"]},
+          {"slug": "q-manual", "label": "1.0", "track": "ops", "manual": true, "summary": "HW", "depends_on": [], "owns": ["MINI.md"]},
+          {"slug": "q-human", "label": "1.2", "track": "ops", "summary": "AV", "depends_on": [], "owns": ["AV.md"]},
+          {"slug": "q-planned", "label": "1.3", "track": "ops", "summary": "Future", "depends_on": [], "owns": ["src/future/**"]},
+          {"slug": "q3", "label": "0.2", "track": "core", "summary": "Follow", "depends_on": ["q1", "q-human"], "owns": ["src/app/**"]},
+          {"slug": "q-ice", "label": "2.0", "track": "ops", "summary": "Ice", "depends_on": ["q3"], "owns": [], "icebox": ["docs/icebox/2026-11-30-ice.json"], "trigger": "disk > 10GB"}
+        ]
+      }|} in
+      write_file (Filename.concat repo "docs/maps/demo/map.json") demo_map;
+      ignore (Grade_fixture.git_commit_all repo "add demo map");
+      let run ?(extra = []) argv =
+        Bp3_cli.run_captured ~cwd:repo ~env:(extra @ [ ("BP3_ROOT", repo); ("BP3_DB", db) ]) argv in
+      (* Before start: zero-arg map r refuses E_NOT_FOUND *)
+      let r0 = run [ "map"; "r" ] in
+      assert_equal 2 r0.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_FOUND" (err_code r0.stdout);
+      (* map start activates in SQLite, idempotent, leaves map.json proposed *)
+      let rs1 = run [ "map"; "start"; "demo" ] in
+      assert_equal 0 rs1.exit_code;
+      let j1 = Yojson.Safe.from_string rs1.stdout in
+      assert_equal "active" Yojson.Safe.Util.(j1 |> member "status" |> to_string);
+      assert_equal false Yojson.Safe.Util.(j1 |> member "idempotent" |> to_bool);
+      let rs2 = run [ "map"; "start"; "demo" ] in
+      assert_equal 0 rs2.exit_code;
+      assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string rs2.stdout |> member "idempotent" |> to_bool);
+      (* list / ls / r / read / table / diagram *)
+      assert_equal 0 (run [ "map"; "list" ]).exit_code;
+      assert_equal 0 (run [ "map"; "ls" ]).exit_code;
+      assert_equal ~printer:Fun.id "demo" (String.trim (run [ "map"; "list"; "--format=list" ]).stdout);
+      assert_bool "list table" (contains_sub ~sub:"demo" (run [ "map"; "list"; "--format"; "table" ]).stdout);
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (err_code r.stdout))
+        [ [ "map"; "list"; "--format=json"; "--format"; "table" ];
+          [ "map"; "r"; "demo"; "--format=list" ];
+          [ "map"; "r"; "demo"; "--format"; "json"; "--format=table" ];
+          [ "map"; "check"; "demo"; "--format"; "list" ];
+          [ "map"; "wave"; "demo"; "--format=list" ];
+          [ "map"; "diagram"; "demo"; "--format"; "list" ];
+          [ "release"; "--map"; "demo"; "--dry-run"; "--format=list" ];
+          [ "release"; "--map"; "demo"; "--dry-run"; "--format"; "json"; "--format=table" ] ];
+      let rr = run [ "map"; "r" ] in
+      assert_equal 0 rr.exit_code;
+      let jrr = Yojson.Safe.from_string rr.stdout in
+      assert_equal `Null Yojson.Safe.Util.(jrr |> member "map" |> member "shared_context");
+      assert_equal 0 (run [ "map"; "read" ]).exit_code;
+      assert_bool "r table" (contains_sub ~sub:"q1" (run [ "map"; "r"; "--format"; "table" ]).stdout);
+      assert_bool "diagram ascii" (contains_sub ~sub:"map demo diagram" (run [ "map"; "diagram"; "demo"; "--format"; "ascii" ]).stdout);
+      assert_bool "diagram mermaid" (contains_sub ~sub:"graph LR" (run [ "map"; "diagram"; "demo"; "--format"; "mermaid" ]).stdout);
+      let rdj = run [ "map"; "diagram"; "demo"; "--format"; "json" ] in
+      assert_equal 0 rdj.exit_code;
+      assert_equal [] Yojson.Safe.Util.(Yojson.Safe.from_string rdj.stdout |> member "shared_diagrams" |> to_list);
+      (* check & wave + unlock human guard *)
+      assert_equal 0 (run [ "map"; "check" ]).exit_code;
+      let rw = run [ "map"; "wave" ] in
+      assert_equal 0 rw.exit_code;
+      let jw = Yojson.Safe.from_string rw.stdout in
+      let slugs k = Yojson.Safe.Util.(jw |> member k |> to_list |> List.map (fun x -> x |> member "slug" |> to_string)) in
+      assert_equal [ "q-human"; "q1"; "q2" ] (slugs "launchable");
+      assert_equal [ "q-manual" ] (slugs "manual_ready");
+      let ru_bad = run [ "map"; "unlock"; "demo"; "--quest"; "q-manual"; "--reason"; "ready" ] in
+      assert_equal 1 ru_bad.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code ru_bad.stdout);
+      let ru_ok = run ~extra:[ ("BP3_DECIDER", "human") ] [ "map"; "unlock"; "demo"; "--quest"; "q-manual"; "--reason"; "hw up" ] in
+      assert_equal 0 ru_ok.exit_code;
+      let jw2 = Yojson.Safe.from_string (run [ "map"; "wave"; "demo" ]).stdout in
+      assert_equal [] Yojson.Safe.Util.(jw2 |> member "manual_ready" |> to_list);
+      (* Ambiguous active maps -> E_AMBIGUOUS_MAP; cancel is terminal *)
+      write_file (Filename.concat repo "docs/maps/demo2/map.json")
+        (Str.global_replace (Str.regexp_string "\"id\": \"demo\"") "\"id\": \"demo2\"" demo_map);
+      ignore (Grade_fixture.git_commit_all repo "add demo2 map");
+      assert_equal 0 (run [ "map"; "start"; "demo2" ]).exit_code;
+      let ramb = run [ "map"; "r" ] in
+      assert_equal 2 ramb.exit_code;
+      assert_equal ~printer:Fun.id "E_AMBIGUOUS_MAP" (err_code ramb.stdout);
+      assert_equal 0 (run [ "map"; "r"; "demo" ]).exit_code;
+      assert_equal 0 (run [ "map"; "cancel"; "demo2"; "--reason"; "drop" ]).exit_code;
+      let rres = run [ "map"; "start"; "demo2" ] in
+      assert_equal 1 rres.exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (err_code rres.stdout);
+      rm_rf (Filename.concat repo "docs/maps/demo2");
+      (* --partial removed (E_USAGE exit 2); release --map without human -> E_HUMAN_REQUIRED *)
+      let rpart = run ~extra:[ ("BP3_DECIDER", "human") ] [ "release"; "--map"; "demo"; "--partial"; "--no-gh" ] in
+      assert_equal 2 rpart.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code rpart.stdout);
+      let rnoh = run [ "release"; "--map"; "demo"; "--no-gh" ] in
+      assert_equal 1 rnoh.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code rnoh.stdout);
+      (* Same-wave owns overlap outside overlap_files -> E_OWNS_OVERLAP on check & wave *)
+      write_file (Filename.concat repo "docs/maps/demo/map.json")
+        (Str.global_replace (Str.regexp_string "\"src/ops/**\"") "\"src/ops/**\", \"src/core/types.ml\"" demo_map);
+      let rov_c = run [ "map"; "check"; "demo" ] in
+      assert_equal 1 rov_c.exit_code;
+      assert_bool "check overlap" (contains_sub ~sub:"E_OWNS_OVERLAP" rov_c.stdout);
+      let rov_w = run [ "map"; "wave"; "demo" ] in
+      assert_equal 1 rov_w.exit_code;
+      assert_bool "wave overlap" (contains_sub ~sub:"E_OWNS_OVERLAP" rov_w.stdout);
+      write_file (Filename.concat repo "docs/maps/demo/map.json") demo_map;
+      (* Blocked quest starves downstream & guards map cancel with E_HUMAN_REQUIRED *)
+      assert_equal 0 (run [ "q"; "c"; "--file"; "docs/quests/q1/quest.json" ]).exit_code;
+      assert_equal 0 (run [ "q"; "q1"; "n"; "n1"; "e"; "block"; "--reason"; "wait" ]).exit_code;
+      let rcan_blk = run [ "map"; "cancel"; "demo"; "--reason"; "abort" ] in
+      assert_equal 1 rcan_blk.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code rcan_blk.stdout);
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human") ] [ "q"; "q1"; "n"; "n1"; "e"; "resume"; "--reason"; "go" ]).exit_code;
+      (* W_ICEBOX_PROMOTED + --fast parity + --fast refusal on non-reads *)
+      write_file (Filename.concat repo "docs/icebox/2026-11-30-ice.json")
+        {|{"version":1,"slug":"2026-11-30-ice","status":"promoted","date":"2026-11-30","promoted":"docs/quests/q-ice/quest.json","title":"ice"}|};
+      assert_bool "W_ICEBOX_PROMOTED" (contains_sub ~sub:"W_ICEBOX_PROMOTED" (run [ "map"; "check"; "demo" ]).stdout);
+      let rfast = run [ "map"; "r"; "demo"; "--fast" ] in
+      assert_equal 0 rfast.exit_code;
+      assert_equal [] Yojson.Safe.Util.(Yojson.Safe.from_string rfast.stdout |> member "warnings" |> to_list);
+      assert_equal (run [ "map"; "r"; "demo"; "--format"; "table" ]).stdout
+        (run [ "map"; "r"; "demo"; "--format"; "table"; "--fast" ]).stdout;
+      List.iter (fun args ->
+          let r = run ("map" :: args) in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (err_code r.stdout))
+        [ [ "r"; "demo"; "--fast"; "--fast" ]; [ "check"; "demo"; "--fast" ];
+          [ "wave"; "demo"; "--fast" ]; [ "diagram"; "demo"; "--fast" ]; [ "list"; "--fast" ] ];
+      (* --file check with reordered keys matches canonical graph_digest + refusals *)
+      let copy_path = "docs/maps/demo/map.red-ink.json" in
+      write_file (Filename.concat repo copy_path) demo_map;
+      let ck_co = Yojson.Safe.from_string (run [ "map"; "check"; "demo" ]).stdout in
+      let ck_fi = Yojson.Safe.from_string (run [ "map"; "check"; "demo"; "--file"; copy_path ]).stdout in
+      let dig j = Yojson.Safe.Util.(j |> member "graph_digest" |> to_string) in
+      assert_equal ~printer:Fun.id (dig ck_co) (dig ck_fi);
+      assert_equal 0 (run [ "map"; "check"; "--file"; copy_path ]).exit_code;
+      assert_equal 2 (run [ "map"; "check"; "demo"; "--branch"; "master"; "--file"; copy_path ]).exit_code;
+      assert_equal 1 (run [ "map"; "check"; "wrong-slug"; "--file"; copy_path ]).exit_code;
+      assert_equal 2 (run [ "map"; "check"; "demo"; "--file"; "docs/maps/demo/missing.json" ]).exit_code)
+
+let case_bp3_cli_map_shared_context_lifecycle_and_xrepo _ =
+  with_tmp_dir "bp3-map-sc-unit" (fun work ->
+      let db = Filename.concat work "bp3.sqlite" in
+      (* 1. Lifecycle override + blast_radius enforcement in prod repo *)
+      let lcrepo = Filename.concat work "lc" in
+      mk_stub_repo lcrepo;
+      write_file (Filename.concat lcrepo "backpack.json") {|{"version":1,"repo":"lc-fx","lifecycle":"prod"}|};
+      write_file (Filename.concat lcrepo "docs/quests/lq1/quest.json") (mk_quest_json "lq1");
+      write_file (Filename.concat lcrepo "docs/maps/lc-alpha/map.json")
+        {|{"version":1,"id":"lc-alpha","title":"A","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha","tracks":[{"id":"c","title":"C"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}|};
+      write_file (Filename.concat lcrepo "docs/maps/lc-beta/map.json")
+        {|{"version":1,"id":"lc-beta","title":"B","tldr":"t","context":"c","status":"proposed","lifecycle":"beta","tracks":[{"id":"c","title":"C"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}|};
+      let run_lc argv = Bp3_cli.run_captured ~cwd:lcrepo ~env:[ ("BP3_ROOT", lcrepo); ("BP3_DB", db) ] argv in
+      let r_la = run_lc [ "map"; "r"; "lc-alpha" ] in
+      assert_equal 0 r_la.exit_code;
+      assert_equal "alpha" Yojson.Safe.Util.(Yojson.Safe.from_string r_la.stdout |> member "effective_lifecycle" |> to_string);
+      assert_equal "map" Yojson.Safe.Util.(Yojson.Safe.from_string r_la.stdout |> member "lifecycle_source" |> to_string);
+      assert_bool "diagram lifecycle tag" (contains_sub ~sub:"lifecycle:alpha(map)" (run_lc [ "map"; "diagram"; "lc-alpha"; "--format"; "ascii" ]).stdout);
+      assert_equal 0 (run_lc [ "map"; "check"; "lc-alpha" ]).exit_code;
+      let r_lb = run_lc [ "map"; "check"; "lc-beta" ] in
+      assert_equal 1 r_lb.exit_code;
+      assert_bool "lc-beta requires blast_radius" (contains_sub ~sub:"E_INVALID_SPEC" r_lb.stdout);
+      (* 2. shared_context valid renderers + invalid shape refusals *)
+      let sc_base = {|{
+        "version":1,"id":"sc-demo","title":"SC","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha",
+        "shared_context":{"prose":"OSI layers.","diagrams":[{"title":"Stack","format":"ascii","lines":["L3","  L2","L1"]}],"metadata":{"lifecycle":"alpha","pipelines":[{"a":1},{"b":2}]}},
+        "tracks":[{"id":"c","title":"C"}],"quests":[{"slug":"lq1","track":"c","summary":"s","owns":["src/**"]}]
+      }|} in
+      write_file (Filename.concat lcrepo "docs/maps/sc-demo/map.json") sc_base;
+      assert_equal 0 (run_lc [ "map"; "check"; "sc-demo" ]).exit_code;
+      let sc_tbl = (run_lc [ "map"; "r"; "sc-demo"; "--format"; "table" ]).stdout in
+      assert_bool "table prose" (contains_sub ~sub:"OSI layers." sc_tbl);
+      assert_bool "table metadata" (contains_sub ~sub:"pipelines: [2 items]" sc_tbl);
+      let sc_mmd = (run_lc [ "map"; "diagram"; "sc-demo"; "--format"; "mermaid" ]).stdout in
+      assert_bool "mermaid comment" (contains_sub ~sub:"%% shared_diagram [ascii]: Stack" sc_mmd);
+      assert_bool "mermaid no raw ascii" (not (contains_sub ~sub:"L3" sc_mmd));
+      List.iter (fun bad ->
+          let s = Printf.sprintf {|{"version":1,"id":"sc-bad","title":"SC","tldr":"t","context":"c","status":"proposed","shared_context":%s,"tracks":[{"id":"c","title":"C"}],"quests":[]}|} bad in
+          write_file (Filename.concat lcrepo "docs/maps/sc-bad/map.json") s;
+          let r = run_lc [ "map"; "check"; "sc-bad" ] in
+          assert_equal 1 r.exit_code;
+          assert_equal ~printer:Fun.id "E_INVALID_SPEC" (err_code r.stdout))
+        [ {|{"diagram":[]}|};
+          {|{"diagrams":[{"title":"Bad","format":"svg","lines":["a"]}]}|};
+          {|{"diagrams":[{"title":"Bad","format":"ascii","lines":["   "]}]}|};
+          {|{"metadata":["not-an-object"]}|} ];
+      (* 3. Cross-repo <repo>:<slug> resolution *)
+      let sib = Filename.concat work "sib-margin" in
+      mk_stub_repo sib;
+      write_file (Filename.concat sib "docs/quests/sib-canvas/quest.json") (mk_quest_json ~status:"proposed" "sib-canvas");
+      write_file (Filename.concat sib "docs/quests/sib-landed/quest.json") (mk_quest_json ~status:"landed" "sib-landed");
+      write_file (Filename.concat sib "docs/maps/sib-map-landed/map.json")
+        {|{"version":1,"id":"sib-map-landed","title":"M","tldr":"t","context":"c","status":"landed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}|};
+      write_file (Filename.concat sib "docs/quests/sib-ambig/quest.json") (mk_quest_json "sib-ambig");
+      write_file (Filename.concat sib "docs/maps/sib-ambig/map.json")
+        {|{"version":1,"id":"sib-ambig","title":"A","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}|};
+      let xrepo = Filename.concat work "xrepo" in
+      mk_stub_repo xrepo;
+      write_file (Filename.concat xrepo "backpack.json") {|{"version":1,"repo":"xrepo","lifecycle":"alpha","execution":{"gate":"true"}}|};
+      List.iter (fun q -> write_file (Filename.concat xrepo (Printf.sprintf "docs/quests/%s/quest.json" q)) (mk_quest_json q))
+        [ "xq-ready"; "xq-wait"; "xq-mapdep" ];
+      write_file (Filename.concat xrepo "docs/maps/xrepo-demo/map.json")
+        {|{"version":1,"id":"xrepo-demo","title":"X","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"xq-ready","track":"t","summary":"a","depends_on":["sib-margin:sib-landed"],"owns":["src/a/**"]},{"slug":"xq-mapdep","track":"t","summary":"b","depends_on":["sib-margin:sib-map-landed"],"owns":["src/b/**"]},{"slug":"xq-wait","track":"t","summary":"c","depends_on":["sib-margin:sib-canvas"],"owns":["src/c/**"]}]}|};
+      write_file (Filename.concat xrepo "docs/maps/xrepo-err/map.json")
+        {|{"version":1,"id":"xrepo-err","title":"E","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"xq-ready","track":"t","summary":"a","depends_on":["ghost-repo:foo"],"owns":["src/a/**"]},{"slug":"xq-wait","track":"t","summary":"b","depends_on":["sib-margin:sib-ambig"],"owns":["src/b/**"]}]}|};
+      let run_x argv = Bp3_cli.run_captured ~cwd:xrepo ~env:[ ("BP3_ROOT", xrepo); ("BP3_DB", db) ] argv in
+      assert_equal 0 (run_x [ "repo"; "add"; sib; "--name"; "sib-margin" ]).exit_code;
+      let xck = run_x [ "map"; "check"; "xrepo-demo" ] in
+      assert_equal 0 xck.exit_code;
+      assert_bool "W_EXTERNAL_UNLANDED" (contains_sub ~sub:"W_EXTERNAL_UNLANDED" xck.stdout);
+      let xerr = run_x [ "map"; "check"; "xrepo-err" ] in
+      assert_equal 1 xerr.exit_code;
+      assert_bool "E_MISSING_REPO" (contains_sub ~sub:"E_MISSING_REPO" xerr.stdout);
+      assert_bool "E_AMBIGUOUS_DEP" (contains_sub ~sub:"E_AMBIGUOUS_DEP" xerr.stdout);
+      (* Land sib-canvas -> xq-wait unlocks! *)
+      write_file (Filename.concat sib "docs/quests/sib-canvas/quest.json") (mk_quest_json ~status:"landed" "sib-canvas");
+      let xwv = Yojson.Safe.from_string (run_x [ "map"; "wave"; "xrepo-demo" ]).stdout in
+      let ls = Yojson.Safe.Util.(xwv |> member "launchable" |> to_list |> List.map (fun x -> x |> member "slug" |> to_string)) in
+      assert_equal [ "xq-mapdep"; "xq-ready"; "xq-wait" ] (List.sort String.compare ls))
+
+let git_cmd dir args =
+  let out, code = Gitx.run_capture ~merge_stderr:true ("git" :: "-C" :: dir :: args) in
+  (String.trim out, code)
+
+let git_ok dir args =
+  let out, code = git_cmd dir args in
+  if code <> 0 then
+    assert_failure (Printf.sprintf "git %s failed (%d): %s" (String.concat " " args) code out);
+  out
+
+let case_bp3_cli_map_conflict_resolution_and_recovery_matrix _ =
+  with_tmp_dir "bp3-map-conflict" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let desks = Filename.concat work "desks" in
+      let db = Filename.concat work "bp3.sqlite" in
+      mkdir_p repo;
+      mkdir_p desks;
+      ignore (git_ok repo [ "init"; "-q"; "-b"; "master" ]);
+      ignore (git_ok repo [ "config"; "user.email"; "t@t.t" ]);
+      ignore (git_ok repo [ "config"; "user.name"; "t" ]);
+      write_file (Filename.concat repo "backpack.json") {|{"version":1,"repo":"conflict-fx","lifecycle":"alpha"}|};
+      write_file (Filename.concat repo "plans/default.yaml")
+        "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\nland: auto\n";
+      write_file (Filename.concat repo "src/learning/dune")
+        "(library\n (name learning)\n (modules\n  core\n  review))\n";
+      write_file (Filename.concat repo "src/cli/dispatch.ml")
+        "let old_helper () = \"legacy\"\nlet dispatch = function\n  | \"overview\" -> old_helper ()\n  | _ -> \"err\"\n";
+      List.iter (fun q ->
+          write_file (Filename.concat repo (Printf.sprintf "docs/quests/%s/quest.json" q))
+            (mk_quest_json q))
+        [ "w1a"; "w1b"; "w2a"; "w2b"; "w3a"; "w3b" ];
+      write_file (Filename.concat repo "docs/maps/demo/map.json") {|{
+        "version": 1, "id": "demo", "title": "Conflict Matrix",
+        "tldr": "Tests additive, semantic, contradictory, gate-fail, and interrupted merge recovery.",
+        "context": "Ticket #155", "status": "proposed",
+        "overlap_files": ["src/learning/dune", "src/cli/dispatch.ml"],
+        "tracks": [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}],
+        "quests": [
+          {"slug": "w1a", "track": "a", "summary": "Add benchmark", "depends_on": [], "owns": ["src/learning/dune", "src/a/**"]},
+          {"slug": "w1b", "track": "b", "summary": "Add compass", "depends_on": [], "owns": ["src/learning/dune", "src/b/**"]},
+          {"slug": "w2a", "track": "a", "summary": "Add workspace_json", "depends_on": ["w1a", "w1b"], "owns": ["src/cli/dispatch.ml"]},
+          {"slug": "w2b", "track": "b", "summary": "Use Understanding.overview", "depends_on": ["w1a", "w1b"], "owns": ["src/cli/dispatch.ml"]},
+          {"slug": "w3a", "track": "a", "summary": "Contract A", "depends_on": ["w2a", "w2b"], "owns": ["src/cli/dispatch.ml"]},
+          {"slug": "w3b", "track": "b", "summary": "Contradictory B", "depends_on": ["w2a", "w2b"], "owns": ["src/cli/dispatch.ml"]}
+        ]
+      }|};
+      ignore (git_ok repo [ "add"; "-A" ]);
+      ignore (git_ok repo [ "commit"; "-qm"; "init" ]);
+      let run_in dir argv =
+        Bp3_cli.run_captured ~cwd:dir
+          ~env:[ ("BP3_ROOT", dir); ("BP3_DB", db); ("BP3_DESKS_DIR", desks) ] argv in
+      let run argv = run_in repo argv in
+      let r_md = run [ "harness"; "desk"; "prepare"; "--map"; "demo" ] in
+      assert_equal 0 r_md.exit_code;
+      let mdesk = Yojson.Safe.Util.(Yojson.Safe.from_string r_md.stdout |> member "path" |> to_string) in
+      let land_quest q edit_fn msg =
+        let rq = run [ "q"; "c"; q; "--file"; Printf.sprintf "docs/quests/%s/quest.json" q;
+                       "--prepare-desk"; "--base"; "map/demo" ] in
+        assert_equal ~msg:("init " ^ q ^ ": " ^ rq.stdout) 0 rq.exit_code;
+        let qdesk = Yojson.Safe.Util.(Yojson.Safe.from_string rq.stdout |> member "desk" |> to_string) in
+        edit_fn qdesk;
+        ignore (git_ok qdesk [ "add"; "-A" ]);
+        ignore (git_ok qdesk [ "commit"; "-qm"; msg ]);
+        let sha = git_ok qdesk [ "rev-parse"; "HEAD" ] in
+        let rh = run_in qdesk [ "q"; q; "n"; "n1"; "e"; "handoff"; "--commit"; sha; "--reason"; "done" ] in
+        assert_equal ~msg:("handoff " ^ q ^ ": " ^ rh.stdout) 0 rh.exit_code;
+        (qdesk, sha) in
+      let merged_event_count q =
+        let rr = run [ "map"; "r"; "demo" ] in
+        assert_equal 0 rr.exit_code;
+        Yojson.Safe.Util.(Yojson.Safe.from_string rr.stdout |> member "map_events" |> to_list)
+        |> List.filter (fun e ->
+             Yojson.Safe.Util.(e |> member "edge" |> to_string) = "quest_merged"
+             && Yojson.Safe.Util.(e |> member "quest" |> to_string_option) = Some q)
+        |> List.length in
+
+      (* --- Wave 1: Additive overlap conflict (benchmark vs compass in src/learning/dune) + interrupted merge recovery --- *)
+      let _, _w1a_sha = land_quest "w1a" (fun d ->
+          write_file (Filename.concat d "src/learning/dune")
+            "(library\n (name learning)\n (modules\n  core\n  review\n  benchmark))\n")
+        "feat(w1a): add benchmark module" in
+      let _, w1b_sha = land_quest "w1b" (fun d ->
+          write_file (Filename.concat d "src/learning/dune")
+            "(library\n (name learning)\n (modules\n  core\n  review\n  compass))\n")
+        "feat(w1b): add compass module" in
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w1a"; "quest/w1a" ]);
+      let m_w1a = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w1a"; "--commit"; m_w1a; "--reason"; "clean merge w1a" ]).exit_code;
+      (* Merging w1b hits a real Git conflict on src/learning/dune *)
+      let _, mc1 = git_cmd mdesk [ "merge"; "--no-ff"; "quest/w1b" ] in
+      assert_bool "expected real git conflict on w1b" (mc1 <> 0);
+      (* Interrupted BEFORE commit: map wave reports merge_in_progress + unmerged_files; merged & wave-pass refuse E_MERGE_CONFLICT *)
+      let rw_mip = run [ "map"; "wave"; "demo" ] in
+      assert_equal 0 rw_mip.exit_code;
+      let j_mip = Yojson.Safe.from_string rw_mip.stdout in
+      assert_equal false Yojson.Safe.Util.(j_mip |> member "ready_for_gate" |> to_bool);
+      assert_equal [ "src/learning/dune" ]
+        Yojson.Safe.Util.(j_mip |> member "merge_in_progress" |> member "unmerged_files" |> to_list |> List.map to_string);
+      assert_equal ~printer:Fun.id w1b_sha
+        Yojson.Safe.Util.(j_mip |> member "merge_in_progress" |> member "merge_head" |> to_string);
+      let r_mc = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1a; "--reason"; "too early" ] in
+      assert_equal 1 r_mc.exit_code;
+      assert_equal ~printer:Fun.id "E_MERGE_CONFLICT" (err_code r_mc.stdout);
+      assert_equal 0 (merged_event_count "w1b");
+      let r_wpc = run [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m_w1a; "--reason"; "too early" ] in
+      assert_equal 1 r_wpc.exit_code;
+      assert_equal ~printer:Fun.id "E_MERGE_CONFLICT" (err_code r_wpc.stdout);
+      (* Resolve additive conflict keeping BOTH modules, commit 2-parent merge preserving graded history *)
+      write_file (Filename.concat mdesk "src/learning/dune")
+        "(library\n (name learning)\n (modules\n  core\n  review\n  benchmark\n  compass))\n";
+      ignore (git_ok mdesk [ "add"; "src/learning/dune" ]);
+      ignore (git_ok mdesk [ "commit"; "-qm"; "merge w1b: keep benchmark and compass in src/learning/dune" ]);
+      let m_w1b = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      (* Interrupted AFTER git commit, BEFORE bp3 map merged: wave shows unrecorded:["w1b"], merge_in_progress:null *)
+      let j_unrec = Yojson.Safe.from_string (run [ "map"; "wave"; "demo" ]).stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_unrec |> member "merge_in_progress");
+      assert_equal [ "w1b" ] Yojson.Safe.Util.(j_unrec |> member "unrecorded" |> to_list |> List.map to_string);
+      (* Dirty map desk refuses E_DIRTY_TREE before recording quest_merged *)
+      write_file (Filename.concat mdesk "stray.tmp") "dirty\n";
+      let r_dirty = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1b; "--reason"; "dirty" ] in
+      assert_equal 1 r_dirty.exit_code;
+      assert_equal ~printer:Fun.id "E_DIRTY_TREE" (err_code r_dirty.stdout);
+      rm_rf (Filename.concat mdesk "stray.tmp");
+      (* Record once with files + rationale *)
+      let r_m1b = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1b;
+                        "--reason"; "resolved src/learning/dune: kept both benchmark and compass" ] in
+      assert_equal 0 r_m1b.exit_code;
+      assert_equal false Yojson.Safe.Util.(Yojson.Safe.from_string r_m1b.stdout |> member "idempotent" |> to_bool);
+      assert_equal 1 (merged_event_count "w1b");
+      (* Interrupted AFTER record (lost reply): exact replay is idempotent with zero duplicate records; mismatched SHA refuses E_STALE_WORLD *)
+      let r_dup = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1b; "--reason"; "retry" ] in
+      assert_equal 0 r_dup.exit_code;
+      assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string r_dup.stdout |> member "idempotent" |> to_bool);
+      assert_equal 1 (merged_event_count "w1b");
+      let r_mismatch = run [ "map"; "merged"; "demo"; "--quest"; "w1b"; "--commit"; m_w1a; "--reason"; "wrong sha" ] in
+      assert_equal 1 r_mismatch.exit_code;
+      assert_equal ~printer:Fun.id "E_STALE_WORLD" (err_code r_mismatch.stdout);
+      assert_equal 1 (merged_event_count "w1b");
+      (* Wave 1 passes cleanly and unlocks Wave 2 *)
+      let r_wp1 = run [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m_w1b; "--reason"; "wave 1 verified" ] in
+      assert_equal 0 r_wp1.exit_code;
+      assert_equal 2 Yojson.Safe.Util.(Yojson.Safe.from_string r_wp1.stdout |> member "next_wave" |> to_int);
+
+      (* --- Wave 2: Semantic conflict (keep workspace_json + replace old_helper with Understanding.overview) + gate-failure fix SHA guard --- *)
+      let _, _ = land_quest "w2a" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml")
+            "let old_helper () = \"legacy\"\nlet workspace_json () = \"{}\"\nlet dispatch = function\n  | \"overview\" -> old_helper ()\n  | \"workspace\" -> workspace_json ()\n  | _ -> \"err\"\n")
+        "feat(w2a): add workspace_json" in
+      let _, _ = land_quest "w2b" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml")
+            "let dispatch = function\n  | \"overview\" -> Understanding.overview ()\n  | _ -> \"err\"\n")
+        "feat(w2b): replace old_helper with Understanding.overview" in
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w2a"; "quest/w2a" ]);
+      let m_w2a = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w2a"; "--commit"; m_w2a; "--reason"; "clean merge w2a" ]).exit_code;
+      let _, mc2 = git_cmd mdesk [ "merge"; "--no-ff"; "quest/w2b" ] in
+      assert_bool "expected semantic conflict on src/cli/dispatch.ml" (mc2 <> 0);
+      (* Semantic resolution: retain workspace_json, adopt Understanding.overview, drop obsolete old_helper *)
+      let resolved_dispatch =
+        "let workspace_json () = \"{}\"\nlet dispatch = function\n  | \"overview\" -> Understanding.overview ()\n  | \"workspace\" -> workspace_json ()\n  | _ -> \"err\"\n" in
+      write_file (Filename.concat mdesk "src/cli/dispatch.ml") resolved_dispatch;
+      ignore (git_ok mdesk [ "add"; "src/cli/dispatch.ml" ]);
+      ignore (git_ok mdesk [ "commit"; "-qm"; "merge w2b: retain workspace_json while adopting Understanding.overview" ]);
+      let m_w2b = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w2b"; "--commit"; m_w2b;
+                            "--reason"; "resolved src/cli/dispatch.ml semantically: kept workspace_json + Understanding.overview, dropped old_helper" ]).exit_code;
+      (* Simulate gate failure -> integration fix commit -> old SHA refused E_STALE_WORLD -> new clean SHA passes *)
+      write_file (Filename.concat mdesk "src/cli/dispatch.ml") (resolved_dispatch ^ "(* verified *)\n");
+      ignore (git_ok mdesk [ "add"; "src/cli/dispatch.ml" ]);
+      ignore (git_ok mdesk [ "commit"; "-qm"; "fix(wave2): integration gate fix" ]);
+      let fix_w2 = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      let r_stale = run [ "map"; "wave-pass"; "demo"; "--wave"; "2"; "--commit"; m_w2b; "--reason"; "stale sha" ] in
+      assert_equal 1 r_stale.exit_code;
+      assert_equal ~printer:Fun.id "E_STALE_WORLD" (err_code r_stale.stdout);
+      let r_wp2 = run [ "map"; "wave-pass"; "demo"; "--wave"; "2"; "--commit"; fix_w2; "--reason"; "wave 2 green at fix sha" ] in
+      assert_equal 0 r_wp2.exit_code;
+      assert_equal 3 Yojson.Safe.Util.(Yojson.Safe.from_string r_wp2.stdout |> member "next_wave" |> to_int);
+
+      (* --- Wave 3: Contradictory contracts escalation (clean git merge --abort) + history-drop refusal --- *)
+      let _, _ = land_quest "w3a" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml") "let mode = `Strict\n")
+        "feat(w3a): strict mode" in
+      let _, w3b_sha = land_quest "w3b" (fun d ->
+          write_file (Filename.concat d "src/cli/dispatch.ml") "let mode = `Permissive\n")
+        "feat(w3b): permissive mode" in
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w3a"; "quest/w3a" ]);
+      let m_w3a = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w3a"; "--commit"; m_w3a; "--reason"; "clean merge w3a" ]).exit_code;
+      let _, mc3 = git_cmd mdesk [ "merge"; "--no-ff"; "quest/w3b" ] in
+      assert_bool "expected contradictory conflict on w3b" (mc3 <> 0);
+      (* Escalation: abort unfinished merge cleanly -> merge_in_progress clears, wave-pass refuses E_NOT_READY *)
+      ignore (git_ok mdesk [ "merge"; "--abort" ]);
+      let j_esc = Yojson.Safe.from_string (run [ "map"; "wave"; "demo" ]).stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_esc |> member "merge_in_progress");
+      assert_equal false Yojson.Safe.Util.(j_esc |> member "ready_for_gate" |> to_bool);
+      assert_equal [ "w3b" ] Yojson.Safe.Util.(j_esc |> member "waiting_promotion" |> to_list |> List.map to_string);
+      let r_esc_wp = run [ "map"; "wave-pass"; "demo"; "--wave"; "3"; "--commit"; m_w3a; "--reason"; "incomplete" ] in
+      assert_equal 1 r_esc_wp.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_READY" (err_code r_esc_wp.stdout);
+      (* History preservation guard: cherry-picking (dropping graded commit ancestry) refuses E_NOT_READY *)
+      ignore (git_ok mdesk [ "cherry-pick"; "--strategy-option=theirs"; w3b_sha ]);
+      let cp_sha = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      let r_cp = run [ "map"; "merged"; "demo"; "--quest"; "w3b"; "--commit"; cp_sha; "--reason"; "cherry-pick drops ancestry" ] in
+      assert_equal 1 r_cp.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_READY" (err_code r_cp.stdout))
+
+let case_bp3_cli_skip_verify_waiver_matrix _ =
+  with_tmp_dir "bp3-skip-verify" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let desks = Filename.concat work "desks" in
+      let db = Filename.concat work "bp3.sqlite" in
+      mkdir_p repo;
+      mkdir_p desks;
+      ignore (git_ok repo [ "init"; "-q"; "-b"; "master" ]);
+      ignore (git_ok repo [ "config"; "user.email"; "t@t.t" ]);
+      ignore (git_ok repo [ "config"; "user.name"; "t" ]);
+      write_file (Filename.concat repo "backpack.json")
+        {|{"version":1,"repo":"sv-fx","lifecycle":"alpha","execution":{"gate":"make check-full"}}|};
+      write_file (Filename.concat repo "VERSION") "0.1.0\n";
+      write_file (Filename.concat repo "Makefile") "check-full:\n\t@true\n";
+      write_file (Filename.concat repo "plans/default.yaml")
+        "goal_type: default\nmax_cycles: 3\ngrade:\n  required: true\nland: auto\n";
+      let mk_code_q slug =
+        Printf.sprintf
+          {|{"version":1,"quest":"%s","status":"proposed","date":"2026-12-23","title":"%s","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"code","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+          slug slug in
+      List.iter (fun q ->
+          write_file (Filename.concat repo (Printf.sprintf "docs/quests/%s/quest.json" q)) (mk_code_q q))
+        [ "w1a"; "w2"; "other-q" ];
+      write_file (Filename.concat repo "docs/maps/demo/map.json") {|{
+        "version": 1, "id": "demo", "title": "Skip-Verify Matrix",
+        "tldr": "Tests Ticket #159 owner-authorized full-suite waiver.",
+        "context": "Ticket #159", "status": "proposed",
+        "tracks": [{"id": "a", "title": "A"}],
+        "quests": [
+          {"slug": "w1a", "track": "a", "summary": "Wave 1", "depends_on": [], "owns": ["src/w1/**"]},
+          {"slug": "w2", "track": "a", "summary": "Wave 2", "depends_on": ["w1a"], "owns": ["src/w2/**"]}
+        ]
+      }|};
+      write_file (Filename.concat repo "docs/maps/other-map/map.json") {|{
+        "version": 1, "id": "other-map", "title": "Other",
+        "tldr": "Other map.", "context": "c", "status": "proposed",
+        "tracks": [{"id": "a", "title": "A"}],
+        "quests": [{"slug": "other-q", "track": "a", "summary": "O", "depends_on": [], "owns": ["src/o/**"]}]
+      }|};
+      ignore (git_ok repo [ "add"; "-A" ]);
+      ignore (git_ok repo [ "commit"; "-qm"; "init" ]);
+      ignore (git_ok repo [ "tag"; "-a"; "v0.1.0"; "-m"; "v0.1.0" ]);
+      let run_in ?(extra = []) dir argv =
+        Bp3_cli.run_captured ~cwd:dir
+          ~env:(extra @ [ ("BP3_ROOT", dir); ("BP3_DB", db); ("BP3_DESKS_DIR", desks) ]) argv in
+      let run ?(extra = []) argv = run_in ~extra repo argv in
+      let r_md = run [ "harness"; "desk"; "prepare"; "--map"; "demo" ] in
+      assert_equal 0 r_md.exit_code;
+      let mdesk = Yojson.Safe.Util.(Yojson.Safe.from_string r_md.stdout |> member "path" |> to_string) in
+      (* Prepare Wave 1 quest w1a *)
+      let r_q1 = run [ "q"; "c"; "w1a"; "--file"; "docs/quests/w1a/quest.json"; "--prepare-desk"; "--base"; "map/demo" ] in
+      assert_equal 0 r_q1.exit_code;
+      let q1desk = Yojson.Safe.Util.(Yojson.Safe.from_string r_q1.stdout |> member "desk" |> to_string) in
+      write_file (Filename.concat q1desk "src/w1/a.txt") "c1\n";
+      ignore (git_ok q1desk [ "add"; "-A" ]);
+      ignore (git_ok q1desk [ "commit"; "-qm"; "feat(w1a): c1" ]);
+      let c1 = git_ok q1desk [ "rev-parse"; "HEAD" ] in
+      (* 1. Unauthorized refusals on handoff --skip-verify: unset decider & yolo *)
+      let r_unauth = run_in q1desk [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                                     "--skip-verify"; "--skip-verify-map"; "demo";
+                                     "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 1 r_unauth.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_unauth.stdout);
+      let r_yolo = run_in ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ] q1desk
+                     [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                       "--skip-verify"; "--skip-verify-map"; "demo";
+                       "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 1 r_yolo.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_yolo.stdout);
+      (* 2. Blank reason / missing map / wrong map / orphan flags refusals *)
+      let auth_env = [ ("BP3_DECIDER", "human-lgtm-from-llm-session") ] in
+      let r_blank = run_in ~extra:auth_env q1desk
+                      [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                        "--skip-verify"; "--skip-verify-map"; "demo";
+                        "--skip-verify-reason"; "   "; "--reason"; "ready" ] in
+      assert_equal 2 r_blank.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_blank.stdout);
+      let r_nomap = run_in ~extra:auth_env q1desk
+                      [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                        "--skip-verify"; "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 2 r_nomap.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_nomap.stdout);
+      let r_orphan = run_in ~extra:auth_env q1desk
+                       [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                         "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 2 r_orphan.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_orphan.stdout);
+      let r_ghost = run_in ~extra:auth_env q1desk
+                      [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                        "--skip-verify"; "--skip-verify-map"; "ghost-map";
+                        "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 2 r_ghost.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_FOUND" (err_code r_ghost.stdout);
+      let r_wrong_map = run_in ~extra:auth_env q1desk
+                          [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1;
+                            "--skip-verify"; "--skip-verify-map"; "other-map";
+                            "--skip-verify-reason"; "contention"; "--reason"; "ready" ] in
+      assert_equal 1 r_wrong_map.exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (err_code r_wrong_map.stdout);
+      (* 3. Authorized waived handoff -> brief carries waiver ONLY for correctness; focused failure still returns needs_fix *)
+      let r_h1 = run_in ~extra:auth_env q1desk
+                   [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c1; "--prepare-grades";
+                     "--skip-verify"; "--skip-verify-map"; "demo";
+                     "--skip-verify-reason"; "Known subprocess contention"; "--reason"; "c1 ready" ] in
+      assert_equal ~msg:r_h1.stdout 0 r_h1.exit_code;
+      let j_h1 = Yojson.Safe.from_string r_h1.stdout in
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_h1 |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "demo" Yojson.Safe.Util.(j_h1 |> member "skip_verify_map" |> to_string);
+      assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" Yojson.Safe.Util.(j_h1 |> member "skip_verify_auth" |> to_string);
+      let run_id1 = Yojson.Safe.Util.(j_h1 |> member "grade_prep" |> member "run_id" |> to_string) in
+      let roles1 = Yojson.Safe.Util.(j_h1 |> member "grade_prep" |> member "roles" |> to_list) in
+      let brief_of role_name =
+        let r = List.find (fun x -> Yojson.Safe.Util.(x |> member "role" |> to_string) = role_name) roles1 in
+        Gitx.read_file_or Yojson.Safe.Util.(r |> member "brief_path" |> to_string) "" in
+      let corr_brief = brief_of "correctness" in
+      let craft_brief = brief_of "craft" in
+      assert_bool "correctness brief carries waiver" (contains_sub ~sub:"Full-suite verification waiver" corr_brief);
+      assert_bool "correctness brief names reason" (contains_sub ~sub:"Known subprocess contention" corr_brief);
+      assert_bool "craft brief omits waiver" (not (contains_sub ~sub:"Full-suite verification waiver" craft_brief));
+      (* Reject --skip-verify on grade edge *)
+      let r_bad_edge = run_in ~extra:auth_env q1desk
+                         [ "q"; "w1a"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship";
+                           "--skip-verify"; "--reason"; "bad" ] in
+      assert_equal 2 r_bad_edge.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_bad_edge.stdout);
+      (* Focused failure: needs_fix returns to todo (cycle 2) and records waiver audit without overriding failure *)
+      let r_g1 = Grade_fixture.run_grade ~run:(run_in q1desk)
+                   [ "q"; "w1a"; "n"; "n1"; "e"; "grade"; "--verdict"; "needs_fix";
+                     "--release-desk"; run_id1; "--reason"; "focused acceptance test failed" ] in
+      assert_equal ~msg:r_g1.stdout 0 r_g1.exit_code;
+      let j_g1 = Yojson.Safe.from_string r_g1.stdout in
+      assert_equal ~printer:Fun.id "todo" Yojson.Safe.Util.(j_g1 |> member "state" |> to_string);
+      assert_equal 2 Yojson.Safe.Util.(j_g1 |> member "cycle" |> to_int);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_g1 |> member "full_suite_verify" |> to_string);
+      (* Cycle 2 fix + waived ship -> lands node while preserving prior c1 needs_fix grade immutably *)
+      write_file (Filename.concat q1desk "src/w1/a.txt") "c2\n";
+      ignore (git_ok q1desk [ "add"; "-A" ]);
+      ignore (git_ok q1desk [ "commit"; "-qm"; "fix(w1a): c2" ]);
+      let c2 = git_ok q1desk [ "rev-parse"; "HEAD" ] in
+      let r_h2 = run_in ~extra:auth_env q1desk
+                   [ "q"; "w1a"; "n"; "n1"; "e"; "handoff"; "--commit"; c2;
+                     "--skip-verify"; "--skip-verify-map"; "demo";
+                     "--skip-verify-reason"; "Known subprocess contention"; "--reason"; "c2 ready" ] in
+      assert_equal 0 r_h2.exit_code;
+      let r_g2 = Grade_fixture.run_grade ~run:(run_in q1desk)
+                   [ "q"; "w1a"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "focused green" ] in
+      assert_equal 0 r_g2.exit_code;
+      let j_g2 = Yojson.Safe.from_string r_g2.stdout in
+      assert_equal ~printer:Fun.id "landed" Yojson.Safe.Util.(j_g2 |> member "state" |> to_string);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_g2 |> member "full_suite_verify" |> to_string);
+      (* Audit trail on q n r: both revisions and both grades preserved, c1 needs_fix untouched, full_suite_verify=skipped *)
+      let j_nr = Yojson.Safe.from_string (run_in q1desk [ "q"; "w1a"; "n"; "n1"; "r" ]).stdout in
+      let grades = Yojson.Safe.Util.(j_nr |> member "grades" |> to_list) in
+      assert_equal 2 (List.length grades);
+      assert_equal ~printer:Fun.id "needs_fix" Yojson.Safe.Util.(List.nth grades 0 |> member "verdict" |> to_string);
+      assert_equal ~printer:Fun.id c1 Yojson.Safe.Util.(List.nth grades 0 |> member "commit" |> to_string);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(List.nth grades 0 |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "ship" Yojson.Safe.Util.(List.nth grades 1 |> member "verdict" |> to_string);
+      assert_equal ~printer:Fun.id c2 Yojson.Safe.Util.(List.nth grades 1 |> member "commit" |> to_string);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(List.nth grades 1 |> member "full_suite_verify" |> to_string);
+      (* 4. Wave 1 merge + wave-pass --skip-verify refusals and authorized audit record *)
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w1a"; "quest/w1a" ]);
+      let m1 = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w1a"; "--commit"; m1; "--reason"; "merged w1a" ]).exit_code;
+      let r_wp_unauth = run [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                              "--skip-verify"; "--reason"; "contention" ] in
+      assert_equal 1 r_wp_unauth.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_wp_unauth.stdout);
+      let r_wp_yolo = run ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ]
+                        [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                          "--skip-verify"; "--reason"; "contention" ] in
+      assert_equal 1 r_wp_yolo.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code r_wp_yolo.stdout);
+      let r_wp_blank = run ~extra:auth_env
+                         [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                           "--skip-verify"; "--reason"; "   " ] in
+      assert_equal 2 r_wp_blank.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code r_wp_blank.stdout);
+      let r_wp1 = run ~extra:auth_env
+                    [ "map"; "wave-pass"; "demo"; "--wave"; "1"; "--commit"; m1;
+                      "--skip-verify"; "--reason"; "Known subprocess contention" ] in
+      assert_equal ~msg:r_wp1.stdout 0 r_wp1.exit_code;
+      let j_wp1 = Yojson.Safe.from_string r_wp1.stdout in
+      assert_equal true Yojson.Safe.Util.(j_wp1 |> member "skip_verify" |> to_bool);
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(j_wp1 |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" Yojson.Safe.Util.(j_wp1 |> member "skip_verify_auth" |> to_string);
+      assert_equal 2 Yojson.Safe.Util.(j_wp1 |> member "next_wave" |> to_int);
+      let j_mr = Yojson.Safe.from_string (run [ "map"; "r"; "demo" ]).stdout in
+      let wp1_ev =
+        Yojson.Safe.Util.(j_mr |> member "map_events" |> to_list)
+        |> List.find (fun e ->
+             Yojson.Safe.Util.(e |> member "edge" |> to_string) = "wave_pass"
+             && Yojson.Safe.Util.(e |> member "wave" |> to_int_option) = Some 1) in
+      assert_equal ~printer:Fun.id "skipped" Yojson.Safe.Util.(wp1_ev |> member "full_suite_verify" |> to_string);
+      assert_equal ~printer:Fun.id "Known subprocess contention" Yojson.Safe.Util.(wp1_ev |> member "skip_verify_reason" |> to_string);
+      assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" Yojson.Safe.Util.(wp1_ev |> member "skip_verify_auth" |> to_string);
+      (* 5. Restart / Wave 2 without --skip-verify: ZERO inherited waiver at node grading, wave-pass, or release preview *)
+      let r_q2 = run [ "q"; "c"; "w2"; "--file"; "docs/quests/w2/quest.json"; "--prepare-desk"; "--base"; "map/demo" ] in
+      assert_equal 0 r_q2.exit_code;
+      let q2desk = Yojson.Safe.Util.(Yojson.Safe.from_string r_q2.stdout |> member "desk" |> to_string) in
+      write_file (Filename.concat q2desk "src/w2/b.txt") "w2\n";
+      ignore (git_ok q2desk [ "add"; "-A" ]);
+      ignore (git_ok q2desk [ "commit"; "-qm"; "feat(w2): normal" ]);
+      let c_w2 = git_ok q2desk [ "rev-parse"; "HEAD" ] in
+      let r_h_w2 = run_in q2desk [ "q"; "w2"; "n"; "n1"; "e"; "handoff"; "--commit"; c_w2; "--reason"; "normal ready" ] in
+      assert_equal 0 r_h_w2.exit_code;
+      assert_equal `Null Yojson.Safe.Util.(Yojson.Safe.from_string r_h_w2.stdout |> member "full_suite_verify");
+      let b_w2 = Yojson.Safe.Util.(Yojson.Safe.from_string (run_in q2desk [ "q"; "w2"; "n"; "n1"; "brief"; "--role"; "correctness" ]).stdout |> member "brief" |> to_string) in
+      assert_bool "restart wave 2 brief does not inherit waiver" (not (contains_sub ~sub:"Full-suite verification waiver" b_w2));
+      assert_equal 0 (Grade_fixture.run_grade ~run:(run_in q2desk) [ "q"; "w2"; "n"; "n1"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "full green" ]).exit_code;
+      let j_nr2 = Yojson.Safe.from_string (run_in q2desk [ "q"; "w2"; "n"; "n1"; "r" ]).stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_nr2 |> member "grades" |> to_list |> List.hd |> member "full_suite_verify");
+      ignore (git_ok mdesk [ "merge"; "--no-ff"; "-qm"; "merge w2"; "quest/w2" ]);
+      let m2 = git_ok mdesk [ "rev-parse"; "HEAD" ] in
+      assert_equal 0 (run [ "map"; "merged"; "demo"; "--quest"; "w2"; "--commit"; m2; "--reason"; "merged w2" ]).exit_code;
+      let r_wp2 = run [ "map"; "wave-pass"; "demo"; "--wave"; "2"; "--commit"; m2; "--reason"; "normal wave 2 green" ] in
+      assert_equal 0 r_wp2.exit_code;
+      assert_equal `Null Yojson.Safe.Util.(Yojson.Safe.from_string r_wp2.stdout |> member "full_suite_verify");
+      (* Release preview never inherits --skip-verify *)
+      let r_rel = run [ "release"; "--map"; "demo"; "--dry-run"; "--no-gh"; "--no-deploy" ] in
+      assert_equal ~msg:r_rel.stdout 0 r_rel.exit_code;
+      let j_rel = Yojson.Safe.from_string r_rel.stdout in
+      assert_equal `Null Yojson.Safe.Util.(j_rel |> member "skip_verify");
+      assert_bool "release preview never inherits skipped verification"
+        (Yojson.Safe.Util.(j_rel |> member "verified_merged" |> to_string) <> "skipped"))
 
 let suite =
   "quest_map" >::: [
@@ -1439,6 +2185,11 @@ let suite =
     "case_combined" >:: case_combined;
     "case_policy" >:: case_policy;
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
+    "case_bp3_cli_map_fsm_and_check_matrix" >:: case_bp3_cli_map_fsm_and_check_matrix;
+    "case_bp3_cli_map_shared_context_lifecycle_and_xrepo" >:: case_bp3_cli_map_shared_context_lifecycle_and_xrepo;
+    "case_bp3_cli_map_conflict_resolution_and_recovery_matrix" >:: case_bp3_cli_map_conflict_resolution_and_recovery_matrix;
+    "case_bp3_cli_skip_verify_waiver_matrix" >:: case_bp3_cli_skip_verify_waiver_matrix;
+    "case_desk_merge_in_progress_blocks_ready_for_gate" >:: case_desk_merge_in_progress_blocks_ready_for_gate;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;
     "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;

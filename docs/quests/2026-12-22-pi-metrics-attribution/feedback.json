@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-pi-metrics-attribution",
+  "date": "2026-12-22",
+  "human_feedback": [],
+  "warden_summary": {
+    "sessions_scanned": 5,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 3, "session": 0 },
+      "by_rule": { "multi_active_quest": 1, "grade_inversion": 1, "cycle_outlier": 1 },
+      "total": 3
+    },
+    "grade_rule_ids": {
+      "craft.simple-made-easy-density": 1
+    },
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "severity": "major",
+        "classification": "FP",
+        "evidence_ref": "repo:docs/quests",
+        "note": "Expected concurrent active maps (bp3-taste, engineering-blueprints) and back-to-back quest execution."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "severity": "major",
+        "classification": "TP",
+        "evidence_ref": "metrics:node-author-1-attribute-cross-dir-pi-handoffs",
+        "note": "author.1 correctness grader hit transient skills timeout + pi-ext stale-ctx race under host contention before passing 41/41 cleanly on retry (651s vs 302s author active); grade.1 completed cleanly in 223s."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "severity": "major",
+        "classification": "TP",
+        "evidence_ref": "metrics:node-author-1-attribute-cross-dir-pi-handoffs:c1",
+        "note": "Same transient retry on author.1 pushed grade cycle 1 to 651s (> 600s threshold)."
+      }
+    ]
+  },
+  "human_involvement_patterns": [
+    "Zero mid-node human_steer across both nodes; both author.1 and grade.1 shipped on cycle 1 with 100% brief_verbatim (4/4 specialist roles, 2/2 author windows, 0 partial grades)."
+  ],
+  "proposals": [
+    {
+      "id": "p1-minor-grader-followups",
+      "roi": "high",
+      "evidence_refs": [
+        "src/quest/metrics_io.ml:354",
+        "src/quest/metrics_io.ml:901",
+        "src/quest/metrics_io.ml:991",
+        "src/warden/warden_io.ml:787"
+      ],
+      "summary": "Apply all 4 minor grader follow-ups: extract claude_session_id helper, remove unreachable empty_window branch in diagnose_author_miss, factor add_single_miss helper in author_pass, and route Warden_io.find_human_session_file through Metrics_io.find_session_file for cross-dir Pi human-log resolution.",
+      "disposition": "applied"
+    }
+  ]
+}

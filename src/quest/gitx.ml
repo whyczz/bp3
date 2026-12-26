@@ -1,6 +1,6 @@
 (* gitx — process/git plumbing for bp3 q. No quest knowledge. *)
 (* bp3 q — quest/node FSM CLI. Only writer of quest state. *)
-let bp3_version = "0.58.0"
+let bp3_version = "0.74.0"
 
 exception Verdict of (int * Yojson.Safe.t)
 
@@ -48,7 +48,7 @@ let not_found what name =
 
 (* ---------- shell / git helpers ---------- *)
 let initial_root =
-  match Sys.getenv_opt "BP3_ROOT" with
+  match Db.getenv_opt "BP3_ROOT" with
   | Some r when r <> "" -> r
   | _ -> Sys.getcwd ()
 
@@ -180,13 +180,36 @@ let build_child_env_kv ~overrides ~unset_keys =
   let merged_overrides = List.map (fun (k, v) -> k ^ "=" ^ v) overrides in
   Array.of_list (merged_overrides @ inherited)
 
-let run_argv_timeout
+(* EOF need not mean exit: a child can close stdout before it hangs. *)
+let rec wait_until_exit ~deadline ~tick_hb pid =
+  match Unix.waitpid [ Unix.WNOHANG ] pid with
+  | 0, _ ->
+      tick_hb ();
+      (match deadline with
+       | Some dl ->
+           let remaining = dl -. Clock.now () in
+           if remaining <= 0. then (
+             kill_best_effort pid;
+             ignore (waitpid_eintr pid);
+             None)
+           else (
+             Unix.sleepf (min 0.005 remaining);
+             wait_until_exit ~deadline ~tick_hb pid)
+       | None ->
+           Unix.sleepf 0.005;
+           wait_until_exit ~deadline ~tick_hb pid)
+  | _, status -> Some status
+  | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+      wait_until_exit ~deadline ~tick_hb pid
+
+let run_argv_select
     ?cwd
     ?(overrides = [])
     ?(unset_keys = [])
     ~stderr_mode
     ~cap_mode
-    ~timeout_s
+    ?timeout_s
+    ?heartbeat
     argv : timeout_outcome =
   match argv with
   | [] -> `Spawn_error "empty command argv"
@@ -261,7 +284,23 @@ let run_argv_timeout
                let out_buf = Buffer.create 4096 in
                let err_buf = Buffer.create 1024 in
                let chunk = Bytes.create 4096 in
-               let deadline = Unix.gettimeofday () +. timeout_s in
+               let start = Clock.now () in
+               let deadline = Option.map (fun t -> start +. t) timeout_s in
+               let hb =
+                 match heartbeat with
+                 | Some (iv, emit) when Float.is_finite iv && iv > 0.0 -> Some (iv, emit)
+                 | _ -> None in
+               let next_hb = ref (Option.map (fun (iv, _) -> start +. iv) hb) in
+               let tick_hb () =
+                 match hb, !next_hb with
+                 | Some (iv, emit), Some nxt ->
+                     let now = Clock.now () in
+                     if now >= nxt then begin
+                       emit (Float.max 0.0 (now -. start));
+                       let rec advance t = if t <= now then advance (t +. iv) else t in
+                       next_hb := Some (advance (nxt +. iv))
+                     end
+                 | _ -> () in
                let out_open = ref true in
                let err_open = ref (err_r_opt <> None) in
                let close_all_readers () =
@@ -298,27 +337,41 @@ let run_argv_timeout
                  | `Read n ->
                      let buf = if is_out then out_buf else err_buf in
                      append_capped buf n in
+               let select_wait_s () =
+                 let now = Clock.now () in
+                 match deadline, !next_hb with
+                 | Some dl, Some nh -> Float.max 0.0 (Float.min (dl -. now) (nh -. now))
+                 | Some dl, None -> Float.max 0.0 (dl -. now)
+                 | None, Some nh -> Float.max 0.0 (nh -. now)
+                 | None, None -> -1.0 in
+               let deadline_expired () =
+                 match deadline with
+                 | Some dl -> Clock.now () >= dl
+                 | None -> false in
                let rec drain () =
-                 let fds =
-                   (if !out_open then [ out_r ] else [])
-                   @ (match err_r_opt with
-                      | Some er when !err_open -> [ er ]
-                      | _ -> []) in
-                 match fds with
-                 | [] -> `Eof
-                 | _ ->
-                     let rem = deadline -. Unix.gettimeofday () in
-                     if rem <= 0.0 then `Timed_out
-                     else
+                 tick_hb ();
+                 if deadline_expired () then `Timed_out
+                 else
+                   let fds =
+                     (if !out_open then [ out_r ] else [])
+                     @ (match err_r_opt with
+                        | Some er when !err_open -> [ er ]
+                        | _ -> []) in
+                   match fds with
+                   | [] -> `Eof
+                   | _ ->
+                       let wait_s = select_wait_s () in
                        match
-                         try `Ready (Unix.select fds [] [] rem)
+                         try `Ready (Unix.select fds [] [] wait_s)
                          with
                          | Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
                          | Unix.Unix_error (e, _, _) -> `Io_err (Unix.error_message e)
                        with
                        | `Retry -> drain ()
                        | `Io_err m -> `Io_err m
-                       | `Ready ([], _, _) -> `Timed_out
+                       | `Ready ([], _, _) ->
+                           tick_hb ();
+                           if deadline_expired () then `Timed_out else drain ()
                        | `Ready (ready, _, _) ->
                            let rec step = function
                              | [] -> drain ()
@@ -343,11 +396,22 @@ let run_argv_timeout
                    ignore (waitpid_eintr pid);
                    `Io_err m
                | `Eof ->
-                   (match waitpid_eintr pid with
-                    | Unix.WEXITED code ->
+                   (match wait_until_exit ~deadline ~tick_hb pid with
+                    | None -> `Timeout
+                    | Some (Unix.WEXITED code) ->
                         `Ok (code, Buffer.contents out_buf, Buffer.contents err_buf)
-                    | Unix.WSIGNALED s -> `Signaled s
-                    | Unix.WSTOPPED s -> `Stopped s))
+                    | Some (Unix.WSIGNALED s) -> `Signaled s
+                    | Some (Unix.WSTOPPED s) -> `Stopped s))
+
+let run_argv_timeout
+    ?cwd
+    ?overrides
+    ?unset_keys
+    ~stderr_mode
+    ~cap_mode
+    ~timeout_s
+    argv : timeout_outcome =
+  run_argv_select ?cwd ?overrides ?unset_keys ~stderr_mode ~cap_mode ~timeout_s argv
 
 let git args = "git" :: "-C" :: !root_ref :: args
 let git_out ?env ?input args = run_capture ?env ?input (git args)
@@ -360,10 +424,7 @@ let git_common_dir () =
   match !common_dir_cache with
   | Some v -> v
   | None ->
-      let out, code = git_out ["rev-parse"; "--git-common-dir"] in
-      let v =
-        if code <> 0 || out = "" then None
-        else Some (if Filename.is_relative out then Filename.concat !root_ref out else out) in
+      let v = Git_discover.common_dir !root_ref in
       common_dir_cache := Some v; v
 
 let cache_epoch = ref 0
@@ -390,12 +451,13 @@ let set_root dir =
    resolve the enclosing git repo toplevel so subdirectory calls work
    identically to the retired bash wrapper's target_root. *)
 let resolve_git_root () =
-  match Sys.getenv_opt "BP3_ROOT" with
+  match Db.getenv_opt "BP3_ROOT" with
   | Some r when r <> "" -> ()
   | _ ->
       let cwd = Sys.getcwd () in
-      let out, code = run_capture [ "git"; "-C"; cwd; "rev-parse"; "--show-toplevel" ] in
-      if code = 0 && out <> "" then set_root out
+      (match Git_discover.toplevel cwd with
+       | Some top -> set_root top
+       | None -> ())
 
 let git_show ref_ path =
   let key = ref_ ^ ":" ^ path in
@@ -406,12 +468,42 @@ let git_show ref_ path =
       let v = if code = 0 then Some out else None in
       Hashtbl.replace show_cache key v; v
 
+let has_rev_expr_chars s =
+  String.contains s '~' || String.contains s '^' || String.contains s ':'
+  || Util.contains_sub s "@{"
+
+let resolve_commit_fast ~root refname =
+  if has_rev_expr_chars refname then `Fallback
+  else
+  match Git_discover.discover root with
+  | None -> `Fallback
+  | Some info ->
+      if refname = "HEAD" then
+        (match Git_discover.read_head info with
+         | Some (Git_discover.Branch (_, Some sha))
+         | Some (Git_discover.Detached sha) -> `Resolved (Some sha)
+         | Some (Git_discover.Branch (_, None)) -> `Resolved None
+         | None -> `Fallback)
+      else if String.starts_with ~prefix:"refs/heads/" refname
+              || String.starts_with ~prefix:"refs/remotes/" refname then
+        (match Git_discover.resolve_ref info refname with
+         | Some sha -> `Resolved (Some sha)
+         | None ->
+             if Sys.file_exists (Filename.concat info.common_dir "reftable") then `Fallback
+             else `Resolved None)
+      else `Fallback
+
 let ref_tip refname =
   match Hashtbl.find_opt tip_cache refname with
   | Some v -> v
   | None ->
-      let out, code = git_out ["rev-parse"; "--verify"; "-q"; refname ^ "^{commit}"] in
-      let v = if code = 0 && out <> "" then Some out else None in
+      let v =
+        match resolve_commit_fast ~root:!root_ref refname with
+        | `Resolved opt -> opt
+        | `Fallback ->
+            let out, code = git_out ["rev-parse"; "--verify"; "-q"; refname ^ "^{commit}"] in
+            if code = 0 && out <> "" then Some out else None
+      in
       Hashtbl.replace tip_cache refname v; v
 
 let resolve_commit sha = ref_tip sha
@@ -434,8 +526,9 @@ let is_ancestor a b = git_ok ["merge-base"; "--is-ancestor"; a; b]
    its tool script are both tracked here); host = bp3 is a tool
    in a repo that carries neither. Flags lie; derivation cannot. *)
 let repo_mode () =
-  if git_ok ["ls-files"; "--error-unmatch"; "--"; Layout.engine_src; "bin/bp3"]
-  then "self" else "host"
+  match Git_discover.discover !root_ref with
+  | Some info -> Db.detect_mode_fs info.Git_discover.toplevel
+  | None -> "host"
 
 let mode_flag_usage =
   "mode is derived from the repo (tracked src/quest + bin/bp3), \

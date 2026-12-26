@@ -123,19 +123,26 @@ General coding in this repo does not need this skill.
    - `human-gate`: `bp3 q approve [<quest> [<node>]] --reason "<why>"` (or
      explicit `bp3 q <quest> approve <node> --reason "<why>"`, short alias for
      `e approve --reason "<why>"`) lands with no commit
-     when `BP3_DECIDER=human` (or `BP3_DECIDER=human-approved-llm-yolo`
-     under default unattended `induct`, surfaced in `bp3 q r <quest>`
-     `yolo_approvals`). Model planned owner decisions and waits as
+     when `BP3_DECIDER=human` (direct terminal), `BP3_DECIDER=human-lgtm-from-llm-session`
+     (agent-recorded **only after explicit owner LGTM in-session**, never autonomous),
+     or `BP3_DECIDER=human-approved-llm-yolo`
+     under default unattended `induct` (surfaced in `bp3 q r <quest>`
+     `yolo_approvals`; all approvals surface with their distinct `decider` in
+     `bp3 q r <quest>` `approvals[]` / `nodes[].approval` and `bp3 warden`
+     `planned_gates[].decider`). Model planned owner decisions and waits as
      `--kind human-gate` nodes (surfaced in `bp3 warden`
      `planned_gates`, `0` `human_steer`); reserve `e block` strictly
      for unplanned mid-node blockers (`Major human_steer`).
    - `human-actor`: inspect the sole pending approval with
      `bp3 q approve --show [--format json|table]` (`{ok, quest, node, kind, tldr, desk, seq, head_commit}`)
-     and land strictly under `BP3_DECIDER=human` with optional `--expect-seq <n>`
+     and land under `BP3_DECIDER=human` (direct terminal) or
+     `BP3_DECIDER=human-lgtm-from-llm-session` (**only after explicit owner LGTM
+     in-session**, never autonomous) with optional `--expect-seq <n>`
      and `--commit <sha>` CAS checks (refuses `human-approved-llm-yolo` with
      `E_HUMAN_REQUIRED`; `E_STALE_WORLD`/`E_COMMIT_MISMATCH` on drift;
-     counted in `bp3 warden` `planned_gates` with `0` `human_steer`;
-     format human commands as paste-safe fenced `bash` blocks with trailing `\`
+     surfaced distinctly in ledger, `bp3 q r` `approvals[]`, and `bp3 warden`
+     `planned_gates[].decider` with `0` `human_steer`;
+     format manual owner commands as paste-safe fenced `bash` blocks with trailing `\`
      and `!` strictly on line 1 for Pi):
 
 ```bash
@@ -162,12 +169,17 @@ General coding in this repo does not need this skill.
    node). Every move, `d` included, needs `--reason` (or `--note` for
    `iterate`); it is
    recorded on the move's ledger line. Verdicts bind to the exact
-   current commit. A
-   `needs_fix` below the cycle cap returns the node to todo; at
-   the cap it escalates to blocked — do not work around it. A
-   `--mechanical` `needs_fix` (an exact file, line and text fix,
-   no judgment call) requires verified all-mechanical blockers and all
-   checks passed. It returns to todo at any cycle; flags cannot select it.
+   current commit. A `needs_fix` below the node's effective `cycle_cap`
+   returns the node to todo; at the cap it escalates to blocked
+   (`kind: "cycle_cap"`) — do not work around it. A human `e resume`
+   (`BP3_DECIDER=human`) from a `cycle_cap` block doubles only that
+   node's effective cap geometrically (`10 -> 20 -> 40 -> 80`), keeps
+   cumulative cycle numbering, and surfaces `cycle_cap` +
+   `next_escalation_cycle` in status and blocked diagnostics (unrelated
+   manual `block` resumes do not double the cap). A `--mechanical`
+   `needs_fix` (an exact file, line and text fix, no judgment call)
+   requires verified all-mechanical blockers and all checks passed; it
+   returns to todo at any cycle and never blocks (flags cannot select it).
 5. Commit work before handing it off. Only clean commits move:
    `handoff` refuses any dirty working tree (`E_DIRTY_TREE`),
    quest folders included, and binds only a commit that exists

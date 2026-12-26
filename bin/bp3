@@ -1,28 +1,10 @@
 #!/usr/bin/env bash
-# Self-mode dev exec stub for bp3 (single-cli cli.1).
-# Installed host mode ($PREFIX/bin/bp3) is the compiled OCaml binary directly;
-# this stub stays tracked in the bp3 repo so ./bin/bp3 runs _build/ and
-# hooks still fail open before `dune build`.
+# Self-mode dev exec stub for bp3 (root resolved inside OCaml).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 gb="${BP3_Q_BIN:-$root/_build/default/src/quest/main.exe}"
-
-exec_bin() {
-  local bin="$1" target; shift
-  case "${1:-}" in
-    db|repo|ticket|tool|registry|log|init|skills|-h|--help|--version)
-      BP3_SELF_ROOT="$root" exec "$bin" "$@" ;;
-    *)
-      target="${BP3_ROOT:-}"
-      if [[ -z $target ]]; then
-        if [[ -e $root/.git ]] && target=$(git rev-parse --show-toplevel 2>/dev/null); then :; else target="$root"; fi
-      fi
-      BP3_SELF_ROOT="$root" BP3_ROOT="$target" exec "$bin" "$@" ;;
-  esac
-}
-
 if [[ -x $gb ]]; then
-  exec_bin "$gb" "$@"
+  BP3_SELF_ROOT="$root" exec "$gb" "$@"
 elif [[ (${1:-} == q || ${1:-} == g) && ${2:-} == hooks ]]; then
   [[ -t 0 ]] || cat >/dev/null
   echo "bp3 ${1} hooks: no binary built; run: dune build src/quest/main.exe" >&2

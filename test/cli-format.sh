@@ -153,6 +153,14 @@ check_tty_table_pipe_json "fx-repo" registry history
 check_tty_table_pipe_json "RULE" warden demo-q --no-sessions
 check_tty_table_pipe_json "demo-q" q check demo-q
 check_tty_table_pipe_json "TS" log --last 1d
+# Empty registry: both read collections have the same defaults without bindings.
+(
+  export HOME="$work/home" BP3_DB="$work/empty_db_dir/taste.sqlite"
+  check_tty_table_pipe_json "taste" taste list
+  check_tty_table_pipe_json "flags" taste status
+  [[ -z $(bp taste list --format=list) && -z $(bp taste status --format list) ]] ||
+    fail "empty taste collections emitted identifiers"
+)
 
 # 2. Whitespace-trimmed --format value works consistently
 trim_tbl=$(bp tool list --format " table " | cat)
@@ -235,6 +243,11 @@ expect_usage registry status fx-repo --format=list
 expect_usage registry history --format=list
 expect_usage registry up fx-repo --dry-run --format=list
 expect_usage registry rollback fx-repo --target demo --format=list
+expect_usage taste list --format
+expect_usage taste status --format=json --format table
+expect_usage taste status cap --format=list
+expect_usage taste compare cap.topics --format=list
+expect_usage taste review cap.topics --format=json
 expect_usage log --format=list
 expect_usage log --format=json --format table
 expect_usage q r demo-q --format=list

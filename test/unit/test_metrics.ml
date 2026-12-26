@@ -483,7 +483,7 @@ let case_blocked_dwell_subtracted_from_author_wall_s _ =
   (* Ticket #133: needs_fix -> block (11884s) -> owner resume -> handoff -> ship:
      author.wall_s excludes the 11884s blocked dwell while timing.blocked_s records 11884. *)
   let edge ts e c to_ commit =
-    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None } in
+    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let sha1 = "1111111111111111111111111111111111111111" in
   let sha2 = "2222222222222222222222222222222222222222" in
   let edges = [
@@ -659,7 +659,7 @@ let case_author_pass_writes_the_window_times _ =
   let s = Claude_tx.parse_session (String.concat "\n" [
       a_line ~id:"w1" ~tools:[ "t1"; "t2" ] "10:00:05"; r_line ~tool:"t2" "10:00:20"; r_line ~tool:"t1" "10:00:35";
       a_line ~id:"w2" ~stop:"end_turn" "10:02:00"; a_line ~id:"w3" "10:07:00"; cast "10:07:10"; r_line ~tool:"t3" "10:07:40" ]) in
-  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let all = [ ("nd", edge "10:00:00" "create" None); ("nd", edge "10:07:40" "handoff" (Some "abc1234def5678abc1234def5678abc1234def56")) ] in
   let out = Metrics_io.author_pass "q1" all [ Metrics_io.Claude_s ("", s) ] in
   let samples, _, (t : Metrics.tally) = Hashtbl.find out "nd" in
@@ -766,7 +766,7 @@ let mk_agy_grader ~conv_id ~prompt ~first_ts ~last_ts ?(tokens_in = 100) ?(token
   let results = if tool_err then [ (2, "err", true) ] else [] in
   let tool_events =
     if tool_err then
-      [ { Tx.te_name = "read_file"; te_cmd_head = ""; te_error = true;
+      [ { Tx.te_name = "read_file"; te_cmd_head = ""; te_error = true; te_err_sig = "err";
           te_start = fst tool_span; te_end = snd tool_span; te_step = 2; te_turn = 1 } ]
     else [] in
   let stamps = List.filter_map Tx.seconds [ first_ts; last_ts ] in
@@ -854,12 +854,12 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
 
 let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -905,8 +905,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_mis_only.mismatched;
   assert_equal 0 t_mis_only.self_checked;
   assert_bool "mismatched buckets add up" (Metrics.buckets_add_up t_mis_only);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
-                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"mismatched" ~claimants:1
+                   ~claimant_status:"mismatched" ~reason:"bad_usage" ~session:"c_bad" () ]
     t_mis_only.role_joins;
   (* Partial verification: correctness verifies while craft fails verify -> correctness written + craft mismatched role_join *)
   let s_part_mis, _, t_part_mis =
@@ -915,18 +915,23 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_part_mis.self_checked;
   assert_equal 0 t_part_mis.mismatched;
   assert_bool "partial mismatch buckets add up" (Metrics.buckets_add_up t_part_mis);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
-                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"mismatched" ~claimants:1
+                   ~claimant_status:"mismatched" ~reason:"bad_usage" ~session:"c_bad" () ]
     t_part_mis.role_joins;
   (* Duplicate same-role claimant alone -> whole span ambiguous; with verified correctness -> partial recovery + role_join *)
   let g_craft_dup = mk_agy_grader ~conv_id:"c2_dup" ~prompt:p_craft ~first_ts:(at "10:00:16") ~last_ts:(at "10:01:10") () in
+  let mk_rc sid =
+    { Metrics.rc_session = Some sid; rc_attempt = None; rc_status = "verified";
+      rc_reason = None; rc_digest = None; rc_expected_digest = None;
+      rc_expected_digest_source = None; rc_observed_digest = None;
+      rc_observed_digest_source = None; rc_step = None; rc_tool_call_id = None } in
   let s_amb_only, _, t_amb_only =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_craft; g_craft_dup ]) in
   assert_equal 0 (List.length s_amb_only);
   assert_equal 1 t_amb_only.ambiguous;
   assert_bool "ambiguous-only buckets add up" (Metrics.buckets_add_up t_amb_only);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"ambiguous" ~claimants:2
+                   ~claimant_details:[ mk_rc "c2"; mk_rc "c2_dup" ] () ]
     t_amb_only.role_joins;
   let s_part_amb, _, t_part_amb =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
@@ -934,8 +939,8 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_part_amb.self_checked;
   assert_equal 0 t_part_amb.ambiguous;
   assert_bool "partial ambiguous buckets add up" (Metrics.buckets_add_up t_part_amb);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"ambiguous" ~claimants:2
+                   ~claimant_details:[ mk_rc "c2"; mk_rc "c2_dup" ] () ]
     t_part_amb.role_joins;
   (* Mixed harness: unchecked Claude + self_checked Agy -> unchecked; edited brief counted *)
   let claude_tx = Claude_tx.parse (String.concat "\n" [
@@ -952,7 +957,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
 
 let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let sp : Metrics.grade_span = {
     g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
@@ -960,7 +965,7 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -988,8 +993,8 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   assert_equal 13 (List.length samples_part);
   assert_equal 1 t_part.self_checked;
   assert_bool "partial unmeasured buckets add up" (Metrics.buckets_add_up t_part);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"unmeasured" ~claimants:0
+                   ~reason:"missing_transcript" () ]
     t_part.role_joins;
   (match Metrics.tally_json t_part with
    | `Assoc fs ->
@@ -1492,7 +1497,7 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
   let sha1 = "abcdef1234567890abcdef1234567890abcdef11" in
   let sha2 = "abcdef1234567890abcdef1234567890abcdef22" in
   let mk_e ?(mech = false) ts e c com =
-    { Metrics.e_ts = at ts; e_edge = e; e_cycle = c; e_commit = com; e_to = ""; e_decider = ""; e_mechanical = mech; e_session_id = None } in
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = c; e_commit = com; e_to = ""; e_decider = ""; e_mechanical = mech; e_session_id = None; e_skip_verify = None } in
   let edges = [
     mk_e "10:00:00" "handoff" 1 (Some sha1);
     mk_e ~mech:true "10:05:00" "grade" 2 None;
@@ -1502,7 +1507,7 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
   let bi sp : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = sp.Metrics.g_cycle; commit = sp.Metrics.g_commit;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -1519,8 +1524,8 @@ let case_grade_pass_cycle_roster_and_node_view_coverage _ =
       (lazy [ g_c1_corr; g_c2_corr ]) in
   (* c1 expects [correctness; craft] -> craft unmeasured; c2 is mechanical_delta -> 0 spurious craft unmeasured *)
   assert_equal 2 tally.self_checked;
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
-                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+  assert_equal [ Metrics.mk_role_join ~cycle:1 ~role:"craft" ~status:"unmeasured" ~claimants:0
+                   ~reason:"missing_transcript" () ]
     tally.role_joins;
   (* node_view filters grade.role.* out of cycles[c].grade and surfaces coverage on all cycles including 0-grade cycle 3 *)
   let cov_by_cycle = [
@@ -1552,12 +1557,12 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
   let other_sha = "9999999234567890abcdef1234567890abcdef99" in
   let edge ts e c =
-    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:10:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; skip_verify = None; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -1620,18 +1625,33 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
     Metrics_io.Pi ("/tmp/" ^ sid ^ ".jsonl", Pi_tx.parse (Gen.text (hdr :: usr :: body))) in
   let run_with ?(expected = [ "craft" ]) gs =
     Metrics_io.grade_pass_with ~expected_roles:expected ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy gs) in
-  (* 2. Every mismatch reason: bad_usage, missing_tool_result, digest_mismatch, report_mismatch, time_window, commit_mismatch *)
+  (* 2. Every mismatch reason: bad_usage, missing_tool_result, digest_mismatch, report_mismatch, time_window, commit_mismatch, missing_transcript, role_mismatch *)
   let _, _, t_bu = run_with [ mk_pi_grader ~sid:"p-bu" ~prompt:valid_stub_a1 ~bad_usage:true () ] in
   assert_equal 1 t_bu.mismatched;
-  assert_equal (Some "bad_usage") (List.hd t_bu.role_joins).rj_reason;
-  assert_equal (Some 1) (List.hd t_bu.role_joins).rj_attempt;
+  let rj_bu = List.hd t_bu.role_joins in
+  assert_equal (Some "bad_usage") rj_bu.rj_reason;
+  assert_equal (Some 1) rj_bu.rj_attempt;
+  assert_equal (Some "p-bu") rj_bu.rj_session;
+  assert_equal (Some 3) rj_bu.rj_step;
+  assert_equal None rj_bu.rj_tool_call_id;
   let _, _, t_mtr = run_with [ mk_pi_grader ~sid:"p-mtr" ~prompt:valid_stub_a1 ~unpaired_tool:true () ] in
   assert_equal 1 t_mtr.mismatched;
-  assert_equal (Some "missing_tool_result") (List.hd t_mtr.role_joins).rj_reason;
+  let rj_mtr = List.hd t_mtr.role_joins in
+  assert_equal (Some "missing_tool_result") rj_mtr.rj_reason;
+  assert_equal (Some "p-mtr") rj_mtr.rj_session;
+  assert_equal (Some 3) rj_mtr.rj_step;
+  assert_equal (Some "tc1") rj_mtr.rj_tool_call_id;
+  (match Metrics.role_join_to_json rj_mtr with
+   | `Assoc fs ->
+       assert_equal (Some (`String "p-mtr")) (List.assoc_opt "session_id" fs);
+       assert_equal (Some (`Int 3)) (List.assoc_opt "step" fs);
+       assert_equal (Some (`String "tc1")) (List.assoc_opt "tool_call_id" fs)
+   | _ -> assert_failure "expected role_join JSON for missing_tool_result");
   let _, _, t_dig = run_with [ mk_pi_grader ~sid:"p-dig" ~prompt:bad_stub () ] in
   assert_equal 1 t_dig.mismatched;
   assert_equal (Some "digest_mismatch") (List.hd t_dig.role_joins).rj_reason;
   assert_equal (Some bad_digest) (List.hd t_dig.role_joins).rj_digest;
+  assert_equal (Some "p-dig") (List.hd t_dig.role_joins).rj_session;
   let agy_empty = Metrics_io.Agy ("/tmp/ag-e.jsonl",
     Agy_tx.parse ~conv_id:"ag-e" (jline [
       ("step_index", `Int 0); ("type", `String "SYSTEM_MESSAGE");
@@ -1639,15 +1659,37 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
   let _, _, t_rep = run_with [ agy_empty ] in
   assert_equal 1 t_rep.mismatched;
   assert_equal (Some "report_mismatch") (List.hd t_rep.role_joins).rj_reason;
+  assert_equal (Some "ag-e") (List.hd t_rep.role_joins).rj_session;
   let _, _, t_tw = run_with [ mk_pi_grader ~sid:"p-late" ~prompt:valid_stub_a1 ~ts0:"10:00:10" ~ts1:"10:12:00" () ] in
   assert_equal 1 t_tw.owner_graded;
   assert_equal "unmeasured" (List.hd t_tw.role_joins).rj_status;
   assert_equal (Some "time_window") (List.hd t_tw.role_joins).rj_reason;
   assert_equal (Some 1) (List.hd t_tw.role_joins).rj_attempt;
+  assert_equal (Some "p-late") (List.hd t_tw.role_joins).rj_session;
   let wrong_commit_prompt = Printf.sprintf "Grade n1 [craft] at %s in quest q1, cycle 1." (String.sub other_sha 0 7) in
   let _, _, t_cm = run_with [ mk_pi_grader ~sid:"p-cm" ~prompt:wrong_commit_prompt () ] in
   assert_equal "unmeasured" (List.hd t_cm.role_joins).rj_status;
   assert_equal (Some "commit_mismatch") (List.hd t_cm.role_joins).rj_reason;
+  assert_equal (Some "p-cm") (List.hd t_cm.role_joins).rj_session;
+  (* Missing transcript on micro-lane expected=[correctness] emits missing_transcript without session_id/step/tool_call_id *)
+  let _, _, t_mt = run_with ~expected:[ "correctness" ] [] in
+  assert_equal 1 t_mt.owner_graded;
+  let rj_mt = List.hd t_mt.role_joins in
+  assert_equal "unmeasured" rj_mt.rj_status;
+  assert_equal (Some "missing_transcript") rj_mt.rj_reason;
+  assert_equal None rj_mt.rj_session;
+  (match Metrics.role_join_to_json rj_mt with
+   | `Assoc fs ->
+       assert_bool "missing_transcript omits session_id" (not (List.mem_assoc "session_id" fs));
+       assert_bool "missing_transcript omits step" (not (List.mem_assoc "step" fs));
+       assert_bool "missing_transcript omits tool_call_id" (not (List.mem_assoc "tool_call_id" fs))
+   | _ -> assert_failure "expected role_join JSON for missing_transcript");
+  (* Unexpected extra-role transcript on micro-lane expected=[correctness] classifies correctness as role_mismatch *)
+  let _, _, t_rm = run_with ~expected:[ "correctness" ] [ mk_pi_grader ~sid:"p-wrong-role" ~prompt:valid_stub_a1 () ] in
+  let rj_rm = List.find (fun (rj : Metrics.role_join) -> rj.rj_role = "correctness") t_rm.role_joins in
+  assert_equal "unmeasured" rj_rm.rj_status;
+  assert_equal (Some "role_mismatch") rj_rm.rj_reason;
+  assert_equal (Some "p-wrong-role") rj_rm.rj_session;
   (* 3. Delayed Pi wait recovery: long stall inside window finishes before graded_at -> joins cleanly *)
   let s_del, _, t_del = run_with [ mk_pi_grader ~sid:"p-del" ~prompt:valid_stub_a1
     ~ts0:"10:00:10" ~stall_ts:(Some "10:00:20") ~ts1:"10:05:20" () ] in
@@ -1691,13 +1733,623 @@ let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
   let s_dup, _, t_dup = run_with [ g_valid_a1; g_valid_a2 ] in
   assert_equal 0 (List.length s_dup);
   assert_equal 1 t_dup.ambiguous;
-  assert_equal "ambiguous" (List.hd t_dup.role_joins).rj_status;
-  assert_equal 2 (List.hd t_dup.role_joins).rj_claimants
+  let rj_dup = List.hd t_dup.role_joins in
+  assert_equal "ambiguous" rj_dup.rj_status;
+  assert_equal 2 rj_dup.rj_claimants;
+  assert_equal 2 (List.length rj_dup.rj_claimant_details);
+  assert_equal [ (Some "p-v1", Some 1, "verified"); (Some "p-v2", Some 2, "verified") ]
+    (List.map (fun (rc : Metrics.role_claimant) -> (rc.rc_session, rc.rc_attempt, rc.rc_status)) rj_dup.rj_claimant_details)
+
+let case_ticket_163_transport_retry_claimants_and_digest_sources _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let edge ts e c =
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "";
+      e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
+  let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:10:00" "grade" None ] in
+  let bi : Brief.inputs = {
+    quest = "q1"; node = "node-bench-1"; cycle = 1; commit = sha;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; resume_baseline = None; others = []; skip_verify = None;
+    gate = Some "make check-full"; has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let mk_stub ~role ~desk ~attempt =
+    let rstr = Backpack.grade_role_to_string role in
+    let bp = Printf.sprintf "/tmp/bp3-desks/r/briefs/q1/node-bench-1/c1-a%d-%s.md" attempt rstr in
+    Brief.prompt_stub_of_rendered ~role ~desk ~brief_path:bp
+      ~rendered:(Brief.render ~role ~desk bi) bi in
+  let _, corr_a1 = mk_stub ~role:Backpack.Correctness ~desk:"/tmp/d1" ~attempt:1 in
+  let _, corr_a2 = mk_stub ~role:Backpack.Correctness ~desk:"/tmp/d2" ~attempt:2 in
+  let craft_dig, craft_a1 = mk_stub ~role:Backpack.Craft ~desk:"/tmp/d1" ~attempt:1 in
+  let bad_dig = "7c5c70ab142f861ab46a0d889885eef4" in
+  let bad_craft_a1 = Str.global_replace (Str.regexp_string craft_dig) bad_dig craft_a1 in
+  let u_ok = `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                      ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ] in
+  let mk_pi ~sid ~prompt ~ts0 msgs =
+    let hdr = jline [ ("type", `String "session"); ("version", `Int 3); ("id", `String sid);
+                      ("timestamp", `String (at ts0)); ("cwd", `String "/tmp/d") ] in
+    let usr = jline [ ("type", `String "message"); ("id", `String "u1"); ("timestamp", `String (at ts0));
+                      ("message", `Assoc [ ("role", `String "user"); ("content", `String prompt) ]) ] in
+    Metrics_io.Pi ("/tmp/" ^ sid ^ ".jsonl", Pi_tx.parse (Gen.text (hdr :: usr :: msgs))) in
+  (* 1. Transport drop on a1 (narration turn + stopReason:error without VERDICT:) + verified retry a2 -> joins a2 cleanly *)
+  let g_drop_a1 = mk_pi ~sid:"7b896a87" ~prompt:corr_a1 ~ts0:"10:00:10" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:00:20"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "Reading brief...") ] ]);
+                                 ("stopReason", `String "toolUse"); ("usage", u_ok) ]) ];
+    jline [ ("type", `String "message"); ("id", `String "a2"); ("timestamp", `String (at "10:00:35"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List []); ("stopReason", `String "error");
+                                 ("errorMessage", `String "503 Service Unavailable"); ("usage", u_ok) ]) ];
+  ] in
+  let g_ok_a2 = mk_pi ~sid:"9dbf75e2" ~prompt:corr_a2 ~ts0:"10:01:00" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:02:00"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: needs_fix\nFINDINGS:\n1. [major] bug") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let run_with ~expected gs =
+    Metrics_io.grade_pass_with ~expected_roles:expected ~brief_inputs:(fun _ -> bi) "q1" "node-bench-1" edges (lazy gs) in
+  let s_rec, _, t_rec = run_with ~expected:[ "correctness" ] [ g_drop_a1; g_ok_a2 ] in
+  assert_equal 13 (List.length s_rec);
+  assert_equal 1 t_rec.self_checked;
+  assert_equal 0 t_rec.ambiguous;
+  assert_equal 0 t_rec.mismatched;
+  assert_equal 1 (List.length t_rec.role_joins);
+  let rj_tf = List.hd t_rec.role_joins in
+  assert_equal "transport_failed" rj_tf.rj_status;
+  assert_equal (Some "transport_failed") rj_tf.rj_claimant_status;
+  assert_equal (Some "transport_error") rj_tf.rj_reason;
+  assert_equal (Some 1) rj_tf.rj_attempt;
+  assert_equal (Some "7b896a87") rj_tf.rj_session;
+  assert_equal (Some 4) rj_tf.rj_step;
+  (* 2. Mid-tool disconnect (unpaired toolCall without VERDICT:) + verified retry a2 -> joins a2 cleanly *)
+  let g_unpaired_a1 = mk_pi ~sid:"mid-drop" ~prompt:corr_a1 ~ts0:"10:00:10" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:00:25"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "toolCall"); ("id", `String "tc-drop");
+                                                              ("name", `String "bash"); ("arguments", `Assoc []) ] ]);
+                                 ("usage", u_ok) ]) ];
+  ] in
+  let s_mt, _, t_mt = run_with ~expected:[ "correctness" ] [ g_unpaired_a1; g_ok_a2 ] in
+  assert_equal 13 (List.length s_mt);
+  assert_equal 1 t_mt.self_checked;
+  assert_equal 0 t_mt.ambiguous;
+  assert_equal 0 t_mt.mismatched;
+  let rj_mt = List.hd t_mt.role_joins in
+  assert_equal "transport_failed" rj_mt.rj_status;
+  assert_equal (Some "missing_tool_result") rj_mt.rj_reason;
+  assert_equal (Some "tc-drop") rj_mt.rj_tool_call_id;
+  (* 3. Solo transport failure (no verified retry) -> fails closed as mismatched *)
+  let s_solo, _, t_solo = run_with ~expected:[ "correctness" ] [ g_drop_a1 ] in
+  assert_equal 0 (List.length s_solo);
+  assert_equal 1 t_solo.mismatched;
+  assert_equal "mismatched" (List.hd t_solo.role_joins).rj_status;
+  assert_equal (Some "transport_failed") (List.hd t_solo.role_joins).rj_claimant_status;
+  assert_equal (Some "transport_error") (List.hd t_solo.role_joins).rj_reason;
+  (* 4. Transport failure + mismatched retry -> fails closed *)
+  let g_bad_corr_a2 = mk_pi ~sid:"bad-a2" ~prompt:(Str.global_replace (Str.regexp "Digest: [0-9a-f]+") ("Digest: " ^ bad_dig) corr_a2) ~ts0:"10:01:00" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:02:00"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let s_fm, _, t_fm = run_with ~expected:[ "correctness" ] [ g_drop_a1; g_bad_corr_a2 ] in
+  assert_equal 0 (List.length s_fm);
+  assert_equal 1 t_fm.mismatched;
+  assert_equal [ "transport_failed"; "mismatched" ] (List.map (fun (r : Metrics.role_join) -> r.rj_status) t_fm.role_joins);
+  (* 5. Digest mismatch on craft -> fails closed with expected vs observed digest and sources *)
+  let g_bad_craft = mk_pi ~sid:"29a9772b" ~prompt:bad_craft_a1 ~ts0:"10:00:15" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:01:15"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let s_dm, _, t_dm = run_with ~expected:[ "craft" ] [ g_bad_craft ] in
+  assert_equal 0 (List.length s_dm);
+  assert_equal 1 t_dm.mismatched;
+  let rj_dm = List.hd t_dm.role_joins in
+  assert_equal "mismatched" rj_dm.rj_status;
+  assert_equal (Some "mismatched") rj_dm.rj_claimant_status;
+  assert_equal (Some "digest_mismatch") rj_dm.rj_reason;
+  assert_equal (Some 1) rj_dm.rj_attempt;
+  assert_equal (Some bad_dig) rj_dm.rj_observed_digest;
+  assert_equal (Some "prompt_stub:c1-a1-craft.md") rj_dm.rj_observed_digest_source;
+  assert_equal (Some craft_dig) rj_dm.rj_expected_digest;
+  assert_equal (Some "recomputed_brief(commit=abcdef1,role=craft,desk=/tmp/d1)") rj_dm.rj_expected_digest_source;
+  let open Yojson.Safe.Util in
+  let j_dm = Metrics.role_join_to_json rj_dm in
+  assert_equal "mismatched" (j_dm |> member "claimant_status" |> to_string);
+  assert_equal bad_dig (j_dm |> member "observed_digest" |> to_string);
+  assert_equal "prompt_stub:c1-a1-craft.md" (j_dm |> member "observed_digest_source" |> to_string);
+  assert_equal craft_dig (j_dm |> member "expected_digest" |> to_string);
+  assert_equal "recomputed_brief(commit=abcdef1,role=craft,desk=/tmp/d1)" (j_dm |> member "expected_digest_source" |> to_string);
+  (* 6. Wrapped/CRLF prompt stub still recovers Desk: cleanly without spurious digest_mismatch *)
+  let crlf_craft = "\r\n" ^ Str.global_replace (Str.regexp_string "\n") "\r\n" craft_a1 in
+  let g_crlf = mk_pi ~sid:"crlf-ok" ~prompt:crlf_craft ~ts0:"10:00:15" [
+    jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at "10:01:15"));
+            ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                 ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                 ("stopReason", `String "stop"); ("usage", u_ok) ]) ];
+  ] in
+  let s_crlf, _, t_crlf = run_with ~expected:[ "craft" ] [ g_crlf ] in
+  assert_equal 13 (List.length s_crlf);
+  assert_equal 1 t_crlf.self_checked;
+  assert_equal 0 t_crlf.mismatched;
+  assert_equal [] t_crlf.role_joins
+
+(* ---------- In-process Bp3_cli metrics scrape / read matrices (0 forks) ---------- *)
+
+let rec rm_rf_m path =
+  if Sys.file_exists path then begin
+    let is_link =
+      try (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+      with Unix.Unix_error _ -> false in
+    if is_link || not (Sys.is_directory path) then
+      (try Unix.unlink path with Unix.Unix_error _ -> ())
+    else begin
+      (try Unix.chmod path 0o700 with Unix.Unix_error _ -> ());
+      Array.iter (fun e -> rm_rf_m (Filename.concat path e)) (Sys.readdir path);
+      (try Unix.rmdir path with Unix.Unix_error _ -> ())
+    end
+  end
+
+let rec mkdir_p_m path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p_m (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let write_file_m path content =
+  mkdir_p_m (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
+
+let with_metrics_cli_env f =
+  let base = Filename.temp_file "bp3-metrics-unit-" "" in
+  Sys.remove base;
+  Unix.mkdir base 0o755;
+  let repo = Filename.concat base "repo" in
+  let home = Filename.concat base "home" in
+  let desks = Filename.concat base "desks" in
+  let empty = Filename.concat base "empty" in
+  let db = Filename.concat base "bp3.sqlite" in
+  mkdir_p_m (Filename.concat repo ".git/refs/heads");
+  mkdir_p_m (Filename.concat repo "plans");
+  mkdir_p_m home; mkdir_p_m desks; mkdir_p_m empty;
+  write_file_m (Filename.concat repo ".git/HEAD") "ref: refs/heads/master\n";
+  write_file_m (Filename.concat repo "plans/default.yaml")
+    "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\n";
+  let repo_real = Unix.realpath repo in
+  let base_env = [
+    ("BP3_DB", db); ("BP3_ROOT", repo_real); ("HOME", home); ("BP3_DESKS_DIR", desks);
+    ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model");
+    ("BP3_DECIDER", ""); ("BP3_SESSION_ID", ""); ("PI_SESSION_ID", "");
+  ] in
+  let run ?(extra = []) args =
+    Bp3_cli.run_captured ~cwd:repo_real ~env:(extra @ base_env) args in
+  let run_json ?(extra = []) ?(want_rc = 0) args =
+    let r = run ~extra args in
+    assert_equal ~printer:string_of_int
+      ~msg:(Printf.sprintf "cmd=%s out=%s err=%s" (String.concat " " args) r.stdout r.stderr)
+      want_rc r.exit_code;
+    Yojson.Safe.from_string r.stdout in
+  let repo_id () =
+    Db.with_db ~path:db (fun conn ->
+      match Db.query_rows conn "SELECT repo_id FROM repos LIMIT 1;" [] with
+      | row :: _ -> Db.data_to_int row.(0)
+      | [] -> (Repo_store.upsert_in conn ~root_path:repo_real ~mode:"host" ~ts:"2026-11-23T00:00:00Z" ()).repo_id) in
+  let exec_sql sql = Db.with_db ~path:db (fun conn -> Db.exec_sql conn sql) in
+  let metric_count quest node =
+    Db.with_db ~path:db (fun conn ->
+      match Db.query_rows conn "SELECT COUNT(*) FROM metrics WHERE quest = ? AND node = ?;"
+              [ Sqlite3.Data.TEXT quest; Sqlite3.Data.TEXT node ] with
+      | row :: _ -> Db.data_to_int row.(0)
+      | [] -> 0) in
+  let seed_handoff ~ts ~quest ~node ~sha =
+    let rid = repo_id () in
+    Db.with_db ~path:db (fun conn ->
+      let nrow = Option.get (Store_db.get_node_in conn ~repo_id:rid ~quest ~node) in
+      let ev : Store_db.new_event = {
+        ne_ts = ts; ne_edge = "handoff"; ne_from_st = nrow.n_state; ne_to_st = "handed_off";
+        ne_cycle = nrow.n_cycle; ne_commit_sha = Some sha; ne_verdict = None;
+        ne_reason = "work"; ne_harness = "muse-code"; ne_model = "test-model";
+        ne_decider = "agent"; ne_bp3_version = Gitx.bp3_version; ne_run_id = "";
+        ne_checkpoint = None; ne_extra = [];
+      } in
+      match Store_db.append_node_event_in conn ~repo_id:rid ~quest ~node
+              ~expect_seq:nrow.n_seq ~next_state:"handed_off" ~next_cycle:nrow.n_cycle
+              ~next_last_commit:sha ~event:ev () with
+      | Ok _ -> () | Error _ -> assert_failure "seed_handoff") in
+  let seed_grade ~ts ~quest ~node ?(verdict = "ship") ?(mechanical = false) () =
+    Grade_fixture.seed_grade ~db ~repo_root:repo_real ~quest ~node ~verdict ~mechanical
+      ~reason:"ok" ~ts ~harness:"muse-code" ~model:"test-model" () in
+  Fun.protect ~finally:(fun () -> rm_rf_m base) (fun () ->
+    f ~base ~repo:repo_real ~home ~desks ~empty ~db ~run ~run_json ~exec_sql ~metric_count ~seed_handoff ~seed_grade)
+
+let case_cli_metrics_claude_guard_usage_and_default_dirs _ =
+  with_metrics_cli_env (fun ~base ~repo ~home ~desks ~empty ~db:_ ~run ~run_json ~exec_sql ~metric_count ~seed_handoff ~seed_grade ->
+    let open Yojson.Safe.Util in
+    let claude = Filename.concat base "claude" in
+    mkdir_p_m claude;
+    ignore (run_json [ "q"; "c"; "q1" ]);
+    List.iter (fun nd ->
+      ignore (run_json [ "q"; "q1"; "c"; nd ]);
+      exec_sql (Printf.sprintf "UPDATE ledger_events SET ts='2026-11-23T10:00:00Z' WHERE quest='q1' AND node='%s' AND edge='create';" nd))
+      [ "na"; "nb"; "nc" ];
+    let write_claude_tx path node sha sec =
+      write_file_m path (String.concat "\n" [
+        Printf.sprintf {|{"type":"user","timestamp":"%s.100Z","sessionId":"s1","agentId":"a1","message":{"role":"user","content":"Grade %s at %s."}}|} sec node sha;
+        Printf.sprintf {|{"type":"assistant","timestamp":"%s.200Z","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t1"}],"usage":{"input_tokens":2,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":500}}}|} sec;
+        Printf.sprintf {|{"type":"assistant","timestamp":"%s.300Z","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t2"}],"usage":{"input_tokens":2,"output_tokens":40,"cache_read_input_tokens":0,"cache_creation_input_tokens":500}}}|} sec;
+        Printf.sprintf {|{"type":"user","timestamp":"%s.800Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}|} sec;
+        Printf.sprintf {|{"type":"assistant","timestamp":"%s.900Z","message":{"id":"m2","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t3"}],"usage":{"input_tokens":1,"output_tokens":5,"cache_read_input_tokens":500,"cache_creation_input_tokens":20}}}|} sec;
+      ] ^ "\n") in
+    let write_report tx_path tid ctx tools ms sec =
+      write_file_m (Filename.chop_suffix tx_path ".jsonl" ^ ".meta.json")
+        (Printf.sprintf {|{"toolUseId":"%s"}|} tid ^ "\n");
+      let parent = Filename.dirname (Filename.dirname tx_path) ^ ".jsonl" in
+      let prev = if Sys.file_exists parent then Gitx.read_file_or parent "" else "" in
+      write_file_m parent (prev ^ Printf.sprintf
+        {|{"type":"queue-operation","operation":"enqueue","timestamp":"%s.950Z","content":"<task-notification><tool-use-id>%s</tool-use-id><usage><subagent_tokens>%d</subagent_tokens><tool_uses>%d</tool_uses><duration_ms>%d</duration_ms></usage></task-notification>"}|}
+        sec tid ctx tools ms ^ "\n") in
+    let sha_a = "1111111111111111111111111111111111111111"
+    and sha_b = "2222222222222222222222222222222222222222"
+    and sha_c = "3333333333333333333333333333333333333333" in
+    seed_handoff ~ts:"2026-11-23T10:01:00Z" ~quest:"q1" ~node:"na" ~sha:sha_a;
+    seed_grade ~ts:"2026-11-23T10:02:00Z" ~quest:"q1" ~node:"na" ();
+    seed_handoff ~ts:"2026-11-23T10:03:00Z" ~quest:"q1" ~node:"nb" ~sha:sha_b;
+    seed_grade ~ts:"2026-11-23T10:04:00Z" ~quest:"q1" ~node:"nb" ();
+    seed_handoff ~ts:"2026-11-23T10:05:00Z" ~quest:"q1" ~node:"nc" ~sha:sha_c;
+    seed_grade ~ts:"2026-11-23T10:06:00Z" ~quest:"q1" ~node:"nc" ();
+    (* Author s1 + negative sessions s3/s4/s5/s6 *)
+    let s1_path = Filename.concat claude "s1.jsonl" in
+    write_file_m s1_path (String.concat "\n" [
+      {|{"type":"assistant","timestamp":"2026-11-23T10:00:30.100Z","isSidechain":false,"sessionId":"s1","message":{"id":"w1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"tw1","name":"Read","input":{}}],"usage":{"input_tokens":3,"output_tokens":30,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100}}}|};
+      {|{"type":"assistant","timestamp":"2026-11-23T10:00:30.200Z","isSidechain":false,"sessionId":"s1","message":{"id":"w1","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":3,"output_tokens":60,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100}}}|};
+      {|{"type":"assistant","timestamp":"2026-11-23T10:00:30.300Z","isSidechain":true,"sessionId":"s1","message":{"id":"sub","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":9,"output_tokens":9999,"cache_read_input_tokens":9999,"cache_creation_input_tokens":9}}}|};
+      {|{"type":"assistant","timestamp":"2026-11-23T10:00:30.400Z","isSidechain":false,"sessionId":"s1","message":{"id":"w2","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"th1","name":"Bash","input":{"command":"bp3 q q1 u na handoff --commit \"$(git rev-parse HEAD)\" --reason work"}}],"usage":{"input_tokens":1,"output_tokens":5,"cache_read_input_tokens":2000,"cache_creation_input_tokens":10}}}|};
+      Printf.sprintf {|{"type":"user","timestamp":"2099-01-01T00:00:00.000Z","isSidechain":false,"message":{"content":[{"type":"tool_result","tool_use_id":"th1","content":"{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"%s\"}"}]}}|} sha_a;
+    ] ^ "\n");
+    write_file_m (Filename.concat claude "s3.jsonl") (String.concat "\n" [
+      {|{"type":"assistant","timestamp":"2026-11-23T10:02:30.500Z","isSidechain":false,"sessionId":"s3","message":{"id":"r0","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":1,"output_tokens":7,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}|};
+      {|{"type":"assistant","timestamp":"2099-01-01T00:00:00.900Z","isSidechain":false,"sessionId":"s3","message":{"id":"r1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"tr1","name":"Bash","input":{"command":"./bin/bp3 q q1 n nb r | jq .ledger[] | grep handoff"}}],"usage":{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}|};
+      Printf.sprintf {|{"type":"user","timestamp":"2099-01-01T00:00:00.950Z","isSidechain":false,"message":{"content":[{"type":"tool_result","tool_use_id":"tr1","content":"{\"edge\":\"handoff\",\"to\":\"handed_off\",\"commit\":\"%s\"}"}]}}|} sha_b;
+    ] ^ "\n");
+    write_file_m (Filename.concat claude "s4.jsonl") (String.concat "\n" [
+      {|{"type":"assistant","timestamp":"2026-11-23T10:02:30.600Z","isSidechain":false,"sessionId":"s4","message":{"id":"o1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"to1","name":"Bash","input":{"command":"bp3 q some-other-quest n nb e handoff --commit \"$SHA\""}}],"usage":{"input_tokens":1,"output_tokens":3,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}|};
+      {|{"type":"user","timestamp":"2026-11-23T10:02:30.700Z","isSidechain":false,"message":{"content":[{"type":"tool_result","tool_use_id":"to1","content":"{\"ok\":true,\"state\":\"handed_off\"}"}]}}|} ;
+    ] ^ "\n");
+    write_file_m (Filename.concat claude "s5.jsonl") (String.concat "\n" [
+      {|{"type":"assistant","timestamp":"2026-11-23T10:02:30.650Z","isSidechain":false,"sessionId":"s5","message":{"id":"c1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"tc1","name":"Bash","input":{"command":"bp3 q q1 n nz e handoff --commit \"$C\" --reason unblocks-nb"}}],"usage":{"input_tokens":1,"output_tokens":3,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}|};
+      {|{"type":"user","timestamp":"2026-11-23T10:02:30.660Z","isSidechain":false,"message":{"content":[{"type":"tool_result","tool_use_id":"tc1","content":"{\"ok\":true,\"state\":\"handed_off\"}"}]}}|} ;
+    ] ^ "\n");
+    write_file_m (Filename.concat claude "s6.jsonl") (String.concat "\n" [
+      {|{"type":"assistant","timestamp":"2026-11-23T10:02:30.670Z","isSidechain":false,"sessionId":"s6","message":{"id":"f1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"tf1","name":"Bash","input":{"command":"bp3 q other-quest n nb e handoff --commit \"$S\"; bp3 q q1 n nb r"}}],"usage":{"input_tokens":1,"output_tokens":3,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}|};
+      {|{"type":"user","timestamp":"2026-11-23T10:02:30.680Z","isSidechain":false,"message":{"content":[{"type":"tool_result","tool_use_id":"tf1","content":"{\"ok\":true,\"quest\":\"other-quest\",\"node\":\"nb\",\"state\":\"handed_off\"}\n{\"quest\":\"q1\",\"node\":\"nb\",\"state\":\"handed_off\"}"}]}}|} ;
+    ] ^ "\n");
+    let a1_tx = Filename.concat claude "s1/subagents/agent-a1.jsonl" in
+    write_claude_tx a1_tx "na" sha_a "2026-11-23T10:01:30";
+    write_file_m a1_tx (Gitx.read_file_or a1_tx "" ^ "not json\n");
+    write_report a1_tx "toolu_a1" 526 3 800 "2026-11-23T10:01:30";
+    write_claude_tx (Filename.concat claude "s2/subagents/agent-c1.jsonl") "nc" sha_c "2026-11-23T10:05:30";
+    write_claude_tx (Filename.concat claude "s2/subagents/agent-c2.jsonl") "nc" sha_c "2026-11-23T10:05:30";
+    (* Refusals + -h *)
+    let e_nf = run_json ~want_rc:2 [ "q"; "nope"; "metrics"; "r" ] in
+    assert_equal "E_NOT_FOUND" (e_nf |> member "error" |> member "code" |> to_string);
+    let e_uv = run_json ~want_rc:2 [ "q"; "q1"; "metrics"; "nope" ] in
+    assert_equal "E_USAGE" (e_uv |> member "error" |> member "code" |> to_string);
+    let h = run [ "q"; "q1"; "metrics"; "-h" ] in
+    assert_equal 0 h.exit_code;
+    assert_bool "-h names metrics scrape" (Tx.contains h.stdout "metrics scrape");
+    (* usage.1: usage-less line inside na's window fails exit 1 with author_bad_usage=1 *)
+    let bad_cl = Filename.concat base "claude-bad" in
+    write_file_m (Filename.concat bad_cl "s1.jsonl") (Gitx.read_file_or s1_path "" ^
+      {|{"type":"assistant","timestamp":"2026-11-23T10:00:30.250Z","isSidechain":false,"sessionId":"s1","message":{"id":"w9","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}
+|});
+    let r_bad = run_json ~want_rc:1 [ "q"; "q1"; "metrics"; "scrape"; "--claude-dir"; bad_cl; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal 1 (r_bad |> member "nodes" |> member "na" |> member "author_bad_usage" |> to_int);
+    assert_equal 0 (r_bad |> member "nodes" |> member "na" |> member "authored" |> to_int);
+    (* Clean scrape: na checked + authored = 23 rows, nb owner/author_missing, nc ambiguous *)
+    let out = run_json [ "q"; "q1"; "metrics"; "scrape"; "--claude-dir"; claude; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal 1 (out |> member "nodes" |> member "na" |> member "checked" |> to_int);
+    assert_equal 23 (out |> member "nodes" |> member "na" |> member "written" |> to_int);
+    assert_equal 1 (out |> member "nodes" |> member "na" |> member "skipped_lines" |> to_int);
+    assert_equal 1 (out |> member "nodes" |> member "na" |> member "authored" |> to_int);
+    assert_equal 1 (out |> member "nodes" |> member "nb" |> member "owner" |> to_int);
+    assert_equal 1 (out |> member "nodes" |> member "nb" |> member "author_missing" |> to_int);
+    assert_equal 1 (out |> member "nodes" |> member "nc" |> member "ambiguous" |> to_int);
+    assert_equal 23 (metric_count "q1" "na");
+    assert_equal 0 (metric_count "q1" "nb");
+    assert_equal 0 (metric_count "q1" "nc");
+    let v = run_json [ "q"; "q1"; "metrics"; "r" ] in
+    let g = v |> member "nodes" |> member "na" |> member "cycles" |> member "1" |> member "grade" in
+    let a = v |> member "nodes" |> member "na" |> member "cycles" |> member "1" |> member "author" in
+    assert_equal 3 (g |> member "tool_calls" |> to_int);
+    assert_equal 45 (g |> member "tokens_out" |> to_int);
+    assert_equal 520 (g |> member "tokens_cache_write" |> to_int);
+    assert_equal 526 (g |> member "context_end" |> to_int);
+    assert_equal "claude:s1/a1" (g |> member "run" |> to_string);
+    assert_equal 2 (a |> member "tool_calls" |> to_int);
+    assert_equal 65 (a |> member "tokens_out" |> to_int);
+    assert_equal 3000 (a |> member "tokens_cache_read" |> to_int);
+    assert_equal "claude:s1" (a |> member "run" |> to_string);
+    assert_equal 3 (v |> member "rollup" |> member "grades" |> to_int);
+    assert_equal 1 (v |> member "rollup" |> member "grades_measured" |> to_int);
+    (* Idempotent rescrape *)
+    let re = run_json [ "q"; "q1"; "metrics"; "scrape"; "--claude-dir"; claude; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal 0 (re |> member "nodes" |> member "na" |> member "written" |> to_int);
+    assert_equal 23 (re |> member "nodes" |> member "na" |> member "skipped" |> to_int);
+    (* q2/nd harness report mismatch -> exit 1 *)
+    ignore (run_json [ "q"; "c"; "q2" ]);
+    ignore (run_json [ "q"; "q2"; "c"; "nd" ]);
+    seed_handoff ~ts:"2026-11-23T11:00:00Z" ~quest:"q2" ~node:"nd" ~sha:sha_a;
+    seed_grade ~ts:"2026-11-23T11:01:00Z" ~quest:"q2" ~node:"nd" ();
+    let cl2 = Filename.concat base "claude2" in
+    let d1_tx = Filename.concat cl2 "s9/subagents/agent-d1.jsonl" in
+    write_claude_tx d1_tx "nd" sha_a "2026-11-23T11:00:30";
+    write_report d1_tx "toolu_d1" 526 4 800 "2026-11-23T11:00:30";
+    let r2 = run_json ~want_rc:1 [ "q"; "q2"; "metrics"; "scrape"; "--claude-dir"; cl2; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal 1 (r2 |> member "nodes" |> member "nd" |> member "mismatched" |> to_int);
+    assert_equal 0 (metric_count "q2" "nd");
+    (* guard.1: major-ahead bp3_version='99.0.0' refuses scrape E_VERSION_AHEAD *)
+    ignore (run_json [ "q"; "c"; "q-ahead" ]);
+    ignore (run_json [ "q"; "q-ahead"; "c"; "na" ]);
+    seed_handoff ~ts:"2026-11-23T10:01:00Z" ~quest:"q-ahead" ~node:"na" ~sha:sha_a;
+    seed_grade ~ts:"2026-11-23T10:02:00Z" ~quest:"q-ahead" ~node:"na" ();
+    exec_sql "UPDATE ledger_events SET bp3_version='99.0.0' WHERE quest='q-ahead';";
+    let e_ah = run_json ~want_rc:1 [ "q"; "q-ahead"; "metrics"; "scrape"; "--claude-dir"; claude; "--pi-dir"; empty; "--agy-dir"; empty ] in
+    assert_equal "E_VERSION_AHEAD" (e_ah |> member "error" |> member "code" |> to_string);
+    assert_equal 0 (metric_count "q-ahead" "na");
+    (* Default Claude & Pi project dirs scanning (main + central + legacy home + legacy local only) *)
+    let tr_cl s = String.map (fun c -> if c = '/' || c = '.' then '-' else c) s in
+    let tr_pi s =
+      let s' = if String.length s > 0 && s.[0] = '/' then String.sub s 1 (String.length s - 1) else s in
+      "--" ^ String.map (fun c -> if c = '/' || c = ':' || c = '\\' then '-' else c) s' ^ "--" in
+    let d_res = run_json [ "harness"; "desk"; "derive"; "q1"; "na"; "R1" ] in
+    let d_path = d_res |> member "path" |> to_string in
+    let suffix = "/runs/q1/na/R1" in
+    let central_bucket = String.sub d_path 0 (String.length d_path - String.length suffix) in
+    let repo_key = Filename.basename central_bucket in
+    let leg_home = Filename.concat home (".bp3/desks/" ^ repo_key) in
+    let projects = Filename.concat home ".claude/projects" in
+    let pisess = Filename.concat home ".pi/agent/sessions" in
+    let slug_c = tr_cl repo and cent_c = tr_cl central_bucket and legh_c = tr_cl leg_home in
+    let other_c = tr_cl (Filename.concat desks "other-deadbeef") in
+    List.iter mkdir_p_m [
+      Filename.concat projects slug_c;
+      Filename.concat projects (cent_c ^ "-quests-q1");
+      Filename.concat projects (cent_c ^ "-runs-q1-na-r1");
+      Filename.concat projects (legh_c ^ "-quests-q1");
+      Filename.concat projects (slug_c ^ "--bp3-worktrees-q1");
+      Filename.concat projects (slug_c ^ "-sibling");
+      Filename.concat projects (other_c ^ "-quests-q1");
+    ];
+    let strip_tail s = String.sub s 0 (String.length s - 2) in
+    let slug_p = tr_pi repo and cent_p = tr_pi central_bucket and legh_p = tr_pi leg_home in
+    let other_p = tr_pi (Filename.concat desks "other-deadbeef") in
+    List.iter mkdir_p_m [
+      Filename.concat pisess slug_p;
+      Filename.concat pisess (strip_tail cent_p ^ "-quests-q1--");
+      Filename.concat pisess (strip_tail legh_p ^ "-quests-q1--");
+      Filename.concat pisess (strip_tail slug_p ^ "-.bp3-worktrees-q1--");
+      Filename.concat pisess (strip_tail slug_p ^ "-sibling--");
+      Filename.concat pisess (strip_tail other_p ^ "-quests-q1--");
+    ];
+    let d_out = run_json [ "q"; "q1"; "metrics"; "scrape"; "--agy-dir"; empty ] in
+    let cl_dirs = d_out |> member "dirs" |> to_list |> List.map to_string in
+    let pi_dirs = d_out |> member "pi_dirs" |> to_list |> List.map to_string in
+    assert_equal 5 (List.length cl_dirs);
+    assert_bool "sibling excluded from claude dirs" (List.for_all (fun d -> not (Tx.contains d "sibling") && not (Tx.contains d "other-deadbeef")) cl_dirs);
+    assert_equal 4 (List.length pi_dirs);
+    assert_bool "sibling excluded from pi dirs" (List.for_all (fun d -> not (Tx.contains d "sibling") && not (Tx.contains d "other-deadbeef")) pi_dirs))
+
+let case_cli_metrics_pi_agy_roles_stalls_and_partial _ =
+  with_metrics_cli_env (fun ~base ~repo ~home:_ ~desks:_ ~empty ~db:_ ~run:_ ~run_json ~exec_sql ~metric_count ~seed_handoff ~seed_grade ->
+    let open Yojson.Safe.Util in
+    let write_pi dir id prompt sec total =
+      write_file_m (Filename.concat dir (sec ^ "_" ^ id ^ ".jsonl")) (String.concat "\n" [
+        Printf.sprintf {|{"type":"session","version":3,"id":"%s","timestamp":"%s.050Z","cwd":"/r"}|} id sec;
+        Yojson.Safe.to_string (`Assoc [
+          ("type", `String "message"); ("id", `String "u1"); ("parentId", `Null);
+          ("timestamp", `String (sec ^ ".100Z"));
+          ("message", `Assoc [ ("role", `String "user"); ("content", `String prompt) ]);
+        ]);
+        Printf.sprintf {|{"type":"message","id":"a1","parentId":"u1","timestamp":"%s.200Z","message":{"role":"assistant","model":"gpt-6.1-sol","provider":"openai","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"make check-full"}}],"usage":{"input":100,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":110}}}|} sec;
+        Printf.sprintf {|{"type":"message","id":"r1","parentId":"a1","timestamp":"%s.500Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[],"isError":false}}|} sec;
+        Printf.sprintf {|{"type":"message","id":"a2","parentId":"r1","timestamp":"%s.800Z","message":{"role":"assistant","model":"gpt-6.1-sol","provider":"openai","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":120,"output":5,"cacheRead":40,"cacheWrite":0,"totalTokens":%d}}}|} sec total;
+      ] ^ "\n") in
+    (* q3: pi grader join, Claude+Pi ambiguity, bad total, line-1 preference, lone below line 1 *)
+    let pi3 = Filename.concat base "pi3" and cl3 = Filename.concat base "cl3" in
+    mkdir_p_m pi3; mkdir_p_m cl3;
+    ignore (run_json [ "q"; "c"; "q3" ]);
+    let shas = [ ("pa", "1111111111111111111111111111111111111111");
+                 ("pb", "2222222222222222222222222222222222222222");
+                 ("pc", "3333333333333333333333333333333333333333");
+                 ("pd", "4444444444444444444444444444444444444444");
+                 ("pe", "5555555555555555555555555555555555555555") ] in
+    List.iter (fun (nd, sha) ->
+      ignore (run_json [ "q"; "q3"; "c"; nd ]);
+      seed_handoff ~ts:"2026-11-23T10:00:00Z" ~quest:"q3" ~node:nd ~sha;
+      seed_grade ~ts:"2026-11-23T10:01:00Z" ~quest:"q3" ~node:nd ()) shas;
+    write_pi pi3 "grade-pa-1" "Grade pa at 1111111." "2026-11-23T10:00:30" 165;
+    write_pi pi3 "grade-pb-1" "Grade pb at 2222222." "2026-11-23T10:00:30" 165;
+    write_file_m (Filename.concat cl3 "s7/subagents/agent-b1.jsonl")
+      {|{"type":"user","timestamp":"2026-11-23T10:00:30.100Z","sessionId":"s7","agentId":"b1","message":{"role":"user","content":"Grade pb at 2222222."}}
+{"type":"assistant","timestamp":"2026-11-23T10:00:30.200Z","message":{"id":"m1","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":2,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":500}}}
+|};
+    write_pi pi3 "grade-pc-1" "Grade pc at 3333333." "2026-11-23T10:00:30" 166;
+    write_pi pi3 "grade-pd-1" "Grade pd at 4444444." "2026-11-23T10:00:30" 165;
+    write_pi pi3 "grade-px-1" "Grade px at 9999999 in quest q3, cycle 2.\nOther nodes' commits: 4444444 (pd)." "2026-11-23T10:00:30" 165;
+    write_pi pi3 "grade-pe-1" "You are a fresh grader.\nGrade pe at 5555555." "2026-11-23T10:00:30" 165;
+    let r3 = run_json ~want_rc:1 [ "q"; "q3"; "metrics"; "scrape"; "--claude-dir"; cl3; "--pi-dir"; pi3; "--agy-dir"; empty ] in
+    assert_equal 1 (r3 |> member "nodes" |> member "pa" |> member "self_checked" |> to_int);
+    assert_equal 1 (r3 |> member "nodes" |> member "pb" |> member "ambiguous" |> to_int);
+    assert_equal 1 (r3 |> member "nodes" |> member "pc" |> member "mismatched" |> to_int);
+    assert_equal 1 (r3 |> member "nodes" |> member "pd" |> member "self_checked" |> to_int);
+    assert_equal 1 (r3 |> member "nodes" |> member "pe" |> member "self_checked" |> to_int);
+    (* q5 (agy.1): transcript_full.jsonl fallback + tool_errors=1 + turns=2 *)
+    let agy5 = Filename.concat base "agy5" in
+    ignore (run_json [ "q"; "c"; "q5" ]);
+    ignore (run_json [ "q"; "q5"; "c"; "aa" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-11-23T10:00:00Z' WHERE quest='q5' AND edge='create';";
+    seed_handoff ~ts:"2026-11-23T10:01:00Z" ~quest:"q5" ~node:"aa" ~sha:"5555555555555555555555555555555555555555";
+    seed_grade ~ts:"2026-11-23T10:02:00Z" ~quest:"q5" ~node:"aa" ();
+    write_file_m (Filename.concat agy5 "conv-auth/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-23T10:00:10Z","content":"implement aa"}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:00:20Z","model":"gemini-4-neon-medium","input_tokens":800,"cache_read_tokens":100,"output_tokens":40,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"./bin/bp3 q q5 n aa e handoff --commit 5555555 --reason work\""}}]}|};
+      {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-23T10:00:30Z","content":"{\"ok\":true,\"state\":\"handed_off\"}"}|};
+    ] ^ "\n");
+    write_file_m (Filename.concat agy5 "conv-grade/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-11-23T10:01:10Z","content":"truncated","truncated_fields":["content"]}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:01:20Z","model":"gemini-4-neon-medium","input_tokens":500,"cache_read_tokens":50,"output_tokens":30,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}]}|};
+      {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-23T10:01:30Z","content":"exit 1"}|};
+      {|{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:01:40Z","model":"gemini-4-neon-medium","input_tokens":600,"cache_read_tokens":100,"output_tokens":20,"tool_calls":[]}|};
+    ] ^ "\n");
+    write_file_m (Filename.concat agy5 "conv-grade/.system_generated/logs/transcript_full.jsonl")
+      {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-11-23T10:01:10Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-23T10:01:10Z sender=p priority=HIGH content=Grade aa at 5555555.\n</SYSTEM_MESSAGE>"}
+|};
+    let r5 = run_json [ "q"; "q5"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy5 ] in
+    assert_equal 23 (r5 |> member "nodes" |> member "aa" |> member "written" |> to_int);
+    let v5 = run_json [ "q"; "q5"; "metrics"; "r" ] in
+    let g5 = v5 |> member "nodes" |> member "aa" |> member "cycles" |> member "1" |> member "grade" in
+    assert_equal 1 (g5 |> member "tool_errors" |> to_int);
+    assert_equal 2 (g5 |> member "turns" |> to_int);
+    (* q6 (roles.1): 3 parallel roles vs same-role ambiguity *)
+    let agy6 = Filename.concat base "agy6" in
+    ignore (run_json [ "q"; "c"; "q6" ]);
+    ignore (run_json [ "q"; "q6"; "c"; "mr" ]);
+    ignore (run_json [ "q"; "q6"; "c"; "mrdup" ]);
+    seed_handoff ~ts:"2026-11-23T10:00:00Z" ~quest:"q6" ~node:"mr" ~sha:"6666666666666666666666666666666666666666";
+    seed_grade ~ts:"2026-11-23T10:01:00Z" ~quest:"q6" ~node:"mr" ();
+    seed_handoff ~ts:"2026-11-23T10:02:00Z" ~quest:"q6" ~node:"mrdup" ~sha:"7777777777777777777777777777777777777777";
+    seed_grade ~ts:"2026-11-23T10:03:00Z" ~quest:"q6" ~node:"mrdup" ();
+    let mk_ag dir role nd sha sec ms_end tin cr tout =
+      write_file_m (Filename.concat agy6 (dir ^ "/.system_generated/logs/transcript.jsonl")) (String.concat "\n" [
+        Printf.sprintf {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade %s [%s] at %s in quest q6, cycle 1."}|} sec nd role sha;
+        Printf.sprintf {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.%03dZ","model":"gemini-4-neon-high","input_tokens":%d,"cache_read_tokens":%d,"output_tokens":%d,"tool_calls":[]}|} sec ms_end tin cr tout;
+      ] ^ "\n") in
+    mk_ag "c-corr" "correctness" "mr" "6666666" "2026-11-23T10:00:10" 400 500 100 30;
+    mk_ag "c-craft" "craft" "mr" "6666666" "2026-11-23T10:00:10" 800 700 200 40;
+    mk_ag "c-rc" "red-chair" "mr" "6666666" "2026-11-23T10:00:10" 200 300 50 20;
+    mk_ag "c-d1" "craft" "mrdup" "7777777" "2026-11-23T10:02:10" 200 100 0 10;
+    mk_ag "c-d2" "craft" "mrdup" "7777777" "2026-11-23T10:02:10" 200 100 0 10;
+    let r6 = run_json [ "q"; "q6"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy6 ] in
+    assert_equal 1 (r6 |> member "nodes" |> member "mr" |> member "self_checked" |> to_int);
+    assert_equal 1 (r6 |> member "nodes" |> member "mrdup" |> member "ambiguous" |> to_int);
+    let v6 = run_json [ "q"; "q6"; "metrics"; "r" ] in
+    let g6 = v6 |> member "nodes" |> member "mr" |> member "cycles" |> member "1" |> member "grade" in
+    assert_equal 1500 (g6 |> member "tokens_in" |> to_int);
+    assert_equal 90 (g6 |> member "tokens_out" |> to_int);
+    assert_equal 3 (g6 |> member "roles" |> to_int);
+    (* q7: stalled grader wall_s=2230 active_s=182 tool_s=123 *)
+    let agy7 = Filename.concat base "agy7" in
+    ignore (run_json [ "q"; "c"; "q7" ]);
+    ignore (run_json [ "q"; "q7"; "c"; "st" ]);
+    exec_sql "UPDATE ledger_events SET ts='2026-11-29T02:00:00Z' WHERE quest='q7' AND edge='create';";
+    seed_handoff ~ts:"2026-11-29T02:03:00Z" ~quest:"q7" ~node:"st" ~sha:"8888888888888888888888888888888888888888";
+    seed_grade ~ts:"2026-11-29T02:41:00Z" ~quest:"q7" ~node:"st" ();
+    write_file_m (Filename.concat agy7 "c-stall/.system_generated/logs/transcript.jsonl") (String.concat "\n" [
+      {|{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-11-29T02:03:20Z","content":"Grade st at 8888888 in quest q7, cycle 1."}|};
+      {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-29T02:03:50Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}]}|};
+      {|{"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-29T02:05:30Z","content":"ok"}|};
+      {|{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-29T02:05:44Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}|};
+      {|{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-29T02:39:52Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"git status\""}}]}|};
+      {|{"step_index":5,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-11-29T02:40:15Z","content":"ok"}|};
+      {|{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-29T02:40:30Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}|};
+    ] ^ "\n");
+    ignore (run_json [ "q"; "q7"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy7 ]);
+    let v7 = run_json [ "q"; "q7"; "metrics"; "r" ] in
+    let g7 = v7 |> member "nodes" |> member "st" |> member "cycles" |> member "1" |> member "grade" in
+    assert_equal 2230. (g7 |> member "wall_s" |> to_number);
+    assert_equal 182. (g7 |> member "active_s" |> to_number);
+    assert_equal 123. (g7 |> member "tool_s" |> to_number);
+    (* q8 (#43): unreadable dirs emit 2 W_TRANSCRIPT_UNREADABLE; ENOENT silent *)
+    ignore (run_json [ "q"; "c"; "q8" ]);
+    ignore (run_json [ "q"; "q8"; "c"; "n0" ]);
+    let u_agy = Filename.concat base "u-agy" and u_pi = Filename.concat base "u-pi" in
+    mkdir_p_m u_agy; mkdir_p_m u_pi;
+    Unix.chmod u_agy 0o000; Unix.chmod u_pi 0o000;
+    Fun.protect ~finally:(fun () ->
+      (try Unix.chmod u_agy 0o700 with Unix.Unix_error _ -> ());
+      (try Unix.chmod u_pi 0o700 with Unix.Unix_error _ -> ())) (fun () ->
+      let r8 = run_json [ "q"; "q8"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; u_pi; "--agy-dir"; u_agy ] in
+      assert_equal 2 (List.length (r8 |> member "warnings" |> to_list)));
+    let r8b = run_json [ "q"; "q8"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; Filename.concat base "no-pi"; "--agy-dir"; Filename.concat base "no-agy" ] in
+    assert_equal `Null (r8b |> member "warnings");
+    (* q9 (#99): partial specialist recovery + upgrade dedupe + 3rd rescrape idempotent *)
+    let agy9 = Filename.concat base "agy9" in
+    write_file_m (Filename.concat repo "docs/quests/q9/quest.json")
+      {|{"version":1,"quest":"q9","status":"proposed","title":"Q9","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"npart","title":"npart","lane":"standard","intent":"p","output":"p","acceptance":{"objective":"p","prove_by":["make check"],"done_when":"ok"}},{"id":"namb","title":"namb","lane":"standard","intent":"a","output":"a","acceptance":{"objective":"a","prove_by":["make check"],"done_when":"ok"}},{"id":"nomit","title":"nomit","intent":"o","output":"o","acceptance":{"objective":"o","prove_by":["make check"],"done_when":"ok"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "q9" ]);
+    List.iter (fun (nd, sha) ->
+      ignore (run_json [ "q"; "q9"; "c"; nd ]);
+      seed_handoff ~ts:"2026-11-23T10:00:00Z" ~quest:"q9" ~node:nd ~sha;
+      seed_grade ~ts:"2026-11-23T10:01:00Z" ~quest:"q9" ~node:nd ())
+      [ ("npart", "1111111111111111111111111111111111111111");
+        ("namb", "2222222222222222222222222222222222222222");
+        ("nomit", "3333333333333333333333333333333333333333") ];
+    let mk_a9 dir content tin tout =
+      write_file_m (Filename.concat agy9 (dir ^ "/.system_generated/logs/transcript.jsonl")) (String.concat "\n" [
+        Yojson.Safe.to_string (`Assoc [ ("step_index", `Int 0); ("source", `String "SYSTEM"); ("type", `String "SYSTEM_MESSAGE"); ("status", `String "DONE"); ("created_at", `String "2026-11-23T10:00:10.000Z"); ("content", `String content) ]);
+        Printf.sprintf {|{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:00:10.300Z","model":"gemini-4-flash","input_tokens":%d,"cache_read_tokens":0,"output_tokens":%d,"tool_calls":[]}|} tin tout;
+      ] ^ "\n") in
+    mk_a9 "c-part-corr" "Grade npart [correctness] at 1111111 in quest q9, cycle 1." 300 20;
+    mk_a9 "c-amb-corr" "Grade namb [correctness] at 2222222 in quest q9, cycle 1." 250 15;
+    mk_a9 "c-amb-cr1" "Grade namb [craft] at 2222222 in quest q9, cycle 1." 100 10;
+    mk_a9 "c-amb-cr2" "Grade namb [craft] at 2222222 in quest q9, cycle 1." 100 10;
+    mk_a9 "c-omit-corr" "Grade nomit [correctness] at 3333333 in quest q9, cycle 1." 150 10;
+    let r9 = run_json [ "q"; "q9"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy9 ] in
+    assert_equal "unmeasured" (r9 |> member "nodes" |> member "npart" |> member "role_joins" |> index 0 |> member "status" |> to_string);
+    assert_equal "ambiguous" (r9 |> member "nodes" |> member "namb" |> member "role_joins" |> index 0 |> member "status" |> to_string);
+    assert_equal `Null (r9 |> member "nodes" |> member "nomit" |> member "role_joins");
+    mk_a9 "c-part-craft" "Static craft pass:\nRead /tmp/briefs/brief-npart-c1-craft.md for npart at 1111111 in quest q9." 200 30;
+    let r9b = run_json [ "q"; "q9"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy9 ] in
+    assert_equal `Null (r9b |> member "nodes" |> member "npart" |> member "role_joins");
+    assert_equal 14 (metric_count "q9" "npart");
+    let v9 = run_json [ "q"; "q9"; "metrics"; "r" ] in
+    assert_equal 500 (v9 |> member "nodes" |> member "npart" |> member "cycles" |> member "1" |> member "grade" |> member "tokens_in" |> to_int);
+    assert_equal 2 (v9 |> member "nodes" |> member "npart" |> member "cycles" |> member "1" |> member "grade" |> member "roles" |> to_int);
+    let r9c = run_json [ "q"; "q9"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; empty; "--agy-dir"; agy9 ] in
+    assert_equal 0 (r9c |> member "nodes" |> member "npart" |> member "written" |> to_int);
+    assert_equal 14 (r9c |> member "nodes" |> member "npart" |> member "skipped" |> to_int);
+    (* q11 (#108 & #113): mechanical_delta c2 roster + partial 1/2 coverage *)
+    let pi11 = Filename.concat base "pi11" in
+    write_file_m (Filename.concat repo "docs/quests/q11/quest.json")
+      {|{"version":1,"quest":"q11","status":"proposed","title":"Q11","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"nm","title":"nm","lane":"standard","intent":"m","output":"m.txt","acceptance":{"objective":"o","prove_by":["make check"],"done_when":"ok"}},{"id":"np","title":"np","lane":"standard","intent":"p","output":"p.txt","acceptance":{"objective":"o","prove_by":["make check"],"done_when":"ok"}},{"id":"n0","title":"n0","lane":"standard","intent":"z","output":"z.txt","acceptance":{"objective":"o","prove_by":["make check"],"done_when":"ok"}}]}}|} ;
+    ignore (run_json [ "q"; "c"; "q11" ]);
+    List.iter (fun nd -> ignore (run_json [ "q"; "q11"; "c"; nd ])) [ "nm"; "np"; "n0" ];
+    seed_handoff ~ts:"2026-11-23T10:00:00Z" ~quest:"q11" ~node:"nm" ~sha:"1111111111111111111111111111111111111111";
+    seed_grade ~ts:"2026-11-23T10:01:00Z" ~quest:"q11" ~node:"nm" ~verdict:"needs_fix" ~mechanical:true ();
+    seed_handoff ~ts:"2026-11-23T10:02:00Z" ~quest:"q11" ~node:"nm" ~sha:"2222222222222222222222222222222222222222";
+    seed_grade ~ts:"2026-11-23T10:03:00Z" ~quest:"q11" ~node:"nm" ();
+    seed_handoff ~ts:"2026-11-23T10:00:00Z" ~quest:"q11" ~node:"np" ~sha:"3333333333333333333333333333333333333333";
+    seed_grade ~ts:"2026-11-23T10:01:00Z" ~quest:"q11" ~node:"np" ();
+    seed_handoff ~ts:"2026-11-23T10:00:00Z" ~quest:"q11" ~node:"n0" ~sha:"4444444444444444444444444444444444444444";
+    seed_grade ~ts:"2026-11-23T10:01:00Z" ~quest:"q11" ~node:"n0" ();
+    write_pi pi11 "g-nm-c1-corr" "Grade nm [correctness] at 1111111 in quest q11, cycle 1." "2026-11-23T10:00:30" 165;
+    write_pi pi11 "g-nm-c1-craft" "Grade nm [craft] at 1111111 in quest q11, cycle 1." "2026-11-23T10:00:30" 165;
+    write_pi pi11 "g-nm-c2-corr" "Grade nm [correctness] at 2222222 in quest q11, cycle 2." "2026-11-23T10:02:30" 165;
+    write_pi pi11 "g-np-c1-corr" "Grade np [correctness] at 3333333 in quest q11, cycle 1." "2026-11-23T10:00:30" 165;
+    let r11 = run_json [ "q"; "q11"; "metrics"; "scrape"; "--claude-dir"; empty; "--pi-dir"; pi11; "--agy-dir"; empty ] in
+    assert_equal 2 (r11 |> member "nodes" |> member "nm" |> member "self_checked" |> to_int);
+    assert_equal `Null (r11 |> member "nodes" |> member "nm" |> member "role_joins");
+    assert_equal "craft" (r11 |> member "nodes" |> member "np" |> member "role_joins" |> index 0 |> member "role" |> to_string);
+    let v11 = run_json [ "q"; "q11"; "metrics"; "r" ] in
+    assert_equal 1 (v11 |> member "rollup" |> member "partial_grades" |> to_int);
+    assert_equal (`Bool true) (v11 |> member "nodes" |> member "nm" |> member "cycles" |> member "2" |> member "coverage" |> member "complete");
+    assert_equal `Null (v11 |> member "nodes" |> member "np" |> member "cycles" |> member "1" |> member "grade" |> member "role.correctness");
+    assert_equal (`Bool false) (v11 |> member "nodes" |> member "n0" |> member "cycles" |> member "1" |> member "coverage" |> member "complete"))
 
 let () =
   run_test_tt_main
     ("metrics" >::: [
+       "case_cli_metrics_claude_guard_usage_and_default_dirs" >:: case_cli_metrics_claude_guard_usage_and_default_dirs;
+       "case_cli_metrics_pi_agy_roles_stalls_and_partial" >:: case_cli_metrics_pi_agy_roles_stalls_and_partial;
        "case_mismatch_reasons_delayed_wait_and_empty_verdict_retry" >:: case_mismatch_reasons_delayed_wait_and_empty_verdict_retry;
+       "case_ticket_163_transport_retry_claimants_and_digest_sources" >:: case_ticket_163_transport_retry_claimants_and_digest_sources;
        "case_grade_pass_cycle_roster_and_node_view_coverage" >:: case_grade_pass_cycle_roster_and_node_view_coverage;
        "case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill" >:: case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill;
        "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;

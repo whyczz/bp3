@@ -31,6 +31,7 @@ type ledger_entry = {
   le_commit : string option;
   le_verdict : string;
   le_reason : string;
+  le_decider : string;
   le_refused : bool;
   le_error_code : string;
   le_rule_ids : string list;
@@ -48,6 +49,7 @@ type planned_gate = {
   pg_node : string;
   pg_kind : string;
   pg_cycle : int;
+  pg_decider : string;
   pg_reason : string;
 }
 
@@ -70,11 +72,18 @@ type desk_info = {
   di_missing : bool;
 }
 
+type commit_file = {
+  cf_path : string;
+  cf_status : string;
+  cf_mode : string;
+  cf_churn : (int * int) option;
+}
+
 type post_land_commit = {
   plc_sha : string;
   plc_subject : string;
   plc_ts : float option;
-  plc_files : (string * (int * int) option) list option;
+  plc_files : commit_file list option;
   plc_patch : string option;
 }
 
@@ -253,6 +262,7 @@ let entries_of_text text =
                le_commit = str_opt_field "commit" j;
                le_verdict = verdict;
                le_reason = reason;
+               le_decider = str_field "decider" j;
                le_refused = refused;
                le_error_code = err_code;
                le_rule_ids = str_list_field "rule_ids" j;
@@ -453,9 +463,10 @@ let metrics_edges_of_entries (entries : ledger_entry list) : Metrics.edge list =
   |> List.filter (fun e -> not e.le_refused)
   |> List.map (fun e ->
          { Metrics.e_ts = e.le_ts; e_edge = e.le_edge; e_cycle = e.le_cycle;
-           e_commit = e.le_commit; e_to = e.le_to; e_decider = "";
+           e_commit = e.le_commit; e_to = e.le_to; e_decider = e.le_decider;
            e_mechanical = e.le_mechanical;
-           e_session_id = None })
+           e_session_id = None;
+           e_skip_verify = None })
 
 let node_explicit_lane (qe : quest_evidence) (ne : node_evidence) =
   match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec ne.ne_node) with
@@ -580,25 +591,187 @@ let plug_minor_only_bounce ev =
               else None) (grade_entries_with_cycle ne.ne_entries)) qe.qe_nodes) ev.ev_quests
 
 (* 4. vacuous_test_bounce: needs_fix mentioning vacuous/tautological/can't-fail
-   tests or explicit mutant-survival/unkilled findings (never bare "mutant" or
-   unscoped "*_kill" process-cleanup bugs). *)
-let weakness_terms = [ "can't fail"; "cannot fail"; "stays green"; "vacuous"; "tautolog" ]
+   tests or explicit mutant-survival/unkilled findings (never bare "mutant",
+   unscoped "*_kill" process-cleanup bugs, production vacuous-predicate bugs
+   (#156), FIX-clause mutant suggestions (#161), or cross-finding pairings). *)
+let unconditional_weakness_terms = [ "can't fail"; "cannot fail"; "stays green" ]
 
-let mutant_failure_cues = [
-  "surviv"; "not killed"; "unkilled"; "escape";
+let test_scoped_weakness_terms = [ "vacuous"; "tautolog" ]
+
+let explicit_mutant_kill_cues = [
+  "surviv"; "not killed"; "unkilled";
   "killed 0/"; "0/1";
   "fails to kill"; "does not kill"; "doesn't kill"; "did not kill";
   "never fail";
 ]
 
-let find_vacuous_signal scope =
-  match List.find_opt (contains_ci scope) weakness_terms with
+let test_subject_words = [
+  "test"; "tests"; "testing"; "tested";
+  "assert"; "asserts"; "assertion"; "assertions"; "asserting";
+  "fixture"; "fixtures"; "suite"; "suites"; "spec"; "specs";
+  "probe"; "probes";
+]
+
+let test_subject_substrings = [
+  "test_"; "_test."; ".test."; "test/"; "tests/";
+  "expect("; "assert_";
+  "still passed"; "still passes"; "passes even"; "passed even";
+  "passes when"; "passed when"; "pass when"; "without failing"; "never fail";
+]
+
+let fix_clause_headers = [
+  "suggested fix:"; "remediation:"; "recommendation:"; "fix:";
+]
+
+let is_ascii_word_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '_'
+
+let matches_at s i prefix =
+  let plen = String.length prefix in
+  let slen = String.length s in
+  if i + plen > slen then false
+  else
+    let rec go j =
+      if j = plen then true
+      else if s.[i + j] <> prefix.[j] then false
+      else go (j + 1) in
+    go 0
+
+let has_prose_word lower word =
+  let n = String.length word and m = String.length lower in
+  let rec from i =
+    match Tx.find_from lower i word with
+    | None -> false
+    | Some j ->
+        ((j = 0 || not (is_ascii_word_char lower.[j - 1]))
+         && (j + n = m || not (is_ascii_word_char lower.[j + n])))
+        || from (j + 1) in
+  n > 0 && from 0
+
+let strip_fix_clause item =
+  let n = String.length item in
+  let lower = String.lowercase_ascii item in
+  let rec scan i =
+    if i >= n then item
+    else if i > 0 && (is_ascii_word_char item.[i - 1] || item.[i - 1] = '-') then scan (i + 1)
+    else if List.exists (matches_at lower i) fix_clause_headers then
+      String.sub item 0 i
+    else scan (i + 1) in
+  scan 0
+
+let has_test_subject body =
+  let lower = String.lowercase_ascii body in
+  List.exists (has_prose_word lower) test_subject_words
+  || List.exists (Tx.contains lower) test_subject_substrings
+
+let split_finding_items scope =
+  let n = String.length scope in
+  let lower = String.lowercase_ascii scope in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_hws c = c = ' ' || c = '\t' in
+  let is_sep_boundary i =
+    let rec back j =
+      if j <= 0 then true
+      else if is_hws scope.[j - 1] then back (j - 1)
+      else match scope.[j - 1] with '\n' | '\r' | ';' | '|' -> true | _ -> false in
+    back i in
+  let numbered_prefix_end i =
+    let rec digits j = if j < n && is_digit scope.[j] then digits (j + 1) else j in
+    let j = digits i in
+    if j > i && j + 1 < n && scope.[j] = '.' && is_hws scope.[j + 1] then Some (j + 2)
+    else None in
+  let bullet_prefix_end i =
+    if i + 1 < n && (scope.[i] = '-' || scope.[i] = '*') && is_hws scope.[i + 1] then Some (i + 2)
+    else None in
+  let severity_tag_len i =
+    if matches_at lower i "[critical]" then Some 10
+    else if matches_at lower i "[major]" then Some 7
+    else if matches_at lower i "[minor]" then Some 7
+    else None in
+  let line_indent i =
+    let rec back j k =
+      if j <= 0 then Some k
+      else if is_hws scope.[j - 1] then back (j - 1) (k + 1)
+      else if scope.[j - 1] = '\n' || scope.[j - 1] = '\r' then Some k
+      else None in
+    back i 0 in
+  let has_fix_header_in s =
+    let sl = String.length s and l = String.lowercase_ascii s in
+    let rec go j =
+      if j >= sl then false
+      else if j > 0 && (is_ascii_word_char s.[j - 1] || s.[j - 1] = '-') then go (j + 1)
+      else if List.exists (matches_at l j) fix_clause_headers then true
+      else go (j + 1) in
+    go 0 in
+  let is_item_start ~cur_start i =
+    if i = 0 || not (is_sep_boundary i) then None
+    else
+      match numbered_prefix_end i with
+      | Some e -> Some e
+      | None ->
+          let bullet =
+            match line_indent i with
+            | Some ind ->
+                let ind_fix_sub =
+                  ind >= 2 && has_fix_header_in (String.sub scope cur_start (i - cur_start)) in
+                if ind_fix_sub then None else bullet_prefix_end i
+            | None -> None in
+          (match bullet with
+           | Some e -> Some e
+           | None -> Option.map (fun l -> i + l) (severity_tag_len i)) in
+  let skip_prefix_sev i =
+    let rec ws j = if j < n && is_hws scope.[j] then ws (j + 1) else j in
+    let j = ws i in
+    match severity_tag_len j with Some l -> j + l | None -> j in
+  let rec scan i cur_start acc =
+    if i >= n then
+      let piece = String.trim (String.sub scope cur_start (n - cur_start)) in
+      let out = if piece = "" then acc else piece :: acc in
+      List.rev out
+    else if i + 2 < n && scope.[i] = ' ' && scope.[i + 1] = '|' && scope.[i + 2] = ' ' then
+      let piece = String.trim (String.sub scope cur_start (i - cur_start)) in
+      let acc = if piece = "" then acc else piece :: acc in
+      scan (i + 3) (i + 3) acc
+    else
+      match is_item_start ~cur_start i with
+      | Some next_i ->
+          let piece = String.trim (String.sub scope cur_start (i - cur_start)) in
+          let acc = if piece = "" then acc else piece :: acc in
+          let advance = skip_prefix_sev next_i in
+          scan advance i acc
+      | None -> scan (i + 1) cur_start acc in
+  let start_i =
+    match numbered_prefix_end 0 with
+    | Some e -> skip_prefix_sev e
+    | None ->
+        (match bullet_prefix_end 0 with
+         | Some e -> skip_prefix_sev e
+         | None -> (match severity_tag_len 0 with Some l -> l | None -> 0)) in
+  match scan start_i 0 [] with
+  | [] -> [ scope ]
+  | items -> items
+
+let find_vacuous_signal_in_item item =
+  let body = strip_fix_clause item in
+  match List.find_opt (contains_ci body) unconditional_weakness_terms with
   | Some term -> Some term
   | None ->
-      if contains_ci scope "mutant" then
-        Option.map (fun cue -> "mutant:" ^ cue)
-          (List.find_opt (contains_ci scope) mutant_failure_cues)
-      else None
+      (match List.find_opt (contains_ci body) test_scoped_weakness_terms with
+       | Some term when has_test_subject body -> Some term
+       | _ ->
+           let lower = String.lowercase_ascii body in
+           if has_prose_word lower "mutant" || has_prose_word lower "mutants" then
+             match List.find_opt (contains_ci body) explicit_mutant_kill_cues with
+             | Some cue -> Some ("mutant:" ^ cue)
+             | None ->
+                 if contains_ci body "escape" && has_test_subject body then
+                   Some "mutant:escape"
+                 else None
+           else None)
+
+let find_vacuous_signal scope =
+  List.find_map find_vacuous_signal_in_item (split_finding_items scope)
 
 type section_kind = Findings | Other
 
@@ -614,10 +787,6 @@ let verdict_section_headers = [
   ("checked:", Other);
   ("gate:", Other);
 ]
-
-let is_ascii_word_char c =
-  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-  || (c >= '0' && c <= '9') || c = '_'
 
 let ends_with_severity_tag lower k =
   let check tag =
@@ -642,17 +811,6 @@ let is_all_caps_slice s i len =
       let c = s.[j] in
       if c >= 'a' && c <= 'z' then false else go (j + 1) in
   go i
-
-let matches_at s i prefix =
-  let plen = String.length prefix in
-  let slen = String.length s in
-  if i + plen > slen then false
-  else
-    let rec go j =
-      if j = plen then true
-      else if s.[i + j] <> prefix.[j] then false
-      else go (j + 1) in
-    go 0
 
 (* Extract negative FINDINGS text from structured grader verdict reasons.
    - If FINDINGS: header(s) appear, join only their spans (excluding CHECKED:,
@@ -1451,24 +1609,134 @@ let is_strengthening_test_files ~single_file (files : (string * diff_hunk list) 
   files <> []
   && List.for_all (is_strengthening_test_file ~single_file) files
 
+let strip_cr_line s =
+  let n = String.length s in
+  if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
+
+let parse_num_line line =
+  match String.index_opt line '\t' with
+  | None -> None
+  | Some i1 ->
+      (match String.index_from_opt line (i1 + 1) '\t' with
+       | None -> None
+       | Some i2 ->
+           let a_s = String.sub line 0 i1 in
+           let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
+           let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
+           if path = "" then None
+           else if a_s = "-" && d_s = "-" then Some (path, None)
+           else
+             (match int_of_string_opt a_s, int_of_string_opt d_s with
+              | Some a, Some d when a >= 0 && d >= 0 -> Some (path, Some (a, d))
+              | _ -> None))
+
+let parse_numstat_entries out =
+  let lines =
+    String.split_on_char '\n' out
+    |> List.map strip_cr_line
+    |> List.filter (fun l -> l <> "") in
+  let rec loop acc = function
+    | [] -> Some (List.rev acc)
+    | x :: xs -> (match parse_num_line x with Some v -> loop (v :: acc) xs | None -> None) in
+  loop [] lines
+
+(* Parse combined `git diff-tree --no-commit-id --raw --numstat --no-renames -r`
+   output into unified commit_file entries. Fails closed (None) on any malformed
+   line, missing section, or path-set mismatch between --raw and --numstat. *)
+let parse_raw_and_numstat out =
+  let lines =
+    String.split_on_char '\n' out
+    |> List.map strip_cr_line
+    |> List.filter (fun l -> l <> "") in
+  let raw_lines, num_lines =
+    List.partition (fun l -> String.length l > 0 && l.[0] = ':') lines in
+  let parse_raw_line line =
+    match String.index_opt line '\t' with
+    | None -> None
+    | Some tab ->
+        let meta = String.sub line 1 (tab - 1) in
+        let path = String.sub line (tab + 1) (String.length line - tab - 1) in
+        if path = "" then None
+        else
+          match String.split_on_char ' ' meta |> List.filter (fun s -> s <> "") with
+          | [ _old_mode; new_mode; _old_sha; _new_sha; status ]
+            when String.length new_mode = 6 && String.length status >= 1 ->
+              Some (path, status, new_mode)
+          | _ -> None in
+  let rec parse_all f acc = function
+    | [] -> Some (List.rev acc)
+    | x :: xs -> (match f x with Some v -> parse_all f (v :: acc) xs | None -> None) in
+  match parse_all parse_raw_line [] raw_lines, parse_all parse_num_line [] num_lines with
+  | Some (_ :: _ as raws), Some (_ :: _ as nums) when List.length raws = List.length nums ->
+      let num_map = Hashtbl.of_seq (List.to_seq nums) in
+      let raw_paths = List.map (fun (p, _, _) -> p) raws |> List.sort String.compare in
+      let num_paths = List.map fst nums |> List.sort String.compare in
+      if raw_paths <> num_paths || Hashtbl.length num_map <> List.length nums then None
+      else
+        Some (List.map (fun (cf_path, cf_status, cf_mode) ->
+            { cf_path; cf_status; cf_mode; cf_churn = Hashtbl.find num_map cf_path }) raws)
+  | _ -> None
+
+let inert_receipt_suffixes = [
+  ".cast"; ".txt"; ".log"; ".md"; ".json"; ".jsonl"; ".jsonl.gz"; ".gz";
+  ".sha256"; ".csv"; ".tsv"; ".svg"; ".png"; ".jpg"; ".jpeg"; ".webp"; ".pdf";
+]
+
+let governance_basenames = [
+  "quest.json"; "map.json"; "backpack.json"; "context.json"; "feedback.json";
+  "log.json"; "agents.md"; "claude.md"; "makefile"; "dune"; "dune-project";
+]
+
+let has_safe_receipt_segments path =
+  path <> "" && path.[0] <> '/' && not (String.contains path '\\')
+  && List.for_all (fun seg -> seg <> "" && seg <> "." && seg <> "..")
+       (String.split_on_char '/' path)
+
+let is_receipt_path ~quest path =
+  let q_prefix = Layout.quests_root ^ "/" ^ quest ^ "/receipts/" in
+  (String.starts_with ~prefix:q_prefix path && String.length path > String.length q_prefix)
+  || (String.starts_with ~prefix:"receipts/" path && String.length path > String.length "receipts/")
+
+let is_inert_receipt_file path =
+  let lower = String.lowercase_ascii path in
+  let base = Filename.basename lower in
+  not (List.mem base governance_basenames)
+  && List.exists (Filename.check_suffix lower) inert_receipt_suffixes
+
+(* Ticket #162: exempt strictly additive (A), regular non-executable (100644),
+   allowlisted-suffix Stage A receipt commits; fail closed on any M/D/T/R,
+   executable/symlink mode, script/governance file, or mixed commit. *)
+let is_additive_inert_receipt_commit ~quest (c : post_land_commit) =
+  match c.plc_files with
+  | Some (_ :: _ as fs) ->
+      List.for_all
+        (fun (f : commit_file) ->
+          f.cf_status = "A"
+          && f.cf_mode = "100644"
+          && has_safe_receipt_segments f.cf_path
+          && is_receipt_path ~quest f.cf_path
+          && is_inert_receipt_file f.cf_path)
+        fs
+  | _ -> false
+
 let is_additive_test_only_commit (c : post_land_commit) =
   match c.plc_files with
   | Some (_ :: _ as fs) ->
       let strictly_additive =
         List.for_all
           (function
-            | (p, Some (a, 0)) -> is_test_path p && a > 0
+            | { cf_path = p; cf_churn = Some (a, 0); _ } -> is_test_path p && a > 0
             | _ -> false)
           fs in
       if strictly_additive then true
       else
-        let has_test = List.exists (fun (p, _) -> is_test_path p) fs in
+        let has_test = List.exists (fun f -> is_test_path f.cf_path) fs in
         let stats_valid =
           List.for_all
             (function
-              | (p, Some (a, _)) when is_test_path p -> a > 0
-              | (_, Some _) -> true
-              | (_, None) -> false)
+              | { cf_path = p; cf_churn = Some (a, _); _ } when is_test_path p -> a > 0
+              | { cf_churn = Some _; _ } -> true
+              | { cf_churn = None; _ } -> false)
             fs in
         if not (has_test && stats_valid) then false
         else
@@ -1478,7 +1746,7 @@ let is_additive_test_only_commit (c : post_land_commit) =
                (match parse_u0_hunks patch with
                 | None -> false
                 | Some file_hunks ->
-                    let file_paths = List.map fst fs |> List.sort String.compare in
+                    let file_paths = List.map (fun f -> f.cf_path) fs |> List.sort String.compare in
                     let patch_paths = List.map fst file_hunks |> List.sort String.compare in
                     if file_paths <> patch_paths then false
                     else
@@ -1492,8 +1760,11 @@ let is_additive_test_only_commit (c : post_land_commit) =
 
 let plug_post_land_commits ev =
   List.concat_map (fun qe ->
+      let non_receipt_commits =
+        List.filter (fun c -> not (is_additive_inert_receipt_commit ~quest:qe.qe_quest c))
+          qe.qe_post_land_commits in
       let (gate_fixes, post_goal_fixes) =
-        classify_post_land_commits qe.qe_nodes qe.qe_post_land_commits in
+        classify_post_land_commits qe.qe_nodes non_receipt_commits in
       let applied = applied_shas_for_quest ev qe.qe_quest in
       let unexempt_post =
         List.filter (fun c -> not (is_applied_sha applied c.plc_sha)) post_goal_fixes in
@@ -1528,7 +1799,7 @@ let planned_gates_of ev =
                 if not e.le_refused && e.le_edge = "approve" && e.le_to = "landed" then
                   Some { pg_quest = qe.qe_quest; pg_node = ne.ne_node;
                          pg_kind = ne.ne_kind; pg_cycle = e.le_cycle;
-                         pg_reason = e.le_reason }
+                         pg_decider = e.le_decider; pg_reason = e.le_reason }
                 else None) ne.ne_entries) qe.qe_nodes) ev.ev_quests
 
 (* Layer-1 side of human_steer: explicit block edges / blocked escalations
@@ -1551,9 +1822,12 @@ let plug_human_steer_block ev =
 
 (* ---------- Layer 2 plugs (session-trace) ---------- *)
 
-(* 9. tool_retry_loop: >= 3 consecutive failing turns or >= 3 distinct turns
-   failing the same (tool, cmd_head). Parallel calls in one planner turn share
-   te_turn and count as 1 turn rather than N consecutive errors (Ticket #11). *)
+(* 9. tool_retry_loop: >= 3 consecutive wholly-failing turns sharing a
+   failure signature (running intersection across the streak), or >= 3
+   distinct turns failing the same (te_name, te_cmd_head, te_err_sig).
+   Parallel calls in one planner turn share te_turn and count as 1 turn
+   (Ticket #11); distinct red probes under a shared sandbox prefix do not
+   collapse into a loop (Ticket #157). *)
 let tool_event_turn_key (e : Tx.tool_event) =
   if e.te_turn > 0 then e.te_turn else e.te_step
 
@@ -1569,40 +1843,51 @@ let group_events_by_turn (events : Tx.tool_event list) =
         else flush k [ e ] ((cur_key, List.rev cur_evs) :: acc) rest in
   flush 0 [] [] events
 
+let tool_error_key (e : Tx.tool_event) =
+  (e.te_name, e.te_cmd_head, e.te_err_sig)
+
 let plug_tool_retry_loop ev =
   List.concat_map (fun qe ->
       List.filter_map (fun (tr : Tx.joined_trace) ->
           let batches = group_events_by_turn tr.jt_events in
           let best_streak = ref (0, 0) in
-          let cur_streak = ref (0, 0) in
-          let by_cmd : (string * string, int list * int) Hashtbl.t = Hashtbl.create 8 in
+          let cur_streak = ref (0, 0, []) in
+          let by_sig : (string * string * string, int list * int) Hashtbl.t = Hashtbl.create 8 in
           List.iter (fun (tk, batch) ->
               let errs = List.filter (fun (e : Tx.tool_event) -> e.te_error) batch in
               let has_ok = List.exists (fun (e : Tx.tool_event) -> not e.te_error) batch in
               (match errs with
                | first_err :: _ when not has_ok ->
-                   let (cnt, st) = !cur_streak in
-                   let next = if cnt = 0 then (1, first_err.te_step) else (cnt + 1, st) in
+                   let turn_keys = errs |> List.map tool_error_key |> List.sort_uniq compare in
+                   let (cnt, st, active) = !cur_streak in
+                   let next =
+                     if cnt = 0 then (1, first_err.te_step, turn_keys)
+                     else
+                       let inter = List.filter (fun k -> List.mem k turn_keys) active in
+                       if inter <> [] then (cnt + 1, st, inter)
+                       else (1, first_err.te_step, turn_keys) in
                    cur_streak := next;
-                   if fst next > fst !best_streak then best_streak := next
+                   let (ncnt, nst, _) = next in
+                   if ncnt > fst !best_streak then best_streak := (ncnt, nst)
                | _ ->
-                   cur_streak := (0, 0));
+                   cur_streak := (0, 0, []));
               List.iter (fun (e : Tx.tool_event) ->
-                  if e.te_cmd_head <> "" then begin
-                    let k = (e.te_name, e.te_cmd_head) in
-                    match Hashtbl.find_opt by_cmd k with
-                    | None -> Hashtbl.replace by_cmd k ([ tk ], e.te_step)
+                  if e.te_cmd_head <> "" || e.te_err_sig <> "" then begin
+                    let k = tool_error_key e in
+                    match Hashtbl.find_opt by_sig k with
+                    | None -> Hashtbl.replace by_sig k ([ tk ], e.te_step)
                     | Some (turns, fs) ->
                         if not (List.mem tk turns) then
-                          Hashtbl.replace by_cmd k (tk :: turns, fs)
+                          Hashtbl.replace by_sig k (tk :: turns, fs)
                   end) errs) batches;
-          let best_cmd = Hashtbl.fold (fun (_, cmd) (turns, fs) acc ->
+          let best_cmd = Hashtbl.fold (fun (_, cmd, esig) (turns, fs) acc ->
               let c = List.length turns in
+              let label = if cmd <> "" then cmd else esig in
               match acc with
-              | None -> Some (c, fs, cmd)
-              | Some (bc, _, _) -> if c > bc then Some (c, fs, cmd) else acc) by_cmd None in
+              | None -> Some (c, fs, label)
+              | Some (bc, _, _) -> if c > bc then Some (c, fs, label) else acc) by_sig None in
           let streak_n, streak_step = !best_streak in
-          let cmd_hit = match best_cmd with Some (c, fs, cmd) when c >= 3 -> Some (c, fs, cmd) | _ -> None in
+          let cmd_hit = match best_cmd with Some (c, fs, label) when c >= 3 -> Some (c, fs, label) | _ -> None in
           if streak_n >= 3 then
             Some { rule = "tool_retry_loop"; layer = Session; severity = Major;
                    quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
@@ -1611,13 +1896,13 @@ let plug_tool_retry_loop ev =
                    evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path streak_step;
                    summary = Printf.sprintf "%s hit %d consecutive failing turns" tr.jt_role streak_n }
           else match cmd_hit with
-            | Some (c, fs, cmd) ->
+            | Some (c, fs, label) ->
                 Some { rule = "tool_retry_loop"; layer = Session; severity = Major;
                        quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
-                       observed = Printf.sprintf "%dx failing %S" c cmd;
+                       observed = Printf.sprintf "%dx failing %S" c label;
                        threshold = ">= 3 identical failing cmd turns";
                        evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path fs;
-                       summary = Printf.sprintf "%s repeated failing command across %d turns (%s)" tr.jt_role c cmd }
+                       summary = Printf.sprintf "%s repeated failing command across %d turns (%s)" tr.jt_role c label }
             | None -> None) qe.qe_traces) ev.ev_quests
 
 (* 10. full_gate_in_author: author window ran `make check-full` > 1x before handoff *)
@@ -2331,6 +2616,7 @@ let planned_gate_to_json pg =
     ("node", `String pg.pg_node);
     ("kind", `String pg.pg_kind);
     ("cycle", `Int pg.pg_cycle);
+    ("decider", `String pg.pg_decider);
     ("reason", `String pg.pg_reason);
   ]
 

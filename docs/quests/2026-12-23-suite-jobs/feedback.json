@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "quest": "2026-12-23-suite-jobs",
+  "date": "2026-12-23",
+  "human_feedback": [],
+  "warden_summary": {
+    "counts": {
+      "by_rule": {
+        "coverage_gap": 1,
+        "human_steer": 1,
+        "multi_active_quest": 1
+      },
+      "by_layer": {
+        "git": 2,
+        "session": 1
+      },
+      "total": 3
+    },
+    "sessions_scanned": 2,
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "coverage_gap",
+      "classification": "TP",
+      "evidence": "Cycle 1: metrics scrape reported missing_tool_result for correctness, partial grade timing. Both independent verdicts returned and bound ship is present."
+    },
+    {
+      "rule_id": "human_steer",
+      "classification": "TP",
+      "evidence": "One retry request after interruption, not a change of design."
+    },
+    {
+      "rule_id": "multi_active_quest",
+      "classification": "TP",
+      "evidence": "Nine active quests in three independent units; separate desks."
+    }
+  ],
+  "human_involvement": "One retry request; no planned gates or approvals.",
+  "diligence": {
+    "commit": "5cc14a4f5377ef03c8607162c001b391346948d0",
+    "design": "Settled, no open questions or review copies.",
+    "verification": [
+      "make check and 67 black-box assertions passed. Baseline fixture failed on environment job count. Red-first red (run-suites).",
+      "BP3_SUITE_JOBS=2 make check-full: 42/42, runner wall 202.1s. Both cold reviewers shipped. Initial independent receipt failed for unknown reason; unchanged two-job receipt passed 42/42 in 264.3s.",
+      "Scratch demo: two jobs, invalid zero refused (exit 2), explicit one job restored both rows."
+    ],
+    "limits": "The limit applies per invocation, not across processes. Older engineering-blueprints commits do not contain it. A separate diagnostic using --jobs 2 on da444589 timed out on 11 of 42 suites."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "coverage_gap:runner.1:c1",
+      "target": "Pi grade metrics",
+      "proposal": "Investigate missing_tool_result on the correctness session before using the partial timing as a grade cost estimate.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

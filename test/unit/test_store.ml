@@ -592,6 +592,8 @@ let case_node_kind_roundtrip_and_legal_edges _ =
 let case_decider_of_string_maps_human_and_yolo_and_defaults_agent _ =
   assert_equal Store.Human (Store.decider_of_string (Some "human"));
   assert_equal Store.Human_approved_llm_yolo (Store.decider_of_string (Some "human-approved-llm-yolo"));
+  assert_equal Store.Human_lgtm_from_llm_session (Store.decider_of_string (Some "human-lgtm-from-llm-session"));
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (Store.decider_to_string Store.Human_lgtm_from_llm_session);
   assert_equal Store.Agent (Store.decider_of_string (Some "yolo"));
   assert_equal Store.Agent (Store.decider_of_string None)
 
@@ -616,7 +618,15 @@ let case_fold_reads_node_kind_and_human_gate_yolo_approval _ =
   assert_equal Store.Human_gate s_gate.Store.node_kind;
   assert_equal "landed" s_gate.Store.st;
   assert_equal (Some "human-approved-llm-yolo") s_gate.Store.approved_decider;
-  assert_equal "picked B" s_gate.Store.approved_reason
+  assert_equal "picked B" s_gate.Store.approved_reason;
+  let (s_lgtm, _, _) = Store.fold_ledger (text [
+    line [ jstr "edge" "create"; jstr "to" "todo"; jstr "node_kind" "human-actor" ];
+    line [ jstr "edge" "approve"; jstr "from" "todo"; jstr "to" "landed";
+           jstr "decider" "human-lgtm-from-llm-session"; jstr "reason" "owner confirmed live" ] ]) in
+  assert_equal Store.Human_actor s_lgtm.Store.node_kind;
+  assert_equal "landed" s_lgtm.Store.st;
+  assert_equal (Some "human-lgtm-from-llm-session") s_lgtm.Store.approved_decider;
+  assert_equal "owner confirmed live" s_lgtm.Store.approved_reason
 
 let case_doc_only_violations_enforces_docs_prefix_and_todo_node_md _ =
   let states = function
@@ -1420,6 +1430,71 @@ let grade_roles _ =
     (check [c;{b with answer={craft with proof}}]) in
   reject (Run {command="test";exit=0;output="ok";receipt="ok"});
   reject (Source {path="lib.ml";first=2;last=3;excerpt="check x\n  check y"})
+let case_geometric_cycle_cap_fold_and_overflow _ =
+  (* 1. Pure doubling math: base 10, nondefault 3 & 1, direct 0, overflow saturation *)
+  assert_equal ~printer:string_of_int 10 (Store.effective_cycle_cap ~base_cap:10 ~cap_resumes:0);
+  assert_equal ~printer:string_of_int 20 (Store.effective_cycle_cap ~base_cap:10 ~cap_resumes:1);
+  assert_equal ~printer:string_of_int 40 (Store.effective_cycle_cap ~base_cap:10 ~cap_resumes:2);
+  assert_equal ~printer:string_of_int 80 (Store.effective_cycle_cap ~base_cap:10 ~cap_resumes:3);
+  assert_equal ~printer:string_of_int 3 (Store.effective_cycle_cap ~base_cap:3 ~cap_resumes:0);
+  assert_equal ~printer:string_of_int 6 (Store.effective_cycle_cap ~base_cap:3 ~cap_resumes:1);
+  assert_equal ~printer:string_of_int 12 (Store.effective_cycle_cap ~base_cap:3 ~cap_resumes:2);
+  assert_equal ~printer:string_of_int 24 (Store.effective_cycle_cap ~base_cap:3 ~cap_resumes:3);
+  assert_equal ~printer:string_of_int 0 (Store.effective_cycle_cap ~base_cap:0 ~cap_resumes:0);
+  assert_equal ~printer:string_of_int 0 (Store.effective_cycle_cap ~base_cap:0 ~cap_resumes:5);
+  assert_equal ~printer:string_of_int max_int (Store.effective_cycle_cap ~base_cap:10 ~cap_resumes:100);
+  assert_equal ~printer:string_of_int max_int (Store.effective_cycle_cap ~base_cap:((max_int / 2) + 1) ~cap_resumes:1);
+  (* 2. Ledger fold: only human resume from cycle_cap block doubles; manual block, non-human resume, duplicate resume, dep edits do not *)
+  let ev_line fs = line fs in
+  let ledger = text [
+    ev_line [ jstr "edge" "create"; jstr "to" "todo"; jint "cycle" 1; jstr "decider" "agent" ];
+    (* Manual block + human resume must NOT double *)
+    ev_line [ jstr "edge" "block"; jstr "from" "todo"; jstr "to" "blocked"; jint "cycle" 1; jstr "block_kind" "manual"; jstr "reason" "manual pause"; jstr "decider" "agent" ];
+    ev_line [ jstr "edge" "resume"; jstr "from" "blocked"; jstr "to" "todo"; jint "cycle" 1; jstr "decider" "human" ];
+    (* Cap block via grade + dep edit while blocked + non-human resume attempt (ignored) + human resume -> doubles to 1 *)
+    ev_line [ jstr "edge" "handoff"; jstr "from" "todo"; jstr "to" "handed_off"; jint "cycle" 10; jstr "commit" "c10"; jstr "decider" "agent" ];
+    ev_line [ jstr "edge" "grade"; jstr "from" "handed_off"; jstr "to" "blocked"; jint "cycle" 10; jstr "verdict" "needs_fix"; jstr "block_kind" "cycle_cap"; jstr "reason" "cap 10"; jstr "decider" "agent" ];
+    ev_line [ jstr "edge" "dep"; jstr "from" "blocked"; jstr "to" "blocked"; jint "cycle" 10; jstr "reason" "dep tweak"; jstr "decider" "agent" ];
+  ] in
+  let s_blocked = fold ledger in
+  assert_bool "dep edit preserves cycle_cap block kind" s_blocked.Store.blocked_by_cycle_cap;
+  assert_equal ~printer:Fun.id "cap 10" s_blocked.Store.blocked_reason;
+  assert_equal ~printer:string_of_int 0 s_blocked.Store.cycle_cap_resumes;
+  let (_, eff_b, next_b) = Store.cap_info_of_base ~base_cap:10 s_blocked in
+  assert_equal ~printer:string_of_int 10 eff_b;
+  assert_equal (Some 20) next_b;
+  (* Non-human resume in raw ledger never doubles *)
+  let s_agent_res = fold (ledger ^ "\n" ^ ev_line [ jstr "edge" "resume"; jstr "from" "blocked"; jstr "to" "todo"; jint "cycle" 11; jstr "decider" "agent" ]) in
+  assert_equal ~printer:string_of_int 0 s_agent_res.Store.cycle_cap_resumes;
+  (* Human resume from cycle_cap block doubles 10 -> 20; duplicate resume in todo does not double again *)
+  let ledger2 = ledger ^ "\n" ^ text [
+    ev_line [ jstr "edge" "resume"; jstr "from" "blocked"; jstr "to" "todo"; jint "cycle" 11; jstr "decider" "human" ];
+    ev_line [ jstr "edge" "resume"; jstr "from" "todo"; jstr "to" "todo"; jint "cycle" 11; jstr "decider" "human" ];
+  ] in
+  let s_res1 = fold ledger2 in
+  let s_res1_replay = fold ledger2 in
+  assert_equal ~printer:string_of_int 1 s_res1.Store.cycle_cap_resumes;
+  assert_equal ~printer:string_of_int 1 s_res1_replay.Store.cycle_cap_resumes;
+  assert_bool "cleared after resume" (not s_res1.Store.blocked_by_cycle_cap);
+  let (_, eff_r1, next_r1) = Store.cap_info_of_base ~base_cap:10 s_res1 in
+  assert_equal ~printer:string_of_int 20 eff_r1;
+  assert_equal (Some 20) next_r1;
+  (* Legacy grade->blocked line without block_kind still counts as cycle_cap *)
+  let ledger3 = ledger2 ^ "\n" ^ text [
+    ev_line [ jstr "edge" "handoff"; jstr "from" "todo"; jstr "to" "handed_off"; jint "cycle" 20; jstr "commit" "c20"; jstr "decider" "agent" ];
+    ev_line [ jstr "edge" "grade"; jstr "from" "handed_off"; jstr "to" "blocked"; jint "cycle" 20; jstr "verdict" "needs_fix"; jstr "decider" "agent" ];
+    ev_line [ jstr "edge" "resume"; jstr "from" "blocked"; jstr "to" "todo"; jint "cycle" 21; jstr "decider" "human" ];
+  ] in
+  let s_res2 = fold ledger3 in
+  assert_equal ~printer:string_of_int 2 s_res2.Store.cycle_cap_resumes;
+  let (_, eff_r2, next_r2) = Store.cap_info_of_base ~base_cap:10 s_res2 in
+  assert_equal ~printer:string_of_int 40 eff_r2;
+  assert_equal (Some 40) next_r2;
+  (* Landed node has next_escalation_cycle = None *)
+  let s_landed = fold (ledger3 ^ "\n" ^ ev_line [ jstr "edge" "grade"; jstr "from" "handed_off"; jstr "to" "landed"; jint "cycle" 21; jstr "verdict" "ship"; jstr "decider" "agent" ]) in
+  let (_, eff_l, next_l) = Store.cap_info_of_base ~base_cap:10 s_landed in
+  assert_equal ~printer:string_of_int 40 eff_l;
+  assert_equal None next_l
 
 let () =
   run_test_tt_main
@@ -1498,6 +1573,7 @@ let () =
        "case_review_reservations" >:: case_review_reservations;
        "case_store_db_seq_cas_and_statusline_cache" >:: case_store_db_seq_cas_and_statusline_cache;
        "case_store_db_commit_changes_none_not_cached" >:: case_store_db_commit_changes_none_not_cached;
+       "case_geometric_cycle_cap_fold_and_overflow" >:: case_geometric_cycle_cap_fold_and_overflow;
        QCheck_ounit.to_ounit2_test law_store_db_seq_cas_enforces_exact_sequence;
        QCheck_ounit.to_ounit2_test law_store_db_ledger_fold_parity;
        QCheck_ounit.to_ounit2_test law_store_db_commit_changes_cache_immutable;

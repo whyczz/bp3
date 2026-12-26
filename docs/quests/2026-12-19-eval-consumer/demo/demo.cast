@@ -1,0 +1,10 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1797912795,"command":"./demo.sh","env":{"SHELL":"/bin/bash"}}
+[0.041, "o", "$ dune exec test/eval_consumer/probe.exe -- --cap missing\r\n"]
+[0.806, "o", "proof: source: realpath: No such file or directory\r\n"]
+[0.000, "o", "Refused missing source. No fallback to routine.\r\n"]
+[0.000, "o", "$ dune exec test/eval_consumer/probe.exe\r\n"]
+[0.574, "o", "mode=routine\r\nocaml=5.3.0 dune=3.25.0\r\nstage=tools ok\r\nstage=install ok\r\nwithout-prefix: rejected\r\nstage=isolation ok\r\nlibrary=<prefix>/lib/bp3/evals\r\narithmetic: pending -> grade + Sft (1 write) -> 1 row -> stale (0 encodes)\r\nstage=example ok\r\nhelper: rejected\r\nanswer: rejected\r\nbatch: rejected\r\nencoder: rejected\r\n"]
+[0.000, "o", "stage=interfaces ok\r\nstage=proof ok\r\n"]
+[0.000, "o", "$ dune exec test/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"\r\n"]
+[0.893, "o", "cap=220495857581abad01d70d8b537d02ed20e7af3a\r\nstage=source ok\r\npending: pending\r\ncorrect: pass\r\nignored-tags: pass\r\nempty-tags: fail tags\r\nswapped-routes: fail routes\r\nunmatched: fail unmatched\r\npermuted: pass\r\ncombined: fail routes unmatched tags\r\nstage=parity ok\r\nstage=proof ok\r\n"]
+[0.006, "x", "0"]

@@ -304,6 +304,244 @@ let parse_no_args = function
   | a :: _ when is_mode_flag a -> Error (mode_flag_msg a)
   | a :: _ -> Error ("unknown arg: " ^ a)
 
+type check_mode =
+  | Freshness
+  | Frontmatter of string list
+
+let parse_check_args = function
+  | [] -> Ok Freshness
+  | "--frontmatter" :: [] -> Error "--frontmatter requires at least one directory"
+  | "--frontmatter" :: dirs ->
+      if List.exists (fun d -> d = "" || is_mode_flag d || String.starts_with ~prefix:"-" d) dirs then
+        Error "invalid directory argument for --frontmatter"
+      else Ok (Frontmatter dirs)
+  | a :: _ when is_mode_flag a -> Error (mode_flag_msg a)
+  | a :: _ -> Error ("unknown arg: " ^ a)
+
+(* ---------- pure-OCaml SKILL.md frontmatter validation ---------- *)
+
+let valid_skill_id id =
+  let n = String.length id in
+  n > 0
+  && id.[0] >= 'a' && id.[0] <= 'z'
+  &&
+  let rec loop i =
+    if i >= n then true
+    else
+      let c = id.[i] in
+      ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-') && loop (i + 1)
+  in
+  loop 1
+
+let strip_cr s =
+  let n = String.length s in
+  if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
+
+let is_yaml_key_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '-' || c = '_'
+
+let is_yaml_number s =
+  let n = String.length s in
+  if n = 0 then false
+  else
+    let start = if s.[0] = '-' || s.[0] = '+' then 1 else 0 in
+    if start >= n then false
+    else
+      let rec loop i saw_digit saw_dot =
+        if i >= n then saw_digit
+        else
+          match s.[i] with
+          | '0' .. '9' -> loop (i + 1) true saw_dot
+          | '.' when not saw_dot -> loop (i + 1) saw_digit true
+          | _ -> false
+      in
+      loop start false false
+
+let is_yaml_non_string_plain s =
+  let low = String.lowercase_ascii s in
+  low = "true" || low = "false" || low = "null" || low = "~"
+  || is_yaml_number s
+  || (String.length s > 0 && (s.[0] = '[' || s.[0] = '{' || s.[0] = '!' || s.[0] = '&' || s.[0] = '*'))
+
+let parse_double_quoted s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec loop i =
+    if i >= n then Error "unterminated double-quoted YAML string"
+    else
+      match s.[i] with
+      | '"' ->
+          let rest = String.trim (String.sub s (i + 1) (n - i - 1)) in
+          if rest = "" || rest.[0] = '#' then Ok (Buffer.contents buf)
+          else Error "unexpected trailing characters after double-quoted YAML string"
+      | '\\' ->
+          if i + 1 >= n then Error "unterminated escape in double-quoted YAML string"
+          else
+            let c =
+              match s.[i + 1] with
+              | 'n' -> '\n'
+              | 't' -> '\t'
+              | 'r' -> '\r'
+              | '"' -> '"'
+              | '\\' -> '\\'
+              | '/' -> '/'
+              | other -> other
+            in
+            Buffer.add_char buf c;
+            loop (i + 2)
+      | c ->
+          Buffer.add_char buf c;
+          loop (i + 1)
+  in
+  loop 1
+
+let parse_single_quoted s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec loop i =
+    if i >= n then Error "unterminated single-quoted YAML string"
+    else
+      match s.[i] with
+      | '\'' ->
+          if i + 1 < n && s.[i + 1] = '\'' then (
+            Buffer.add_char buf '\'';
+            loop (i + 2))
+          else
+            let rest = String.trim (String.sub s (i + 1) (n - i - 1)) in
+            if rest = "" || rest.[0] = '#' then Ok (Buffer.contents buf)
+            else Error "unexpected trailing characters after single-quoted YAML string"
+      | c ->
+          Buffer.add_char buf c;
+          loop (i + 1)
+  in
+  loop 1
+
+let is_block_header s =
+  s = ">" || s = ">-" || s = ">+" || s = "|" || s = "|-" || s = "|+"
+
+let split_key_val line =
+  let n = String.length line in
+  if n = 0 || line.[0] = ' ' || line.[0] = '\t' || line.[0] = '-' then None
+  else
+    match String.index_opt line ':' with
+    | None -> None
+    | Some idx ->
+        if idx = 0 then None
+        else if idx + 1 < n && line.[idx + 1] <> ' ' && line.[idx + 1] <> '\t' then None
+        else
+          let key = String.sub line 0 idx in
+          let valid_k =
+            let rec ok i = i >= idx || (is_yaml_key_char key.[i] && ok (i + 1)) in
+            ok 0
+          in
+          if not valid_k then None
+          else
+            let raw_val =
+              if idx + 1 >= n then ""
+              else String.trim (String.sub line (idx + 1) (n - idx - 1))
+            in
+            Some (key, raw_val)
+
+let count_indent line =
+  let n = String.length line in
+  let rec loop i =
+    if i < n && line.[i] = ' ' then loop (i + 1) else i
+  in
+  loop 0
+
+let extract_frontmatter_lines content =
+  let lines = List.map strip_cr (String.split_on_char '\n' content) in
+  match lines with
+  | "---" :: rest ->
+      let rec take acc = function
+        | [] -> Error "missing frontmatter delimiters"
+        | "---" :: _ -> Ok (List.rev acc)
+        | l :: tl -> take (l :: acc) tl
+      in
+      take [] rest
+  | _ -> Error "missing frontmatter delimiters"
+
+let parse_frontmatter_map lines =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | raw :: rest ->
+        let trimmed = String.trim raw in
+        if trimmed = "" || trimmed.[0] = '#' then loop acc rest
+        else
+          match split_key_val raw with
+          | None -> Error ("invalid YAML frontmatter line: " ^ raw)
+          | Some (key, raw_val) ->
+              if raw_val = "" then
+                (* Empty value or nested block — collect indented lines if any *)
+                let rec take_indented lines_acc = function
+                  | l :: tl when String.trim l = "" || count_indent l > 0 ->
+                      take_indented (l :: lines_acc) tl
+                  | rem -> (List.rev lines_acc, rem)
+                in
+                let block, rem = take_indented [] rest in
+                if block = [] then loop ((key, `Non_string) :: acc) rem
+                else Error ("nested non-scalar YAML value for key: " ^ key)
+              else if is_block_header raw_val then
+                let rec take_block lines_acc = function
+                  | l :: tl when String.trim l = "" || count_indent l > 0 ->
+                      take_block (String.trim l :: lines_acc) tl
+                  | rem -> (List.rev lines_acc, rem)
+                in
+                let block_lines, rem = take_block [] rest in
+                let joined = String.trim (String.concat " " (List.filter (fun s -> s <> "") block_lines)) in
+                loop ((key, `String joined) :: acc) rem
+              else if raw_val.[0] = '"' then
+                (match parse_double_quoted raw_val with
+                 | Ok s -> loop ((key, `String s) :: acc) rest
+                 | Error e -> Error e)
+              else if raw_val.[0] = '\'' then
+                (match parse_single_quoted raw_val with
+                 | Ok s -> loop ((key, `String s) :: acc) rest
+                 | Error e -> Error e)
+              else if is_yaml_non_string_plain raw_val then
+                loop ((key, `Non_string) :: acc) rest
+              else if Util.contains_sub raw_val ": " then
+                Error ("unquoted colon-space in YAML scalar for key: " ^ key)
+              else
+                (* Plain scalar: allow indented continuation lines *)
+                let rec take_cont lines_acc = function
+                  | l :: tl when count_indent l > 0 && String.trim l <> "" ->
+                      take_cont (String.trim l :: lines_acc) tl
+                  | rem -> (List.rev lines_acc, rem)
+                in
+                let cont, rem = take_cont [] rest in
+                let full =
+                  if cont = [] then raw_val
+                  else String.concat " " (raw_val :: cont)
+                in
+                loop ((key, `String full) :: acc) rem
+  in
+  loop [] lines
+
+let validate_skill_md ~id content =
+  if not (valid_skill_id id) then Error ("invalid skill id: " ^ id)
+  else
+    match extract_frontmatter_lines content with
+    | Error e -> Error e
+    | Ok fm_lines -> (
+        match parse_frontmatter_map fm_lines with
+        | Error e -> Error e
+        | Ok kvs -> (
+            let name_ok =
+              match List.assoc_opt "name" kvs with
+              | Some (`String n) when n = id -> true
+              | _ -> false
+            in
+            let desc_ok =
+              match List.assoc_opt "description" kvs with
+              | Some (`String d) when String.trim d <> "" -> true
+              | _ -> false
+            in
+            if not name_ok then Error ("invalid YAML frontmatter/name (expected " ^ id ^ ")")
+            else if not desc_ok then Error "invalid YAML frontmatter/description (must be non-empty string)"
+            else Ok ()))
+
 let check_verdict_json ~mode ~skills_checked ~stale =
   if stale = [] then
     `Assoc [

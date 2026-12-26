@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-pi-statusline-activity-emojis",
+  "date": "2026-12-18",
+  "human_feedback": {
+    "summary": "Unattended /induct-quest run under default no-human rails (0 human turns). Single cohesive node statusline.1 (node-statusline-1-activity-emojis-and-narrow-layout) landed on cycle 1 with 2/2 verbatim grader briefs (correctness=ship, craft=ship) and 100% metrics coverage. Pending owner review and release go.",
+    "surprises": []
+  },
+  "warden_summary": {
+    "sessions_scanned": 3,
+    "human_turns_count": 0,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "multi_active_quest": 1
+      },
+      "by_layer": {
+        "git": 1,
+        "session": 0
+      },
+      "total": 1
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "4 active quests (3 independent units: 2026-12-18-pi-statusline-activity-emojis, 2026-12-18-release-fast-drift-and-progress, engineering-catalog, readable-blueprints)",
+      "classification": "FP_CONTEXT",
+      "assessment": "Concurrent independent quests were active in separate quest desks across parallel sessions; zero overlap with extensions/bp3/."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Zero human turns during unattended /induct-quest execution (0 human_steer, 0 planned_gates).",
+      "2/2 cold grader briefs delivered verbatim (brief_verbatim=2, brief_edited=0); 1/1 grade and 1/1 handoff measured cleanly with 0 partial_grades and 0 coverage_gap."
+    ],
+    "session": "1e34faea-27ac-4749-b035-64134e49c4d5"
+  },
+  "verification": {
+    "summary": "Single node node-statusline-1-activity-emojis-and-narrow-layout landed at node_fin on cycle 1 (commit cc0ac38d) with both correctness and craft cold graders shipping verbatim, red-first red (pi-ext), pi-ext (83/83) and pi-e2e passing, 39/40 suites passing in parallel run-suites + standalone warden.sh passing (202 assertions), adversarial probe PROBE_OK, and runnable demo/demo.sh verified.",
+    "coverage": {
+      "statusline.1": "cc0ac38d9b96b321883c6d595682cebf341d589a (c1 ship; correctness=ship + craft=ship; pi-ext 83/83, pi-e2e pass, red-first red (pi-ext), standalone warden.sh 202 assertions, adversarial probe PROBE_OK; closes Ticket #135)"
+    },
+    "limits": [
+      "Live interactive Ghostty/Pi TUI visual rendering was verified via mock ui.setStatus in installBp3 hook tests and pi --no-extensions --no-session -e ... --help in test/pi-e2e.sh rather than manual visual inspection in a live terminal.",
+      "Under 10-way parallel run-suites in ./scripts/receipt, unrelated test/warden.sh exceeded its pre-existing 60s budget in test/suites.tsv (passing standalone with 202 assertions in ~71s)."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 1,
+    "grades_measured": 1,
+    "partial_grades": 0,
+    "brief_verbatim": 2,
+    "brief_edited": 0,
+    "author_wall_s": 761,
+    "author_active_s": 573,
+    "grade_wall_s": 730,
+    "grade_active_s": 286
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "ledger:node-statusline-1-activity-emojis-and-narrow-layout:c1",
+      "target": "test/suites.tsv",
+      "proposal": "Raise the warden suite budget_s in test/suites.tsv from 60 to 120 (or split test/warden.sh) so 10-way parallel make check-full / ./scripts/receipt does not kill a healthy 71s warden run and force redundant grader re-runs (which doubled correctness wall time to 730s).",
+      "disposition": "skipped",
+      "reason": "Pre-existing unrelated suite budget outside this quest's extensions/bp3/ scope; deferred for owner disposal so post_land_bugfix stays 0."
+    }
+  ]
+}

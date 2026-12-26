@@ -132,15 +132,37 @@ let validate_http_envelope raw =
 
 (* ---------- Canonical <bin> health & <bin> schema decoders ---------- *)
 
-let validate_health_data data =
+type health_doc = {
+  hd_status : string;
+  hd_version : string;
+  hd_binary : string;
+}
+
+let normalize_version raw =
+  let s = String.trim raw in
+  if String.length s >= 2 && s.[0] = 'v' && s.[1] >= '0' && s.[1] <= '9' then
+    String.sub s 1 (String.length s - 1)
+  else s
+
+let versions_equal a b =
+  let na = normalize_version a and nb = normalize_version b in
+  na <> "" && na = nb
+
+let parse_health_doc data : (health_doc, string) result =
   let open Json_decode in
   let dec =
     object_ ~scope:"health.data"
-      (let+ status = req_non_empty_string ~scope:"health.data" "status"
-       and+ version = req_non_empty_string ~scope:"health.data" "version"
-       and+ binary = req_non_empty_string ~scope:"health.data" "binary" in
-       Printf.sprintf "status=%s version=%s binary=%s" status version binary) in
+      (let+ hd_status = req_non_empty_string ~scope:"health.data" "status"
+       and+ hd_version = req_non_empty_string ~scope:"health.data" "version"
+       and+ hd_binary = req_non_empty_string ~scope:"health.data" "binary" in
+       { hd_status; hd_version; hd_binary }) in
   run dec data |> Result.map_error (String.concat "; ")
+
+let format_health_doc (hd : health_doc) =
+  Printf.sprintf "status=%s version=%s binary=%s" hd.hd_status hd.hd_version hd.hd_binary
+
+let validate_health_data data =
+  Result.map format_health_doc (parse_health_doc data)
 
 let decode_str_or_str_list ~field = function
   | `String s when String.trim s <> "" -> Ok [ String.trim s ]

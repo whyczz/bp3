@@ -21,6 +21,8 @@ type opts = {
   ff_only : bool;
   dry_run : bool;
   publish_only : bool;
+  progress : bool;
+  skip_verify : bool;
   ack_session : string option;
   ack_step : int option;
   preview_digest : string option;
@@ -30,19 +32,20 @@ type opts = {
 
 let help_release =
   "bp3 release - atomic CAS quest/map promotion and semver release (GitHub Release or annotated git tag):\n\
-  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
-  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
-  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
-  \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--format json|table]\n\
-  Requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest) for real releases (--dry-run is read-only; --publish-only requires BP3_DECIDER=human). --no-install is an alias for --no-deploy.\n\
-  Example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release\n"
+  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--skip-verify] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--skip-verify] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--skip-verify] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--progress] [--format json|table]\n\
+  Requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest) for real releases (--dry-run is read-only; --publish-only requires BP3_DECIDER=human). --skip-verify is an owner-gated override requiring non-empty --reason (and a matching --skip-verify --dry-run preview digest for chat-LGTM) that skips merged-tree make verification and records verified_merged=skipped in JSON and release notes. --no-install is an alias for --no-deploy. Pass --progress on piped non-TTY hosts (such as Pi) to stream concise flushed stderr phase updates and periodic verification heartbeats while keeping stdout single-JSON (--dry-run stays silent even with --progress).\n\
+  Example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release\n\
+  Pi example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release --progress\n"
 
 let parse_args args : (opts, cli_err) result =
   let init = {
     quest = None; map = None; commit = None; bump = None; target = None;
     remote = "origin"; reason = None; tag = None;
     no_gh = false; no_install = false; ff_only = false;
-    dry_run = false; publish_only = false;
+    dry_run = false; publish_only = false; progress = false; skip_verify = false;
     ack_session = None; ack_step = None; preview_digest = None;
     fmt = "json"; help = false;
   } in
@@ -116,6 +119,12 @@ let parse_args args : (opts, cli_err) result =
         | "--publish-only" :: rest ->
             if acc.publish_only then cli_usage "duplicate flag --publish-only"
             else loop seen_remote fmt_opt { acc with publish_only = true } rest
+        | "--progress" :: rest ->
+            if acc.progress then cli_usage "duplicate flag --progress"
+            else loop seen_remote fmt_opt { acc with progress = true } rest
+        | "--skip-verify" :: rest ->
+            if acc.skip_verify then cli_usage "duplicate flag --skip-verify"
+            else loop seen_remote fmt_opt { acc with skip_verify = true } rest
         | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason"
           | "--tag" | "--ack-session" | "--ack-step" | "--preview-digest") :: [] ->
             cli_usage "flag needs a value"
@@ -137,6 +146,10 @@ let parse_args args : (opts, cli_err) result =
       cli_usage "--dry-run cannot be combined with --ack-session/--ack-step/--preview-digest"
     else if any_ack && not all_ack then
       cli_usage "--ack-session, --ack-step, and --preview-digest must all be passed together"
+    else if parsed.skip_verify && parsed.publish_only then
+      cli_usage "--skip-verify cannot be combined with --publish-only"
+    else if parsed.skip_verify && Option.value (Option.map String.trim parsed.reason) ~default:"" = "" then
+      cli_usage "--skip-verify requires non-empty --reason explaining why merge verification is bypassed"
     else Ok parsed
 
 (* Capture both stdout and stderr without going through a shell. *)
@@ -173,12 +186,33 @@ let run_capture_both ?(env = []) ?input args =
     | Some p -> (match wait p with Unix.WEXITED n -> n | _ -> 255) in
   (String.trim out, String.trim err_s, code)
 
-(* Merge stderr into stdout via a single pipe so verbose verification commands
-   (>64 KB stderr) can never deadlock waiting on an unread pipe buffer. *)
-let run_capture_merged ?(env = []) args =
-  run_capture ~env ~merge_stderr:true args
-
 let opt_json = function Some s -> json_str s | None -> `Null
+
+let default_heartbeat_s = 15.0
+
+let resolve_heartbeat_s () =
+  match Db.getenv_opt "BP3_RELEASE_HEARTBEAT_S" with
+  | Some raw ->
+      (match float_of_string_opt (String.trim raw) with
+       | Some v when Float.is_finite v && v >= 0.1 && v <= 300.0 -> v
+       | _ -> default_heartbeat_s)
+  | None -> default_heartbeat_s
+
+type progress = {
+  pr_emit : string -> unit;
+  pr_heartbeat_s : float option;
+}
+
+(* Stateless plain-text stderr phase progress writer. Disabled on --dry-run
+   (even with --progress) and on non-TTY stderr unless --progress is passed,
+   so stdout stays clean JSON and default pipes/dry-run emit 0 bytes. *)
+let mk_progress ~dry_run ~force ?heartbeat_s () =
+  let on =
+    (not dry_run)
+    && (force || (try Unix.isatty Unix.stderr with Unix.Unix_error _ -> false)) in
+  let pr_emit msg = if on then Printf.eprintf "bp3 release: %s\n%!" msg in
+  let pr_heartbeat_s = if on then heartbeat_s else None in
+  { pr_emit; pr_heartbeat_s }
 
 (* Default self-mode tag-gated local $PREFIX install (sync.1).
    Runs only on tagged releases in self mode (never on untagged commits),
@@ -186,10 +220,10 @@ let opt_json = function Some s -> json_str s | None -> `Null
    checked out, else root) so bp3 release works from either master or a desk. *)
 let default_self_install ~install_root ~tag ~version ~commit : (string option, cli_err) result =
   let prefix =
-    match Sys.getenv_opt "PREFIX" with
+    match Db.getenv_opt "PREFIX" with
     | Some p when p <> "" -> p
     | _ ->
-        let home = match Sys.getenv_opt "HOME" with Some h -> h | None -> "." in
+        let home = match Db.getenv_opt "HOME" with Some h -> h | None -> "." in
         Filename.concat home ".local" in
   let install_script = Filename.concat install_root "scripts/install-bp3.sh" in
   let env = [ "PREFIX=" ^ prefix ] in
@@ -199,7 +233,7 @@ let default_self_install ~install_root ~tag ~version ~commit : (string option, c
                 ("commit", json_str commit); ("prefix", json_str prefix);
                 ("local_tagged", `Bool true); ("detail", json_str detail) ])
       "Local release tag succeeded, but local install to PREFIX failed; run make release && make install." 1 in
-  match Sys.getenv_opt "BP3_RELEASE_ARTIFACT" with
+  match Db.getenv_opt "BP3_RELEASE_ARTIFACT" with
   | Some art when art <> "" ->
       let out, err_s, code = run_capture_both ~env [ install_script; art ] in
       if code <> 0 then fail (if err_s <> "" then err_s else out)
@@ -234,20 +268,35 @@ let skipped_deploy_summary = {
   pd_detail = None;
 }
 
-let run_post_tag_deploy ?on_release_deploy ~(opts : opts) ~target_wts ~tag_opt ~next_ver ~new_tip ~decider ()
+let has_host_on_release_deploy install_root =
+  match Backpack.load_opt install_root with
+  | Ok (Some cfg) ->
+      Backpack.has_domain Backpack.Llm_tool cfg
+      || (match cfg.Backpack.deployment with
+          | None -> false
+          | Some dm ->
+              List.exists
+                (fun (dt : Backpack.deploy_target) -> dt.dt_trigger = Backpack.On_release)
+                dm.dm_targets)
+  | Ok None | Error _ -> false
+
+let run_post_tag_deploy ?on_release_deploy ~(opts : opts) ~target_wts ~tag_opt ~next_ver ~new_tip ~decider ~progress ()
   : (string option * post_deploy_summary, cli_err) result =
   let env_skip =
-    Sys.getenv_opt "BP3_RELEASE_NO_DEPLOY" = Some "1"
-    || Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
+    Db.getenv_opt "BP3_RELEASE_NO_DEPLOY" = Some "1"
+    || Db.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
   let skip = opts.no_install || env_skip in
   let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
   match repo_mode (), tag_opt, next_ver with
   | "self", Some t, Some nv when not skip ->
+      progress.pr_emit (Printf.sprintf "deploy: installing bp3 %s..." t);
       let+ pref = !self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip in
       (pref, { skipped_deploy_summary with pd_status = "ok" })
   | _, Some t, Some _ when not skip ->
       (match on_release_deploy with
        | Some f ->
+           if has_host_on_release_deploy install_root then
+             progress.pr_emit (Printf.sprintf "deploy: rolling out %s..." t);
            let+ summary = f ~install_root ~tag:t ~commit:new_tip ~decider in
            (None, summary)
        | None -> Ok (None, skipped_deploy_summary))
@@ -642,13 +691,40 @@ let remote_url remote =
         if rcode = 0 && raw <> "" then Some raw else Some out
   else None
 
-let commit_subject sha =
-  let out, code = git_out [ "show"; "-s"; "--format=%s"; sha ] in
-  if code = 0 then out else ""
+let parse_subject_and_body raw =
+  match String.index_opt raw '\000' with
+  | None -> (String.trim raw, "")
+  | Some idx ->
+      let subj = String.trim (String.sub raw 0 idx) in
+      let body = String.trim (String.sub raw (idx + 1) (String.length raw - idx - 1)) in
+      (subj, body)
 
-let commit_body sha =
-  let out, code = git_out [ "show"; "-s"; "--format=%b"; sha ] in
-  if code = 0 then out else ""
+let parse_git_ident_regexp raw =
+  let name, email =
+    String.split_on_char '\n' raw
+    |> List.fold_left
+         (fun (nm, em) line ->
+           let s = String.trim line in
+           if s = "" then (nm, em)
+           else
+             match String.index_opt s ' ' with
+             | None -> (nm, em)
+             | Some sp ->
+                 let key = String.lowercase_ascii (String.sub s 0 sp) in
+                 let v = String.trim (String.sub s (sp + 1) (String.length s - sp - 1)) in
+                 if v = "" then (nm, em)
+                 else if key = "user.name" then (Some v, em)
+                 else if key = "user.email" then (nm, Some v)
+                 else (nm, em))
+         (None, None)
+  in
+  (Option.value name ~default:"bp3", Option.value email ~default:"bp3@local")
+
+let commit_subject_and_body sha =
+  let out, code = git_out [ "show"; "-s"; "--format=%s%x00%b"; sha ] in
+  if code = 0 then parse_subject_and_body out else ("", "")
+
+let commit_subject sha = fst (commit_subject_and_body sha)
 
 let commits_since prev_tag source_tip =
   let range = match prev_tag with
@@ -765,30 +841,31 @@ let git_drifted_files ~source_tip ~target_tip =
   else
     let out, dcode = git_out [ "diff"; "--name-only"; mb ^ ".." ^ target_tip ] in
     if dcode <> 0 then Error ()
-    else if out = "" then Ok []
+    else if out = "" then Ok (mb, [])
     else
-      Ok (String.split_on_char '\n' out
+      Ok (mb,
+          String.split_on_char '\n' out
           |> List.map String.trim
           |> List.filter (fun s -> s <> ""))
 
-let verify_merged_tree ~merged_tree ~parents ~drift ~attempt =
+let verify_merged_tree ~merged_tree ~parents ~drift ~attempt ~(progress : progress) =
   let mk_opt = git_show merged_tree "Makefile" in
-  let (label, cmd_opt) =
+  let (label, verify_label, cmd_opt) =
     match drift with
-    | Release.None_drift -> ("none", None)
+    | Release.None_drift -> ("none", "none", None)
     | Release.Doc_only ->
         (match mk_opt with
          | Some mk when Release.makefile_has_target ~target:"lint" mk ->
-             ("lint", Some (`Make "lint"))
-         | _ -> ("skipped_no_gate", None))
+             ("lint", "make lint", Some (`Make "lint"))
+         | _ -> ("skipped_no_gate", "none", None))
     | Release.Code ->
-        (match Sys.getenv_opt "BP3_RELEASE_VERIFY_CMD" with
-         | Some c when String.trim c <> "" -> ("custom", Some (`Shell c))
+        (match Db.getenv_opt "BP3_RELEASE_VERIFY_CMD" with
+         | Some c when String.trim c <> "" -> ("custom", "custom", Some (`Shell c))
          | _ ->
              (match mk_opt with
               | Some mk when Release.makefile_has_target ~target:"check-full" mk ->
-                  ("full", Some (`Make "check-full"))
-              | _ -> ("skipped_no_gate", None))) in
+                  ("full", "make check-full", Some (`Make "check-full"))
+              | _ -> ("skipped_no_gate", "none", None))) in
   let verify_err detail guidance =
     cli_error Names.e_verify_failed
       (`Assoc [ ("drift_kind", json_str (Release.drift_kind_to_string drift));
@@ -798,6 +875,9 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt =
   match cmd_opt with
   | None -> Ok label
   | Some spec ->
+      progress.pr_emit
+        (Printf.sprintf "verify: running %s (drift=%s)..."
+           label (Release.drift_kind_to_string drift));
       let parent_args = List.concat_map (fun p -> [ "-p"; p ]) parents in
       let tmp_commit, ccode =
         git_out ~input:"bp3: ephemeral release verify" ("commit-tree" :: merged_tree :: parent_args) in
@@ -822,18 +902,90 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt =
         let argv = match spec with
           | `Make tgt -> [ "make"; "-C"; ephem; tgt ]
           | `Shell c -> [ "sh"; "-c"; "cd \"$1\" && sh -c \"$2\""; "_"; ephem; c ] in
-        let out, code = run_capture_merged ~env:[ "BP3_ROOT=" ^ ephem ] argv in
-        if code <> 0 then
-          verify_err out "Merged tree failed verification gate; target branch untouched."
-        else Ok label)
+        let heartbeat =
+          Option.map
+            (fun iv ->
+              (iv, fun elapsed ->
+                let secs = max 1 (int_of_float (Float.round elapsed)) in
+                progress.pr_emit
+                  (Printf.sprintf "verify: %s still running, elapsed %ds" verify_label secs)))
+            progress.pr_heartbeat_s in
+        match
+          Gitx.run_argv_select
+            ~overrides:[ ("BP3_ROOT", ephem) ]
+            ~stderr_mode:`Merge
+            ~cap_mode:`Unbounded
+            ?heartbeat
+            argv
+        with
+        | `Ok (0, _, _) -> Ok label
+        | `Ok (_code, out, _) ->
+            verify_err (String.trim out) "Merged tree failed verification gate; target branch untouched."
+        | `Timeout ->
+            verify_err "verification command timed out"
+              "Merged tree failed verification gate; target branch untouched."
+        | `Overflow max_b ->
+            verify_err (Printf.sprintf "verification output exceeded %d bytes" max_b)
+              "Merged tree failed verification gate; target branch untouched."
+        | `Io_err m | `Spawn_error m ->
+            verify_err m "Merged tree failed verification gate; target branch untouched."
+        | `Signaled s ->
+            verify_err (Printf.sprintf "verification killed by signal %d" s)
+              "Merged tree failed verification gate; target branch untouched."
+        | `Stopped s ->
+            verify_err (Printf.sprintf "verification stopped by signal %d" s)
+              "Merged tree failed verification gate; target branch untouched.")
+
+let prepare_merge_and_verify ~quest ~target ~source_label ~source_tip ~target_tip
+    ~ff_only ~dry_run ~skip_verify ~attempt ~progress =
+  if is_ancestor target_tip source_tip then
+    Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
+  else
+    let* () =
+      if ff_only then
+        cli_error Names.e_not_fast_forward
+          (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
+                    ("source_tip", json_str source_tip) ])
+          (Printf.sprintf
+             "Target branch %s moved ahead of %s (--ff-only). Rebase onto %s, re-verify, and retry."
+             target source_label target) 1
+      else Ok () in
+    match git_merge_tree ~ours:target_tip ~theirs:source_tip with
+    | Error (`Conflict cs) ->
+        cli_error Names.e_merge_conflict
+          (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
+                    ("source_tip", json_str source_tip);
+                    ("conflicts", `List (List.map json_str cs)) ])
+          (Printf.sprintf
+             "In-memory merge of %s into %s conflicted; resolve conflicts and retry."
+             source_label target) 1
+    | Error (`Git_error detail) ->
+        cli_error Names.e_stale_world
+          (`Assoc [ ("target", json_str target); ("detail", json_str detail) ])
+          "git merge-tree failed while preparing CAS merge." 1
+    | Ok merged_tree ->
+        let d =
+          match git_drifted_files ~source_tip ~target_tip with
+          | Ok (mb, drifted) ->
+              let blob_pair path = (git_show mb path, git_show target_tip path) in
+              Release.classify_drift ~quest ~repo_mode:(repo_mode ()) ~blob_pair drifted
+          | Error () -> Release.Code in
+        let* verified =
+          if dry_run then Ok (if skip_verify then "skipped" else "none")
+          else if skip_verify then begin
+            progress.pr_emit
+              (Printf.sprintf "verify: skipped (--skip-verify, drift=%s)"
+                 (Release.drift_kind_to_string d));
+            Ok "skipped"
+          end else
+            verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ]
+              ~drift:d ~attempt ~progress in
+        Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified)
 
 let plumbing_mktag ~commit ~tag ~message =
-  let name =
-    let s, c = git_out [ "config"; "user.name" ] in
-    if c = 0 && s <> "" then s else "bp3" in
-  let email =
-    let s, c = git_out [ "config"; "user.email" ] in
-    if c = 0 && s <> "" then s else "bp3@local" in
+  let name, email =
+    let out, c = git_out [ "config"; "--get-regexp"; "^user\\.(name|email)$" ] in
+    if c = 0 then parse_git_ident_regexp out else ("bp3", "bp3@local") in
   let epoch = int_of_float (Clock.time ()) in
   let payload =
     Printf.sprintf "object %s\ntype commit\ntag %s\ntagger %s <%s> %d +0000\n\n%s"
@@ -866,9 +1018,10 @@ let sync_clean_worktrees wts =
   ) wts
 
 let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
-    ~release_kind ~reason ~id ~auth =
+    ~release_kind ~reason ~skip_verify ~id ~auth =
   let auth_extra =
     [ ("approver", json_str "human"); ("executor", executor_json id) ]
+    @ (if skip_verify then [ ("skip_verify", `Bool true) ] else [])
     @ (match auth with Release.Manual_human -> [] | Release.Chat_ack ap -> [ ("ack", ack_json ap) ]) in
   let event =
     Store.mk_event ~edge:"promote" ~from:from_st ~to_:"landed" ~cycle:1
@@ -882,7 +1035,8 @@ let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
       ?release_tag:tag ~event () in
   ()
 
-let push_and_create_gh_release ~remote ~target ~tag ~repo ~title ~body ~commit =
+let push_and_create_gh_release ~remote ~target ~tag ~repo ~title ~body ~commit ~(progress : progress) =
+  progress.pr_emit (Printf.sprintf "publish: pushing %s and %s to %s..." target tag remote);
   let _pout, perr, pcode =
     run_capture_both (git [ "push"; remote; "refs/heads/" ^ target; "refs/tags/" ^ tag ]) in
   let* () =
@@ -900,6 +1054,7 @@ let push_and_create_gh_release ~remote ~target ~tag ~repo ~title ~body ~commit =
         (`Assoc [ ("tag", json_str tag); ("repo", json_str repo);
                   ("local_tagged", `Bool true) ])
         ("GitHub Release " ^ tag ^ " already exists on " ^ repo ^ "; refusing to overwrite.") 1 in
+  progress.pr_emit (Printf.sprintf "publish: creating GitHub release %s on %s..." tag repo);
   let gout, gerr, gcode =
     run_capture_both [ "gh"; "release"; "create"; tag; "--repo"; repo;
                        "--title"; title; "--notes"; body ] in
@@ -1079,9 +1234,10 @@ let do_publish_only opts id =
         cli_usage ("--publish-only requires a GitHub remote on " ^ opts.remote) in
   let body, _ = git_out [ "for-each-ref"; "--format=%(contents)"; "refs/tags/" ^ tag ] in
   let title = title_from_tag_body tag body in
+  let progress = mk_progress ~dry_run:false ~force:opts.progress () in
   let* url =
     push_and_create_gh_release ~remote:opts.remote ~target ~tag ~repo:gh_repo
-      ~title ~body ~commit in
+      ~title ~body ~commit ~progress in
   let ver = match Release.parse_semver_tag tag with
     | Some sv -> Some (Release.format_semver sv) | None -> None in
   let v = `Assoc [
@@ -1312,7 +1468,12 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
 
     let repo_name = repo_slug_of manifest_opt in
     let target_id = Option.value opts.quest ~default:source_tip in
+    let source_label =
+      match opts.quest with Some q -> Layout.work_branch q | None -> "source commit" in
     let source_commit_ts = commit_epoch source_tip in
+    let progress =
+      mk_progress ~dry_run:opts.dry_run ~force:opts.progress
+        ~heartbeat_s:(resolve_heartbeat_s ()) () in
     let max_attempts = 3 in
     let rec try_release attempt =
       let* target_tip =
@@ -1348,6 +1509,7 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
         ps_no_gh = opts.no_gh;
         ps_no_deploy = opts.no_install;
         ps_remote = opts.remote;
+        ps_skip_verify = opts.skip_verify;
       } in
       let preview_digest = Release.preview_digest_of_scope scope in
       let* () =
@@ -1358,51 +1520,32 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
         else validate_release_auth ~opts ~id ~scope ~computed_digest:preview_digest ~source_commit_ts in
 
       let* (strategy, drift, base_tree, parents, verified_merged) =
-        if is_ancestor target_tip source_tip then
-          Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
-        else
-          let* () =
-            if opts.ff_only then
-              cli_error Names.e_not_fast_forward
-                (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                          ("source_tip", json_str source_tip) ])
-                ("Target branch " ^ target ^ " moved ahead of source commit (--ff-only). Rebase onto "
-                 ^ target ^ ", re-verify, and retry.") 1
-            else Ok () in
-          match git_merge_tree ~ours:target_tip ~theirs:source_tip with
-          | Error (`Conflict cs) ->
-              cli_error Names.e_merge_conflict
-                (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                          ("source_tip", json_str source_tip);
-                          ("conflicts", `List (List.map json_str cs)) ])
-                ("In-memory merge with " ^ target ^ " conflicted; resolve conflicts and retry.") 1
-          | Error (`Git_error detail) ->
-              cli_error Names.e_stale_world
-                (`Assoc [ ("target", json_str target); ("detail", json_str detail) ])
-                "git merge-tree failed while preparing CAS merge." 1
-          | Ok merged_tree ->
-              let d = match git_drifted_files ~source_tip ~target_tip with
-                | Ok drifted -> Release.classify_drift ~quest:opts.quest drifted
-                | Error () -> Release.Code in
-              let* verified =
-                if opts.dry_run then Ok "none"
-                else verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
-              Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
+        prepare_merge_and_verify ~quest:opts.quest ~target ~source_label
+          ~source_tip ~target_tip ~ff_only:opts.ff_only ~dry_run:opts.dry_run
+          ~skip_verify:opts.skip_verify ~attempt ~progress in
 
       let commits = commits_since prev_tag source_tip in
+      let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
       let notes =
-        match opts.quest, meta_opt with
-        | Some q, Some meta ->
-            let quest_path =
-              Option.value quest_path_opt ~default:(Store.quest_json_path q) in
-            Release.render_what_changed_for ~quest_path ~quest:q
-              ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
-              ~nodes:node_summaries ~commit_subjects:commits
-        | _ ->
-            Release.render_commit_what_changed ~sha:source_tip
-              ~subject:(commit_subject source_tip) ~body:(commit_body source_tip)
-              ~tag:(Option.value tag_opt ~default:(Release.short_sha source_tip))
-              ~prev_tag ~commit_subjects:commits in
+        let base_notes =
+          match opts.quest, meta_opt with
+          | Some q, Some meta ->
+              let quest_path =
+                Option.value quest_path_opt ~default:(Store.quest_json_path q) in
+              Release.render_what_changed_for ~breaking ~clamped ~quest_path ~quest:q
+                ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
+                ~nodes:node_summaries ~commit_subjects:commits ()
+          | _ ->
+              let subject, body = commit_subject_and_body source_tip in
+              Release.render_commit_what_changed ~sha:source_tip
+                ~subject ~body
+                ~tag:(Option.value tag_opt ~default:(Release.short_sha source_tip))
+                ~prev_tag ~commit_subjects:commits in
+        if opts.skip_verify && verified_merged = "skipped" then
+          Release.append_skip_verify_note ~reason:(Option.value opts.reason ~default:"") base_notes
+        else base_notes in
+      let skip_verify_fields =
+        if opts.skip_verify then [ ("skip_verify", `Bool true) ] else [] in
 
       let kept_desk_json (run_id, path, reason) =
         `Assoc [ ("run_id", json_str run_id); ("path", json_str path);
@@ -1458,7 +1601,8 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
           ("preview_digest", json_str preview_digest);
           ("dry_run", `Bool true);
           ("notes", json_str notes.Release.body);
-        ] @ ticket_fields
+        ] @ skip_verify_fields
+          @ ticket_fields
           @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
         emit_verdict ~fmt:opts.fmt v;
         Ok 0
@@ -1511,6 +1655,10 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
         let* () = check [new_tip] in
         let* ack_row_id = claim_release_ack_r ~scope ~id auth in
 
+        progress.pr_emit
+          (match tag_opt with
+           | Some t -> Printf.sprintf "cas: updating %s and tagging %s..." target t
+           | None -> Printf.sprintf "cas: updating %s..." target);
         match try_atomic_cas_update ~source:None ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
         | Error err_s ->
             rollback_release_ack_opt ack_row_id;
@@ -1530,7 +1678,7 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
                     | _ -> "release " ^ q in
                   (match append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
                            ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                           ~release_kind ~reason ~id ~auth with
+                           ~release_kind ~reason ~skip_verify:opts.skip_verify ~id ~auth with
                    | Ok () -> Ok ()
                    | Error e ->
                        Error { e with
@@ -1551,6 +1699,7 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
               | Some t, Some r ->
                   push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                     ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
+                    ~progress
               | _ -> Ok None in
             let (released_desks, kept_desks, branch_deleted, warnings) =
               match opts.quest with
@@ -1559,7 +1708,7 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
             let decider = Store.decider_to_string id.decider in
             let* (installed_prefix, pd) =
               run_post_tag_deploy ?on_release_deploy ~opts ~target_wts ~tag_opt
-                ~next_ver ~new_tip ~decider () in
+                ~next_ver ~new_tip ~decider ~progress () in
             if pd.pd_status = "failed" then begin
               let v =
                 deploy_failure_verdict ~tag_opt ~commit:new_tip
@@ -1594,7 +1743,8 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
               ] @ auth_verdict_fields ~id auth @ [
                 ("dry_run", `Bool false);
                 ("notes", json_str notes.Release.body);
-              ] @ ticket_fields
+              ] @ skip_verify_fields
+                @ ticket_fields
                 @ cleanup_fields ~extra_warnings:(clamp_warnings @ ticket_warnings) released_desks kept_desks branch_deleted warnings) in
               emit_verdict ~fmt:opts.fmt v;
               Ok 0

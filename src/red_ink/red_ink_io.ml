@@ -218,6 +218,7 @@ type check_file_result = {
   cfr_digest : string;
   cfr_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   cfr_findings : Chapter.finding list;
+  cfr_prerequisites : Quest_spec.prerequisite list;
 }
 
 let resolve_quest_file_path ~root ~quest file_opt =
@@ -354,6 +355,7 @@ let validate_quest_file ~root ~quest ~file_opt ~chapter_opt : (check_file_result
     cfr_digest = digest;
     cfr_lifecycle = lifecycle;
     cfr_findings = findings;
+    cfr_prerequisites = spec.prerequisites;
   }
 
 let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
@@ -416,10 +418,10 @@ let adopt_all_copies ~root copied_files : (unit, cli_err) result =
 (* ---------- CLI subcommands ---------- *)
 
 let env_session_id () =
-  match Sys.getenv_opt "BP3_SESSION_ID" with
+  match Db.getenv_opt "BP3_SESSION_ID" with
   | Some s when String.trim s <> "" -> Some (String.trim s)
   | _ ->
-      (match Sys.getenv_opt "PI_SESSION_ID" with
+      (match Db.getenv_opt "PI_SESSION_ID" with
        | Some s when String.trim s <> "" -> Some (String.trim s)
        | _ -> None)
 

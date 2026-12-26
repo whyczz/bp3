@@ -175,7 +175,7 @@ let resolve_backup_dest ~to_dir db =
   match Db.non_empty to_dir with
   | Some d -> Ok d
   | None -> (
-      match Db.non_empty (Sys.getenv_opt "BP3_BACKUP_DIR") with
+      match Db.non_empty (Db.getenv_opt "BP3_BACKUP_DIR") with
       | Some d -> Ok d
       | None -> (
           match Kv_config.get_in db "backup_dir" with

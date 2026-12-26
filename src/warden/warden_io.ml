@@ -132,35 +132,7 @@ let is_status_only_path q path =
         || (slug = q && (String.starts_with ~prefix:"demo/" rel
                          || String.starts_with ~prefix:"trial/" rel))
 
-let parse_numstat_entries out =
-  let strip_cr s =
-    let n = String.length s in
-    if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s in
-  let lines =
-    String.split_on_char '\n' out
-    |> List.map strip_cr
-    |> List.filter (fun l -> l <> "") in
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | line :: rest ->
-        (match String.index_opt line '\t' with
-         | None -> None
-         | Some i1 ->
-             (match String.index_from_opt line (i1 + 1) '\t' with
-              | None -> None
-              | Some i2 ->
-                  let a_s = String.sub line 0 i1 in
-                  let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
-                  let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
-                  if path = "" then None
-                  else if a_s = "-" && d_s = "-" then
-                    loop ((path, None) :: acc) rest
-                  else
-                    (match int_of_string_opt a_s, int_of_string_opt d_s with
-                     | Some a, Some d when a >= 0 && d >= 0 ->
-                         loop ((path, Some (a, d)) :: acc) rest
-                     | _ -> None))) in
-  loop [] lines
+let parse_numstat_entries = Warden.parse_numstat_entries
 
 let is_release_subject subj =
   String.starts_with ~prefix:"chore(release): v" subj
@@ -172,28 +144,32 @@ let is_release_only_path q path =
   || path = "src/quest/gitx.ml"
   || path = "VERSION"
 
-(* Single git diff-tree --numstat --no-renames call per post-land commit,
-   plus a gated -p -U0 fetch whenever at least one touched file is a test path:
+(* Single git diff-tree --raw --numstat --no-renames call per post-land commit,
+   plus a gated -p -U0 fetch only when at least one touched file is a test path
+   and the commit is not already exempt as an additive inert receipt:
    - None => exempt status-only or release-only commit
-   - Some plc => non-exempt commit (plc_files = None on git/numstat failure,
+   - Some plc => non-exempt commit (plc_files = None on git/raw/numstat failure,
      failing closed to Major post_land_bugfix). *)
 let inspect_post_land_commit ~q ~sha ~subj ~ts : Warden.post_land_commit option =
   let mk plc_files plc_patch =
     Some { Warden.plc_sha = sha; plc_subject = subj; plc_ts = ts; plc_files; plc_patch } in
-  let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--numstat"; "--no-renames"; "-r"; sha ] in
+  let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--raw"; "--numstat"; "--no-renames"; "-r"; sha ] in
   if code <> 0 then mk None None
   else
-    match parse_numstat_entries out with
+    match Warden.parse_raw_and_numstat out with
     | None | Some [] -> mk None None
     | Some entries ->
-        let files = List.map fst entries in
+        let files = List.map (fun (f : Warden.commit_file) -> f.cf_path) entries in
         let exempt =
           List.for_all (is_status_only_path q) files
           || (is_release_subject subj && List.for_all (is_release_only_path q) files) in
         if exempt then None
         else
+          let cand = { Warden.plc_sha = sha; plc_subject = subj; plc_ts = ts;
+                       plc_files = Some entries; plc_patch = None } in
           let plc_patch =
-            if List.exists (fun (p, _) -> Warden.is_test_path p) entries then
+            if not (Warden.is_additive_inert_receipt_commit ~quest:q cand)
+               && List.exists (fun (f : Warden.commit_file) -> Warden.is_test_path f.cf_path) entries then
               let pout, pcode =
                 git_out [ "diff-tree"; "--no-commit-id"; "-p"; "-U0"; "--no-renames"; "-r"; sha ] in
               if pcode = 0 && String.trim pout <> "" then Some pout else None
@@ -785,13 +761,11 @@ let load_human_log_target target ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_d
   (sessions, interactions, truncated, ws)
 
 let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
-  let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
   if sid <> "latest" then
-    let picked =
-      Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf))
-        (Metrics_io.pick_session_file ~sid files) in
-    (picked, ws)
+    let (sf_opt, ws) = Metrics_io.find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+    (Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf)) sf_opt, ws)
   else
+    let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
     let sorted =
       List.sort
         (fun (a : Metrics_io.session_file) (b : Metrics_io.session_file) ->
@@ -1051,7 +1025,7 @@ let bound_author_traces ~quest (traces : Tx.joined_trace list) =
           { tr with jt_user_steps = bounded })
       traces
 
-let load_quest q ~resolved =
+let load_quest ?(bound_pi_fallback = false) q ~resolved =
   let has_ledger = Store.fold_quest q <> None in
   let quest_spec = load_quest_spec_opt q in
   let nodes =
@@ -1085,7 +1059,8 @@ let load_quest q ~resolved =
     | Some (ds, pds, ads) ->
         if not has_ledger then ([], [])
         else
-          let (raw_traces, ws) = Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
+          let (raw_traces, ws) =
+            Metrics_io.joined_traces ~bound_pi_fallback q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
           (bound_author_traces ~quest:q raw_traces, ws) in
   let scratchpad_gotchas =
     Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
@@ -1184,8 +1159,8 @@ let load_map m ~resolved =
   } in
   (qe, Some ht_count, ws)
 
-let load_target ~resolved = function
-  | `Quest q -> load_quest q ~resolved
+let load_target ~bound_pi_fallback ~resolved = function
+  | `Quest q -> load_quest ~bound_pi_fallback q ~resolved
   | `Map m -> load_map m ~resolved
 
 let load_parallel_waves ~root ~active =
@@ -1354,12 +1329,13 @@ let load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let active = active_quests () in
   let parallel_waves = load_parallel_waves ~root:(current_root ()) ~active in
   let stacked_edges = load_stacked_edges ~root:(current_root ()) ~active in
+  let bound_pi_fallback = (pi_dirs = []) in
   let (resolved, dir_ws) =
     if no_sessions then (None, [])
     else
       let (ds, pds, ads, ws) = Metrics_io.resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
       (Some (ds, pds, ads), ws) in
-  let loaded = List.map (load_target ~resolved) targets in
+  let loaded = List.map (load_target ~bound_pi_fallback ~resolved) targets in
   let q_evs = List.map (fun (qe, _, _) -> qe) loaded in
   let map_ht_count =
     List.fold_left (fun acc (_, c_opt, _) -> acc + Option.value c_opt ~default:0) 0 loaded in

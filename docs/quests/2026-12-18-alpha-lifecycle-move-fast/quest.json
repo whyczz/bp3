@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-alpha-lifecycle-move-fast",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Alpha-Stage Repos: MOVE FAST Defaults & Ship-Before-Dogfooding",
   "tldr": "Align alpha lifecycle posture, cold grader/pass briefs, breaking-change release notes, and skills to prefer simple breaking changes and ship before dogfooding.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [136],
+  "closes_tickets": [ 136 ],
   "chapters": {
     "shape": {
       "problem": "Even in repos with effective lifecycle=alpha, bp3 cold Red_chair graders unconditionally attack rollback paths and render blast_radius, planning passes require trailing human-actor gates for host-side config or optional migrations, release notes omit breaking-change callouts when major bumps clamp to minor, and skills still encourage pre-release temp-desk owner smoke tests and repeated push/approval prompts that slow down alpha iteration.",
@@ -26,19 +26,12 @@
         "mode": "full",
         "summary": "Entry and Exit Passes audited Backpack.lifecycle_posture (src/quest/backpack.ml), Quest_spec.resolve_lifecycle (src/quest/quest_spec.ml), Brief (src/quest/brief.ml), Pass (src/quest/pass.ml), Release (src/quest/release.ml), Release_io (src/quest/release_io.ml), Map_release_io (src/map/map_release_io.ml), skills/*, and test/skills.sh. Exit Pass trimmed skills.1 to the 4 friction-bearing skills (dropping using-bp3, induct-map, RELEASING.md and avoiding dev-skill render drift), made ?(breaking=false) erasable before ~commit_subjects, dropped unused lifecycle_source from Brief/Pass helpers, parallelized posture.1 and notes.1, and pinned test/skills.sh and test_pass.ml invariants.",
         "files_read": [
-          "src/quest/backpack.ml",
-          "src/quest/brief.ml",
-          "src/quest/pass.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/map/map_release_io.ml",
-          "src/quest/quest_spec.ml",
-          "skills/quest/SKILL.md",
-          "skills/red-ink/SKILL.md",
-          "skills/induct-quest/SKILL.md",
-          "skills/warden/SKILL.md",
-          "test/skills.sh",
-          "test/unit/test_pass.ml",
+          "src/quest/backpack.ml", "src/quest/brief.ml", "src/quest/pass.ml",
+          "src/quest/release.ml", "src/quest/release_io.ml",
+          "src/map/map_release_io.ml", "src/quest/quest_spec.ml",
+          "skills/quest/SKILL.md", "skills/red-ink/SKILL.md",
+          "skills/induct-quest/SKILL.md", "skills/warden/SKILL.md",
+          "test/skills.sh", "test/unit/test_pass.ml",
           "test/unit/test_brief.ml"
         ],
         "sota_refs": [
@@ -317,12 +310,9 @@
           ],
           "done_when": "make check is green and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
           "trace": [
-            "src/quest/backpack.ml",
-            "src/quest/brief.ml",
-            "src/quest/pass.ml",
-            "test/unit/test_backpack.ml",
-            "test/unit/test_brief.ml",
-            "test/unit/test_pass.ml"
+            "src/quest/backpack.ml", "src/quest/brief.ml",
+            "src/quest/pass.ml", "test/unit/test_backpack.ml",
+            "test/unit/test_brief.ml", "test/unit/test_pass.ml"
           ]
         }
       },
@@ -375,10 +365,8 @@
           ],
           "done_when": "make check-full passes and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
           "trace": [
-            "src/quest/release.ml",
-            "src/quest/release_io.ml",
-            "src/map/map_release_io.ml",
-            "test/unit/test_release.ml",
+            "src/quest/release.ml", "src/quest/release_io.ml",
+            "src/map/map_release_io.ml", "test/unit/test_release.ml",
             "test/release-door.sh"
           ]
         }
@@ -435,10 +423,8 @@
           ],
           "done_when": "make check-full passes and git diff --name-only HEAD~1..HEAD touches only skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh.",
           "trace": [
-            "skills/quest/SKILL.md",
-            "skills/red-ink/SKILL.md",
-            "skills/induct-quest/SKILL.md",
-            "skills/warden/SKILL.md",
+            "skills/quest/SKILL.md", "skills/red-ink/SKILL.md",
+            "skills/induct-quest/SKILL.md", "skills/warden/SKILL.md",
             "test/skills.sh"
           ]
         }

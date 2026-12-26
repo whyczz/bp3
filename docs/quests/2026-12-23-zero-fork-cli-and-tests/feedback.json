@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "quest": "2026-12-23-zero-fork-cli-and-tests",
+  "date": "2026-12-23",
+  "human_feedback": [
+    "Owner asked to stop spawning subprocess fork storms in unit tests and CLI/statusline paths, include in-process Bp3_cli runner + pure-OCaml skills check + agy/Pi statusline collapse, and icebox the optional unix-socket daemon idea separately."
+  ],
+  "warden_summary": {
+    "counts": {
+      "total": 13,
+      "by_layer": {
+        "git": 11,
+        "session": 2
+      },
+      "by_rule": {
+        "grade_inversion": 6,
+        "cycle_outlier": 4,
+        "multi_active_quest": 1,
+        "human_steer": 1,
+        "context_bloat": 1
+      }
+    },
+    "sessions_scanned": 39,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "grade_rule_ids": {
+      "craft.applicative-json-decode": 1,
+      "craft.explicit-over-implicit": 1,
+      "craft.in-process-unit-tests": 1,
+      "craft.simple-made-easy-density": 1
+    },
+    "findings": [
+      {
+        "rule": "grade_inversion",
+        "severity": "major",
+        "classification": "TP (expected during migration)",
+        "evidence_ref": "metrics:node-craft-1,discover-1,discover-2,skills-check-1,cli-lib-1,cli-suites-1",
+        "notes": "Cold correctness graders ran full make check-full receipts (~43-104s each) on fast author commits; wall time dropped from 103.9s/813.4s serial before migration to 36.3s-43.0s/287.5s-324.8s serial as suites moved in-process."
+      },
+      {
+        "rule": "cycle_outlier",
+        "severity": "major",
+        "classification": "TP",
+        "evidence_ref": "ledger:node-fsm-unit-1-migrate-map-and-g-matrices-to-dune-test:c3",
+        "notes": "fsm-unit.1 took 3 cycles due to branch setup in shrunk map.sh and restoring 2 assertions caught by cold correctness grader; 3 other cycle_outlier rows were grade active > 600s before the suite migration completed."
+      },
+      {
+        "rule": "human_steer",
+        "severity": "major",
+        "classification": "FP (session resume prompt)",
+        "evidence_ref": "tx:7a598221-6ab6-47a8-927d-82c95ed5660b#step:1368",
+        "notes": "Single 'contnue' resume nudge after context compaction, not a mid-node design steer."
+      },
+      {
+        "rule": "context_bloat",
+        "severity": "minor",
+        "classification": "TP",
+        "evidence_ref": "tx:7a598221-6ab6-47a8-927d-82c95ed5660b#step:1001",
+        "notes": "Long 14-node single-session induction crossed 400k tokens around node 6 before /compact."
+      },
+      {
+        "rule": "multi_active_quest",
+        "severity": "major",
+        "classification": "FP (unrelated parallel map)",
+        "evidence_ref": "repo:docs/quests",
+        "notes": "7 sibling active quests belong to the parallel engineering-blueprints map."
+      }
+    ]
+  },
+  "human_involvement": {
+    "sessions": [
+      "7a598221-6ab6-47a8-927d-82c95ed5660b",
+      "01a28fb7-79e2-76c4-82f3-213cf6ae44b3",
+      "01a29b65-2376-73a4-b433-1714d848f5b2"
+    ],
+    "patterns": [
+      "Zero unplanned design steers across all 14 nodes after /auto-red-ink settlement; only one 'contnue' resume turn after compaction."
+    ]
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Apply minor grader polish: context_spec.ml tests scope comment & Gitx.resolve_commit_fast rev-expr guard",
+      "evidence_refs": [
+        "grade:node-craft-1-enforce-in-process-unit-test-rule:c1",
+        "grade:node-discover-2-rewire-core-discovery-and-unit-stubs:c1"
+      ],
+      "target_files": [
+        "src/quest/context_spec.ml",
+        "src/quest/gitx.ml"
+      ],
+      "disposition": "applied 77ecfe7f"
+    },
+    {
+      "rank": 2,
+      "title": "Retire BP3_SUITE_JOBS workaround after verifying 3 consecutive green concurrent check-full runs post-release",
+      "evidence_refs": [
+        "ticket:160",
+        "metrics:node-statusline-2-wire-agy-shim-and-pi-single-call"
+      ],
+      "target_files": [
+        "src/quest/run_suites.ml",
+        "test/run-suites.sh"
+      ],
+      "disposition": "deferred (tracked in bp3 ticket #160; trigger is post-release)"
+    },
+    {
+      "rank": 3,
+      "title": "Extract shared pure-FS temp/repo/event test helpers into test/unit/gen.ml",
+      "evidence_refs": [
+        "grade:node-warden-unit-1-migrate-warden-matrix-to-dune-test:c1",
+        "grade:node-metrics-hooks-unit-1-migrate-metrics-and-hooks-to-dune-test:c1"
+      ],
+      "target_files": [
+        "test/unit/gen.ml",
+        "test/unit/test_metrics.ml",
+        "test/unit/test_pi_tx.ml",
+        "test/unit/test_hooks.ml",
+        "test/unit/test_warden.ml"
+      ],
+      "disposition": "skipped (multi-file test refactor; owner-disposed)"
+    },
+    {
+      "rank": 4,
+      "title": "Add poisoned-PATH zero-fork guard helper in Makefile / dune test for unit suites",
+      "evidence_refs": [
+        "grade:node-cli-suites-1-migrate-quest-door-suites-via-bp3-cli:c1",
+        "grade:node-cli-suites-2-migrate-control-plane-suites-via-bp3-cli:c1"
+      ],
+      "target_files": [
+        "Makefile",
+        "test/unit/dune"
+      ],
+      "disposition": "skipped (owner-disposed follow-up)"
+    }
+  ]
+}

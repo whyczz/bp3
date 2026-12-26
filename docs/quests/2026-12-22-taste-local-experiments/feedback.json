@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-local-experiments",
+  "date": "2026-12-23",
+  "human_feedback": "No post-node feedback. Wave 4 Stage A only.",
+  "warden_summary": {
+    "by_rule": {
+      "cycle_outlier": 3,
+      "grade_inversion": 2,
+      "multi_active_quest": 1
+    },
+    "by_layer": {
+      "git": 6,
+      "session": 0
+    },
+    "total": 6,
+    "sessions_scanned": 21,
+    "grade_rule_ids": {
+      "craft.applicative-json-decode": 1,
+      "craft.small-cohesive-units": 1
+    },
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "TP",
+        "evidence": "repo:docs/quests — All 12 named quests resolve through bp3 q r; 11 report goal_fin. Warden counts three independent units. This worker used only the Wave 4 desk and its cold grade desks."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "evidence": "ledger:node-4-derive-experiment-facts:c3 — Three cycles: 0562088d still reported Failed on retry; 28b8a09d could hide a resumed older job. a92551e5 orders execution by reservation attempt and passes both regressions."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "evidence": "metrics:node-4-withdraw-live-candidate — 581.637s grade active (482.665s tools) vs 211.787s author. First receipt failed without a specific cause in the summary; standalone gate and unchanged receipt retry passed."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "evidence": "metrics:node-fit-1-freeze-families — 1001.530s grade active vs 383.417s author over two cycles. Most of the grade time was in cycle 2."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "evidence": "metrics:node-fit-1-freeze-families:c2 — 789.659s grade active, 690.521s tools. Grader diagnosed skills and Pi fixture timeouts; unchanged gate passed on retry."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "evidence": "metrics:node-fit-2-fit-local-topics:c1 — 771.602s grade active, 644.245s tools. Grader observed pi-ext and pi-e2e Neovim fixture timeouts; unchanged gate passed on retry."
+      }
+    ],
+    "diligence": {
+      "design": "Probe 25090a5c53a3ea9e0e9e0bc6479b6e01: zero findings, no open questions or unadopted copies.",
+      "acceptance": "Six of six. Authorized synthetic families -> freeze -> fit -> compare both baselines -> one durable report and local notice. Unchanged data does not refit. Withdrawal blocks publication, selection and subsequent use after restart.",
+      "review": "All ten grade records match the corresponding revisions. Final correctness and craft verdicts both ship for every node, all six commits ancestors of code tip 85ea4928271705a0a665c13a25432961a2ef3921. No approvals, planned gates, waits or scratchpad entries."
+    },
+    "verification": [
+      "fit.1 740af7d6 c2: Wave 3 event 203 and committed installed proof at eae00422 (Cap 22049585, parity 8/8 and memo-workflow ok), not rerun. Synthetic reorder, split, stale input, two writers, rollback and consumed-family exclusion. Fixed stranded reservation recovery and consolidated guards.",
+      "fit.2 759ad8c1 c1: benchmark in test/unit/taste_experiment/test_experiment.ml. Changing a held-out answer leaves the fitted model and guesses identical. Of 12 per baseline, 5 excluded including 4 train, 1 pending. Improved/regressed/abstained/still passing/still failing: fixed 2/1/1/1/1; lookup 1/1/2/1/1.",
+      "fit.3 fcf7b058 c1: independent writer invalidates grant, authority or evidence before publication or owner selection. No refused write; publication alone never selects.",
+      "fit.4 3e85d1e5 c1: withdrawal invalidates cached and reopened predictions. Same-answer regrant cannot restore the old candidate (fit.3 follow-up). Unrelated lineage survives. Only authorized fixed fallback or abstention.",
+      "fit.5 a92551e5 c3: repeated reads preserve bytes; authorization, execution and freshness vary independently. Fixed retry ordering and manifest validation.",
+      "fit.6 85ea4928 c2: host callback, three-attempt limit, recovery from checkpoint without refit, idempotent sink across lost acknowledgement, stale notice suppression. Fixed late publication hiding a newer notice.",
+      "All ten code revisions: dune runtest test/unit/taste_experiment, make check, ./scripts/run-suites --only eval-consumer (1/1), cold correctness receipt make check-full 41/41 and red-first red (ocaml). Last receipt wall 56.2s, serial sum 506.2s. No budgets or tests weakened.",
+      "shellcheck demo/demo.sh, live demo and headless demo/demo.cast exit 0. Forced unit suite plus installed consumer (test/eval_consumer/experiment_example.ml): without-prefix rejected; synthetic: one report and notice; selected trade -> withdraw -> restart abstains; stage=proof ok.",
+      "Metrics: 10/10 handoffs and grades, zero partial; 20 verbatim briefs, zero edited. Author wall/active 4047/4028.592s and grade wall/tool 3854.702/2832.319s.",
+      "Changed taste/, test/unit/taste_experiment/ and test/eval_consumer/ plus this quest's evidence. No live fitting or promotion, host edits, remote training, map integration, preview or release."
+    ]
+  },
+  "human_involvement": "human-log: one induct dispatch, no mid-code input or owner decision.",
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "scripts/receipt",
+      "evidence": "metrics:node-fit-1-freeze-families:c2; metrics:node-fit-2-fit-local-topics:c1; ledger:node-4-withdraw-live-candidate:c1",
+      "proposal": "On gate failure, emit the failed suite names to stderr before deleting the temporary gate log. Keep the four-line receipt, exit behavior and test budgets unchanged. This would avoid rerunning the gate just to identify the failed suite.",
+      "disposition": "pending-owner"
+    }
+  ],
+  "wave_auto": [],
+  "mandatory_open": []
+}

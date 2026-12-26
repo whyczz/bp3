@@ -7,7 +7,7 @@ description: "Run one bp3 quest unattended by default inside the current session
 
 Use when routed from `/induct <quest> [budget]` or invoked directly (`/induct-quest <quest> [budget]`) to run one bp3 quest **unattended under no-human rails by default**. One quest. One output: the Check-in report (`node_fin`, parked nodes, `yolo_approvals`, eager follow-ups applied, owed decisions), with every step done in this session except the grade judgment.
 
-Use `induct-quest-yolo` to run one quest this way with no human present (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
+Use `induct-quest-yolo` to run one quest this way with no human present (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run remaining waves of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
@@ -19,7 +19,19 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 ## Procedure
 
-1. Run `bp3 q r <quest>`. If it returns `E_NOT_FOUND` and
+1. Run `bp3 q r <quest>`. **Health check before initialization or recovery:**
+   for a trusted Quest Book run `bp3 q check <quest> --probe --format json`
+   before creating state, preparing or restoring a desk, or resuming work.
+   Use the exact book to be executed: on recovery use the quest desk's
+   copy or pass `--file <path>` for a snapshot from the quest branch if
+   the desk is missing. Only genuinely bookless legacy quests skip this.
+   This includes the static `bp3 q check <quest> [--file <path>]` checks
+   and returns the resolved `file` and `digest`. Recheck if the book changes.
+   Require exit 0 and `ok:true`. Otherwise stop, report the diagnostic and
+   remediation, and retry the check after repair. Never auto-install, run
+   remediation text, or block a node for a failed prerequisite.
+
+   If the initial read returns `E_NOT_FOUND` and
    `docs/quests/<quest>/quest.json` exists, initialize the quest, create
    all declared node branches, and prepare the quest desk in **one shot**
    with
@@ -30,9 +42,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    `--prepare-desk`, and author only inside it (desks live centrally under
    `/tmp/bp3-desks/` in self and host modes; override via `BP3_DESKS_DIR`,
    with automatic stale-worktree recovery after reboot).
-   One session per quest: this session runs this quest and no other. Run
-   `bp3 q check <quest> [--file <path>]` up front when the quest uses `quest.json` chapters
-   to verify zero blocking chapter gaps (returns resolved `file` + `digest`). For live invariants, gotchas, or
+   One session per quest: this session runs this quest and no other.
+   For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
    write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
    and reload right after compaction with
@@ -59,7 +70,12 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        before handoff, plus `./scripts/red-first HEAD` on test fixes.
        Stop on failure. Cast the 1-shot
        `bp3 q <quest> n <node> e handoff --commit <sha> --prepare-grades --reason "..."`
-       (pass `--allow-protected` only when the node intentionally
+       (when running as a map worker under an active owner-authorized
+       `/induct <map> --skip-verify --reason "<text>"`, pass
+       `BP3_DECIDER=human-lgtm-from-llm-session` with
+       `--skip-verify --skip-verify-map <map> --skip-verify-reason "<text>"`
+       on `code` node handoff; never self-invoke or inherit across restarts;
+       pass `--allow-protected` only when the node intentionally
        updates a protected governance path; otherwise `E_PROTECTED_FILE`
        refuses it), with the quest and node spelled out (or set as
        variables in the same command), so the scrape finds the author's
@@ -83,7 +99,11 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `E_DOC_ONLY_NODE`), and close with
        `e handoff --commit <sha> --outcome hit|missed|inconclusive --reason "..."`
        (auto-lands; convention: follow with a `human-gate` node);
-     - `human-gate`: by default (no-human rails), make the decision and cast
+     - `human-gate`: as a map worker, park any decision requiring the owner
+       in `todo` and return the exact request to the map controller for its
+       batched handoff. Never use unattended approval for a required decision.
+       For delegated decisions and standalone quests, by default (no-human
+       rails), make the decision and cast
        `BP3_DECIDER=human-approved-llm-yolo bp3 q <quest> approve <node> --reason "..."`
        (short alias for `n <node> e approve`; never `BP3_DECIDER=human`, and never pass
        `human-approved-llm-yolo` to `human-actor`, `bp3 release`, `resume`, or `delete`),
@@ -92,17 +112,25 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        (surfaced in `bp3 q r <quest>` under `yolo_approvals`). Under `/induct-human-in-loop`,
        stop and present the decision to the owner using compact `bp3 q approve --show`
        and a paste-safe `BP3_DECIDER=human bp3 q approve` block (or explicit
-       `bp3 q <quest> approve <node> --reason "..."` when >1 pending approvals exist).
+       `bp3 q <quest> approve <node> --reason "..."` when >1 pending approvals exist);
+       if the owner replies with explicit LGTM in-session asking you to record it, cast
+       `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve --expect-seq "$SEQ" --commit "$SHA" --reason "..."`
+       (never autonomous; persisted distinctly in ledger, `bp3 q r` `approvals[]`, and Warden `planned_gates[].decider`).
        Planned owner waits and decisions belong in `--kind human-gate` nodes (surfaced in Warden
        `planned_gates`, `0` `human_steer`); keep `e block` strictly for
        unplanned blockers;
      - `human-actor`: ALWAYS park in `todo` for the owner (never cast
-       `human-approved-llm-yolo` — refuses `E_HUMAN_REQUIRED` — and never cast `e block`,
+       `human-approved-llm-yolo` — refuses `E_HUMAN_REQUIRED` — never cast
+       `human-lgtm-from-llm-session` autonomously without explicit owner LGTM in-session,
+       and never cast `e block`,
        so Warden counts it under `planned_gates` with `0` `human_steer`); keep independent
        ready nodes moving and present the irreducible physical, hardware, AV, secret, or
        money action in the Check-in report with compact `bp3 q approve --show` and a
        paste-safe fenced `bash` block (`--expect-seq` + `--commit` CAS check, or explicit
-       `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending):
+       `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending). Once
+       the owner confirms completion and gives explicit LGTM in-session asking the agent to
+       approve, cast `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve --expect-seq "$SEQ" --commit "$SHA" --reason "..."`
+       (never spoof `BP3_DECIDER=human`):
 
 ```bash
 bp3 q approve --show
@@ -123,9 +151,15 @@ bp3 q approve --show
      default `land: auto` plans (only cast `e land --reason "..."` if a
      `land: manual` plan stopped in `approved`);
    - `blocked`: park by default (so other ready nodes keep moving, reporting
-     the owed decision in the Check-in report); under `/induct-human-in-loop`,
-     stop and report the owed decision immediately. When the owner unblocks a
-     node after merging a signed scope or rule change, present a paste-safe
+     the owed decision in the Check-in report — include `blocked.kind`,
+     `cycle`, `cycle_cap`, and `next_escalation_cycle` from status/inbox);
+     under `/induct-human-in-loop`, stop and report the owed decision
+     immediately. When a node is blocked by review cycle cap exhaustion
+     (`kind: "cycle_cap"`), a human `BP3_DECIDER=human ... e resume` doubles
+     only that node's effective `cycle_cap` geometrically (`10 -> 20 -> 40 -> 80`,
+     preserving cumulative cycle numbers and independent sibling caps; unrelated
+     manual blocks never double and never auto-unblock). When the owner unblocks
+     a node after merging a signed scope or rule change, present a paste-safe
      `e resume --commit <sha>` block so the next grading brief splits
      `Signed scope delta` from `Author delta` and `handoff` enforces descendant
      ancestry:
@@ -140,11 +174,22 @@ bp3 q approve --show
    edges (or re-read `bp3 q r <quest>` after manual edges). A refusal is
    information: re-read, never retry unchanged (e.g. `E_MISSING_ANCESTOR`
    on `handoff` means rebase or merge the named landed dependency commits
-   first).
+   first). When integrating landed dependencies or parallel-node work hits
+   a Git conflict in unattended mode, examine the merge base, both diffs,
+   and node contracts, resolve to preserve both intents (additive or
+   semantic — never silently take a side or drop work), verify cleanly,
+   and hand off for fresh cold grading; escalate/park only on contradictory
+   contracts, scope/owner decisions, uncertain history, or unresolved
+   verification failures (under `/induct-human-in-loop`, pause for owner
+   confirmation on integration conflicts).
 4. Loop until no node is ready and no grader is running, or the optional
    stated budget (in grades or wall minutes) is spent; run
    `bp3 q <quest> metrics scrape` ONCE at quest completion
-   (before `warden`). When all nodes reach `node_fin` (`goal_fin`),
+   (before `warden`). As a map worker, use the controller's Stage A rules
+   instead of the standalone closing steps below: run diligence, demo, audit
+   and feedback once, limit fixes to its scope, and return results and waits
+   to the controller. Never seek a per-quest release or preview on a map.
+   For a standalone quest, when all nodes reach `node_fin` (`goal_fin`),
    automatically run `/warden` prep (Ticket #33) AND **eagerly apply
    concrete, verified, `owns`-scoped follow-ups and proposals (Ticket #63)**:
    diligence gate, Landing IIUC + `bp3 release <quest> --dry-run`
@@ -158,7 +203,14 @@ bp3 q approve --show
    explicit owner approval (either owner chat LGTM bound via
    `--ack-session`/`--ack-step`/`--preview-digest`, or manual
    `BP3_DECIDER=human bp3 release <quest>`) and owner-signed stack rules
-   (`context.json#chapters.rules`) strictly owner-gated.
+   (`context.json#chapters.rules`) strictly owner-gated. In `lifecycle: alpha`
+   (MOVE FAST, Ticket #136), separate code shipping from live-machine mutation:
+   do NOT block shipping on temp-desk owner smoke tests or optional migrations;
+   once automated gates pass and single-shot release authorization is given,
+   `bp3 release <quest>` lands, tags, pushes, and installs in one shot with no
+   secondary push prompts, owner dogfoods the installed command post-release,
+   and any unrun live checks stay explicit (never marked complete by release);
+   `beta`/`prod` and destructive data/config approvals stay unchanged.
 
 `ready` already means every dependency has landed, so a node
 authored while another is graded never depends on it. Casting
@@ -329,7 +381,7 @@ it never words the grader's brief either.
 
 Unattended no-human rails are on by default (layer `/induct-human-in-loop` to pause for owner confirmation instead):
 
-- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`). Never take `resume` or `delete`, never promote, never push. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`.
+- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`, or `human-lgtm-from-llm-session` on `human-gate`/`human-actor` `approve` strictly after explicit owner LGTM in-session). Never take `resume` or `delete`, never promote, never push unprompted. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`, which in `alpha` executes land, tag, push, and install in one shot without repeated approval prompts.
 - **Paste-safe human commands (Ticket #131)**: format every human-facing `approve`, `resume`, or manual `release` command as a short fenced `bash` block with trailing `\` (zero trailing spaces) on every non-final line, `!` strictly on line 1 for Pi (never repeated on continuation lines), and intact quoted arguments so narrow terminals paste and run it as one single command.
 - **Park, never page**: park `human-actor` (in `todo`, never `e block`), `blocked` nodes, constraints-class `needs_fix` (with `/teach` pitch), scope/acceptance-gate edits, or missing subagent tool (use pi only when named, else park at `handed_off`; never self-grade). Independent ready nodes keep moving; parking starves only dependents.
 - **Budget**: optional stated budget in grades or wall minutes; when spent, start no new author step or grade, cast finished verdicts at the next cast boundary, and stop.

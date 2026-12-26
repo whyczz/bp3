@@ -415,6 +415,8 @@ let pin_in db ~repo_id ~slug ~wave events policy =
         ~commit_sha:p.revision ~reason:(policy_reason p) ()
   | _ -> ()
 
+let list_events_in db ~repo_id ~slug = events_in db repo_id slug
+
 let illegal_map_edge_r ~slug ~status ~edge =
   cli_error Names.e_illegal_edge
     (`Assoc
@@ -457,7 +459,9 @@ let with_repository_lock ~mode ~root f =
   Fun.protect ~finally:(fun () -> Unix.close fd) f
 
 let with_promotion_lock ~root f = with_repository_lock ~mode:Unix.F_TLOCK ~root f
-let with_membership_lock ~root f = with_repository_lock ~mode:Unix.F_LOCK ~root f
+let with_membership_lock ~root f =
+  if Git_discover.discover root = None then f ()
+  else with_repository_lock ~mode:Unix.F_LOCK ~root f
 
 let upstream events =
   List.find_map (fun e -> match e.Quest_map.me_edge,e.me_decider with
@@ -534,24 +538,6 @@ let start_if_needed ~allocation ~root ~slug ~branch : (unit, cli_err) result =
     ()
   else Ok ()
 
-let record_quest_started ~root ~slug ~quest ?commit_sha () : (unit, cli_err) result =
-  let db_path = Db.resolve_path () in
-  if db_path <> ":memory:" && not (Sys.file_exists db_path) then Ok ()
-  else
-    with_repo_write_r ~root (fun db repo_id ->
-        match get_map_in db ~repo_id slug with
-        | Some r when r.mr_status = Quest_map.Map_active ->
-            let* () = ensure_policy db ~repo_id ~root ~slug r in
-            let* pin = policy_of_events slug (events_in db repo_id slug) in
-            let* () = match pin with
-              | Some p when p.terminal=quest -> invalid slug "Terminal starts require a reservation"
-              | _ -> Ok () in
-            append_event_in db ~repo_id ~slug ~edge:"quest_started"
-              ~wave:r.mr_current_wave ~quest ?commit_sha ~decider:"auto"
-              ~reason:"quest desk started on map branch" ();
-            Ok ()
-        | _ -> Ok ())
-
 let active_row_in db ~repo_id ~slug ~edge =
   match get_map_in db ~repo_id slug with
   | Some r when r.mr_status = Quest_map.Map_active -> Ok r
@@ -569,12 +555,73 @@ let unlock_quest ~root ~slug ~quest ~decider ~reason : (map_row, cli_err) result
         ~wave:r.mr_current_wave ~quest ~decider ~reason ();
       Ok r)
 
-let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cli_err) result =
+(* Serialize compare-and-append. A retry after losing the reply is a read,
+   not another edge, even when the map has since advanced. *)
+let checkpoint ~root ~slug ~edge ~quest ~wave ~commit_sha ~events ~verify append =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"merged" in
+      let* r = require_active_in ~root db ~repo_id ~slug ~edge in
+      let current = list_events_in db ~repo_id ~slug in
+      let same_key (e : Quest_map.map_event) =
+        e.me_edge = edge && e.me_quest = quest
+        && (quest <> None || e.me_wave = Some wave) in
+      let stale () =
+        cli_error Names.e_stale_world
+          (`Assoc [ ("map", json_str slug); ("current_wave", `Int r.mr_current_wave) ])
+          "Checkpoint changed or conflicts with recorded history; re-read map r and map wave." 1 in
+      match List.find_opt same_key (List.rev current) with
+      | Some e when e.me_commit_sha = Some commit_sha ->
+          Ok (r, Option.value e.me_wave ~default:wave, true)
+      | Some _ -> stale ()
+      | None when wave <> r.mr_current_wave || current <> events -> stale ()
+      | None ->
+          let* () = verify r.mr_branch in
+          Ok (append db repo_id r, wave, false))
+
+let record_quest_started ~root ~slug ~quest ~wave ~commit_sha ~events ~verify =
+  with_repo_write_r ~root (fun db repo_id ->
+      let* r = require_active_in ~root db ~repo_id ~slug ~edge:"quest_started" in
+      let current = list_events_in db ~repo_id ~slug in
+      let* pin = policy_of_events slug current in
+      let* () = match pin with
+        | Some p when p.terminal = quest -> invalid slug "Terminal starts require a reservation"
+        | _ -> Ok () in
+      (* A sibling desk changes no dependency or unlock. Only compare
+         checkpoint evidence; deduplicate starts against the full log. *)
+      let evidence = List.filter (fun e ->
+        e.Quest_map.me_edge <> "quest_started" || e.me_wave <> Some wave) in
+      if r.mr_current_wave <> wave || evidence current <> evidence events then
+        cli_error Names.e_stale_world (`Assoc [ "map", json_str slug ])
+          "Map changed during desk preparation. Re-read the current wave." 1
+      else
+        let+ () = verify r.mr_branch in
+        if not (List.exists (fun e ->
+          e.Quest_map.me_edge = "quest_started" && e.me_wave = Some wave
+          && e.me_quest = Some quest) current) then
+          append_event_in db ~repo_id ~slug ~edge:"quest_started"
+            ~wave ~quest ~commit_sha ~decider:"auto"
+            ~reason:"quest desk started on map branch" ())
+
+let record_merged ~root ~slug ~quest ~wave ~commit_sha ~decider ~reason ~events ~verify =
+  checkpoint ~root ~slug ~edge:"quest_merged" ~quest:(Some quest) ~wave ~commit_sha
+    ~events ~verify (fun db repo_id r ->
       append_event_in db ~repo_id ~slug ~edge:"quest_merged"
-        ~wave:r.mr_current_wave ~quest ~commit_sha ~decider ~reason ();
-      Ok r)
+        ~wave ~quest ~commit_sha ~decider ~reason ();
+      r)
+
+let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason ~events ~verify =
+  checkpoint ~root ~slug ~edge:"wave_pass" ~quest:None ~wave ~commit_sha
+    ~events ~verify (fun db repo_id r ->
+      let next_wave = wave + 1 in
+      Db.exec_params db
+        "UPDATE maps SET current_wave = ? WHERE repo_id = ? AND slug = ?;"
+        [
+          Sqlite3.Data.INT (Int64.of_int next_wave);
+          Sqlite3.Data.INT (Int64.of_int repo_id);
+          Sqlite3.Data.TEXT slug;
+        ];
+      append_event_in db ~repo_id ~slug ~edge:"wave_pass"
+        ~wave ~commit_sha ~decider ~reason ();
+      { r with mr_current_wave = next_wave })
 
 (* Only the policy pin starts the trusted suffix. Caller reasons never select
    a transition. Gate records are canonical, so unknown/duplicate keys fail. *)

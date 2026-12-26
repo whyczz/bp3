@@ -1,0 +1,200 @@
+{
+  "version": 1,
+  "quest": "2026-12-23-suite-jobs",
+  "title": "Set suite concurrency for full checks",
+  "tldr": "Let BP3_SUITE_JOBS set the default for --jobs without skipping tests or changing timeouts.",
+  "date": "2026-12-23",
+  "bump": "minor",
+  "status": "landed",
+  "chapters": {
+    "shape": {
+      "problem": "The full gate calls the runner without flags. On shared hosts, concurrent grades each default to one suite per recommended CPU, competing for time inside fixed budgets.",
+      "goal": "Give each invocation an explicit job count even through make check-full, without changing what passes.",
+      "demo": [
+        "BP3_SUITE_JOBS=2 make check-full → the banner reports 2 jobs and all suites run.",
+        "BP3_SUITE_JOBS=bad ./scripts/run-suites --jobs 1 --list → names in table order; the explicit flag wins."
+      ],
+      "success_picture": [
+        "All tiers, budgets, failure exits, receipt checks and suite isolation stay intact. A planted pair of nonserial lock users succeeds at one job and conflicts at four."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry passes: 7cc77a97-46bc-4aed-b1e5-811607406374, 6a11001f-822f-4b17-a51b-31fea2676eab, 9a5f1929-9b6f-46c4-9afd-bd11cf9e1695. The working checkout builds and runs its own runner; installing bp3 does not change old commits.",
+        "files_read": [
+          "src/quest/run_suites.ml", "src/quest/suites.ml",
+          "scripts/run-suites", "Makefile", "scripts/check-gates",
+          "scripts/receipt", "test/run-suites.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://cmake.org/cmake/help/latest/envvar/CTEST_PARALLEL_LEVEL.html",
+            "takeaway": "CTest provides a runner-level environment default that an explicit command-line parallelism flag overrides. Adopt that precedence directly."
+          },
+          {
+            "source": "https://www.gnu.org/software/make/manual/html_node/Environment.html",
+            "takeaway": "GNU Make passes inherited environment variables and command-line variable assignments to recipes by default. No Makefile forwarding layer is needed."
+          }
+        ],
+        "constraints_challenged": [
+          "Make already passes environment to the runner. Do not change the gate plan or its linter.",
+          "A lower local job count is not a global resource limit or a guarantee against timeouts."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Resolve and explain the optional runner default. Test the real binary with the existing isolation and lock fixtures."
+      ],
+      "out": [
+        "No Makefile, timeout, receipt, table, grader, map or installed-home edits. No automatic backports or host-wide scheduler."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Existing --jobs n wins over BP3_SUITE_JOBS, then the current CPU default. Only the selected source must be a positive decimal OCaml int. Leading zeros allowed."
+      ],
+      "outputs": [
+        "Preserve banner, selection, --list, --report and exit behavior. Document precedence and an example in --help."
+      ],
+      "error_codes": [
+        "Exit 2 naming the winning source on empty, zero, signed, nondecimal, whitespace or overflow input before suite execution, including --list. Help remains unconditional."
+      ]
+    },
+    "design": {
+      "summary": "Resolve jobs once where run_suites.ml already validates --jobs. Use the same integer conversion, Suites.all_digits and positivity checks for either spelling.",
+      "data_models": [
+        "jobs: int — existing maximum number of concurrent suite rows per invocation."
+      ],
+      "state_machine": [
+        "Parse flags → select source → validate count → select rows → existing scheduling loop. No persistent state."
+      ],
+      "functions": [
+        "Read Sys.getenv_opt at the runner boundary only when --jobs is absent. Keep the current recommended-domain fallback and suite_env allowlist."
+      ],
+      "layout": [
+        "src/quest/run_suites.ml — input selection and help",
+        "test/run-suites.sh — black-box runner contracts"
+      ],
+      "names": [
+        "BP3_SUITE_JOBS: optional default for the existing --jobs flag"
+      ],
+      "concepts": [
+        "Job: one running suite row, not a cap on its own child processes."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Pass --jobs from the Makefile.",
+          "why_rejected": "The gate recipe is pinned, and a Make-only setting would not cover direct runner calls."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "The host is still overloaded.",
+          "mitigation": "Report the real timeout. Never raise budgets or drop suites."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Limit concurrent suites, not coverage",
+        "before": "Only direct invocations can set --jobs.",
+        "after": "BP3_SUITE_JOBS=2 make check-full selects two jobs in a checkout containing the change.",
+        "owner_words": "lets do option 1",
+        "date": "2026-12-23"
+      }
+    ],
+    "red_chair": {
+      "context_citations": [
+        "context.json#chapters.craft", "context.json#chapters.rules"
+      ],
+      "findings": [
+        {
+          "id": "constraints-signoff",
+          "rule_id": "constraints-signoff",
+          "claim": "Existing runner, no new bp3 CLI door or library.",
+          "evidence": "context.json#chapters.rules",
+          "resolution": "Use OCaml stdlib and the existing shell fixture.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "common-sense",
+          "claim": "An environment setting must not defeat explicit flags.",
+          "evidence": "CTest CTEST_PARALLEL_LEVEL",
+          "resolution": "Keep explicit --jobs authoritative.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "claim": "One source of truth for jobs.",
+          "evidence": "src/quest/run_suites.ml:93",
+          "resolution": "Share validation and leave scheduler and wrappers alone.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.ambient-jobs",
+          "rule_id": "red-chair.ambient-jobs",
+          "claim": "Standalone probes could inherit a serial setting.",
+          "evidence": "test/run-suites.sh:166-173",
+          "resolution": "Unset the ambient setting in the fixture, scope assignments to probes and require two jobs for the pipe probe.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.lock-control",
+          "rule_id": "red-chair.lock-control",
+          "claim": "A usage failure could pass as overlap.",
+          "evidence": "test/run-suites/lock.sh",
+          "resolution": "Assert the real lock diagnostic and exit 1 for the parallel control; both rows must pass at one job.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.cut",
+          "rule_id": "simplifier.cut",
+          "claim": "A duplicate lifecycle can mask later policy.",
+          "evidence": "backpack.json",
+          "resolution": "Inherit the repo lifecycle.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": []
+    },
+    "nodes": [
+      {
+        "node": "runner.1",
+        "id": "node-runner-1-resolve-suite-jobs",
+        "title": "resolve-suite-jobs",
+        "tldr": "Read the optional job count in the suite runner and prove precedence, isolation and real serialization.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Honor BP3_SUITE_JOBS between --jobs and the unchanged host default. Reuse validation, usage and the existing scheduler. Extend its help and focused fixture. Isolate ambient settings in the fixture, pin the concurrent pipe probe to two jobs, and require the planted overlap diagnostic. Demonstrate BP3_SUITE_JOBS=2 make check-full on the candidate.",
+        "output": "src/quest/run_suites.ml + test/run-suites.sh",
+        "acceptance": {
+          "objective": "Allow full checks to reduce contention without reducing coverage.",
+          "prove_by": [
+            "./test/run-suites.sh",
+            "./scripts/run-suites --help | grep -F BP3_SUITE_JOBS",
+            "BP3_SUITE_JOBS=1 ./scripts/run-suites --only run-suites --list"
+          ],
+          "done_when": "Prove real one-job serialization, explicit override even with malformed env, invalid selected values exit 2 before execution, unchanged unset behavior and no leak to children. Keep gates unchanged.",
+          "trace": [
+            "runner.1 → resolve-suite-jobs → src/quest/run_suites.ml"
+          ]
+        }
+      }
+    ]
+  }
+}

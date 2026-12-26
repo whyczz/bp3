@@ -36,7 +36,7 @@ let read ~git ~record ~object_id ~cwd ~quest ~node ~commit =
   let* common = run ~path:cwd ~missing:"repository"
       ["rev-parse";"--path-format=absolute";"--git-common-dir"] in
   let* common = record cwd common in
-  let common = Repo_store.canon common in
+  let common = Git_discover.canonicalize common in
   let root = if Filename.basename common = ".git" then Filename.dirname common else common in
   let* format = run ~path:root ["rev-parse";"--show-object-format"] in
   let valid s = object_id s && String.length s = (if format = "sha256\n" then 64 else 40) in

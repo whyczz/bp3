@@ -1,0 +1,2 @@
+(dirs :standard .pi .agents .claude)
+(data_only_dirs .pi .agents .claude)

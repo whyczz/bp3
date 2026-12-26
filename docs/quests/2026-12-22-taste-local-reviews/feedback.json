@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-taste-local-reviews",
+  "date": "2026-12-23",
+  "human_feedback": "No post-land feedback. Wave 2 Stage A only.",
+  "warden_summary": {
+    "by_rule": {
+      "cycle_outlier": 1,
+      "grade_inversion": 1,
+      "multi_active_quest": 1
+    },
+    "by_layer": {
+      "git": 3,
+      "session": 0
+    },
+    "total": 3,
+    "sessions_scanned": 13,
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "TP",
+        "evidence": "repo:docs/quests — Ten proposed quests in three units. Confirmed names with bp3 q r; no other branch touched."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "evidence": "metrics:node-store-1-bind-profile — 1151s grade vs 504s author active on profile binding. The first round found a real WAL mutation. A Neovim fixture timeout forced regrading after repair."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "evidence": "ledger:node-store-1-bind-profile:c3 — Three rounds: read-only identity preflight fixed WAL mutation in cb1c4b6. After intermittent pi-ext and pi-e2e failures, both passed together and clean author and independent grader receipts passed on unchanged cb1c4b6."
+      }
+    ],
+    "verification": [
+      "Settled: no open questions, working review copies, approvals, pending waits or active scratchpad items. Book probe 7944b6aff8322be086289baca45e98fa. All five ship grades match the commits and are ancestors of the code tip.",
+      "Each shipping revision: dune runtest test/unit/taste_store, make check, ./scripts/run-suites --only eval-consumer, correctness receipt make check-full 41/41 and red-first red (ocaml).",
+      "store.1 cb1c4b6 c3: same-folder profile isolation, immutable definitions, rollback, Busy, foreign main file and uncheckpointed WAL unchanged. Regression failed before the fix.",
+      "store.2 d2edb2b c1: unreviewed Dewey evidence and advice survive restart with zero runs. Distinct identical-text spans, abstention and typed proposal tested.",
+      "store.3 1062d94 c1: both duplicate orders retain only position 4 after deleting 2. Inactive 1, paused 3, unprovable positions, changed payloads and deleted evidence stay out.",
+      "store.4 3de7acd c1: interleaved saves yield one r1; withdrawal r2 preserves label with zero runs and rejects stale r1 after reopening. Exact Dpo preview and run invalidation checked.",
+      "store.5 b9aa8e613a6730984938cc192ca1f0a7951104bd c1: ordered split retains A only; obsolete boundary rejected even with unchanged A. Changed context starts fresh. Two connections, not a process stress test.",
+      "demo/demo.sh and demo/demo.cast exit 0: same event in isolated A/B profiles; fresh process reads memo M at boundary 2 with A=lifts, B1/B2 pending. Separate --cap probe matched all eight parity cases at 220495857581abad01d70d8b537d02ed20e7af3a using read-only blobs.",
+      "Metrics 7/7 handoffs and grades, zero partial; 12 verbatim briefs, zero edited. No host writes, live data, integration, release preview or promotion."
+    ]
+  },
+  "human_involvement": "One induct dispatch, no additional steering or approvals. No planned gates.",
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "test/unit/taste_store/test_store.ml",
+      "evidence": "ledger:node-store-4-save-reviewed-answer:c1; git:b9aa8e6",
+      "proposal": "Cover a first live prediction invalidating a no-run local grant while retaining the answer. Included in the graded sibling test.",
+      "disposition": "applied b9aa8e613a6730984938cc192ca1f0a7951104bd (wave-auto)"
+    },
+    {
+      "rank": 2,
+      "target": "extensions/bp3/test/review.test.ts; extensions/bp3/review.ts",
+      "evidence": "ledger:node-store-1-bind-profile:c2; metrics:node-store-1-bind-profile",
+      "proposal": "Reproduce the Neovim fixture timeout under concurrent full-suite load and test teardown during the idle barrier. A separate rerun saw stale extension context at review.ts:792. Outside this quest; do not relax the gate.",
+      "disposition": "pending-owner"
+    }
+  ]
+}
