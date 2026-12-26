@@ -14,7 +14,7 @@
       "demo": [
         "$ ./bin/bp3 -C /tmp/bp3-desks/.../quests/my-quest q r my-quest -> JSON rollup for target desk even when invoked from another repo or with ambient BP3_ROOT set",
         "$ ./bin/bp3 -C /no/such/dir q r my-quest -> exit 2 with structured JSON E_NOT_FOUND envelope on stdout",
-        "Pi codemode: const r = await tools.bp3.run({ args: ['q', 'r', slug], cwd: desk }) -> structured { ok, exit_code, data, stdout, stderr, duration_ms } with PI_SESSION_ID injected, FSM statusline synced, hooks emitted against effectiveCwd, and node_fin auto-compact deferred until codemode turn end",
+        "Pi codemode: const r = await tools.bp3.run({ args: ['q', 'r', slug], cwd: desk }) -> structured { ok, exit_code, data, stdout, stderr } (with isError: !ok so Pi TUI flags CLI failures red while QuickJS still resolves without try/catch), PI_SESSION_ID injected, FSM statusline synced, hooks emitted against effectiveCwd, and node_fin auto-compact deferred until codemode turn end",
         "Pi codemode: const book = await tools.bp3.read_json({ path: 'docs/quests/.../quest.json', cwd: desk }) -> structured { path, bytes, data } without truncation or 'Showing lines...' headers",
         "Pi codemode: after codemode-store crosses 700,000 serialized chars, tool_execution_end appends a branch-local custom 'codemode-store' { set: {}, delete: evicted } entry pruning oldest blobs >= 8,000 chars down to <= 500,000 chars while keeping small helpers intact"
       ],
@@ -29,7 +29,7 @@
       ],
       "preflight_research": {
         "mode": "full",
-        "summary": "Audited Pi 1.11.0 codemode runtime (dist/extensions/codemode/execute.js:262 readCodemodeStore, dist/core/extensions/types.d.ts:436-518 ToolNamespace/exposure/outputSchema), mined 80 real Pi sessions (5,562 codemode calls, 22 store-full crashes), and ran all 3 Entry Pass lenses (codebase-spirit, external-sota, simplifier) plus both Cold Exit Pass lenses (red-chair, simplifier) across src/cli/bp3_cli.ml, src/quest/gitx.ml, src/quest/hooks.ml, src/quest/pi_tx.ml, src/skills/skills.ml, completions/, and extensions/bp3/.",
+        "summary": "Audited Pi 1.11.0 codemode runtime (dist/extensions/codemode/execute.js:262 readCodemodeStore, pi-codemode/dist/runtime/prelude-source.js:273-305 toolsProxy '__' namespace dispatch, dist/core/extensions/types.d.ts:436-518 ToolNamespace/exposure/outputSchema, docs/codemode.md), mined 80 real Pi sessions (5,562 codemode calls, 22 store-full crashes), checked docs/icebox/ overlaps (2026-12-23-bp3-unix-socket-daemon, 2026-12-11-pi-superpowers), and ran all 3 Entry Pass lenses plus both Cold Exit Pass lenses across src/cli/bp3_cli.ml, src/quest/gitx.ml, src/quest/hooks.ml, src/quest/pi_tx.ml, src/skills/skills.ml, completions/, and extensions/bp3/.",
         "files_read": [
           "src/cli/bp3_cli.ml",
           "src/quest/main.ml",
@@ -111,19 +111,19 @@
     "contract": {
       "inputs": [
         "CLI: bp3 [-C <dir> | -C=<dir>]... <subcommand> [args...] (repeated -C resolves sequentially left-to-right relative to previous cwd)",
-        "Pi codemode tool bp3__run: { args: string[] (non-empty argv passed directly to bp3 with shell=false), cwd?: string (defaults to ctx.cwd), timeout_s?: number (default 120, clamped 1..600) }",
-        "Pi codemode tool bp3__read_json: { path: string (absolute or relative to cwd), cwd?: string (defaults to ctx.cwd) }",
+        "Pi codemode tool bp3__run: { args: string[] (non-empty array of strings passed directly to bp3 with shell=false), cwd?: string (non-empty string resolved against ctx.cwd; clears inherited BP3_ROOT in child env when explicitly provided), timeout_s?: number (default 120; must be finite number in [1, 600]; invalid type/range fails loud with E_USAGE without silent clamping) }",
+        "Pi codemode tool bp3__read_json: { path: string (non-empty string, absolute or relative to cwd), cwd?: string (non-empty string, defaults to ctx.cwd) }",
         "Pi hook tool_execution_start / tool_execution_end for 'codemode' with ctx.sessionManager.getBranch() custom entries (customType === 'codemode-store')"
       ],
       "outputs": [
         "CLI bp3 -C <dir> ...: identical stdout/stderr/exit_code as invoking bp3 from <dir> with BP3_ROOT unset; on invalid -C, exit 2 (E_USAGE/E_NOT_FOUND) or exit 1 (E_IO) with standard bp3 JSON error envelope on stdout",
-        "bp3__run success result (isError: false, matches outputSchema): structuredContent { ok: boolean, exit_code: number, data: unknown | null, stdout: string | null, stderr: string | null, duration_ms: number } (stdout is null when data parsed cleanly as JSON; non-zero bp3 CLI exits return isError: false with ok: false and parsed bp3 JSON error envelope in data so scripts branch cleanly without try/catch; invalid caller args or spawn/timeout failures return standard { isError: true, content: [JSON error text] } without structuredContent)",
+        "bp3__run CLI execution result (matches outputSchema): structuredContent { ok: boolean, exit_code: number, data: unknown | null, stdout: string | null, stderr: string | null } with isError: !ok (stdout is null when data parsed cleanly as JSON; non-zero bp3 CLI exits keep structuredContent + set isError: true so Pi TUI flags the failed nested call red while Pi's toScriptValue still resolves to { ok: false, exit_code, data } without throwing; invalid caller args or spawn/timeout failures omit structuredContent and return { isError: true, content: [JSON error text] } so QuickJS throws)",
         "bp3__read_json success result (isError: false, matches outputSchema): structuredContent { path: string, bytes: number, data: unknown } (missing/oversize/invalid JSON returns { isError: true, content: [JSON error text] })",
         "codemode-store auto-pruner: appends { set: {}, delete: string[] } under customType 'codemode-store' via pi.appendEntry when live branch store chars exceed 700,000, reducing total to <= 500,000 chars and notifying via ctx.ui.notify when UI is attached"
       ],
       "error_codes": [
-        "E_USAGE (exit 2 / tool isError): bp3 -C missing directory argument, empty -C= value, or bp3__run called with empty/non-string args array",
-        "E_NOT_FOUND (exit 2 / tool isError): bp3 -C target path raises Unix_error (ENOENT|ENOTDIR|EACCES|ELOOP|ENAMETOOLONG); also bp3__read_json missing/inaccessible file",
+        "E_USAGE (exit 2 / tool isError): bp3 -C missing directory argument or empty -C=; bp3__run empty/non-string args, empty/non-string cwd, or non-finite/out-of-range timeout_s (outside [1, 600]); bp3__read_json empty/non-string path or cwd",
+        "E_NOT_FOUND (exit 2 / tool isError): bp3 -C target path raises Unix_error (ENOENT|ENOTDIR|EACCES|ELOOP|ENAMETOOLONG); also bp3__read_json missing, inaccessible, or non-regular-file (!stat.isFile()) target",
         "E_IO (exit 1): bp3 -C Unix.chdir fails with another OS Unix_error",
         "E_READ_TOO_LARGE (tool isError in bp3__read_json): JSON file exceeds 2,097,152 bytes (2 MiB)",
         "E_INVALID_JSON (tool isError in bp3__read_json): target file is not valid JSON",
@@ -136,23 +136,23 @@
         "OCaml: parse_leading_cwd_flags : string list -> (string list * string list, Gitx.cli_err) result returning (ordered_dirs, remaining_argv)",
         "OCaml: Pi_tx.wrapper_fields = [\"stdout\"; \"output\"; \"result\"; \"text\"; \"data\"]",
         "TS Bp3RunParams: { args: string[]; cwd?: string; timeout_s?: number }",
-        "TS Bp3RunResult: { ok: boolean; exit_code: number; data: unknown | null; stdout: string | null; stderr: string | null; duration_ms: number }",
+        "TS Bp3RunResult: { ok: boolean; exit_code: number; data: unknown | null; stdout: string | null; stderr: string | null }",
         "TS ReadJsonParams: { path: string; cwd?: string }",
         "TS ReadJsonResult: { path: string; bytes: number; data: unknown }",
-        "TS Bp3InvocationReport: { command: string; cwd: string; isError: boolean; resultText: string; deferCompact: boolean }",
-        "TS StoreEntryData (validated runtime guard): { set: Record<string, unknown>; delete: string[] }",
+        "TS Bp3InvocationReport: { command: string; cwd: string; isError: boolean; resultText: string }",
+        "TS StoreEntryData (validated runtime guard): plain object with at least one of set?: Record<string, unknown> (plain object) or delete?: string[] (string array); sizes tracked in Map<string, number> via (JSON.stringify(v) ?? '').length",
         "TS PrunePlan: { totalBefore: number; totalAfter: number; evicted: string[] }"
       ],
       "state_machine": [
         "CLI -C scope: parse_leading_cwd_flags(argv) -> Error(E_USAGE) | Ok([], rest) -> dispatch(rest) | Ok(dirs, rest) -> capture orig_cwd_opt safely -> Fun.protect(restore orig_cwd_opt, orig_root) + Db.with_env([('BP3_ROOT', None)]) -> sequential chdir_all(dirs) (explicit Unix_error -> E_NOT_FOUND|E_IO) -> Gitx.set_root (Sys.getcwd ()) -> dispatch(rest)",
-        "bp3__run compact lifecycle: session_start/session_shutdown reset inCodemode=0 & pendingNodeFinCompact=false; tool_execution_start(codemode) increments inCodemode; handleBp3Invocation observes !isError && isNodeFinOutput(resultText) -> if deferCompact (inCodemode > 0) sets pendingNodeFinCompact=true else calls ctx.compact(); tool_execution_end(codemode) decrements inCodemode=Math.max(0, inCodemode-1) and when inCodemode===0 && pendingNodeFinCompact clears flag before calling ctx.compact() (even if event.isError)"
+        "bp3__run & bash compact lifecycle: session_start, session_shutdown, and agent_settled only reset inCodemode=0 and pendingNodeFinCompact=false (never compacting on aborted turns); tool_execution_start(codemode) increments inCodemode; handleBp3Invocation checks inCodemode > 0 directly for both bash and bp3__run and when !isError && isNodeFinOutput(resultText) sets pendingNodeFinCompact=true if inCodemode > 0 else calls ctx.compact(); tool_execution_end(codemode) is the sole deferred flush point, decrementing inCodemode=Math.max(0, inCodemode-1) and clearing pendingNodeFinCompact before calling ctx.compact() when inCodemode===0 (even if event.isError)"
       ],
       "functions": [
         "src/cli/bp3_cli.ml: parse_leading_cwd_flags (pure recursive splitter handling '-C dir' and '-C=dir'), with_global_cwd (exception-safe orig_cwd_opt + Fun.protect + Db.with_env [('BP3_ROOT', None)] + explicit Unix_error chdir + Gitx.set_root)",
-        "src/quest/hooks.ml: strip_leading_cwd_flags (pure helper skipping '-C dir' and '-C=dir' tokens in extract_bp3_action and extract_quest_phase_from_segment_detail)",
+        "src/quest/hooks.ml: strip_leading_cwd_flags (pure helper skipping '-C dir' and '-C=dir' tokens in extract_bp3_action, extract_quest_phase_from_segment_detail, and Hooks.handle reentrancy detection for 'bp3 -C <dir> q hooks')",
         "src/quest/pi_tx.ml: wrapper_fields extended with \"data\" so structured bp3__run handoff envelopes unpack cleanly in json_objects_of_text",
-        "extensions/bp3/codemode.ts: parseBp3Stdout (pure JSON-or-raw parser preserving non-zero bp3 error JSON), formatSynthesizedBp3Command (pure argv->command string quoting whitespace/;|&#'\" tokens compatibly with Hooks.tokenize_segment), readJsonFileBounded (explicit fs.statSync/readFileSync with 2 MiB cap & EXPECTED_FS_ERRNOS), replayStoreBranch + planStoreEvictions + pruneCodemodeStore (pure branch replay, two-pass watermark eviction, fail-open appendEntry), registerCodemodeBridge (registers bp3__run and bp3__read_json with plain JSON Schema as const + injected exec runner for zero-fork unit tests)",
-        "extensions/bp3/index.ts: shared handleBp3Invocation(ctx, report) used by both bash tool_execution_end (deferCompact: false) and bp3__run onBp3Result (deferCompact: inCodemode > 0, cwd: effectiveCwd), plus tool_execution_start/end codemode lifecycle & store pruner"
+        "extensions/bp3/codemode.ts: parseBp3Stdout (pure JSON-or-raw parser preserving non-zero bp3 error JSON), formatSynthesizedBp3Command (pure argv->command string sanitizing newlines and quoting whitespace/;|&#'\" tokens compatibly with Hooks.tokenize_segment — single-quoting when no ', double-quoting when no \", replacing matching inner quotes only when both appear), readJsonFileBounded (explicit fs.statSync/readFileSync verifying stat.isFile() with 2 MiB cap & EXPECTED_FS_ERRNOS), replayStoreBranch + planStoreEvictions + pruneCodemodeStore (pure Map-based branch replay tolerant of set-only or delete-only entries, two-pass watermark eviction, fail-open guarded pi.appendEntry & ctx.sessionManager.getBranch), registerCodemodeBridge (registers bp3__run and bp3__read_json with plain JSON Schema as const + injected exec runner for zero-fork unit tests, stripping BP3_ROOT from child env when explicit cwd is provided)",
+        "extensions/bp3/index.ts: shared handleBp3Invocation(ctx, report) used by both bash tool_execution_end and bp3__run onBp3Result (passes report.cwd to emitHookEvent, keeps refreshFsmFromCli(ctx.cwd) anchored to Pi's ctx.cwd so cross-repo calls never clobber state.repoRoot or checkToolCallGuard, checks inCodemode > 0 directly for deferred compaction), plus tool_execution_start/end codemode lifecycle & guarded store pruner"
       ],
       "layout": [
         "src/cli/bp3_cli.ml — global -C parser, exception-safe with_global_cwd wrapper in main, updated usage_text",
@@ -191,9 +191,9 @@
             "  |     `--> execFile('bp3', args, { cwd, env: { PI_SESSION_ID } })",
             "  |            |-- parses JSON stdout -> structuredContent { ok, exit_code, data, ... }",
             "  |            |     (Pi_tx.wrapper_fields includes 'data' for Warden/Metrics attribution)",
-            "  |            `-- shared handleBp3Invocation(ctx, { command, cwd: effectiveCwd, deferCompact: inCodemode > 0 })",
-            "  |                  |-- emitHookEvent + retryTracker + refreshFsmFromCli(effectiveCwd) + syncUi",
-            "  |                  `-- sets pendingNodeFinCompact (flushed on codemode tool_execution_end)",
+            "  |            `-- shared handleBp3Invocation(ctx, { command, cwd: effectiveCwd })",
+            "  |                  |-- emitHookEvent(effectiveCwd) + retryTracker + refreshFsmFromCli(ctx.cwd) + syncUi",
+            "  |                  `-- if inCodemode > 0 sets pendingNodeFinCompact (flushed on codemode tool_execution_end)",
             "  |-- tools.bp3.read_json({ path, cwd })",
             "  |     `--> statSync (<=2 MiB) + readFileSync + JSON.parse -> { path, bytes, data }",
             "  `-- tool_execution_end(codemode)",
@@ -281,6 +281,41 @@
         "before": "Pi_tx.wrapper_fields only unpacked stdout/output/result/text",
         "after": "Add 'data' to Pi_tx.wrapper_fields in src/quest/pi_tx.ml with unit coverage in test/unit/test_pi_tx.ml so tools.bp3.run codemode handoffs attribute cleanly in Warden/Metrics.",
         "owner_words": "Exit red-chair major finding #1 settlement",
+        "date": "2026-12-25"
+      },
+      {
+        "topic": "Slice 1 Shape: keep fail-open codemode-store auto-pruner + both bp3__run and bp3__read_json at exposure='codemode'",
+        "before": "Entry simplifier proposed cutting codemode-store auto-pruning and collapsing bp3__read_json",
+        "after": "Confirmed keeping the fail-open 700K->500K codemode-store watermark auto-pruner (evicts >=8K blobs, spares small helpers) AND both bp3__run + bp3__read_json registered at exposure='codemode' (0 direct-tool prompt bloat; Pi prelude-source.js '__' Proxy exposes both tools.bp3.run and tools.bp3__run).",
+        "owner_words": "A1: (Recommended) Keep it (fail-open watermark 700K->500K, evicts >=8K blobs, spares small helpers); A2: (Recommended) Keep both bp3__run + bp3__read_json with exposure='codemode' (0 direct-tool prompt bloat)",
+        "date": "2026-12-25"
+      },
+      {
+        "topic": "Slice 2 Output: set isError: !ok with structuredContent on bp3__run and drop duration_ms",
+        "before": "bp3__run returned 6 fields including duration_ms and set isError: false on non-zero bp3 exits",
+        "after": "Drop duration_ms (Pi TUI already tracks record.durationMs in execute.js:495) -> 5-field Bp3RunResult { ok, exit_code, data, stdout, stderr }; set isError: !ok alongside structuredContent so Pi TUI flags non-zero bp3 exits red while Pi's toScriptValue (execute.js:448) still resolves structuredContent in QuickJS without try/catch (only E_USAGE/E_EXEC_ERROR omit structuredContent and throw).",
+        "owner_words": "A1: (Recommended) Set isError: !ok WITH structuredContent (red TUI row on bp3 failure, script STILL resolves to { ok: false, data } cleanly); A2: (Recommended) Cut duration_ms -> 5 lean fields { ok, exit_code, data, stdout, stderr } (Pi TUI already tracks record.durationMs)",
+        "date": "2026-12-25"
+      },
+      {
+        "topic": "[shadow] Slice 3 Inputs: strip BP3_ROOT when explicit cwd is passed to bp3__run and fail loud on invalid timeout_s",
+        "before": "bp3__run inherited ambient BP3_ROOT even when cwd was explicitly specified and mixed fail-loud with silent clamping on timeout_s",
+        "after": "When params.cwd is explicitly supplied to bp3__run, resolve it against ctx.cwd and delete BP3_ROOT from the child env copy (matching bp3 -C <dir> precedence); uniformly reject any non-finite or out-of-[1, 600] timeout_s with E_USAGE (no silent clamping).",
+        "owner_words": "[shadow — auto-red-ink via expert-cli & Exit simplifier #4; owner delegated 'lgtm, let's /auto-red-ink rest']",
+        "date": "2026-12-25"
+      },
+      {
+        "topic": "[shadow] Slice 5 State: unify inCodemode > 0 check in handleBp3Invocation, keep refreshFsmFromCli(ctx.cwd) anchored, and reset-only on agent_settled",
+        "before": "Bp3InvocationReport carried deferCompact, refreshFsmFromCli used effectiveCwd, and agent_settled flushed pendingNodeFinCompact",
+        "after": "Drop deferCompact so handleBp3Invocation checks inCodemode > 0 directly (fixing tools.bash inside codemode too); anchor refreshFsmFromCli(ctx.cwd) so cross-repo bp3__run calls never clobber state.repoRoot/checkToolCallGuard (while emitHookEvent still uses report.cwd); keep tool_execution_end(codemode) as the sole flush point while session_start/session_shutdown/agent_settled only reset inCodemode=0 & pendingNodeFinCompact=false.",
+        "owner_words": "[shadow — auto-red-ink via Exit red-chair #1 & Exit simplifier #2,#3; owner delegated 'lgtm, let's /auto-red-ink rest']",
+        "date": "2026-12-25"
+      },
+      {
+        "topic": "[shadow] Slice 6 Functions: Hooks.tokenize_segment-exact quoting for args containing both quote styles or newlines",
+        "before": "Unspecified handling when an arg contains newlines or both single and double quotes",
+        "after": "formatSynthesizedBp3Command collapses \\r/\\n to spaces, emits bare safe tokens, single-quotes tokens without ', double-quotes tokens without \", and neutralizes inner matching quotes only when both ' and \" appear (matching hooks.ml:170-243 which has no backslash unescaping).",
+        "owner_words": "[shadow — auto-red-ink via src/quest/hooks.ml:170-243 inspection; owner delegated 'lgtm, let's /auto-red-ink rest']",
         "date": "2026-12-25"
       }
     ],
@@ -393,6 +428,51 @@
           "claim": "Follows Cloudflare Code Mode, Anthropic PTC, and git -C conventions while staying zero-daemon (execFile over compiled OCaml binary) and using Pi's native branch-safe codemode-store appendEntry.",
           "evidence": "https://blog.cloudflare.com/code-mode/, https://www.anthropic.com/engineering/code-execution-with-mcp, https://git-scm.com/docs/git, Pi dist/extensions/codemode/execute.js:262",
           "disposition": "settled"
+        },
+        {
+          "id": "rc-13",
+          "rule_id": "red-chair.refresh-fsm-effective-cwd-clobber",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Calling refreshFsmFromCli(effectiveCwd) on cross-repo bp3__run overwrites state.repoRoot to null or another desk, silently disabling or misbinding checkToolCallGuard.",
+          "evidence": "extensions/bp3/index.ts:156-160,442,493, extensions/bp3/fsm.ts:264-268,365-380",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-14",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Bp3InvocationReport.deferCompact duplicated inCodemode > 0 and left tools.bash inside codemode compacting mid-script.",
+          "evidence": "extensions/bp3/index.ts:359,432,489-505",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-15",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit simplifier proposed collapsing tx.1 (1-line Pi_tx.wrapper_fields + unit test) into ext.1; retained tx.1 as a parallel micro node to avoid triggering deterministic chapter.node_fanout_large (9 paths across 3 subsystems) on ext.1 while adding zero serial latency.",
+          "evidence": "bp3 q check chapter.node_fanout_large (digest acb4928e -> 02221dde)",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-16",
+          "rule_id": "red-chair.codemode-store-entry-field-leniency",
+          "severity": "minor",
+          "layer": "llm",
+          "claim": "isStoreEntryData should accept set-only or delete-only entries, replay via Map<string, number> to prevent prototype collisions, and guard pi.appendEntry / ctx.sessionManager.getBranch.",
+          "evidence": "extensions/bp3/test/fsm.test.ts:518-528,731-735,1300-1313",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-17",
+          "rule_id": "red-chair.contract-and-read-json-edge-completeness",
+          "severity": "minor",
+          "layer": "llm",
+          "claim": "Document E_USAGE for invalid cwd/path/timeout_s ([1, 600] fail-loud), E_NOT_FOUND for !stat.isFile(), reset-only agent_settled, bash 3.2 set -u-safe forwarding of all stripped -C pairs with contiguous command suffixes, and hooks.ml reentrancy strip_leading_cwd_flags.",
+          "evidence": "src/quest/hooks.ml:1187, completions/bp3.bash:62-108, test/completion.sh:5,38-44,81, extensions/bp3/test/fsm.test.ts:1408",
+          "disposition": "settled"
         }
       ],
       "open_questions": [],
@@ -425,7 +505,7 @@
               "Subcommand runs as if started in resolved target directory with ambient BP3_ROOT cleared; process cwd and Gitx root are restored on exit",
               "Missing or invalid -C directory exits 2 with structured JSON E_USAGE or E_NOT_FOUND (or exit 1 E_IO on other OS chdir error) on stdout",
               "hooks.ml extracts identical bp3 action and quest phase whether or not leading -C flags are present",
-              "completions/_bp3 and completions/bp3.bash strip leading -C before subcommand dispatch, suppress command completion right after -C, and forward the last -C dir to dynamic lookups"
+              "completions/_bp3 and completions/bp3.bash strip leading -C before subcommand dispatch, suppress command completion right after -C, and forward all stripped -C pairs (bash 3.2 set -u-safe, preserving contiguous trailing command suffixes for test/completion.sh) to dynamic lookups"
             ],
             "error_codes": [
               "E_USAGE (exit 2): bare -C without value or empty -C=",
@@ -527,7 +607,7 @@
               "Pi tool_execution_start / tool_execution_end events for 'codemode' with ctx.sessionManager.getBranch()"
             ],
             "outputs": [
-              "bp3__run returns clean success outputSchema structuredContent { ok, exit_code, data, stdout, stderr, duration_ms } with PI_SESSION_ID passed in child env, unified handleBp3Invocation firing effectiveCwd emitHookEvent (Hooks.tokenize_segment-safe quoting), FSM statusline sync, retryTracker, and deferred node_fin ctx.compact flushed on outer codemode tool_execution_end (and reset on session_start/session_shutdown); usage/spawn/timeout errors return { isError: true, content: [JSON error] }",
+              "bp3__run returns clean outputSchema structuredContent { ok, exit_code, data, stdout, stderr } with isError: !ok (Pi TUI highlights non-zero bp3 exits red while toScriptValue still resolves structuredContent cleanly), PI_SESSION_ID passed in child env (stripping BP3_ROOT when explicit cwd is provided), unified handleBp3Invocation firing effectiveCwd emitHookEvent (Hooks.tokenize_segment-safe quoting), anchored refreshFsmFromCli(ctx.cwd) + syncUi, retryTracker, and inCodemode > 0 deferred node_fin ctx.compact flushed solely on outer codemode tool_execution_end (reset-only on session_start/session_shutdown/agent_settled); usage/spawn/timeout errors omit structuredContent and return { isError: true, content: [JSON error] }",
               "bp3__read_json returns structuredContent { path, bytes, data } for valid JSON files <= 2 MiB and { isError: true, content: [JSON error] } for missing/oversize/invalid files",
               "codemode-store auto-pruner appends { set: {}, delete: evicted } via pi.appendEntry('codemode-store', ...) when branch store exceeds 700,000 chars, pruning oldest blobs >= 8,000 chars down to <= 500,000 chars"
             ],
@@ -556,8 +636,8 @@
         "acceptance": {
           "objective": "extensions/bp3/codemode.ts and index.ts expose structured bp3__run + bp3__read_json with unified FSM/hook/deferred-compact parity, branch-safe codemode-store auto-pruning, and clean skills installation.",
           "prove_by": [
-            "Node native unit tests in extensions/bp3/test/codemode.test.ts covering: bp3__run JSON success, non-zero bp3 JSON error envelope preservation (isError: false, ok: false), non-JSON raw stdout fallback, PI_SESSION_ID env injection without process.env mutation, empty args E_USAGE (isError: true), timeout/spawn E_EXEC_ERROR (isError: true), formatSynthesizedBp3Command quoting with spaces/;|&#'\" metacharacters, bp3__read_json valid/missing/oversize(>2MiB)/invalid JSON, and planStoreEvictions + pruneCodemodeStore (under watermark no-op, over 700K evicts oldest >=8K blobs down to <=500K sparing <8K helpers, Pass-2 fallback for tiny-key flood, fail-open on malformed entries, branch replay with deletes).",
-            "Updated extensions/bp3/test/fsm.test.ts proving installBp3 registers bp3__run + bp3__read_json (exposure='codemode', ToolNamespace 'bp3') and tool_execution_start, routes bp3__run through shared handleBp3Invocation with effectiveCwd, defers node_fin ctx.compact until outer codemode tool_execution_end (flushing even on isError), and resets counters on session_start/session_shutdown.",
+            "Node native unit tests in extensions/bp3/test/codemode.test.ts covering: bp3__run JSON success (isError: false, ok: true, 5 fields without duration_ms), non-zero bp3 JSON error envelope preservation (isError: true, ok: false, structuredContent present), non-JSON raw stdout fallback, PI_SESSION_ID env injection without process.env mutation, empty args E_USAGE (isError: true, no structuredContent), timeout/spawn E_EXEC_ERROR (isError: true, no structuredContent), formatSynthesizedBp3Command quoting with spaces/;|&#'\" metacharacters, bp3__read_json valid/missing/oversize(>2MiB)/invalid JSON, and planStoreEvictions + pruneCodemodeStore (under watermark no-op, over 700K evicts oldest >=8K blobs down to <=500K sparing <8K helpers, Pass-2 fallback for tiny-key flood, fail-open on malformed entries, branch replay with deletes).",
+            "Updated extensions/bp3/test/fsm.test.ts proving installBp3 registers bp3__run + bp3__read_json (exposure='codemode', ToolNamespace 'bp3') and tool_execution_start, routes both bash and bp3__run through shared handleBp3Invocation (emitHookEvent uses effectiveCwd while refreshFsmFromCli stays anchored to ctx.cwd so cross-repo calls never clobber state.repoRoot; child env clears BP3_ROOT when cwd is explicit), defers node_fin ctx.compact whenever inCodemode > 0 until outer codemode tool_execution_end (flushing even on isError), and resets counters without compacting on session_start/session_shutdown/agent_settled.",
             "Updated test/unit/test_skills.ml and test/pi-e2e.sh verifying bp3 skills install copies codemode.ts byte-identically and ./scripts/receipt passes."
           ],
           "done_when": "All new tests fail on parent HEAD (BASE_FAIL_HEAD_PASS) and ./scripts/receipt exits 0 including dune test, pi-ext, and pi-e2e.",
