@@ -47,10 +47,12 @@ let not_found what name =
   err Names.e_not_found (`Assoc [(what, json_str name)]) (what ^ " not found: " ^ name) 2
 
 (* ---------- shell / git helpers ---------- *)
+let safe_getcwd () = try Sys.getcwd () with Sys_error _ -> ""
+
 let initial_root =
   match Db.getenv_opt "BP3_ROOT" with
   | Some r when r <> "" -> r
-  | _ -> Sys.getcwd ()
+  | _ -> safe_getcwd ()
 
 let root_ref = ref initial_root
 let current_root () = !root_ref

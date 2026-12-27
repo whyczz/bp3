@@ -542,6 +542,31 @@ fi
   if command -v zsh >/dev/null 2>&1; then check_taste zcand; fi
 )
 
+# --- -C <dir> global flag stripping & dynamic forwarding (bash + zsh) ---
+mkdir -p "$work/outside"
+(
+  cd "$work/outside"
+  check_global_c() {
+    local get=$1 out
+    out=$("$get" -C "")
+    [ -z "$out" ] || fail "$get: expected no command completion right after -C, got: $out"
+    out=$("$get" "-C=")
+    [ -z "$out" ] || fail "$get: expected no candidates for -C= completion, got: $out"
+    out=$("$get" -C "$work/repo" "")
+    has "$out" q; has "$out" map; has "$out" code
+    out=$("$get" -C "$work/repo" q "")
+    has "$out" toy-drive; has "$out" demo
+    out=$("$get" -C="$work/repo" q toy-drive r "")
+    has "$out" parser-fix; has "$out" skill-probe
+    out=$("$get" -C "$work" -C repo q "toy-")
+    has "$out" toy-drive; lacks "$out" demo
+    out=$("$get" -C "$work/repo" code "")
+    has "$out" list; has "$out" show
+  }
+  check_global_c _bp3_candidates
+  if command -v zsh >/dev/null 2>&1; then check_global_c zcand; fi
+)
+
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---
 mkdir -p "$work/nowhere"
 cd "$work/nowhere"

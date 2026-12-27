@@ -2536,7 +2536,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation|rich-web-ui>]... | bp3 skills install [--global] [--harness=...] | bp3 skills check [--frontmatter <dir>...] | bp3 skills prune-local | bp3 q ... | bp3 code list|show [...] | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 tool list|teach|install|check [...] | bp3 registry list|find|status|up|rollback|history [...] | bp3 taste list|status|review|compare [...] | bp3 log [--last <N>d|<N>h|--from <ts> [--to <ts>]] [--repo <name>]... [--kind <k>]... [--milestones] [--branches all|default] [--mine] [--author <id>]... [--limit N] [--format json|table] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness statusline [--format ansi|json] [--cwd <dir>] [--no-color] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 [-C <dir>]... <cmd> | bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation|rich-web-ui>]... | bp3 skills install [--global] [--harness=...] | bp3 skills check [--frontmatter <dir>...] | bp3 skills prune-local | bp3 q ... | bp3 code list|show [...] | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 tool list|teach|install|check [...] | bp3 registry list|find|status|up|rollback|history [...] | bp3 taste list|status|review|compare [...] | bp3 log [--last <N>d|<N>h|--from <ts> [--to <ts>]] [--repo <name>]... [--kind <k>]... [--milestones] [--branches all|default] [--mine] [--author <id>]... [--limit N] [--format json|table] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness statusline [--format ansi|json] [--cwd <dir>] [--no-color] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with Unix.Unix_error _ -> false) then
@@ -3050,9 +3050,66 @@ let run argv =
 
 let dispatch = run
 
+let parse_leading_cwd_flags argv =
+  let rec loop acc = function
+    | "-C" :: dir :: rest ->
+        if dir = "" then Gitx.cli_usage "-C requires a non-empty directory"
+        else loop (dir :: acc) rest
+    | [ "-C" ] -> Gitx.cli_usage "-C requires a directory"
+    | tok :: rest when String.length tok >= 3 && String.sub tok 0 3 = "-C=" ->
+        let dir = String.sub tok 3 (String.length tok - 3) in
+        if dir = "" then Gitx.cli_usage "-C= requires a non-empty directory"
+        else loop (dir :: acc) rest
+    | rest -> Ok (List.rev acc, rest)
+  in
+  loop [] argv
+
+let chdir_all dirs =
+  Gitx.result_iter
+    (fun dir ->
+      try
+        Unix.chdir dir;
+        Ok ()
+      with
+      | Unix.Unix_error
+          ((Unix.ENOENT | Unix.ENOTDIR | Unix.EACCES | Unix.ELOOP | Unix.ENAMETOOLONG), _, _) ->
+          Gitx.cli_not_found "dir" dir
+      | Unix.Unix_error (code, fn, arg) ->
+          Gitx.cli_error "E_IO"
+            (`Assoc
+              [
+                ("dir", Gitx.json_str dir);
+                ("errno", Gitx.json_str (Unix.error_message code));
+                ("syscall", Gitx.json_str fn);
+                ("arg", Gitx.json_str arg);
+              ])
+            ("cannot change directory to " ^ dir ^ ": " ^ Unix.error_message code)
+            1)
+    dirs
+
+let with_global_cwd dirs f =
+  match dirs with
+  | [] -> f ()
+  | _ ->
+      let orig_cwd_opt = try Some (Sys.getcwd ()) with Sys_error _ -> None in
+      let orig_root = Gitx.current_root () in
+      Fun.protect
+        ~finally:(fun () ->
+          (match orig_cwd_opt with
+           | Some d -> (try Unix.chdir d with Unix.Unix_error _ -> ())
+           | None -> ());
+          Gitx.set_root orig_root)
+        (fun () ->
+          Db.with_env [ ("BP3_ROOT", None) ] (fun () ->
+              Gitx.unwrap_cli_result (chdir_all dirs);
+              Gitx.set_root (Sys.getcwd ());
+              f ()))
+
 let main argv =
   Gitx.write_guard := refuse_major_ahead;
-  try dispatch argv
+  try
+    let dirs, rest = Gitx.unwrap_cli_result (parse_leading_cwd_flags argv) in
+    with_global_cwd dirs (fun () -> dispatch rest)
   with Verdict (code, v) ->
     print_endline (Yojson.Safe.to_string (stamp_run_id v));
     code

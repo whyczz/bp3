@@ -60,28 +60,44 @@ _bp3_quests() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" q r --format json 2>/dev/null | jq -r '.quests[]?.quest // empty' 2>/dev/null || true
+  if [ "${#_bp3_cwd_args[@]}" -gt 0 ]; then
+    "$cmd" "${_bp3_cwd_args[@]}" q r --format json 2>/dev/null | jq -r '.quests[]?.quest // empty' 2>/dev/null || true
+  else
+    "$cmd" q r --format json 2>/dev/null | jq -r '.quests[]?.quest // empty' 2>/dev/null || true
+  fi
 }
 
 _bp3_nodes() {
   local cmd quest="$1"
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" q "$quest" r --format json 2>/dev/null | jq -r '.nodes[]?.node // empty' 2>/dev/null || true
+  if [ "${#_bp3_cwd_args[@]}" -gt 0 ]; then
+    "$cmd" "${_bp3_cwd_args[@]}" q "$quest" r --format json 2>/dev/null | jq -r '.nodes[]?.node // empty' 2>/dev/null || true
+  else
+    "$cmd" q "$quest" r --format json 2>/dev/null | jq -r '.nodes[]?.node // empty' 2>/dev/null || true
+  fi
 }
 
 _bp3_maps() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" map list --format json 2>/dev/null | jq -r '.maps[]?.id // empty' 2>/dev/null || true
+  if [ "${#_bp3_cwd_args[@]}" -gt 0 ]; then
+    "$cmd" "${_bp3_cwd_args[@]}" map list --format json 2>/dev/null | jq -r '.maps[]?.id // empty' 2>/dev/null || true
+  else
+    "$cmd" map list --format json 2>/dev/null | jq -r '.maps[]?.id // empty' 2>/dev/null || true
+  fi
 }
 
 _bp3_tools() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
+  if [ "${#_bp3_cwd_args[@]}" -gt 0 ]; then
+    "$cmd" "${_bp3_cwd_args[@]}" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
+  else
+    "$cmd" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
+  fi
 }
 
 _bp3_taste_flags() {
@@ -93,15 +109,24 @@ _bp3_taste_targets() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" taste list --format json 2>/dev/null |
-    jq -r --arg verb "$1" '.providers[]? | if $verb=="status" then .repo else .tastes[] end' 2>/dev/null || true
+  if [ "${#_bp3_cwd_args[@]}" -gt 0 ]; then
+    "$cmd" "${_bp3_cwd_args[@]}" taste list --format json 2>/dev/null |
+      jq -r --arg verb "$1" '.providers[]? | if $verb=="status" then .repo else .tastes[] end' 2>/dev/null || true
+  else
+    "$cmd" taste list --format json 2>/dev/null |
+      jq -r --arg verb "$1" '.providers[]? | if $verb=="status" then .repo else .tastes[] end' 2>/dev/null || true
+  fi
 }
 
 _bp3_registry_entries() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" registry list --format json 2>/dev/null | jq -r '.entries[]?.name // empty' 2>/dev/null || true
+  if [ "${#_bp3_cwd_args[@]}" -gt 0 ]; then
+    "$cmd" "${_bp3_cwd_args[@]}" registry list --format json 2>/dev/null | jq -r '.entries[]?.name // empty' 2>/dev/null || true
+  else
+    "$cmd" registry list --format json 2>/dev/null | jq -r '.entries[]?.name // empty' 2>/dev/null || true
+  fi
 }
 
 _bp3_is_verb() {
@@ -219,8 +244,30 @@ _bp3_code_candidates() {
 }
 
 _bp3_candidates() {
+  local -a _bp3_cwd_args=()
   local -a words=("$@")
-  local n=${#words[@]} cur='' prev_last=''
+  local n=${#words[@]}
+  while [ "$n" -gt 1 ]; do
+    if [ "${words[1]}" = '-C' ]; then
+      if [ "$n" -eq 2 ]; then return 0; fi
+      _bp3_cwd_args+=(-C "${words[2]}")
+      words=("${words[@]:2}")
+      n=${#words[@]}
+    elif [[ "${words[1]}" == -C=* ]]; then
+      _bp3_cwd_args+=("${words[1]}")
+      words=("${words[@]:1}")
+      n=${#words[@]}
+    else
+      break
+    fi
+  done
+  if [ "$n" -eq 1 ]; then
+    case "${words[1]}" in
+      -C=*) return 0 ;;
+    esac
+  fi
+  set -- "${words[@]}"
+  local cur='' prev_last=''
   if [ "$n" -gt 0 ]; then cur="${words[$n]}"; fi
   if [ "$n" -gt 1 ]; then prev_last="${words[$((n - 1))]}"; fi
 

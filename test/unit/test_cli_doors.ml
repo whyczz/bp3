@@ -923,6 +923,86 @@ let case_geometric_cycle_cap_cli_matrix _ =
     assert_equal 7 (r3_2 |> member "cycle" |> to_int);
     assert_equal 12 (r3_2 |> member "cycle_cap" |> to_int))
 
+let case_global_cwd_flag_matrix _ =
+  with_tmp "bp3-cwd-" (fun base ->
+    let db = Filename.concat base "bp3.sqlite" in
+    let repo_a = Filename.concat base "repo-a" in
+    let repo_b = Filename.concat base "repo-b" in
+    let nested = Filename.concat repo_b "sub/deep" in
+    let wrong = Filename.concat base "wrong-root" in
+    let setup_repo dir name =
+      mkdir_p (Filename.concat dir ".git/refs/heads");
+      write_file (Filename.concat dir ".git/HEAD") "ref: refs/heads/master\n";
+      write_file (Filename.concat dir "backpack.json")
+        (Printf.sprintf {|{"version":1,"repo":"%s","lifecycle":"alpha","release":{"target":"master"}}|} name);
+      write_file (Filename.concat dir "plans/default.yaml")
+        "version: 1\ntype: default\nmax_cycles: 3\nland: auto\n"
+    in
+    setup_repo repo_a "repo-a";
+    setup_repo repo_b "repo-b";
+    mkdir_p nested;
+    write_file (Filename.concat repo_b "docs/maps/beta-map/map.json")
+      {|{"version":1,"id":"beta-map","status":"proposed","title":"Beta Map","tldr":"t","context":"c","tracks":[{"id":"t1","title":"T1","owns":["src/"]}],"quests":[]}|};
+    setup_repo wrong "wrong-root";
+    let reg_file = Filename.concat base "not-a-dir.txt" in
+    write_file reg_file "hi\n";
+    let base_env = [ ("BP3_DB", db); ("BP3_HARNESS", "pi"); ("BP3_MODEL", "m") ] in
+    let orig_cwd = Sys.getcwd () in
+    let orig_root = Gitx.current_root () in
+    (* 1. Create a quest in repo_b via -C <dir> from repo_a *)
+    let r_c = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env [ "-C"; repo_b; "q"; "c"; "beta-q" ] in
+    assert_equal ~msg:("create via -C: " ^ r_c.stdout ^ r_c.stderr) 0 r_c.exit_code;
+    (* 2. Read via -C=<dir> from repo_a and confirm repo_b quest + map are visible *)
+    let r_eq = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env [ "-C=" ^ repo_b; "q"; "r"; "beta-q"; "--format"; "json" ] in
+    assert_equal ~msg:("read via -C=: " ^ r_eq.stdout) 0 r_eq.exit_code;
+    assert_equal "beta-q" (Yojson.Safe.from_string r_eq.stdout |> member "quest" |> to_string);
+    let r_map = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env [ "-C"; repo_b; "map"; "list"; "--format"; "json" ] in
+    assert_equal ~msg:("map list via -C: " ^ r_map.stdout) 0 r_map.exit_code;
+    assert_bool "beta-map listed via -C" (Util.contains_sub r_map.stdout "beta-map");
+    let r_map_eq = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env [ "-C=" ^ repo_b; "map"; "r"; "beta-map"; "--format"; "json" ] in
+    assert_equal ~msg:("map r via -C=: " ^ r_map_eq.stdout) 0 r_map_eq.exit_code;
+    assert_equal "beta-map"
+      (Yojson.Safe.from_string r_map_eq.stdout |> member "map" |> member "id" |> to_string);
+    (* 2b. Unlinked initial cwd helper never raises Sys_error *)
+    let vanished = Filename.concat base "vanished" in
+    mkdir_p vanished;
+    Fun.protect ~finally:(fun () -> Unix.chdir orig_cwd) (fun () ->
+      Unix.chdir vanished;
+      Unix.rmdir vanished;
+      assert_equal "" (Gitx.safe_getcwd ()));
+    (* 3. Sequential repeatable -C resolving left-to-right (like git -C) *)
+    let r_seq = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env
+        [ "-C"; base; "-C"; "repo-b"; "-C"; "sub"; "config"; "--format"; "json" ] in
+    assert_equal ~msg:("sequential -C: " ^ r_seq.stdout) 0 r_seq.exit_code;
+    assert_equal "repo-b"
+      (Yojson.Safe.from_string r_seq.stdout |> member "repo_config" |> member "repo" |> to_string);
+    (* 4. Explicit -C overrides ambient BP3_ROOT *)
+    let r_ovr = Bp3_cli.run_captured ~cwd:repo_a
+        ~env:(("BP3_ROOT", wrong) :: base_env)
+        [ "-C"; repo_b; "config"; "--format"; "json" ] in
+    assert_equal ~msg:("override BP3_ROOT: " ^ r_ovr.stdout) 0 r_ovr.exit_code;
+    assert_equal "repo-b"
+      (Yojson.Safe.from_string r_ovr.stdout |> member "repo_config" |> member "repo" |> to_string);
+    (* 5. Invalid -C usage -> exit 2 + JSON E_USAGE *)
+    List.iter (fun argv ->
+      let r = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env argv in
+      assert_equal ~msg:("usage exit: " ^ r.stdout) 2 r.exit_code;
+      let j = Yojson.Safe.from_string r.stdout in
+      assert_equal false (j |> member "ok" |> to_bool);
+      assert_equal "E_USAGE" (j |> member "error" |> member "code" |> to_string))
+      [ [ "-C" ]; [ "-C"; ""; "config" ]; [ "-C="; "config" ] ];
+    (* 6. Missing path and regular file path -> exit 2 + JSON E_NOT_FOUND *)
+    List.iter (fun bad ->
+      let r = Bp3_cli.run_captured ~cwd:repo_a ~env:base_env [ "-C"; bad; "config" ] in
+      assert_equal ~msg:("not_found exit: " ^ r.stdout) 2 r.exit_code;
+      let j = Yojson.Safe.from_string r.stdout in
+      assert_equal false (j |> member "ok" |> to_bool);
+      assert_equal "E_NOT_FOUND" (j |> member "error" |> member "code" |> to_string))
+      [ Filename.concat base "no-such-dir"; reg_file ];
+    (* 7. Caller cwd & Gitx root restored cleanly after success and error *)
+    assert_equal (Unix.realpath orig_cwd) (Unix.realpath (Sys.getcwd ()));
+    assert_equal orig_root (Gitx.current_root ()))
+
 let () =
   run_test_tt_main
     ("cli_doors" >::: [
@@ -933,4 +1013,5 @@ let () =
        "case_red_ink_doors_matrix" >:: case_red_ink_doors_matrix;
        "case_pass_doors_matrix" >:: case_pass_doors_matrix;
        "case_geometric_cycle_cap_cli_matrix" >:: case_geometric_cycle_cap_cli_matrix;
+       "case_global_cwd_flag_matrix" >:: case_global_cwd_flag_matrix;
      ])
