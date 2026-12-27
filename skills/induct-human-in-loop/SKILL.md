@@ -33,10 +33,35 @@ bp3 q approve --show
   --reason "owner approved"
 ```
 - **Blocked, cycle-cap, constraints-class `needs_fix`, or scope changes:** stop immediately and report the owed decision or `/teach` pitch to the owner instead of parking and continuing.
-- **No subagent tool:** stop at `handed_off` and show the owner the commit, gate output, and diff stat; the owner judges and this session casts.
+- **Missing cold reviewer:** park at `handed_off` or `review_pending` and report the missing role and evidence. Never substitute the owner or coordinator, cast a proxy verdict or redispatch an ambiguous grant.
 - **Map wave confirmation (`induct-map`):** pause before preparing or resuming each wave to show `launchable` (plus `manual_ready`, `in_flight`, and `needs_framing`) and wait for the owner's nod.
 - **Integration merge conflicts (`induct-map` / `induct-quest`):** pause when Git reports a merge conflict instead of resolving and continuing unattended; present the merge base, both diffs, affected contracts, and proposed resolution for the owner's nod before committing or advancing.
 - **Follow-up and Warden proposal disposal:** present concrete follow-ups and Warden proposals to the owner for explicit disposal instead of auto-applying `wave-auto` or eager follow-up commits.
+
+## Optional walkthrough (reviewed maps)
+
+Follow `induct-map` → Reviewed maps, including recovery and corrections.
+After the final independent static review ships, offer the exact read-only
+T..S packet (or complete raw combined diff if unavailable); link evidence
+separately. There is no learning confirmation, grade or reading deadline.
+
+| Coordinator input | Action | Effect |
+| --- | --- | --- |
+| no reader | continue | no assignment or wait |
+| unfinished reading | continue | no acknowledgment due |
+| unanswered question | continue | answer separately; no correction |
+| explicit hold during gate | hold after check | finish the running check; stop before the next step |
+| outstanding hold | hold | carry across turns and handoff, even on success |
+| explicit resume | revalidate | check live refs, proof, attempt and blockers; continue only if current |
+| accepted correction | correct | retire the packet and follow the graded correction path |
+| explicit release approval | authorize | only for the exact current eligible preview, never while held |
+
+A hold overrides the other rows until explicit resume at a safe boundary;
+never interrupt a running check or give release instructions while held.
+Resume is coordinator-only, not a node edge or release consent. No reader
+state or inferred chat triggers. Keep wave and planned confirmations
+separate. For release require the distinct owner action below against the
+current dry-run; Stage B reports, it never regrades.
 
 ## Rules
 

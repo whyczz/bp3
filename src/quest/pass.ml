@@ -240,6 +240,8 @@ let simplifier_rules_lines =
     "- `simplifier.collapse` — merge redundant types, modules, config blocks, or nodes into one orthogonal unit";
     "- `simplifier.simplify` — un-complect mixed concerns (e.g. static config vs runtime state, dual schemas, derived vs stored fields)";
     "- `simplifier.delete` — delete existing dead code, obsolete compat shims, or prose ceremony";
+    "For each proposed node, name one responsibility and a concrete test that fails today. Can any behavior be proved independently? If so, propose a concrete split with a test per part. Otherwise name the invariant a split would break and ask for that reason in decisions.";
+    "Aim for five minutes, 120 changed authored lines and four files (guidance, not gates). Count generated, fixture and mechanical churn separately. Learning value may suggest a split, never a risk rating or a reader gate.";
     "Deletion-test certification: if nothing can be cut or simplified, explicitly emit `0 cuts found — every piece load-bearing` with brief evidence." ]
 
 let builtin_lens_body ~pass_id ~stage ~lifecycle =

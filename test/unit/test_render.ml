@@ -193,6 +193,99 @@ let case_render_table_quests_formats_aligned_quest_rows _ =
       (Yojson.Safe.from_string {|{"ok": true, "quests": []}|})) in
   assert_equal ~printer:Fun.id "quest  state  rollup  nodes  ready\n" empty
 
+let revision rev_cycle rev_commit rev_ts rev_reason : Store.revision_entry =
+  { rev_cycle; rev_commit; rev_ts; rev_reason; rev_outcome = None; rev_skip_verify = None }
+
+let select_handoff _ =
+  let open Node_reading in
+  let a = revision 1 "a" "03" "original"
+  and b = revision 2 "b" "02" "fix"
+  and c = revision 3 "a" "01" "restored" in
+  let history = [a; b; c] in
+  assert_equal (Error No_handoff) (select [] (Some "a"));
+  assert_equal (Error Commit_mismatch) (select history (Some "d"));
+  assert_equal (Ok b) (select [a; b] None);
+  assert_equal (Ok b) (select history (Some "b"));
+  assert_equal (Ok c) (select history None);
+  assert_equal (Ok c) (select history (Some "a"))
+
+let patch_evidence _ =
+  let open Node_reading in
+  let a = "diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n"
+  and b = "diff --git a/b b/b\n--- a/b\n+++ b/b\n" in
+  let removed = "@@ -1,2 +0,0 @@ guard\n--- header  \n-old\n"
+  and added = "@@ -0,0 +1,2 @@\n+++ header\n+new  " in
+  let patch = a ^ removed ^ b ^ added in
+  let packet = excerpts ~status:"D\000a\000M\000b\000" patch in
+  assert_equal (Some 4) packet.changed_lines;
+  assert_equal ["a"; "b"] (List.map (fun h -> h.path) packet.key_hunks);
+  List.iter2 (fun expected h ->
+      assert_equal expected (String.sub patch h.offset h.length))
+    [removed; added] packet.key_hunks;
+  assert_equal [Some "guard"; None] (List.map (fun h -> h.heading) packet.key_hunks);
+  let check status patch count =
+    let p = excerpts ~status patch in
+    assert_equal count p.changed_lines;
+    assert_equal [] p.key_hunks in
+  check "" "" (Some 0);
+  check "R100\000a\000b\000" "diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b\n" (Some 0);
+  check "M\000b\000" (b ^ "GIT binary patch\n") None;
+  check "M\000b\000" (b ^ "@@ -1 +1 @@\n+x\n") None;
+  check "" patch None;
+  let large = "@@ -1 +1,2 @@\n-x\n+y\n+z\n" in
+  let mixed = excerpts ~status:"D\000a\000M\000b\000" (a ^ removed ^ b ^ large) in
+  assert_equal ["b"; "a"] (List.map (fun h -> h.path) mixed.key_hunks)
+
+let type_change _ =
+  let deleted = "@@ -1 +0,0 @@\n-old\n" in
+  let added = "@@ -0,0 +1 @@\n+target\n" in
+  let replacement = "@@ -1 +1 @@\n-before\n+after\n" in
+  let patch = "diff --git a/a b/a\ndeleted file mode 100644\n" ^ deleted ^
+              "diff --git a/a b/a\nnew file mode 120000\n" ^ added ^
+              "diff --git a/b b/b\n" ^ replacement in
+  let open Node_reading in
+  let p = excerpts ~status:"T\000a\000M\000b\000" patch in
+  assert_equal (Some 4) p.changed_lines;
+  assert_equal ["b"; "a"] (List.map (fun h -> h.path) p.key_hunks);
+  assert_equal [replacement; deleted]
+    (List.map (fun h -> String.sub patch h.offset h.length) p.key_hunks)
+
+let packet_bytes _ =
+  let open Yojson.Safe.Util in
+  let packet status patch =
+    let result = Render.reading_packet ~repo:"repo" ~quest:"q" ~node:"node-n"
+        ~revision:(revision 2 "abc" "" "intent\027") ~parent:None ~status ~patch in
+    let json = Yojson.Safe.to_string result in
+    assert_bool "escaped" (not (String.contains json '\027'));
+    let parsed = Yojson.Safe.from_string json in
+    let fields = keys parsed in
+    assert_equal "full_diff" (List.hd (List.rev fields));
+    assert_equal ["ok"; "repo"; "key_hunks"] (List.take 3 fields);
+    parsed in
+  let patch = "diff --git a/x b/x\n@@ -0,0 +1 @@\n+é\027\t  \n" in
+  let p = packet "A\000\255\001\000" patch in
+  assert_equal patch (member "full_diff" p |> to_string);
+  let h = member "key_hunks" p |> index 0 in
+  assert_equal "ff01" (h |> member "path" |> member "hex" |> to_string);
+  assert_equal "@@ -0,0 +1 @@\n+é\027\t  \n" (h |> member "excerpt" |> to_string);
+  assert_equal (`String "low") (member "signal" p);
+  assert_equal (`Int 1) (member "rough_minutes" p);
+  let binary = packet "M\000x\000" "diff --git a/x b/x\nGIT binary patch\n\255" in
+  assert_equal (`String "unknown") (member "signal" binary);
+  assert_equal [`Null; `Null] (List.map (fun k -> member k binary) ["changed_lines"; "rough_minutes"]);
+  let invalid = packet "A\000x\000" "diff --git a/x b/x\n@@ -0,0 +1 @@\n+\255\n" in
+  let decode value =
+    assert_equal (`String "hex") (member "encoding" value);
+    let digits = member "hex" value |> to_string in
+    String.init (String.length digits / 2) (fun i ->
+        Char.chr (int_of_string ("0x" ^ String.sub digits (2*i) 2))) in
+  let excerpt = invalid |> member "key_hunks" |> index 0 in
+  let full = decode (member "full_diff" invalid) in
+  let slice = String.sub full (member "offset" excerpt |> to_int) (member "length" excerpt |> to_int) in
+  assert_equal "@@ -0,0 +1 @@\n+\255\n" slice;
+  assert_equal slice (decode (member "excerpt" excerpt));
+  let hex = binary |> member "full_diff" |> member "hex" |> to_string in
+  assert_equal "64696666202d2d67697420612f7820622f780a4749542062696e6172792070617463680aff" hex
 let case_node_json_surfaces_approval_decider_distinctly _ =
   let open Yojson.Safe.Util in
   let unapproved = { (Store.fresh_state ()) with Store.node_kind = Store.Human_actor; st = "todo" } in
@@ -220,6 +313,10 @@ let case_node_json_surfaces_approval_decider_distinctly _ =
 let () =
   run_test_tt_main
     ("render" >::: [
+       "packet_bytes" >:: packet_bytes;
+       "type_change" >:: type_change;
+       "patch_evidence" >:: patch_evidence;
+       "select_handoff" >:: select_handoff;
        "case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit" >:: case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit;
        "case_change_counts_tallies_added_updated_and_removed_paths" >:: case_change_counts_tallies_added_updated_and_removed_paths;
        "case_diagram_waves_reads_each_wave_as_a_list_of_ids" >:: case_diagram_waves_reads_each_wave_as_a_list_of_ids;

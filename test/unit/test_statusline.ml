@@ -218,7 +218,7 @@ let case_ansi_cli_full_matrix _ =
     ignore (Bp3_cli.run_captured ~cwd:repo ~env:base_env [ "q"; "demo-q"; "c"; "node-2-second" ]);
     let sha = "1111111111111111111111111111111111111111" in
     seed_handoff ~db ~repo_root:repo ~quest:"demo-q" ~node:"node-1-first" ~sha;
-    ignore (Bp3_cli.run_captured ~cwd:repo ~env:base_env [ "q"; "demo-q"; "n"; "node-1-first"; "e"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
+    Grade_fixture.seed_grade ~db ~repo_root:repo ~quest:"demo-q" ~node:"node-1-first" ~verdict:"ship" ~reason:"ok" ();
     seed_handoff ~db ~repo_root:repo ~quest:"demo-q" ~node:"node-2-second" ~sha;
     let pay = Printf.sprintf {|{"cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0,"total_input_tokens":200000,"total_output_tokens":60000}}|} repo in
     let out1 = (sl ~stdin:pay []).stdout in
@@ -318,7 +318,7 @@ let case_json_snapshot_for_pi _ =
     let db = Filename.concat base "bp3.sqlite" in
     let home = Filename.concat base "home" in
     let desk_dir = Filename.concat base "desks/quests/q-live" in
-    init_fake_repo repo;
+    ignore (Grade_fixture.init_git_repo ~repo_name:"pi-proj" repo);
     Db.mkdir_p home;
     Db.mkdir_p desk_dir;
     write_file (Filename.concat repo "backpack.json") {|{"version":1,"repo":"pi-proj","lifecycle":"alpha"}|};
@@ -327,6 +327,7 @@ let case_json_snapshot_for_pi _ =
       {|{"version":1,"quest":"q-live","status":"proposed","title":"Live","tldr":"Test Pi json.","bump":"minor","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["src/core.ml"],"sota_refs":[{"source":"u","takeaway":"t"}]}},"scope":{"in":["a"],"out":["b"]},"design":{"layout":["src/core.ml"],"names":["a.1"],"concepts":["c"],"alternatives_considered":[{"option":"o","why_rejected":"r"}]},"nodes":[{"id":"n1","node":"a.1","title":"t","tldr":"Test node tldr for check.","kind":"code","lane":"standard","intent":"i","output":"src/core.ml","acceptance":{"objective":"o","prove_by":["make check"],"done_when":"ok"}}]}}|} ;
     write_file (Filename.concat repo "docs/maps/m-live/map.json")
       {|{"version":1,"id":"m-live","title":"Live Map","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha","tracks":[{"id":"core","title":"Core"}],"quests":[{"slug":"q-live","track":"core","summary":"Live","owns":["src/core.ml"]}]}|} ;
+    ignore (Grade_fixture.git_commit_all repo "commit map");
     let env = [
       ("BP3_DB", db); ("BP3_ROOT", repo); ("HOME", home);
       ("BP3_HARNESS", "pi"); ("BP3_MODEL", "test");

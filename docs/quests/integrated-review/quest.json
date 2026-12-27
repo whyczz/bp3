@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "integrated-review",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Review the assembled map before promotion",
   "tldr": "Prove the terminal merge with the full gate and a fresh red chair. Offer a walkthrough without making the owner a grader.",
@@ -25,31 +25,17 @@
         "mode": "full",
         "summary": "Alpha, no domains or tool dependencies. The active map's committed Book matches master and map/engineering-blueprints at framing. Wave 3 must finish before this terminal starts. Reconcile concurrent approval and stacked-map work against actual main.ml and release code, not their proposed APIs. Entry: codebase-spirit f25852a0-8c18-4305-95e3-4ae51983e320; external-sota 8cbf1b2f-11dc-472c-ab0d-6a855c69fe02; simplifier f3fbb7b8-3b61-4114-a5ea-5080877c398b.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "Makefile",
-          "test/suites.tsv",
-          "src/map/quest_map.ml",
-          "src/map/quest_map_io.ml",
-          "src/map/map_store.ml",
-          "src/map/map_release_io.ml",
-          "src/quest/main.ml",
-          "src/quest/release_io.ml",
-          "src/quest/worktree.ml",
-          "src/quest/quest_spec.ml",
-          "src/db/db.ml",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "RELEASING.md", "Makefile", "test/suites.tsv",
+          "src/map/quest_map.ml", "src/map/quest_map_io.ml",
+          "src/map/map_store.ml", "src/map/map_release_io.ml",
+          "src/quest/main.ml", "src/quest/release_io.ml",
+          "src/quest/worktree.ml", "src/quest/quest_spec.ml", "src/db/db.ml",
           "skills/induct-map/SKILL.md",
-          "skills/induct-human-in-loop/SKILL.md",
-          "test/unit/test_map.ml",
-          "test/map.sh",
-          "test/worktree.sh",
-          "test/release-door.sh",
-          "test/release-sync.sh",
-          "test/registry.sh",
-          "test/sqlite-engine-e2e.sh",
-          "test/skills.sh",
+          "skills/induct-human-in-loop/SKILL.md", "test/unit/test_map.ml",
+          "test/map.sh", "test/worktree.sh", "test/release-door.sh",
+          "test/release-sync.sh", "test/registry.sh",
+          "test/sqlite-engine-e2e.sh", "test/skills.sh",
           "docs/quests/2026-12-18-owner-approvals-and-release-ack/quest.json",
           "docs/quests/2026-12-18-stacked-maps-checks-and-resume-delta/quest.json",
           "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
@@ -335,7 +321,7 @@
           "claim": "Preflight alone would expose an unsafe intermediate path.",
           "evidence": "src/quest/main.ml:191–216 · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
           "disposition": "settled",
-          "resolution": "Separate read-only checks from guarded effects for reviewability. Only start.2 enables eligible writes, all together."
+          "resolution": "Separate read-only checks from guarded effects for reviewability. Owner-relaxed for node ordering (#165): start.1 refuses ineligible terminal requests and lets eligible terminal writes continue on the existing path until start.2 wraps all eligible paths behind locked reservation and recovery."
         },
         {
           "id": "exit-11",
@@ -350,10 +336,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims"
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "context.json#chapters.craft", "context.json#chapters.claims"
       ]
     },
     "nodes": [
@@ -369,13 +353,9 @@
         "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_store.ml, test/unit/test_map.ml",
         "acceptance": {
           "objective": "Protect reviewed-map selection from branch edits.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_map.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_map.exe" ],
           "done_when": "A valid terminal covers all other contributors. Two sinks, missing pin, an edited track and altered topology refuse; ordinary maps retain legacy behavior. Reviewed writes reject an unpinned active map. Explicit bootstrap occurs once; a legacy reason containing forged envelope JSON never counts.",
-          "trace": [
-            "approved start revision → terminal sink"
-          ]
+          "trace": [ "approved start revision → terminal sink" ]
         }
       },
       {
@@ -390,13 +370,9 @@
         "output": "src/map/quest_map.ml, test/unit/test_map.ml",
         "acceptance": {
           "objective": "Recompute every combined limit from fresh observations.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_map.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_map.exe" ],
           "done_when": "Two isolated passes still fail together under mixed load. Missing recovery, changed definition, stale data or missing contributor is not a pass. Same local ID under two quests stays distinct. Verified empty accepts no extra series; missing pins cannot masquerade as empty.",
-          "trace": [
-            "scoped definitions + S → workload evaluation"
-          ]
+          "trace": [ "scoped definitions + S → workload evaluation" ]
         }
       },
       {
@@ -406,20 +382,14 @@
         "tldr": "Match each recorded merge with its own graded ancestor and prior wave proof.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-basis-1-pin-integration-policy"
-        ],
+        "depends_on": [ "node-basis-1-pin-integration-policy" ],
         "intent": "Derive gate eligibility from the event fold and exact ref facts; distinguish missing ancestry from a Git error.",
         "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, test/unit/test_map.ml",
         "acceptance": {
           "objective": "Disprove inclusion based on the current wave counter alone.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_map.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_map.exe" ],
           "done_when": "Missing middle sibling, duplicated contributor, wrong parent, wrong wave, stale HEAD, older pass followed by another merge and incomplete evidence all refuse.",
-          "trace": [
-            "ledger tips → merge parents → H"
-          ]
+          "trace": [ "ledger tips → merge parents → H" ]
         }
       },
       {
@@ -437,13 +407,9 @@
         "output": "src/map/quest_map_io.ml, src/map/map_store.ml, test/map.sh",
         "acceptance": {
           "objective": "Pin the preceding gate to its real event and SHA.",
-          "prove_by": [
-            "./test/map.sh"
-          ],
+          "prove_by": [ "./test/map.sh" ],
           "done_when": "A reason, command label, future wave, stale commit or same-S capture from a spent attempt cannot advance. A fresh receipt unblocks exactly its wave. A replacement never advances twice.",
-          "trace": [
-            "verified gate at H → prior wave_pass"
-          ]
+          "trace": [ "verified gate at H → prior wave_pass" ]
         }
       },
       {
@@ -453,20 +419,14 @@
         "tldr": "Run the same terminal check before any quest or desk side effect.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-wave-2-record-wave-proof"
-        ],
-        "intent": "Expose refusal reasons in the wave projection. Resolve bare, declarative, alias and desk requests to one preflight. Refuse ineligible requests now; keep eligible terminal writes closed until start.2 wires the whole operation.",
+        "depends_on": [ "node-wave-2-record-wave-proof" ],
+        "intent": "Expose refusal reasons in the wave projection. Resolve bare, declarative, alias and desk requests to one preflight. Refuse ineligible requests now; allow eligible terminal writes through the existing path until start.2 wraps them in locked reservation and recovery (owner-relaxed, Ticket #165).",
         "output": "src/quest/main.ml, src/map/quest_map_io.ml, test/map.sh",
         "acceptance": {
           "objective": "Prevent side effects from ineligible requests.",
-          "prove_by": [
-            "./test/map.sh"
-          ],
+          "prove_by": [ "./test/map.sh" ],
           "done_when": "With no matching pass, omitted or spoofed base and alternate spelling still fail. Compare CLI rollup, desk list, filesystem and git refs before and after: no residue.",
-          "trace": [
-            "all create and desk spellings → same preflight"
-          ]
+          "trace": [ "all create and desk spellings → same preflight" ]
         }
       },
       {
@@ -476,17 +436,12 @@
         "tldr": "Reconcile only an owned interrupted preparation and issue one dispatch.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-start-1-guard-terminal-init"
-        ],
+        "depends_on": [ "node-start-1-guard-terminal-init" ],
         "intent": "Enable all eligible paths together behind one locked preparation. Reserve, revalidate at recording and reconcile matching state only.",
         "output": "src/quest/main.ml, src/quest/worktree.ml, src/map/map_store.ml, test/worktree.sh",
         "acceptance": {
           "objective": "Recover one allocation without redispatching a writer.",
-          "prove_by": [
-            "./test/worktree.sh",
-            "./test/map.sh"
-          ],
+          "prove_by": [ "./test/worktree.sh", "./test/map.sh" ],
           "done_when": "Init-only then desk dispatches once. Stop after reservation, quest creation and desk allocation separately. Each retry converges. Race two starts: one dispatch, one start. Late drift or cancellation leaves no unowned desk; dirty and foreign desks survive.",
           "trace": [
             "reservation → matching desk → conditional quest_started"
@@ -500,20 +455,14 @@
         "tldr": "Open a cold review only after the full gate and all combined checks pass.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-wave-2-record-wave-proof"
-        ],
+        "depends_on": [ "node-wave-2-record-wave-proof" ],
         "intent": "Bind an immutable candidate and retain observations before generating the detached review desk and stub. No wave advancement yet.",
         "output": "src/map/quest_map_io.ml, src/map/map_store.ml, test/map.sh",
         "acceptance": {
           "objective": "Prove checks complete before dispatch.",
-          "prove_by": [
-            "./test/map.sh"
-          ],
+          "prove_by": [ "./test/map.sh" ],
           "done_when": "Gate rc≠0, warm-only proof, forked target and stale observations issue no review. Success returns one digest-verifiable brief and review_pending, not a terminal pass.",
-          "trace": [
-            "gate receipt + observations → review_pending"
-          ]
+          "trace": [ "gate receipt + observations → review_pending" ]
         }
       },
       {
@@ -523,20 +472,14 @@
         "tldr": "Reject incomplete, recycled or blocking interaction challenges before wave pass.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-gate-1-open-final-review"
-        ],
+        "depends_on": [ "node-gate-1-open-final-review" ],
         "intent": "Require the fresh direct child result for this exact opening. Use the existing grade evidence shape, not another per-node cast.",
         "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_store.ml, test/map.sh",
         "acceptance": {
           "objective": "Make the final review a blocking decision.",
-          "prove_by": [
-            "./test/map.sh"
-          ],
+          "prove_by": [ "./test/map.sh" ],
           "done_when": "Early, replayed, wrong-attempt, unlaunched, prior grader and author results fail. Move T between gate and review: no pass. Major despite LGTM closes the attempt. A clean independent probe records one pass; same-wave rerun needs a fresh gate and child.",
-          "trace": [
-            "matching opening + child challenge → wave_pass"
-          ]
+          "trace": [ "matching opening + child challenge → wave_pass" ]
         }
       },
       {
@@ -546,20 +489,14 @@
         "tldr": "Bind final-review desk recovery and dispatch to the opening event.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-gate-2-verify-final-challenge"
-        ],
+        "depends_on": [ "node-gate-2-verify-final-challenge" ],
         "intent": "Recover pre-dispatch failures only. Treat uncertain delivery as spent.",
         "output": "src/map/map_store.ml, src/map/quest_map_io.ml, src/quest/worktree.ml, test/worktree.sh",
         "acceptance": {
           "objective": "Prove one reviewer assignment per opening.",
-          "prove_by": [
-            "./test/worktree.sh"
-          ],
+          "prove_by": [ "./test/worktree.sh" ],
           "done_when": "Interrupt after opening, allocation and brief write. Recover one clean matching desk. Ambiguous delivery needs a fresh gate; preserve dirty or unrelated desks.",
-          "trace": [
-            "opening → detached desk → at most one dispatch"
-          ]
+          "trace": [ "opening → detached desk → at most one dispatch" ]
         }
       },
       {
@@ -569,16 +506,12 @@
         "tldr": "Record a graded correction without erasing a prior contributor merge.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-gate-2-verify-final-challenge"
-        ],
+        "depends_on": [ "node-gate-2-verify-final-challenge" ],
         "intent": "Fence correction start against claims, invalidate at node creation and verify --supersedes ancestry, current merge, scope and new grade.",
         "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_store.ml, src/quest/main.ml, test/map.sh",
         "acceptance": {
           "objective": "Reject arbitrary replacement of a contributor.",
-          "prove_by": [
-            "./test/map.sh"
-          ],
+          "prove_by": [ "./test/map.sh" ],
           "done_when": "A dependency alone, missing mapping, dropped acceptance, weaker roles or missing workload checks cannot start an ad hoc fix. Park promotion for reviewed reframing. Reject wrong prior merge, ungraded second parent, out-of-scope delta and duplicates. No release between correction start and remerge. Valid replacement preserves both events and requires fresh proof for S′.",
           "trace": [
             "graded correction → replacement merge → new candidate"
@@ -592,20 +525,14 @@
         "tldr": "Compare the proposed promotion tree with deterministic stamps applied to S.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-basis-1-pin-integration-policy"
-        ],
+        "depends_on": [ "node-basis-1-pin-integration-policy" ],
         "intent": "Use existing status and version transforms. Check exact bytes, modes, path set and parent rather than a filename allowlist.",
         "output": "src/map/map_release_io.ml, src/quest/release_io.ml, test/release-door.sh",
         "acceptance": {
           "objective": "Reject a hidden edit in an otherwise allowed file.",
-          "prove_by": [
-            "./test/release-door.sh"
-          ],
+          "prove_by": [ "./test/release-door.sh" ],
           "done_when": "Allow only expected Book statuses and exact self or host version changes. Reject extra content even inside a status file, changed mode, unexpected parent and missing stamp.",
-          "trace": [
-            "reviewed S → expected stamped tree"
-          ]
+          "trace": [ "reviewed S → expected stamped tree" ]
         }
       },
       {
@@ -615,20 +542,14 @@
         "tldr": "Conditionally advance target and tag only while the reviewed source still matches.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-release-1-verify-stamp-tree"
-        ],
+        "depends_on": [ "node-release-1-verify-stamp-tree" ],
         "intent": "Extend the existing update-ref transaction with source verification. Exercise a real competing ref change, not a timing sleep.",
         "output": "src/quest/release_io.ml, src/map/map_release_io.ml, test/release-door.sh",
         "acceptance": {
           "objective": "Prove neither ref can move between preview and promotion unnoticed at CAS.",
-          "prove_by": [
-            "./test/release-door.sh"
-          ],
+          "prove_by": [ "./test/release-door.sh" ],
           "done_when": "Move source alone or target alone immediately before transaction, or collide on the tag. No partial update. Ordinary non-map release still works.",
-          "trace": [
-            "verify source + compare target + create tag"
-          ]
+          "trace": [ "verify source + compare target + create tag" ]
         }
       },
       {
@@ -640,22 +561,18 @@
         "lane": "high-blast-radius",
         "depends_on": [
           "node-gate-2-verify-final-challenge",
-          "node-release-2-verify-both-refs",
-          "node-fix-1-supersede-merge"
+          "node-release-2-verify-both-refs", "node-fix-1-supersede-merge"
         ],
         "intent": "Enforce identical preview and release checks, then consume before real CAS. Prevent alternate release doors bypassing the reviewed map. Keep real reviewed writes fail-closed until release.4 enables the recovery fence.",
         "output": "src/map/map_release_io.ml, src/map/map_store.ml, src/quest/main.ml, src/quest/release_io.ml, test/map.sh",
         "acceptance": {
           "objective": "Prevent promotion with missing or spent proof.",
           "prove_by": [
-            "./test/map.sh",
-            "./test/release-door.sh",
+            "./test/map.sh", "./test/release-door.sh",
             "./test/release-sync.sh"
           ],
           "done_when": "Preview twice without consumption. Reject no proof, wrong target, direct member or combined commit release and divergence without --ff-only. Real reviewed promotion stays closed before the claim fence.",
-          "trace": [
-            "owner authorization + matching proof → one claim"
-          ]
+          "trace": [ "owner authorization + matching proof → one claim" ]
         }
       },
       {
@@ -665,17 +582,12 @@
         "tldr": "Exclude competing mutations while reconciling Git and the map ledger.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-release-3-consume-reviewed-pass"
-        ],
+        "depends_on": [ "node-release-3-consume-reviewed-pass" ],
         "intent": "Persist expected tip and tag, fence cancellation and resume only a provably completed promotion.",
         "output": "src/map/map_release_io.ml, src/map/map_store.ml, test/map.sh, test/release-sync.sh",
         "acceptance": {
           "objective": "Prevent a canceled map with an advanced target.",
-          "prove_by": [
-            "./test/map.sh",
-            "./test/release-sync.sh"
-          ],
+          "prove_by": [ "./test/map.sh", "./test/release-sync.sh" ],
           "done_when": "A barrier immediately after claim blocks cancellation. Kill after CAS, rerun under lock and finalize once. A failed CAS spends both checks even with unchanged refs. Owner-only success installs once. Canceled and landed maps preserve E_ILLEGAL_EDGE without mutation.",
           "trace": [
             "claim → atomic ref change → ledger reconciliation"
@@ -723,10 +635,7 @@
         "output": "test/engineering-flow.sh, test/suites.tsv",
         "acceptance": {
           "objective": "Observe the complete negative and recovery paths.",
-          "prove_by": [
-            "./test/engineering-flow.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "./test/engineering-flow.sh", "make check-full" ],
           "done_when": "Exercise explicit bootstrap at H with one existing start, no redispatch or double advancement. Trace the ordered checks with and without a reader. Show a node hunk changed by integration and a missing packet without blocking release. Test questions, unfinished reading, explicit hold during check and explicit resume with scripted coordinator turns against the skills. Confirm no reading event grants release. Exercise superseding a graded fix, repeat gate and review, refresh the packet. After recorded drift restore refs: old proof still fails. Match a newly approved release with no effects on the real host.",
           "trace": [
             "combined failure → fix → repeat checks → fresh packet"
@@ -737,21 +646,12 @@
   },
   "blast_radius": {
     "surfaces": [
-      "src/map/quest_map.ml",
-      "src/map/quest_map_io.ml",
-      "src/map/map_store.ml",
-      "src/map/map_release_io.ml",
-      "skills/induct-map/SKILL.md",
-      "skills/induct-human-in-loop/SKILL.md",
-      "test/map.sh",
-      "test/release-door.sh",
-      "test/unit/test_map.ml",
-      "test/engineering-flow.sh",
-      "test/suites.tsv",
-      "src/quest/main.ml",
-      "src/quest/worktree.ml",
-      "src/quest/release_io.ml",
-      "test/worktree.sh",
+      "src/map/quest_map.ml", "src/map/quest_map_io.ml",
+      "src/map/map_store.ml", "src/map/map_release_io.ml",
+      "skills/induct-map/SKILL.md", "skills/induct-human-in-loop/SKILL.md",
+      "test/map.sh", "test/release-door.sh", "test/unit/test_map.ml",
+      "test/engineering-flow.sh", "test/suites.tsv", "src/quest/main.ml",
+      "src/quest/worktree.ml", "src/quest/release_io.ml", "test/worktree.sh",
       "test/release-sync.sh"
     ],
     "backwards_compat": "Only reviewed maps require new evidence and fast-forward promotion. Preserve legacy reads and ordinary map and release fixtures.",

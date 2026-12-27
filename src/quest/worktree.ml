@@ -85,6 +85,207 @@ let abs_path p =
 let git_in dir args = run_capture ("git" :: "-C" :: dir :: args)
 let git_in_ok dir args = run_status ("git" :: "-C" :: dir :: args) = 0
 
+let common_dir_at root =
+  let common,rc = git_in root ["rev-parse";"--path-format=absolute";"--git-common-dir"] in
+  if rc=0 && common<>"" then Ok (canon common)
+  else match Git_discover.discover root with
+    | Some info when not (Sys.file_exists (Filename.concat info.common_dir "config")) ->
+        Ok (canon info.common_dir)
+    | _ -> cli_error Names.e_worktree (`Assoc []) "Cannot resolve repository for desk operations." 1
+
+(* A reserved path and matching HEAD alone do not prove ownership. Git
+   records the lock reason during add, before control returns to the caller. *)
+let checkout_identity_with_marker ~marker ~common ~path ~owner =
+  let registration,rc = git_in path ["rev-parse";"--absolute-git-dir";"--show-ref-format"] in
+  let admin = match String.split_on_char '\n' registration with
+    | [dir;"files"] -> dir
+    | _ -> "" in
+  let matches name expected =
+    let file = Filename.concat admin name in
+    (Unix.lstat file).st_kind=Unix.S_REG && String.trim (read_file_or file "")=expected in
+  let inode p = let s = Unix.lstat p in s.st_dev,s.st_ino in
+  try
+    let dotgit = Filename.concat path ".git" in
+    let registration = Unix.lstat dotgit in
+    if rc=0 && admin<>"" && Unix.realpath path=path && registration.st_kind=Unix.S_REG &&
+       Filename.dirname (Unix.realpath admin)=Filename.concat common "worktrees" &&
+       matches "gitdir" dotgit && matches marker owner
+    then Some (admin,inode admin,inode path,inode dotgit,inode (Filename.concat admin marker))
+    else None
+  with Unix.Unix_error _ | Sys_error _ -> None
+
+let checkout_identity = checkout_identity_with_marker ~marker:"locked"
+
+(* Git's worktree lock protects against pruning, not branch or index writes.
+   Never reclaim an existing lock or unlink its replacement. *)
+let with_checkout_lock admin name f =
+  let path = Filename.concat admin name in
+  let* fd =
+    try Ok (Unix.openfile path [Unix.O_WRONLY;Unix.O_CREAT;Unix.O_EXCL;Unix.O_CLOEXEC] 0o600)
+    with Unix.Unix_error _ -> cli_error Names.e_worktree (`Assoc ["path",json_str path])
+      ("Review "^name^" is busy. Inspect the checkout before cleanup.") 1 in
+  let release () =
+    try
+      let ours = Unix.fstat fd and live = Unix.lstat path in
+      if ours.st_dev=live.st_dev && ours.st_ino=live.st_ino then Unix.unlink path
+    with Unix.Unix_error (Unix.ENOENT,_,_) -> () in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+    Fun.protect ~finally:release f)
+
+let with_checkout_locks (admin,_,_,_,_) f =
+  with_checkout_lock admin "HEAD.lock" (fun () ->
+    with_checkout_lock admin "index.lock" f)
+
+(* A process may keep its cwd or an open descriptor across a rename.
+   Never ask Git to recursively unlink review files. Retain the snapshot
+   alongside the coordinator's captures and leave the registration prunable.
+   Compare across the scan and retirement to surface late writers. *)
+let review_manifest ?registration ?(rel=".") path =
+  let changed file = raise (Sys_error file) in
+  let regular file s =
+    (* A replaced FIFO must not block an open, nor may a symlink swap
+       redirect the read to a different inode. *)
+    let fd = Unix.openfile file [Unix.O_RDONLY;Unix.O_NONBLOCK;Unix.O_CLOEXEC] 0 in
+    let ic = Unix.in_channel_of_descr fd in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      let check () =
+        let live = Unix.fstat fd in
+        if live.Unix.st_kind<>Unix.S_REG || live.st_dev<>s.Unix.st_dev ||
+           live.st_ino<>s.st_ino || live.st_size<>s.st_size ||
+           live.st_mtime<>s.st_mtime || live.st_ctime<>s.st_ctime then changed file in
+      check ();
+      let digest = Digest.channel ic (-1) in
+      check ();
+      digest) in
+  let rec walk rel file acc =
+    let s = Unix.lstat file in
+    let contents,acc = match s.st_kind with
+      | Unix.S_REG -> regular file s,acc
+      | Unix.S_LNK -> Unix.readlink file,acc
+      | Unix.S_DIR ->
+          "",Array.fold_left (fun all leaf ->
+            walk (Filename.concat rel leaf) (Filename.concat file leaf) all)
+            acc (Sys.readdir file)
+      | _ -> changed file in
+    let after = Unix.lstat file in
+    if {after with st_atime=s.st_atime}<>s then changed file;
+    (* Moving .git changes the root directory's size and timestamps.
+       Compare its identity, permissions and full child set instead. *)
+    let metadata = if rel="." then None else Some (s.st_size,s.st_mtime) in
+    (rel,s.st_kind,s.st_dev,s.st_ino,s.st_perm,metadata,contents)::acc in
+  try
+    let entries = walk rel path [] in
+    let entries = match registration with
+      | None -> entries
+      | Some file -> walk "./.git" file entries in
+    Ok (List.sort compare entries)
+  with Sys_error _ | Unix.Unix_error _ | End_of_file ->
+    cli_error Names.e_worktree (`Assoc ["path",json_str path]) "Cannot inspect retained review files." 1
+
+let retire_review ~root ~path ~dir ~identity ~check =
+  let admin,admin_id,directory,pointer_id,lock_id = identity in
+  let archive = Filename.concat dir "files" and registration = Filename.concat dir "registration" in
+  let refuse () = cli_error Names.e_worktree (`Assoc ["path",json_str dir])
+      ("Inspect retained review files at "^dir) 1 in
+  let missing file =
+    try ignore (Unix.lstat file); refuse ()
+    with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
+       | Unix.Unix_error _ -> refuse () in
+  (* The original Git ownership lock fences moves and pruning from
+     allocation through archival. Never unlock a public path to move it. *)
+  let* manifest = review_manifest path in
+  let* current = check () in
+  if current<>identity then refuse () else
+  let* observed = review_manifest path in
+  if observed<>manifest then refuse () else
+  let* () = missing registration in
+  let* () = missing archive in
+  let lock = Filename.concat admin "locked" in
+  let inode file = let s = Unix.lstat file in s.st_dev,s.st_ino in
+  let owned checkout =
+    inode admin=admin_id && inode lock=lock_id && inode checkout=directory &&
+    inode (Filename.concat checkout ".git")=pointer_id in
+  (* Never rename a directory: an independent Git repository can register
+     a worktree below any child even while the root's locks are held.
+     Pin each parent as cwd. A regular destination also makes rename reject
+     a directory swapped for a leaf after the inode comparison. *)
+  let children dir = List.filter (fun (rel,_,_,_,_,_,_) ->
+    rel<>"." && Filename.dirname rel=dir) manifest in
+  let pointer_matches () =
+    let pointer = List.filter (fun (rel,_,_,_,_,_,_) -> rel="./.git") manifest in
+    review_manifest ~rel:"./.git" registration = Ok pointer in
+  let restore name dest =
+    (* Link never replaces a newer occupant. Keep the retained link
+       for inspection even if the original path is now busy. *)
+    Unix.link ~follow:false dest name;
+    refuse () in
+  let retain_leaf ?(validate=fun () -> true) name dest expected =
+    Unix.close (Unix.openfile dest [Unix.O_CREAT;Unix.O_EXCL;Unix.O_WRONLY] 0o600);
+    if not (validate ()) || inode name<>expected then refuse () else begin
+      Unix.rename name dest;
+      if inode dest=expected && (dest<>registration || pointer_matches ())
+      then Ok () else restore name dest
+    end in
+  let rec retain (rel,kind,dev,ino,_,_,_) =
+    let name = Filename.basename rel and dest = Filename.concat archive rel in
+    let* () = if inode name=(dev,ino) then Ok () else refuse () in
+    if kind<>Unix.S_DIR then retain_leaf name dest (dev,ino)
+    else
+      let* () = with_cwd_opt (Some name) (fun () ->
+        let entries = children rel in
+        let expected = List.map (fun (child,_,_,_,_,_,_) -> Filename.basename child) entries in
+        if inode "."<>(dev,ino) || List.sort compare (Array.to_list (Sys.readdir "."))<>List.sort compare expected
+        then refuse () else begin
+          Unix.mkdir dest 0o700;
+          List.fold_left (fun acc child -> let* () = acc in retain child) (Ok ()) entries
+        end) in
+      if inode name<>(dev,ino) then refuse () else (Unix.rmdir name; Ok ()) in
+  let* () =
+    try with_cwd_opt (Some path) (fun () ->
+      if not (owned ".") || git_in path ["rev-parse";"--absolute-git-dir"]<>(admin,0)
+      then refuse () else
+      let* isolated = review_manifest "." in
+      if isolated<>manifest || not (owned ".") || not (owned path) then refuse () else begin
+        Unix.mkdir archive 0o700;
+        let* () = children "." |> List.fold_left (fun acc ((rel,_,_,_,_,_,_) as child) ->
+          let* () = acc in if rel="./.git" then Ok () else retain child) (Ok ()) in
+        let pointer_only () = owned "." && owned path && Sys.readdir "."=[|".git"|] in
+        let validate () =
+          let expected = List.filter (fun (rel,_,_,_,_,_,_) -> rel="." || rel="./.git") manifest in
+          review_manifest "." = Ok expected && pointer_only () in
+        if not (pointer_only ()) || git_in "." ["rev-parse";"--absolute-git-dir"]<>(admin,0)
+        then refuse () else retain_leaf ~validate ".git" registration pointer_id
+      end)
+    with Unix.Unix_error _ | Sys_error _ -> refuse () in
+  let leaves = List.filter (fun (_,kind,_,_,_,_,_) -> kind<>Unix.S_DIR) in
+  let verify () =
+    let retained = review_manifest ~registration archive in
+    try with_cwd_opt (Some path) (fun () ->
+      if inode "."<>directory then refuse ()
+      else if not (pointer_matches ()) then restore ".git" registration
+      else if Sys.readdir "."=[||] && Result.map leaves retained=Ok (leaves manifest)
+      then Ok () else refuse ())
+    with Unix.Unix_error _ | Sys_error _ -> refuse () in
+  let* () = verify () in
+  let* () =
+    try if inode lock<>lock_id then refuse () else (Unix.unlink lock; Ok ())
+    with Unix.Unix_error _ -> refuse () in
+  (* Removal by pathname can delete a replacement between the last
+     observation and Git's lookup. Only inspect the retired registration;
+     Git's normal maintenance owns reclamation of prunable metadata. *)
+  let listing,rc = git_in root ["worktree";"list";"--porcelain";"-z"] in
+  let rec prunable = function
+    | [] | ""::_ -> false
+    | field::rest -> String.starts_with ~prefix:"prunable" field || prunable rest in
+  let rec retired = function
+    | [] -> true
+    | field::rest when field="worktree "^path -> prunable rest
+    | _::rest -> retired rest in
+  let* () = verify () in
+  if rc=0 && retired (String.split_on_char '\000' listing) then
+    (try Unix.rmdir path; missing path with Unix.Unix_error _ -> refuse ())
+  else refuse ()
+
 (* All (canonical worktree path, short branch name option) pairs from main_root. *)
 let worktree_branch_pairs () =
   let out, code = git_in (main_root ()) ["worktree"; "list"; "--porcelain"] in
@@ -404,19 +605,21 @@ let load_record_file file =
     try record_of_json (Yojson.Safe.from_string (read_file_or file ""))
     with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None
 
+let load_record_in db ~repo_id run_id =
+  match
+    Db.query_rows db
+      "SELECT run_id, quest, node, path, ref_name, detached, created_ts \
+       FROM desks WHERE repo_id = ? AND run_id = ?;"
+      [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]
+  with
+  | row :: _ -> Some (record_of_sql row)
+  | [] -> None
+
 let load_record run_id =
   if not (valid_run_id run_id) then None
   else
-    let from_db =
-      with_desks_read ~default:None (fun db repo_id ->
-          match
-            Db.query_rows db
-              "SELECT run_id, quest, node, path, ref_name, detached, created_ts \
-               FROM desks WHERE repo_id = ? AND run_id = ?;"
-              [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]
-          with
-          | row :: _ -> Some (record_of_sql row)
-          | [] -> None) in
+    let from_db = with_desks_read ~default:None (fun db repo_id ->
+      load_record_in db ~repo_id run_id) in
     match from_db with
     | Some _ as hit -> hit
     | None ->
@@ -472,38 +675,64 @@ let load_all_records () : (string * string * record) list =
 
 (* Insert one desk row exclusively inside BEGIN IMMEDIATE (INSERT OR IGNORE).
    Returns Ok true iff this call created the row; Ok false if run_id existed. *)
+let insert_record_in db ~repo_id r =
+  let opt_text s = if s = "" then Sqlite3.Data.NULL else Sqlite3.Data.TEXT s in
+  Db.exec_params db
+    "INSERT OR IGNORE INTO desks \
+     (repo_id, run_id, kind, quest, node, path, ref_name, detached, created_ts) \
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
+    [
+      Sqlite3.Data.INT (Int64.of_int repo_id);
+      Sqlite3.Data.TEXT r.r_run;
+      Sqlite3.Data.TEXT (kind_of_record r);
+      opt_text r.r_quest;
+      opt_text r.r_node;
+      Sqlite3.Data.TEXT r.r_path;
+      Sqlite3.Data.TEXT r.r_ref;
+      Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
+      Sqlite3.Data.INT (Int64.of_int r.r_created);
+    ];
+  Sqlite3.changes db > 0
+
 let save_record_r r : (bool, cli_err) result =
   let db_path = Db.resolve_path () in
   let repo_root = Repo_store.resolve_main_root (main_root ()) in
-  let opt_text s = if s = "" then Sqlite3.Data.NULL else Sqlite3.Data.TEXT s in
   try
     let inserted =
       Db.with_db ~path:db_path (fun db ->
           let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
-          Db.with_tx_immediate db (fun db ->
-              Db.exec_params db
-                "INSERT OR IGNORE INTO desks \
-                 (repo_id, run_id, kind, quest, node, path, ref_name, detached, created_ts) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
-                [
-                  Sqlite3.Data.INT (Int64.of_int repo_id);
-                  Sqlite3.Data.TEXT r.r_run;
-                  Sqlite3.Data.TEXT (kind_of_record r);
-                  opt_text r.r_quest;
-                  opt_text r.r_node;
-                  Sqlite3.Data.TEXT r.r_path;
-                  Sqlite3.Data.TEXT r.r_ref;
-                  Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
-                  Sqlite3.Data.INT (Int64.of_int r.r_created);
-                ];
-              Sqlite3.changes db > 0)) in
+          Db.with_tx_immediate db (fun db -> insert_record_in db ~repo_id r)) in
     Ok inserted
   with
   | Db.Error (code, j) -> Store.cli_error_of_db_error code j
   | Sqlite3.Error m ->
       cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
 
-let delete_record run_id =
+(* Filesystem mutations are outside SQLite. Use one stable per-repository
+   advisory lock from the last live identity check through the optional
+   cleanup. Closing the descriptor releases it even after interruption. *)
+let with_desk_lock ?root f =
+  let acquire () =
+    try
+      let* common = match root with
+        | Some root -> common_dir_at root
+        | None -> (match common_dir_at (current_root ()) with
+            | Ok path -> Ok (try Unix.realpath path with Unix.Unix_error _ -> path)
+            | Error _ -> cli_error Names.e_worktree (`Assoc [])
+                "Cannot resolve the common Git directory for the desk lock." 1) in
+      let dir = Store_db.statusline_cache_dir ~git_common_dir:common in
+      Util.mkdir_p dir;
+      let fd = Unix.openfile (Filename.concat dir "desks.lock")
+        [Unix.O_RDWR;Unix.O_CREAT;Unix.O_CLOEXEC] 0o600 in
+      (try Unix.lockf fd Unix.F_LOCK 0; Ok fd
+       with Unix.Unix_error (code,fn,arg) -> Unix.close fd; raise (Unix.Unix_error (code,fn,arg)))
+    with Unix.Unix_error _ | Sys_error _ ->
+      cli_error Names.e_worktree (`Assoc []) "Cannot coordinate desk changes." 1 in
+  let* fd = acquire () in
+  Fun.protect ~finally:(fun () -> Unix.close fd) f
+
+let delete_record r =
+  let run_id = r.r_run in
   let db_path = Db.resolve_path () in
   if db_path = ":memory:" || Sys.file_exists db_path then
     (try
@@ -514,8 +743,12 @@ let delete_record run_id =
            | Some repo_id ->
                Db.with_tx_immediate db (fun db ->
                    Db.exec_params db
-                     "DELETE FROM desks WHERE repo_id = ? AND run_id = ?;"
-                     [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]))
+                     "DELETE FROM desks WHERE repo_id=? AND run_id=? AND coalesce(quest,'')=? AND coalesce(node,'')=? AND path=? AND ref_name=? AND detached=? AND created_ts=?"
+                     [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id;
+                       Sqlite3.Data.TEXT r.r_quest; Sqlite3.Data.TEXT r.r_node;
+                       Sqlite3.Data.TEXT r.r_path; Sqlite3.Data.TEXT r.r_ref;
+                       Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
+                       Sqlite3.Data.INT (Int64.of_int r.r_created) ]))
      with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> ());
   List.iter (fun d ->
     try Unix.unlink (Filename.concat d (run_id ^ ".json")) with Unix.Unix_error _ -> ())
@@ -583,6 +816,33 @@ let do_prepare quest node run_id commit path_override =
             | Some existing -> prepare_verdict existing true
             | None -> prepare_verdict r false)
 
+let grade_identity ~quest ~node ~run_id ~commit =
+  let refuse () = cli_error Names.e_worktree (`Assoc ["run_id",json_str run_id])
+    "Expected a clean, detached grade desk owned by this review." 1 in
+  let* expected = derive_path quest node run_id in
+  match load_record run_id with
+  | Some r when r.r_quest = quest && r.r_node = node && r.r_path = expected &&
+                r.r_detached && r.r_ref = commit ->
+      let* i = inspect_info r.r_path in
+      let status,rc = git_in r.r_path ["status";"--porcelain";"--untracked-files=all"] in
+      let common,code = git_in r.r_path ["rev-parse";"--path-format=absolute";"--git-common-dir"] in
+      if i.idirty || not i.idetached || i.iref <> commit || rc <> 0 || status <> "" ||
+         code <> 0 || Some (canon common) <> Option.map canon (git_common_dir ()) then refuse ()
+      else
+        let st = Unix.lstat (Filename.concat r.r_path ".git") in
+        if st.st_kind <> Unix.S_REG then refuse () else
+        Ok (r,`Assoc ["created",`Int r.r_created; "device",`Int st.st_dev;
+          "inode",`Int st.st_ino; "change",`Float st.st_ctime])
+  | _ -> refuse ()
+
+let fresh_grade ~quest ~node ~run_id ~commit =
+  let refuse () = cli_error Names.e_worktree (`Assoc ["run_id",json_str run_id])
+    "Run already exists; never adopt a raw or foreign grade desk." 1 in
+  if load_record run_id <> None then refuse () else
+  let* prep = do_prepare quest node run_id (Some commit) None in
+  if Util.member "existing" prep = `Bool true then refuse ()
+  else grade_identity ~quest ~node ~run_id ~commit
+
 (* Node 8: one worktree per quest for a whole induct.
    Record key is quest-<quest>; node field is "(quest)". *)
 let quest_run_id quest = "quest-" ^ quest
@@ -617,6 +877,223 @@ let do_prepare_named ?base ~slug ~run_id ~node_label ~path ~branch () =
       else (match load_record run_id with
             | Some existing -> prepare_verdict existing true
             | None -> prepare_verdict r false)
+
+let terminal_record quest =
+  let path = Layout.quest_desk_dir (repo_desks_dir ()) quest |> abs_path in
+  let parent = canon_best (Filename.dirname path) in
+  {r_run=quest_run_id quest;r_quest=quest;r_node="(quest)";
+   r_path=Filename.concat parent quest;r_ref=Layout.work_branch quest;
+   r_detached=false;r_created=now_s ()}
+
+let terminal_conflict r =
+  cli_error Names.e_worktree (`Assoc ["path",json_str r.r_path;"branch",json_str r.r_ref])
+    "Inspect terminal desk ownership, branch and local changes before retrying." 1
+
+let vacant_terminal ~root r =
+  try ignore (Unix.lstat r.r_path); terminal_conflict r
+  with Unix.Unix_error (Unix.ENOENT,_,_) ->
+    if git_in root ["show-ref";"--verify";"--quiet";"refs/heads/"^r.r_ref]=("",1)
+    then Ok () else terminal_conflict r
+  | Unix.Unix_error _ -> terminal_conflict r
+
+let terminal_marker = "bp3-terminal"
+
+let terminal_identity ~common ~owner ~head r =
+  let git = git_in r.r_path in
+  let id = checkout_identity ~common ~owner ~path:r.r_path in
+  let expected = "# branch.oid "^head^"\n# branch.head "^r.r_ref in
+  if id=None || git ["symbolic-ref";"HEAD"]<>("refs/heads/"^r.r_ref,0) ||
+     git ["status";"--porcelain=v2";"--branch";"--untracked-files=all";
+          "--ignored";"--ignore-submodules=none"]<>(expected,0)
+  then terminal_conflict r else
+  match checkout_identity ~common ~owner ~path:r.r_path with
+  | Some current when Some current=id -> Ok current
+  | _ -> terminal_conflict r
+
+let terminal_ref_lock ~common r = Filename.concat common ("refs/heads/"^r.r_ref^".lock")
+
+let terminal_locks ~common ~admin r =
+  [Filename.concat admin "HEAD.lock";Filename.concat admin "index.lock";terminal_ref_lock ~common r]
+
+(* Preserve the allocation identity across loss of the response. Only release
+   the Git lock after the desk and start are durable together. *)
+let finish_terminal ~common ~owner r =
+  let path = r.r_path in
+  match checkout_identity ~common ~path ~owner with
+  | None ->
+      if checkout_identity_with_marker ~marker:terminal_marker ~common ~path ~owner<>None
+      then Ok () else terminal_conflict r
+  | Some (admin,_,_,_,lock_id) ->
+      let src = Filename.concat admin "locked" and dst = Filename.concat admin terminal_marker in
+      try
+        let inode file = let s = Unix.lstat file in s.st_dev,s.st_ino in
+        (try Unix.link ~follow:false src dst with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+        if inode src<>lock_id || inode dst<>lock_id then terminal_conflict r
+        else begin
+          (* The transaction can commit just before the writer dies. *)
+          List.iter (fun path ->
+            try if inode path=lock_id then Unix.unlink path
+            with Unix.Unix_error (Unix.ENOENT,_,_) -> ())
+            (terminal_locks ~common ~admin r);
+          if inode src<>lock_id then terminal_conflict r else (Unix.unlink src; Ok ())
+        end
+      with Unix.Unix_error _ -> terminal_conflict r
+
+(* Hard links to the allocation marker are exclusive Git locks and also
+   crash evidence. Under desks.lock a retry can recognize our own links;
+   never remove a different inode, even if its contents match. *)
+let with_terminal_locks ~common r (admin,_,_,_,lock_id) f =
+  let marker = Filename.concat admin "locked" in
+  let ours path =
+    try let s = Unix.lstat path in s.st_kind=Unix.S_REG && (s.st_dev,s.st_ino)=lock_id
+    with Unix.Unix_error _ -> false in
+  let lock path next =
+    let* () =
+      try
+        (try Unix.link ~follow:false marker path with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+        if ours path && ours marker then Ok () else terminal_conflict r
+      with Unix.Unix_error _ -> terminal_conflict r in
+    Fun.protect ~finally:(fun () -> if ours path then Unix.unlink path) next in
+  List.fold_right (fun path next () -> lock path next) (terminal_locks ~common ~admin r) f ()
+
+(* Never delete the branch: a foreign checkout can acquire it between
+   any occupancy probe and update-ref. Pin the actual loose ref inode, not
+   merely its SHA, before retirement. Git replaces it on any ref update. *)
+let terminal_receipt ~common ~owner =
+  Filename.concat common ("bp3-terminal-" ^ Digest.to_hex (Digest.string owner))
+
+let same_regular a b =
+  let x = Unix.lstat a and y = Unix.lstat b in
+  x.st_kind=Unix.S_REG && x.st_dev=y.st_dev && x.st_ino=y.st_ino
+
+let pin_file r src dest =
+  try
+    (try Unix.link ~follow:false src dest with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+    if same_regular src dest then Ok () else terminal_conflict r
+  with Unix.Unix_error _ -> terminal_conflict r
+
+let archive_registration ~common ~receipt r =
+  let pin = Filename.concat receipt "gitdir" in
+  let registrations = Filename.concat common "worktrees" in
+  try
+    let matches name =
+      let admin = Filename.concat registrations name in
+      try same_regular pin (Filename.concat admin "gitdir")
+      with Unix.Unix_error (Unix.ENOENT,_,_) -> false in
+    let entries = try Array.to_list (Sys.readdir registrations)
+      with Sys_error _ as e ->
+        (try ignore (Unix.lstat registrations); raise e
+         with Unix.Unix_error (Unix.ENOENT,_,_) -> []) in
+    match List.filter matches entries with
+    | [] -> Ok ()
+    | [name] ->
+        let admin = Filename.concat registrations name in
+        let archive = Filename.temp_dir ~temp_dir:receipt ~perms:0o700 "retired-" "" in
+        if Sys.file_exists r.r_path || not (matches name) ||
+           String.trim (read_file_or pin "")<>Filename.concat r.r_path ".git"
+        then terminal_conflict r else begin
+          Unix.rename admin (Filename.concat archive "registration");
+          Ok ()
+        end
+    | _ -> terminal_conflict r
+  with Unix.Unix_error _ | Sys_error _ -> terminal_conflict r
+
+let retire_terminal ~root ~common ~owner ~identity ~check r =
+  let admin,_,_,_,_ = identity and path = r.r_path in
+  let receipt = terminal_receipt ~common ~owner in
+  let* dir =
+    try
+      (try Unix.mkdir receipt 0o700 with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+      if (Unix.lstat receipt).st_kind<>Unix.S_DIR then terminal_conflict r else
+      Ok (Filename.temp_dir ~temp_dir:(Filename.dirname path) ~perms:0o700 ".terminal-" "")
+    with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
+  let* () = pin_file r (Filename.concat common ("refs/heads/"^r.r_ref))
+    (Filename.concat receipt "branch") in
+  let* () =
+    try
+      let staging = Filename.temp_dir ~temp_dir:receipt ~perms:0o700 "pending-" "" in
+      let retain name =
+        let pin = Filename.concat staging name in
+        let* () = pin_file r (Filename.concat admin name) pin in
+        Unix.rename pin (Filename.concat receipt name);
+        Ok () in
+      let* () = retain "gitdir" in
+      let* () = retain "locked" in
+      Unix.rmdir staging;
+      Ok ()
+    with Sys_error _ | Unix.Unix_error _ -> terminal_conflict r in
+  let* () = retire_review ~root ~path ~dir ~identity ~check in
+  archive_registration ~common ~receipt r
+
+let retained_branch ~root ~common ~receipt ~head r =
+  let refname = "refs/heads/"^r.r_ref in
+  try
+    if git_in root ["rev-parse";"--verify";refname]=(head,0) &&
+       (Unix.lstat receipt).st_kind=Unix.S_DIR &&
+       same_regular (Filename.concat receipt "branch") (Filename.concat common refname)
+    then Ok () else terminal_conflict r
+  with Unix.Unix_error _ -> terminal_conflict r
+
+(* Loss after retirement leaves the old shared ref lock outside the
+   archived registration. Its reservation link survives that move. *)
+let recover_terminal_lock ~common ~owner ~receipt r =
+  let marker = Filename.concat receipt "locked" and lock = terminal_ref_lock ~common r in
+  try
+    ignore (Unix.lstat lock);
+    if same_regular marker lock && String.trim (read_file_or marker "")=owner &&
+       same_regular marker lock then (Unix.unlink lock; Ok ())
+    else terminal_conflict r
+  with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok ()
+     | Unix.Unix_error _ -> terminal_conflict r
+
+let allocate_terminal ~root ~common ~owner ~head ~retained r =
+  let receipt = terminal_receipt ~common ~owner in
+  let* args = if not retained then
+    let+ () = vacant_terminal ~root r in ["-b";r.r_ref;r.r_path;head]
+  else
+    let* () = retained_branch ~root ~common ~receipt ~head r in
+    let* () = recover_terminal_lock ~common ~owner ~receipt r in
+    let+ () = archive_registration ~common ~receipt r in
+    [r.r_path;r.r_ref] in
+  if git_in_ok root (["worktree";"add";"--quiet";"--lock";"--reason";owner] @ args)
+  then Ok () else terminal_conflict r
+
+let prepare_terminal ~root ~owner ~head ~started ~prior ~record r =
+  let* common = common_dir_at root in
+  match started,prior with
+  | true,Some prior when {prior with r_created=r.r_created}=r ->
+      let* () = finish_terminal ~common ~owner r in
+      if git_in r.r_path ["symbolic-ref";"HEAD"]=("refs/heads/"^r.r_ref,0)
+      then Ok (prior,false) else terminal_conflict r
+  | true,_ | false,Some _ -> terminal_conflict r
+  | false,None ->
+      let path = r.r_path in
+      let receipt = terminal_receipt ~common ~owner in
+      let fresh = not (Sys.file_exists path) in
+      let* retained =
+        try ignore (Unix.lstat receipt); Ok true
+        with Unix.Unix_error (Unix.ENOENT,_,_) -> Ok false
+           | Unix.Unix_error _ -> terminal_conflict r in
+      let* () = if not fresh then Ok () else
+        allocate_terminal ~root ~common ~owner ~head ~retained r in
+      let check () =
+        let* identity = terminal_identity ~common ~owner ~head r in
+        let+ () = if retained then retained_branch ~root ~common ~receipt ~head r else Ok () in
+        identity in
+      let* identity = check () in
+      let* () = with_terminal_locks ~common r identity (fun () ->
+        let validate () =
+          let* current = check () in
+          if current=identity then Ok () else terminal_conflict r in
+        match record validate with
+        | Ok () -> Ok ()
+        | Error err when fresh ->
+            let* () = retire_terminal ~root ~common ~owner ~identity ~check r in
+            let* () = retained_branch ~root ~common ~receipt ~head r in
+            Error err
+        | Error err -> Error err) in
+      let+ () = finish_terminal ~common ~owner r in
+      r,true
 
 let do_prepare_quest ?base quest =
   do_prepare_named ?base ~slug:quest ~run_id:(quest_run_id quest)
@@ -660,7 +1137,7 @@ let release_record r force =
   if Sys.file_exists p then
     match do_remove r.r_path force with
     | Ok _ ->
-        delete_record r.r_run;
+        delete_record r;
         Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
                      ("removed", `Bool true)] @ record_json r))
     | Error ce when ce.ce_code = Names.e_worktree && not (Sys.file_exists p) ->
@@ -668,7 +1145,7 @@ let release_record r force =
            failed pruning .git/worktrees/<name> (e.g. read-only sandbox).
            Delete the SQLite desk row and prune empty parents so no ghost
            desk leaks, and report metadata_pending honestly. *)
-        delete_record r.r_run;
+        delete_record r;
         ignore (prune_desk_empty_parents r.r_path);
         Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
                      ("removed", `Bool true); ("metadata_pending", `Bool true);
@@ -677,7 +1154,7 @@ let release_record r force =
                     @ record_json r))
     | Error ce -> Error ce
   else begin
-    delete_record r.r_run;
+    delete_record r;
     ignore (prune_git_worktrees ~mr:(main_root ()));
     ignore (prune_desk_empty_parents r.r_path);
     Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
@@ -754,7 +1231,7 @@ let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
       | Release.Release_desk ->
           if state = Release.Desk_missing then begin
             if not dry_run then
-              (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path)
+              (try delete_record r; ignore (prune_desk_empty_parents r.r_path)
                with Sys_error _ | Unix.Unix_error _ -> ());
             { acc with
               c_saw_missing = true;
@@ -793,9 +1270,13 @@ let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
 
 (* Post-release quest cleanup (clean.1). *)
 let cleanup_quest ~quest ~target ~source_tip ~dry_run =
-  let records =
-    load_records () |> List.filter (fun r -> r.r_quest = quest) in
-  cleanup_records ~records ~branch:(Layout.work_branch quest) ~target ~source_tip ~dry_run
+  let cleanup () =
+    let records = load_records () |> List.filter (fun r -> r.r_quest = quest) in
+    cleanup_records ~records ~branch:(Layout.work_branch quest) ~target ~source_tip ~dry_run in
+  if dry_run then cleanup () else
+    match with_desk_lock (fun () -> Ok (cleanup ())) with
+    | Ok result -> result
+    | Error _ -> [],[],false,["W_DESK_CLEANUP_FAILED"]
 
 (* Post-release map cleanup (map.3). *)
 let cleanup_map ~slug ~target ~source_tip ~dry_run =
@@ -1412,7 +1893,7 @@ let do_prune ~dry_run =
       let ap = abs_path r.r_path in
       if not (Sys.file_exists ap) then begin
         if not dry_run then
-          (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path)
+          (try delete_record r; ignore (prune_desk_empty_parents r.r_path)
            with Sys_error _ | Unix.Unix_error _ -> ());
         mark_released acc r ap
       end else
@@ -1586,7 +2067,14 @@ let run_result = function
   | verb :: _ -> cli_usage ("unknown worktree verb: " ^ verb)
   | [] -> cli_usage "worktree needs a verb: derive, create, inspect, remove, prepare, check, exit, release, land, list, or prune"
 
-let run args = unwrap_cli_result (run_result args)
+let run args =
+  let result = match args with
+    | ("create"|"remove"|"prepare"|"exit"|"release")::_ ->
+        with_desk_lock (fun () -> run_result args)
+    | v::rest when v = Names.verb_prune && not (List.mem "--dry-run" rest) ->
+        with_desk_lock (fun () -> run_result args)
+    | _ -> run_result args in
+  unwrap_cli_result result
 
 let run_list rest =
   let (quest_filter, all_repos, fmt) = unwrap_cli_result (parse_list_flags rest) in

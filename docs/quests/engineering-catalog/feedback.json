@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "quest": "engineering-catalog",
+  "date": "2026-12-18",
+  "human_feedback": [],
+  "human_involvement": "One launch request (Pi 6711b27a-190d-4b38-b9a8-5fbb6c801f4c, step 5): unattended, real retries, no bypass. No subsequent interventions, approvals or post-land feedback.",
+  "warden_summary": {
+    "sessions_scanned": 10,
+    "human_turns_count": 1,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "cycle_outlier": 1,
+        "full_gate_in_author": 1,
+        "grade_inversion": 1,
+        "multi_active_quest": 1,
+        "tool_retry_loop": 1
+      },
+      "by_layer": {
+        "git": 3,
+        "session": 2
+      },
+      "total": 5
+    },
+    "grade_rule_ids": {}
+  },
+  "rule_ids": [
+    "multi_active_quest",
+    "grade_inversion",
+    "cycle_outlier",
+    "tool_retry_loop",
+    "full_gate_in_author"
+  ],
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "5 active quests (4 independent units)",
+      "classification": "TP",
+      "assessment": "Confirmed five proposed quests across four units. The two engineering-blueprints siblings count as one. This is a repo-wide concurrency warning, not an ownership conflict."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-catalog-1-validate-practice-ids",
+      "observed": "grade 2929s vs author 1129s (2.59x)",
+      "classification": "TP",
+      "assessment": "Four cycles of correctness review included repeated full-suite timeouts. Grade active time reached 2.59 times author active time."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-catalog-1-validate-practice-ids:c4",
+      "observed": "4 cycles",
+      "classification": "TP",
+      "assessment": "C1 caught U+00A0. C2 and C3 rejected the gate only. C4 shipped the unchanged c2bdf3f9 after the full receipt passed."
+    },
+    {
+      "rule_id": "tool_retry_loop",
+      "severity": "major",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-runs-engineering-catalog-node-catalog-1-validate-practice-ids-grade-node-catalog-1-validate-practice-ids-c2-a1--/2026-12-18T23-31-59-713Z_35c5d6dd-7825-4d22-a0ae-7132a28f458f.jsonl#step:23",
+      "observed": "3x failing \"export BP3_COMPLETIONS_DIR=\\\"$(mktemp -d)\\\" && ./scripts/receipt; rc=$?; printf 'e\"",
+      "classification": "TP",
+      "assessment": "Correctness repeated the failing receipt at steps 23, 42 and 48. Isolated suites passed but did not satisfy the gate."
+    },
+    {
+      "rule_id": "full_gate_in_author",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-engineering-catalog--/2026-12-18T23-04-06-447Z_6711b27a-190d-4b38-b9a8-5fbb6c801f4c.jsonl#step:62",
+      "observed": "2x make check-full",
+      "classification": "FP",
+      "assessment": "Steps 58 and 62 used pgrep patterns to WAIT for other full gates. Neither executed the matched command. The author ran make check and the focused tests."
+    }
+  ],
+  "evidence": {
+    "grade_coverage": "6/6 cycles, 9 verbatim briefs, 0 edited, 0 partial grades.",
+    "ship_receipts": [
+      "c2bdf3f9 c4: 40/40 in 59.9s; catalog 3/3",
+      "9c23a712 c1: 40/40 in 57.3s; catalog 6/6",
+      "7459ab64 c1: 40/40 in 68.9s; catalog 10/10"
+    ],
+    "demo": [
+      "Duplicate cli refused; valid v1 packs build.",
+      "testing cli+ocaml: cli-exits, ocaml-decode; no gaps.",
+      "testing cli+rust: cli-exits; gap rust.",
+      "CLI-only selection unchanged after finding ocaml-layout and missing absent."
+    ]
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_refs": [
+        "repo:docs/quests",
+        "metrics:node-catalog-1-validate-practice-ids",
+        "ledger:node-catalog-1-validate-practice-ids:c4",
+        "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-runs-engineering-catalog-node-catalog-1-validate-practice-ids-grade-node-catalog-1-validate-practice-ids-c2-a1--/2026-12-18T23-31-59-713Z_35c5d6dd-7825-4d22-a0ae-7132a28f458f.jsonl#step:23"
+      ],
+      "target": "scripts/receipt and test/receipt.sh",
+      "proposal": "Queue full receipts across desks of the same repo, while keeping static reviews parallel. Test two simultaneous desks, bounded waiting and cleanup. Keep all suite budgets and checks unchanged.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-engineering-catalog--/2026-12-18T23-04-06-447Z_6711b27a-190d-4b38-b9a8-5fbb6c801f4c.jsonl#step:62",
+      "target": "src/warden/warden.ml:plug_full_gate_in_author and test/unit/test_warden.ml",
+      "proposal": "Distinguish execution from process-search arguments. Test a pgrep pattern as a negative control and two real full-gate calls as a positive control.",
+      "disposition": "pending-owner"
+    }
+  ],
+  "wave_auto": []
+}

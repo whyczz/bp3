@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "code-lookup",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Read engineering guidance at one repository revision",
   "tldr": "After owner signoff, list relevant practices or open any entry by ID. Show required work separately, without running checks or writing state.",
@@ -24,42 +24,22 @@
         "mode": "full",
         "summary": "Manual wave 2.1 after engineering-catalog and readable-blueprints on the map tip. Neither dependency is a released-master prerequisite. Alpha, no domains or tool imports. Entry: codebase-spirit, external-sota, simplifier. Reuse typed Books and the unwrapped library. CLI absent from signed surfaces; do not implement until authorized.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "Makefile",
-          "scripts/receipt",
-          "scripts/red-first",
-          "src/quest/quest_spec.ml",
-          "src/quest/chapter.ml",
-          "src/quest/dune",
-          "test/unit/dune",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "RELEASING.md", "Makefile", "scripts/receipt",
+          "scripts/red-first", "src/quest/quest_spec.ml",
+          "src/quest/chapter.ml", "src/quest/dune", "test/unit/dune",
           "skills/induct-quest/SKILL.md",
           "docs/quests/engineering-catalog/quest.json",
           "docs/quests/2026-12-18-owner-approvals-and-release-ack/quest.json",
-          "docs/quests/2026-12-18-cli-output-standard/quest.json",
-          "bin/bp3",
-          "src/quest/main.ml",
-          "src/quest/cli.ml",
-          "src/quest/names.ml",
-          "src/quest/store.ml",
-          "src/quest/layout.ml",
-          "src/quest/gitx.ml",
-          "src/quest/brief.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/backpack.ml",
-          "scripts/check-constraints",
-          "scripts/check-gates",
-          "test/log.sh",
-          "test/unit/test_names.ml",
-          "test/unit/test_main.ml",
-          "test/completion.sh",
-          "completions/bp3.bash",
-          "completions/_bp3",
-          "test/suites.tsv",
-          "skills/induct-map/SKILL.md",
-          "src/log/log_io.ml"
+          "docs/quests/2026-12-18-cli-output-standard/quest.json", "bin/bp3",
+          "src/quest/main.ml", "src/quest/cli.ml", "src/quest/names.ml",
+          "src/quest/store.ml", "src/quest/layout.ml", "src/quest/gitx.ml",
+          "src/quest/brief.ml", "src/quest/context_spec.ml",
+          "src/quest/backpack.ml", "scripts/check-constraints",
+          "scripts/check-gates", "test/log.sh", "test/unit/test_names.ml",
+          "test/unit/test_main.ml", "test/completion.sh",
+          "completions/bp3.bash", "completions/_bp3", "test/suites.tsv",
+          "skills/induct-map/SKILL.md", "src/log/log_io.ml"
         ],
         "sota_refs": [
           {
@@ -90,19 +70,11 @@
     "scope": {
       "in": [
         "Map engineering-blueprints 2.1 (practice). Exact owns:",
-        "context.json",
-        "src/quest/main.ml",
-        "src/quest/cli.ml",
-        "src/quest/names.ml",
-        "src/quest/code_lookup.ml",
-        "src/quest/code_lookup_io.ml",
-        "completions/_bp3",
-        "completions/bp3.bash",
-        "test/completion.sh",
-        "test/code-lookup.sh",
-        "test/suites.tsv",
-        "test/unit/test_main.ml",
-        "README.md"
+        "context.json", "src/quest/main.ml", "src/quest/cli.ml",
+        "src/quest/names.ml", "src/quest/code_lookup.ml",
+        "src/quest/code_lookup_io.ml", "completions/_bp3",
+        "completions/bp3.bash", "test/completion.sh", "test/code-lookup.sh",
+        "test/suites.tsv", "test/unit/test_main.ml", "README.md"
       ],
       "out": [
         "No other top-level CLI, code read, --commit, reader stub, skill edits, new libraries or storage. node-reader extends the code subdispatch later. No alias or host setup.",
@@ -355,8 +327,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
+        "context.json#chapters.rules", "context.json#chapters.grading",
         "context.json#chapters.craft",
         "engineering-canon.hickey-simple-made-easy",
         "human-llm-interaction.the-owner-s-words",
@@ -381,10 +352,7 @@
             "Compare the human approval result and original dated words to the taught scope. A map unlock or agent assertion is insufficient."
           ],
           "done_when": "A real BP3_DECIDER=human approval explicitly covers the proposed surface. Absent, ambiguous or refused approval stops execution; no files or automation substitute for the owner.",
-          "trace": [
-            "constraints-signoff",
-            "E_HUMAN_REQUIRED"
-          ]
+          "trace": [ "constraints-signoff", "E_HUMAN_REQUIRED" ]
         }
       },
       {
@@ -394,9 +362,7 @@
         "tldr": "Record the dated decision and signed CLI surface together before any implementation.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-owner-1-authorize-code-door"
-        ],
+        "depends_on": [ "node-owner-1-authorize-code-door" ],
         "intent": "Append bp3 code to chapters.rules.surfaces.bp3_cli and one genuine date/who/owner_words/signed entry to signoffs. Use --allow-protected only for this intentional rules handoff after independent diff inspection.",
         "output": "context.json",
         "acceptance": {
@@ -404,8 +370,7 @@
           "prove_by": [
             "./scripts/check-constraints",
             "jq -e '.chapters.rules | (.surfaces.bp3_cli | map(select(. == \"bp3 code\")) | length == 1) and (.signoffs[-1] | .who == \"owner\" and (.signed | contains(\"bp3 code\")) and (.owner_words | length > 0))' context.json",
-            "git diff HEAD^ HEAD -- context.json",
-            "make check"
+            "git diff HEAD^ HEAD -- context.json", "make check"
           ],
           "done_when": "Only the two signed additions differ. Independently compare quote, scope and actual approval date to owner.1; shape lint alone is insufficient. No changed grading or craft policy. Verify against the original decision before handoff; graders check the bound policy diff and must not query live state.",
           "trace": [
@@ -421,21 +386,15 @@
         "tldr": "Parse list and show as a separate grammar without changing quest flags or node kinds.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-owner-2-record-code-signoff"
-        ],
+        "depends_on": [ "node-owner-2-record-code-signoff" ],
         "intent": "Name code in Names for top-level dispatch only. Do not extend Names.all_doors: Store.reserved_slugs would invalidate existing Quest and Map Books. Keep show local and parse a typed query.",
         "output": "src/quest/cli.ml, src/quest/names.ml, test/unit/test_main.ml",
         "acceptance": {
           "objective": "Parse list and show as a separate grammar without changing quest flags or node kinds.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Accept all four kinds and optional Q/N in either flag order. Reject bad slug, duplicate flags, missing values, stray arguments, unpaired node, unknown kinds, show --kind, read and --commit. A legacy Book with quest or node ID code still parses, --kind code still works for q and q flags are unchanged.",
           "trace": [
-            "case_code_argv",
-            "case_code_refusals",
-            "case_code_kind"
+            "case_code_argv", "case_code_refusals", "case_code_kind"
           ]
         }
       },
@@ -446,21 +405,14 @@
         "tldr": "Resolve quest and node obligations without depending on catalog matches.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-lookup-1-parse-code-queries"
-        ],
+        "depends_on": [ "node-lookup-1-parse-code-queries" ],
         "intent": "Use the merged Blueprint and Quest_spec types. Build a two-node fixture with inherited obligations, shared checks and a reused check name under another component.",
         "output": "src/quest/code_lookup.ml, test/unit/test_main.ml",
         "acceptance": {
           "objective": "Resolve quest and node obligations without depending on catalog matches.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Quest union preserves both component keys and distinct referrer and contributor sets. Node query excludes sibling-only checks; legacy acceptance survives absent facets. Distinguish two gate declarations and optional absence. Unknown node in Q fails even if present elsewhere. A dangling mandatory reference is invalid.",
-          "trace": [
-            "case_scoped_checks",
-            "case_missing_scope"
-          ]
+          "trace": [ "case_scoped_checks", "case_missing_scope" ]
         }
       },
       {
@@ -470,20 +422,15 @@
         "tldr": "List compact matches and expand any known ID without filtering required work.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-lookup-2-project-required-checks"
-        ],
+        "depends_on": [ "node-lookup-2-project-required-checks" ],
         "intent": "Use upstream select and find. Render the shared JSON contract, including separate host tool provenance, without returning executable instructions as actions.",
         "output": "src/quest/code_lookup.ml, test/unit/test_main.ml",
         "acceptance": {
           "objective": "List compact matches and expand any known ID without filtering required work.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Assert exact stable IDs, reasons, gaps and unchanged required for combined, repeated, filtered, unsupported and unrestricted requests. Show outside scope succeeds; unknown ID fails. Tool example cannot create approval. Summary omits probe text present in detail. Assert one advisory marker per response, not per row.",
           "trace": [
-            "case_lookup_relevance",
-            "case_show_outside",
+            "case_lookup_relevance", "case_show_outside",
             "case_advice_not_policy"
           ]
         }
@@ -495,21 +442,15 @@
         "tldr": "Verify complete host and catalog bindings against raw inputs before exposing any matches.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-lookup-3-explain-catalog-matches"
-        ],
+        "depends_on": [ "node-lookup-3-explain-catalog-matches" ],
         "intent": "Verify supplied bytes via existing parsers and wave-one verification in Code_lookup. Keep CLI rendering separate from caller-supplied immutable expectations. Use pure test fixtures; serialize after lookup.3 because both extend test_main.",
         "output": "src/quest/code_lookup.ml, test/unit/test_main.ml",
         "acceptance": {
           "objective": "Verify complete host and catalog bindings against raw inputs before exposing any matches.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Reject wrong repo, commit, catalog artifact, changed gate, acceptance, dropped pin or repinned threshold under stable IDs as binding drift. Reject bad version, traversal, unassessed pinned node, missing required pin, body mutation and final-newline change as invalid input. Distinguish optional metadata absence. Equal bindings give the same results across roles.",
           "trace": [
-            "case_binding_drift",
-            "case_exact_snapshot",
-            "case_wrong_book"
+            "case_binding_drift", "case_exact_snapshot", "case_wrong_book"
           ]
         }
       },
@@ -520,20 +461,15 @@
         "tldr": "Resolve one host commit and read its exact bytes without replacement refs or implicit fetches.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-binding-1-verify-lookup-inputs"
-        ],
+        "depends_on": [ "node-binding-1-verify-lookup-inputs" ],
         "intent": "Isolate the Git adapter and Book loader before public dispatch. Exercise the adapter with a recording runner in test_main; never launch processes in unit tests.",
         "output": "src/quest/code_lookup_io.ml, test/unit/test_main.ml",
         "acceptance": {
           "objective": "Keep even the first Git invocation inside the read-only boundary.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Assert cwd selection and controlled argv/environment on every call, including revision resolution. A moving simulated HEAD cannot mix commits. Preserve trailing newlines. Reject symlink modes, missing objects, timeout and overflow without parsing partial bytes.",
           "trace": [
-            "case_read_git_plan",
-            "case_raw_blob_bytes",
+            "case_read_git_plan", "case_raw_blob_bytes",
             "case_incomplete_git_reads"
           ]
         }
@@ -545,16 +481,13 @@
         "tldr": "Expose list and show only with a registered no-Make fixture proving host isolation and zero mutation.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-source-1-read-commit-blobs"
-        ],
+        "depends_on": [ "node-source-1-read-commit-blobs" ],
         "intent": "Delegate the code tail once and include local help. Add an executable fixture and seven-column code-lookup row (fixture, serial 0) covering lookup files, dependencies and test. Keep dispatch and public safety proof atomic; count host fixture data separately.",
         "output": "src/quest/main.ml, src/quest/code_lookup_io.ml, test/code-lookup.sh, test/suites.tsv",
         "acceptance": {
           "objective": "Expose list and show only with a registered no-Make fixture proving host isolation and zero mutation.",
           "prove_by": [
-            "make check",
-            "./scripts/run-suites --only code-lookup"
+            "make check", "./scripts/run-suites --only code-lookup"
           ],
           "done_when": "Run both built main.exe and bin/bp3 pointing at that build. Outside Git help succeeds and data returns E_NOT_FOUND/2. From a foreign host subdirectory with BP3_ROOT unset or misleading, both identify its SHA. Include a root ending in a space. Assert the queue demo, stable IDs and exact exits for invalid scope, unknown ID/node, partial and empty misses, outside show and stale pins. Detached old tip wins over dirty Books. A replacement ref must not change results. In a scratch promisor repo with a missing required blob, assert E_INVALID_SPEC/1, no fetch marker and unchanged object inventory. Compare git refs, status, file bytes and isolated absent/existing BP3_DB directories including WAL/SHM on success and error. Never parse SQLite. Gate marker absent. Compare list bytes with expanded details; no ceiling.",
           "trace": [
@@ -572,21 +505,16 @@
         "tldr": "Complete list and show in Bash and zsh without leaking other doors’ kinds or flags.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-binding-2-serve-code-lookup"
-        ],
+        "depends_on": [ "node-binding-2-serve-code-lookup" ],
         "intent": "Mirror the exact grammar in both shells, with local candidates only. Keep the reader verb and its flags absent.",
         "output": "completions/_bp3, completions/bp3.bash, test/completion.sh",
         "acceptance": {
           "objective": "Complete list and show in Bash and zsh without leaking other doors’ kinds or flags.",
           "prove_by": [
-            "make check",
-            "./scripts/run-suites --only completion"
+            "make check", "./scripts/run-suites --only completion"
           ],
           "done_when": "Both traces offer list/show and the four exact list kinds, suppress --node until --quest and --kind on show, exclude read/--commit and preserve existing q and log candidates. Run zsh traces, not only the Bash fallback.",
-          "trace": [
-            "test/completion.sh: Bash and zsh code traces"
-          ]
+          "trace": [ "test/completion.sh: Bash and zsh code traces" ]
         }
       }
     ]

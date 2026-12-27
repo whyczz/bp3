@@ -571,6 +571,7 @@ let case_cli_hooks_full_stdin_and_session_matrix _ =
     assert_equal `Null (Yojson.Safe.from_file (Filename.concat sess_dir "conv-QM.json") |> member "map");
     write_file_h (Filename.concat repo_real "docs/maps/demo-map/map.json")
       {|{"version":1,"id":"demo-map","status":"proposed","title":"Demo","tldr":"t","context":"c","tracks":[{"id":"t1","title":"T1"}],"quests":[]}|};
+    ignore (Grade_fixture.init_git_repo ~repo_name:"hook-fx" repo_real);
     ignore (run_cli [ "map"; "start"; "demo-map" ]);
     ignore (hook (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 map r"}}}|} repo_real));
     assert_equal "demo-map" (Yojson.Safe.from_file (Filename.concat sess_dir "conv-M1.json") |> member "map" |> to_string);

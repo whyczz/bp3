@@ -718,3 +718,45 @@ let print_verdict ~fmt ?(skip_version_check = false) v =
       ) fields
   | _, _ -> print_endline (Yojson.Safe.to_string v)
 
+
+
+let reading_bytes s =
+  if String.is_valid_utf_8 s then `String s else
+  let digits = "0123456789abcdef" in
+  let hex = String.init (2 * String.length s) (fun i ->
+      let byte = Char.code s.[i / 2] in
+      digits.[if i mod 2 = 0 then byte lsr 4 else byte land 15]) in
+  `Assoc ["encoding", `String "hex"; "hex", `String hex]
+
+let reading_packet ~repo ~quest ~node ~(revision : Store.revision_entry) ~parent
+    ~status ~patch : Yojson.Safe.t =
+  let open Node_reading in
+  let analysis = excerpts ~status patch in
+  let range r = `Assoc ["start", `Int r.start; "count", `Int r.count] in
+  let render h =
+    `Assoc (["path", reading_bytes h.path] @
+            (match h.heading with None -> [] | Some s -> ["heading_hint", reading_bytes s]) @
+            ["old_range", range h.old_range; "new_range", range h.new_range;
+             "offset", `Int h.offset; "length", `Int h.length;
+             "excerpt", reading_bytes (String.sub patch h.offset h.length);
+             "why", `String (Printf.sprintf "%d changed lines; ranked by count then patch order" h.changes)]) in
+  let signal, minutes = match analysis.changed_lines with
+    | None -> "unknown", `Null
+    | Some n -> (if n <= 4 then "low" else "substantive"), `Int (max 1 ((n+39)/40)) in
+  let strings xs = `List (List.map reading_bytes xs) in
+  let commit = revision.rev_commit in
+  `Assoc [
+    "ok", `Bool true; "repo", reading_bytes repo;
+    "key_hunks", `List (List.map render analysis.key_hunks);
+    "quest", `String quest; "node", `String node;
+    "cycle", `Int revision.rev_cycle; "commit", `String commit;
+    "first_parent", `String (Option.value ~default:"root" parent);
+    "reported_intent", reading_bytes revision.rev_reason;
+    "concepts", strings analysis.concepts;
+    "metadata_only", `Bool (patch <> "" && analysis.changed_lines = Some 0);
+    "signal", `String signal;
+    "changed_lines", (match analysis.changed_lines with Some n -> `Int n | None -> `Null);
+    "rough_minutes", minutes; "heuristic", `String "max(1, ceil(changed_lines / 40))";
+    "full_diff_ref", strings ["bp3"; "code"; "read"; quest; node; "--commit"; commit];
+    "full_diff", reading_bytes patch
+  ]

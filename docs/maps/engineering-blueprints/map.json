@@ -1,15 +1,13 @@
 {
   "version": 1,
   "id": "engineering-blueprints",
-  "status": "proposed",
+  "status": "landed",
   "lifecycle": "alpha",
   "title": "Engineering blueprints: small changes, independent proof",
   "tldr": "Let writers and graders pull from one engineering catalog. Keep each change readable, challenge it independently and verify the assembled result.",
   "context": "bp3 owns reusable engineering practice. Products own domain semantics, signed technology choices, fixtures and verification commands. No required Makefile, background agent, second grading engine or automatic prompt expansion. This map plans bp3 only; no external skill migration or product rollout.",
   "refs": [
-    "context.json",
-    "backpack.json",
-    "skills/induct-quest/SKILL.md",
+    "context.json", "backpack.json", "skills/induct-quest/SKILL.md",
     "skills/induct-map/SKILL.md",
     "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
   ],
@@ -48,16 +46,10 @@
         "mode": "full",
         "summary": "Reuse typed Quest chapters, pure Chapter findings, digest-bound briefs, detached grade desks, ledger revisions and the map wave/release path. The frozen parallel-writer sketch is precedent, not a prerequisite. Recheck active map and owner-approval work when framing shared files.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/quest/quest_spec.ml",
-          "src/quest/brief.ml",
-          "src/quest/main.ml",
-          "src/map/quest_map.ml",
-          "src/map/quest_map_io.ml",
-          "src/map/map_release_io.ml",
-          "skills/induct-quest/SKILL.md",
-          "skills/induct-map/SKILL.md",
+          "backpack.json", "context.json", "src/quest/quest_spec.ml",
+          "src/quest/brief.ml", "src/quest/main.ml", "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml", "src/map/map_release_io.ml",
+          "skills/induct-quest/SKILL.md", "skills/induct-map/SKILL.md",
           "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
         ],
         "sota_refs": [
@@ -249,8 +241,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
+        "context.json#chapters.rules", "context.json#chapters.grading",
         "context.json#chapters.craft"
       ]
     }
@@ -287,8 +278,7 @@
       "depends_on": [],
       "owns": [
         "src/quest/engineering_catalog.ml",
-        "test/unit/test_engineering_catalog.ml",
-        "test/unit/dune"
+        "test/unit/test_engineering_catalog.ml", "test/unit/dune"
       ],
       "manual": false
     },
@@ -299,17 +289,11 @@
       "summary": "Bind reviewed design snapshots to existing Books. Add independent resource risk and an explicit readability step in decomposition. Check a changed budget under the same ID, missing pins, two separable responsibilities and a justified atomic exception.",
       "depends_on": [],
       "owns": [
-        "src/quest/quest_spec.ml",
-        "src/quest/blueprint.ml",
-        "src/quest/chapter.ml",
-        "src/quest/pass.ml",
-        "skills/quest/SKILL.md",
-        "skills/red-ink/SKILL.md",
-        "test/unit/test_quest_spec.ml",
-        "test/unit/test_chapter.ml",
-        "test/unit/test_pass.ml",
-        "test/pass.sh",
-        "test/red-ink.sh"
+        "src/quest/quest_spec.ml", "src/quest/blueprint.ml",
+        "src/quest/chapter.ml", "src/quest/pass.ml", "skills/quest/SKILL.md",
+        "skills/red-ink/SKILL.md", "test/unit/test_quest_spec.ml",
+        "test/unit/test_chapter.ml", "test/unit/test_pass.ml",
+        "test/pass.sh", "test/red-ink.sh"
       ],
       "manual": false
     },
@@ -318,24 +302,13 @@
       "label": "2.1",
       "track": "practice",
       "summary": "Owner step: teach and sign the proposed bp3 code surface first. Ship read-only list/show over catalog and bound repo context. Prove no-Make host, scoped and unrestricted queries, explicit misses, stale inputs and zero state changes.",
-      "depends_on": [
-        "engineering-catalog",
-        "readable-blueprints"
-      ],
+      "depends_on": [ "engineering-catalog", "readable-blueprints" ],
       "owns": [
-        "context.json",
-        "src/quest/main.ml",
-        "src/quest/cli.ml",
-        "src/quest/names.ml",
-        "src/quest/code_lookup.ml",
-        "src/quest/code_lookup_io.ml",
-        "completions/_bp3",
-        "completions/bp3.bash",
-        "test/completion.sh",
-        "test/code-lookup.sh",
-        "test/suites.tsv",
-        "test/unit/test_main.ml",
-        "README.md"
+        "context.json", "src/quest/main.ml", "src/quest/cli.ml",
+        "src/quest/names.ml", "src/quest/code_lookup.ml",
+        "src/quest/code_lookup_io.ml", "completions/_bp3",
+        "completions/bp3.bash", "test/completion.sh", "test/code-lookup.sh",
+        "test/suites.tsv", "test/unit/test_main.ml", "README.md"
       ],
       "manual": true
     },
@@ -344,14 +317,10 @@
       "label": "2.2",
       "track": "proof",
       "summary": "Resolve workload obligations from pinned checks only and evaluate raw evidence against pinned checks. Prove cold versus warm, resource amplification, mixed load and recovery; distinguish missing, noisy, failing and passing results.",
-      "depends_on": [
-        "readable-blueprints"
-      ],
+      "depends_on": [ "readable-blueprints" ],
       "owns": [
-        "src/quest/workload.ml",
-        "src/quest/workload_evidence.ml",
-        "test/unit/test_workload.ml",
-        "test/unit/dune"
+        "src/quest/workload.ml", "src/quest/workload_evidence.ml",
+        "test/unit/test_workload.ml", "test/unit/dune"
       ],
       "manual": false
     },
@@ -360,20 +329,13 @@
       "label": "3.1",
       "track": "design",
       "summary": "Deliver bp3 code read and the optional reader skill. Build a read-only node reading packet from existing revisions and actual git changes. Show key hunks first, then the complete diff. Exercise retries, deletions, unavailable symbols and low-signal work without pausing execution.",
-      "depends_on": [
-        "code-lookup"
-      ],
+      "depends_on": [ "code-lookup" ],
       "owns": [
-        "src/quest/node_reading.ml",
-        "src/quest/node_reading_io.ml",
-        "src/quest/render.ml",
-        "test/unit/test_render.ml",
-        "src/quest/code_lookup.ml",
-        "src/quest/code_lookup_io.ml",
-        "skills/code-reader/SKILL.md",
-        "src/skills/skills.ml",
-        "test/code-lookup.sh",
-        "test/unit/test_skills.ml"
+        "src/quest/node_reading.ml", "src/quest/node_reading_io.ml",
+        "src/quest/render.ml", "test/unit/test_render.ml",
+        "src/quest/code_lookup.ml", "src/quest/code_lookup_io.ml",
+        "skills/code-reader/SKILL.md", "src/skills/skills.ml",
+        "test/code-lookup.sh", "test/unit/test_skills.ml"
       ],
       "manual": false
     },
@@ -382,14 +344,10 @@
       "label": "3.2",
       "track": "practice",
       "summary": "Delegate a scoped node in an existing quest desk. Prove actual isolation, author-context transfer, honest fallback, and coordinator-only handoff. Use the catalog without injecting a handbook.",
-      "depends_on": [
-        "code-lookup"
-      ],
+      "depends_on": [ "code-lookup" ],
       "owns": [
-        "extensions/bp3/subagent.ts",
-        "extensions/bp3/test/subagent.test.ts",
-        "test/pi-ext.sh",
-        "skills/induct/SKILL.md"
+        "extensions/bp3/subagent.ts", "extensions/bp3/test/subagent.test.ts",
+        "test/pi-ext.sh", "skills/induct/SKILL.md"
       ],
       "manual": false
     },
@@ -398,40 +356,19 @@
       "label": "3.3",
       "track": "proof",
       "summary": "Give each independent grader the whole catalog and require a role-appropriate challenge before aggregate cast. Bind role results and workload evidence to the actual attempt. Refuse missing, duplicate, stale and unverifiable proof while preserving legitimate clean verdicts. Inventory grade callers, migrate successful fixtures and test bypasses.",
-      "depends_on": [
-        "code-lookup",
-        "workload-proof"
-      ],
+      "depends_on": [ "code-lookup", "workload-proof" ],
       "owns": [
-        "src/quest/brief.ml",
-        "src/quest/main.ml",
-        "src/quest/store.ml",
-        "src/quest/store_db.ml",
-        "src/quest/grade_evidence.ml",
-        "skills/induct-quest/SKILL.md",
-        "test/unit/test_brief.ml",
-        "test/unit/test_store.ml",
-        "test/skills.sh",
-        "test/g.sh",
-        "test/receipt.sh",
-        "src/quest/cli.ml",
-        "src/quest/worktree.ml",
-        "skills/using-bp3/SKILL.md",
-        "skills/warden/SKILL.md",
-        "test/grade-evidence.sh",
-        "test/suites.tsv",
-        "test/agy-statusline.sh",
-        "test/blocked.sh",
-        "test/completion.sh",
-        "test/diagram.sh",
-        "test/metrics.sh",
-        "test/pi-metrics.sh",
-        "test/ready.sh",
-        "test/sqlite-engine-e2e.sh",
-        "test/warden.sh",
-        "test/worktree.sh",
-        "test/pass.sh",
-        "test/config.sh",
+        "src/quest/brief.ml", "src/quest/main.ml", "src/quest/store.ml",
+        "src/quest/store_db.ml", "src/quest/grade_evidence.ml",
+        "skills/induct-quest/SKILL.md", "test/unit/test_brief.ml",
+        "test/unit/test_store.ml", "test/skills.sh", "test/g.sh",
+        "test/receipt.sh", "src/quest/cli.ml", "src/quest/worktree.ml",
+        "skills/using-bp3/SKILL.md", "skills/warden/SKILL.md",
+        "test/grade-evidence.sh", "test/suites.tsv",
+        "test/agy-statusline.sh", "test/blocked.sh", "test/completion.sh",
+        "test/diagram.sh", "test/metrics.sh", "test/pi-metrics.sh",
+        "test/ready.sh", "test/sqlite-engine-e2e.sh", "test/warden.sh",
+        "test/worktree.sh", "test/pass.sh", "test/config.sh",
         "test/release-door.sh"
       ],
       "manual": false
@@ -441,28 +378,15 @@
       "label": "4.1",
       "track": "integration",
       "summary": "Verify terminal eligibility and combined workloads. Require the cold adversarial check last, then offer an optional walkthrough of that exact revision. Test no reader, questions without a hold, explicit pause, blocking defects despite human LGTM, and fresh review after fixes. Reject missing contributors, stale tips and duplicate dispatch.",
-      "depends_on": [
-        "node-reader",
-        "scoped-writers",
-        "grader-diligence"
-      ],
+      "depends_on": [ "node-reader", "scoped-writers", "grader-diligence" ],
       "owns": [
-        "src/map/quest_map.ml",
-        "src/map/quest_map_io.ml",
-        "src/map/map_store.ml",
-        "src/map/map_release_io.ml",
-        "skills/induct-map/SKILL.md",
-        "skills/induct-human-in-loop/SKILL.md",
-        "test/map.sh",
-        "test/release-door.sh",
-        "test/unit/test_map.ml",
-        "test/engineering-flow.sh",
-        "test/suites.tsv",
-        "src/quest/main.ml",
-        "src/quest/worktree.ml",
-        "src/quest/release_io.ml",
-        "test/worktree.sh",
-        "test/release-sync.sh"
+        "src/map/quest_map.ml", "src/map/quest_map_io.ml",
+        "src/map/map_store.ml", "src/map/map_release_io.ml",
+        "skills/induct-map/SKILL.md", "skills/induct-human-in-loop/SKILL.md",
+        "test/map.sh", "test/release-door.sh", "test/unit/test_map.ml",
+        "test/engineering-flow.sh", "test/suites.tsv", "src/quest/main.ml",
+        "src/quest/worktree.ml", "src/quest/release_io.ml",
+        "test/worktree.sh", "test/release-sync.sh"
       ],
       "manual": false
     }

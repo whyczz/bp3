@@ -230,6 +230,331 @@ let case_select_pending_approval_handles_zero_one_and_many _ =
       assert_equal 2 (List.length cands)
   | Ok _ -> assert_failure "expected E_CONFLICT on 2 pending"
 
+let case_code_argv _ =
+  let open Cli in
+  let open Engineering_catalog in
+  assert_equal (Ok { scope = All; action = List None }) (parse_code [ "list" ]);
+  List.iter (fun (k, kind) ->
+    let expected = Ok { scope = Node ("queue", "n"); action = List (Some kind) } in
+    assert_equal expected (parse_code [ "list"; "--quest"; "queue"; "--node"; "n"; "--kind"; k ]);
+    assert_equal expected (parse_code [ "list"; "--kind"; k; "--node"; "n"; "--quest"; "queue" ]))
+    [ "coding", Coding; "testing", Testing; "profiling", Profiling; "reference", Reference ];
+  assert_equal (Ok { scope = Quest "code"; action = Show "cli-exits" })
+    (parse_code [ "show"; "cli-exits"; "--quest"; "code" ])
+
+let case_code_refusals _ =
+  List.iter (fun args ->
+    match Cli.parse_code args with
+    | Error e -> assert_equal ("E_USAGE", 2) (e.ce_code, e.ce_exit)
+    | Ok _ -> assert_failure (String.concat " " args))
+    [ []; ["read"]; ["list"; "extra"]; ["show"]; ["show"; "../a"]; ["show"; "a"; "--kind"; "coding"];
+      ["list"; "--node"; "n"]; ["list"; "--quest"; ".."]; ["list"; "--kind"; "code"];
+      ["list"; "--quest"]; ["list"; "--kind"]; ["show"; "a"; "--node"];
+      ["list"; "--quest"; "q1"; "--quest"; "q2"]; ["list"; "--kind"; "testing"; "--kind"; "testing"];
+      ["show"; "a"; "--quest"; "x"; "--node"; "n"; "--node"; "n"]; ["list"; "--commit"; "x"] ]
+
+let legacy_book = {|{"version":1,"quest":"code","title":"Legacy","tldr":"Example","bump":"none",
+  "chapters":{"nodes":[{"id":"code","title":"Build","kind":"code","intent":"Run","output":"Result",
+    "acceptance":{"objective":"Check","prove_by":["legacy-test"],"done_when":"green"}}]}}|}
+
+let case_code_kind _ =
+  assert_equal "code" Names.door_code;
+  assert_bool "legacy slugs" (Result.is_ok (Quest_spec.parse_string legacy_book));
+  assert_equal (Some "code") (Cli.parse_flags ["--kind"; "code"]).kind;
+  assert_equal "E_USAGE" (code (fun () -> Cli.parse_flags ["--quest"; "code"]))
+
+let parsed = function Ok x -> x | Error es -> assert_failure (String.concat "; " es)
+let lookup_ok = function Ok x -> x | Error e -> assert_failure (Yojson.Safe.to_string e.Gitx.ce_facts)
+let refused expected = function
+  | Error e -> assert_equal expected e.Gitx.ce_code
+  | Ok _ -> assert_failure ("expected " ^ expected)
+
+let lookup_commit = String.make 40 'c'
+let lookup_context =
+  Option.get (Context_spec.default_for_domains ~repo:"host" ~today:"2026-12-19" [Backpack.Llm_tool])
+let lookup_manifest = match Backpack.parse
+  {|{"version":1,"repo":"host","lifecycle":"alpha","execution":{"gate":"host-test"}}|} with
+  | Ok m -> m | Error e -> failwith e
+
+let lookup_snapshot ?(version=1) ?(limit=100) () =
+  let scan = Printf.sprintf {|{"id":"scan","direction":"at_most","limit":%d,"max_spread":0,"repeats":2,
+    "workload":{"operation":"read","phase":"mixed","fixture":"%s","environment":"%s",
+      "load":{"volume":5,"concurrency":2,"mix":[{"operation":"read","weight":80},{"operation":"write","weight":20}]}},
+    "metric":{"name":"logical_scans","comparison":"absolute"},
+    "contributors":[{"quest":"queue","node":"first"}]}|} limit (String.make 64 'a') (String.make 64 'b') in
+  Printf.sprintf {|{"version":%d,"components":[
+    {"id":"front","facets":["cli","missing"],"checks":[%s]},
+    {"id":"back","facets":["ocaml","cli"],"checks":[%s]}]}|} version scan scan
+
+let lookup_book ?(version=1) ?(check="scan") bytes =
+  Printf.sprintf {|{"version":1,"quest":"queue","title":"Demo","tldr":"Queue","bump":"none",
+    "chapters":{"design":{"correctness_radius":"low","perf_radius":"high","blueprint":{
+      "pin":{"path":"blueprints/blueprint.v%d.json","sha256":"%s"},
+      "checks":[{"component":"front","check":"%s"}]}},
+    "nodes":[{"id":"first","title":"Query","intent":"Read","output":"Row",
+      "acceptance":{"objective":"Bound","prove_by":["probe"],"done_when":"ok"}},
+      {"id":"second","title":"Write","intent":"Write","output":"Row",
+      "chapters":{"design":{"blueprint":{"checks":[{"component":"back","check":"scan"}]}}},
+      "acceptance":{"objective":"Bound","prove_by":["measure"],"done_when":"ok"}}]}}|}
+    version (Blueprint.sha256 bytes) check
+
+let lookup_blob ?(version=1) bytes =
+  {Blueprint.revision=lookup_commit; mode="100644"; bytes;
+   repo_path=Printf.sprintf "docs/quests/queue/blueprints/blueprint.v%d.json" version}
+
+let lookup_host ?(check="scan") () =
+  let bytes = lookup_snapshot () in
+  let spec = parsed (Quest_spec.parse_string (lookup_book ~check bytes)) in
+  Result.map (fun book -> {Code_lookup.manifest=lookup_manifest; context=lookup_context;
+    commit=lookup_commit; book=Some book})
+    (Code_lookup.resolve_book ~quest:"queue" ~commit:lookup_commit ~blob:(Some (lookup_blob bytes)) spec)
+
+let case_scoped_checks _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  let required scope = (lookup_ok (Code_lookup.project host scope)).required in
+  let all = required (Cli.Quest "queue") in
+  assert_equal (`String "host-test") (member "execution.gate" all);
+  assert_equal (`String (Option.get lookup_context.grading).gc_gate_command) (member "grading.gate" all);
+  let checks j = member "checks" j |> to_list in
+  assert_equal ["back","scan";"front","scan"] (List.map (fun c ->
+    member "component" c |> to_string, member "check" c |> to_string) (checks all));
+  let first = List.nth (checks all) 1 in
+  assert_equal (Code_lookup.strings ["first";"second"]) (member "referrers" first);
+  assert_equal ["first"] (member "contributors" first |> to_list |> List.map (fun j -> member "node" j |> to_string));
+  assert_equal (`String lookup_commit) (first |> member "definition" |> member "commit");
+  let one = required (Cli.Node ("queue","first")) in
+  assert_equal 1 (List.length (checks one));
+  assert_equal (Code_lookup.strings ["first"]) (List.hd (checks one) |> member "referrers");
+  assert_equal 1 (List.length (member "acceptance" one |> to_list))
+
+let case_missing_scope _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  refused "E_NOT_FOUND" (Code_lookup.project host (Cli.Node ("queue","code")));
+  refused "E_INVALID_SPEC" (lookup_host ~check:"absent" ());
+  let book = lookup_ok (Code_lookup.resolve_book ~quest:"code" ~commit:lookup_commit ~blob:None
+    (parsed (Quest_spec.parse_string legacy_book))) in
+  let legacy = {host with book=Some book; manifest={host.manifest with execution_gate=None};
+    context={host.context with grading=None}} in
+  let p = lookup_ok (Code_lookup.project legacy (Cli.Quest "code")) in
+  assert_equal [] (List.hd p.components).facets;
+  assert_equal (Code_lookup.strings ["legacy-test"])
+    (p.required |> member "acceptance" |> to_list |> List.hd |> member "prove_by");
+  List.iter (fun k -> assert_equal (`String "undeclared") (member k p.required))
+    ["execution.gate";"grading.gate"]
+
+let lookup_catalog = match Engineering_catalog.(build builtins) with
+  | Ok c -> c | Error msg -> failwith msg
+
+let lookup_answer host scope action =
+  Code_lookup.answer ~catalog:lookup_catalog host {Cli.scope; action} |> lookup_ok
+
+let case_lookup_relevance _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  let list scope kind = lookup_answer host scope (Cli.List kind) in
+  let rows j = member "entries" j |> to_list in
+  let ids j = List.map (fun r -> member "id" r |> to_string) (rows j) in
+  let all = list Cli.All None and q = Cli.Quest "queue" in
+  let expected = ["cli-exits";"cli-layout";"cli-limit";"cli-scan";
+                  "ocaml-alloc";"ocaml-decode";"ocaml-layout";"ocaml-names"] in
+  assert_equal expected (ids all);
+  assert_equal (`String "unrestricted") (member "scope" all);
+  assert_equal (`List []) (member "gaps" all);
+  let combined = list q None and filtered = list q (Some Engineering_catalog.Testing) in
+  assert_equal expected (ids combined);
+  assert_equal ["cli-exits";"ocaml-decode"] (ids filtered);
+  let reason component nodes facet = `Assoc ["component",`String component;
+    "nodes",Code_lookup.strings nodes; "facet",`String facet] in
+  let front = reason "front" ["first";"second"] in
+  assert_equal (`List [reason "back" ["second"] "cli";front "cli"])
+    (List.hd (rows filtered) |> member "relevance");
+  assert_equal (`List [front "missing"]) (member "gaps" combined);
+  assert_equal (member "required" combined) (member "required" filtered);
+  assert_equal (member "gaps" combined) (member "gaps" filtered);
+  assert_equal ["cli-exits"] (ids (list (Cli.Node ("queue","first")) (Some Testing)));
+  let book = lookup_ok (Code_lookup.resolve_book ~quest:"code" ~commit:lookup_commit ~blob:None
+    (parsed (Quest_spec.parse_string legacy_book))) in
+  let empty = lookup_answer {host with book=Some book} (Cli.Quest "code") (Cli.List None) in
+  assert_equal [] (ids empty);
+  assert_equal (`List [`Assoc ["component",`Null; "nodes",Code_lookup.strings ["code"]; "facet",`Null]])
+    (member "gaps" empty)
+
+let case_show_outside _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) and scope = Cli.Node ("queue","first") in
+  let listed = lookup_answer host scope (Cli.List None) in
+  let detail = lookup_answer host scope (Cli.Show "ocaml-layout") in
+  let entry = member "entry" detail in
+  assert_equal (`String "outside_scope") (member "relevance" entry);
+  assert_equal (member "required" listed) (member "required" detail);
+  assert_equal (member "gaps" listed) (member "gaps" detail);
+  assert_bool "detail" (member "probe" entry |> to_string <> "");
+  refused "E_NOT_FOUND" (Code_lookup.answer ~catalog:lookup_catalog host {scope;action=Show "absent"})
+
+let case_advice_not_policy _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  let host = {host with manifest={host.manifest with uses_tools=["example"]}} in
+  let listed = lookup_answer host Cli.All (Cli.List None) in
+  let detail = lookup_answer host Cli.All (Cli.Show "cli-exits") in
+  let entry = member "entry" detail in
+  assert_equal (`Assoc ["source",`String "backpack.json";"uses_tools",Code_lookup.strings ["example"]])
+    (member "host_tools" entry);
+  assert_equal (member "required" listed) (member "required" detail);
+  let rec count = function
+    | `Assoc pairs -> List.fold_left (fun n (k,v) -> n + Bool.to_int (k="authority") + count v) 0 pairs
+    | `List xs -> List.fold_left (fun n v -> n + count v) 0 xs
+    | _ -> 0 in
+  List.iter (fun j ->
+    assert_equal 1 (count j);
+    assert_equal (`String "advisory") (member "authority" j);
+    assert_equal `Null (member "approved" j)) [listed;detail;];
+  assert_equal `Null (member "approved" entry);
+  assert_equal `Null (member "entries" listed |> to_list |> List.hd |> member "probe")
+
+let raw_manifest = {|{"version":1,"repo":"host","lifecycle":"alpha","execution":{"gate":"host-test"}}|}
+let raw_context = Context_spec.to_json lookup_context |> Yojson.Safe.to_string
+let replace_lookup from into s = Str.global_replace (Str.regexp_string from) into s
+
+let observed ?(manifest=raw_manifest) ?(context=raw_context) ?(commit=lookup_commit)
+    ?(quest="queue") ~blob bytes =
+  let open Syntax.Result_syntax in
+  let* host = Code_lookup.parse_host ~commit ~manifest ~context in
+  let* spec = Code_lookup.parse_book host ~quest bytes in
+  Code_lookup.attach host ~quest ~blob spec
+
+let without_lookup_field key text =
+  let rec drop = function
+    | `Assoc xs -> `Assoc (xs |> List.filter_map (fun (k,v) ->
+        if k = key then None else Some (k, drop v)))
+    | `List xs -> `List (List.map drop xs)
+    | v -> v in
+  Yojson.Safe.from_string text |> drop |> Yojson.Safe.to_string
+
+let case_binding_drift _ =
+  let bytes = lookup_snapshot () in
+  let book = lookup_book bytes and blob = Some (lookup_blob bytes) in
+  let approved = lookup_ok (observed ~blob book) in
+  let digest = String.make 64 'a' in
+  let expected = {Code_lookup.approved; artifact_sha256=digest; version=Gitx.bp3_version;
+                  packs=Engineering_catalog.inventory lookup_catalog} in
+  let query = {Cli.scope=Node ("queue","first");action=List None} in
+  let bound ?(expected=expected) ?(artifact_sha256=digest) host =
+    Code_lookup.bound_answer ~expected ~catalog:lookup_catalog ~artifact_sha256 host query in
+  assert_equal (Code_lookup.answer ~catalog:lookup_catalog approved query) (bound approved);
+  let drift = refused "E_COMMIT_MISMATCH" in
+  let literal = lookup_ok (observed ~manifest:(replace_lookup "host-test" "undeclared" raw_manifest)
+    ~blob book) in
+  let absent = lookup_ok (observed ~manifest:(without_lookup_field "execution" raw_manifest) ~blob book) in
+  drift (bound ~expected:{expected with approved=literal} absent);
+  drift (bound ~artifact_sha256:(String.make 64 'b') approved);
+  drift (bound ~expected:{expected with packs=["cli",1]} approved);
+  drift (bound ~expected:{expected with version="other"} approved);
+  drift (bound ~expected:{expected with approved={approved with commit=String.make 40 'd'}} approved);
+  let other = replace_lookup {|"host"|} {|"other"|} in
+  drift (bound (lookup_ok (observed ~manifest:(other raw_manifest) ~context:(other raw_context) ~blob book)));
+  drift (bound (lookup_ok (observed ~manifest:(replace_lookup "host-test" "skip" raw_manifest) ~blob book)));
+  List.iter (fun (a,b) -> drift (bound (lookup_ok (observed ~blob (replace_lookup a b book)))))
+    ["measure","skip"; "high","low"; "back","front"];
+  let next = lookup_snapshot ~version:2 ~limit:101 () in
+  drift (bound (lookup_ok (observed ~blob:(Some (lookup_blob ~version:2 next)) (lookup_book ~version:2 next))));
+  let dropped = without_lookup_field "blueprint" book in
+  drift (bound (lookup_ok (observed ~blob:None dropped)));
+  let rules = lookup_context.rules in
+  let changed = {lookup_context with rules={rules with rc_surfaces_cli=["other"]}} in
+  drift (bound (lookup_ok (observed ~context:(Context_spec.to_json changed |> Yojson.Safe.to_string) ~blob book)))
+
+let case_exact_snapshot _ =
+  let bytes = lookup_snapshot () in
+  let book = lookup_book bytes and blob = Some (lookup_blob bytes) in
+  let invalid = refused "E_INVALID_SPEC" in
+  invalid (observed ~blob:None book);
+  invalid (observed ~blob:None (without_lookup_field "pin" book));
+  List.iter (fun changed -> invalid (observed ~blob:(Some (lookup_blob changed)) book))
+    [bytes ^ "\n";lookup_snapshot ~limit:101 ()];
+  let wrong = lookup_snapshot ~version:2 () in
+  invalid (observed ~blob:(Some (lookup_blob wrong)) (lookup_book wrong));
+  List.iter (fun (a,b) -> invalid (observed ~blob (replace_lookup a b book)))
+    ["blueprints/","../"; {|"perf_radius":"high",|},""; {|"pin":|},{|"unknown":|}];
+  let legacy = lookup_ok (observed ~quest:"code" ~blob:None legacy_book) in
+  assert_equal Blueprint.Unpinned (Option.get legacy.book).binding
+
+let case_wrong_book _ =
+  let bytes = lookup_snapshot () in
+  let book = lookup_book bytes and blob = Some (lookup_blob bytes) in
+  let invalid = refused "E_INVALID_SPEC" in
+  invalid (observed ~quest:"elsewhere" ~blob book);
+  invalid (observed ~blob (replace_lookup {|"quest":|} {|"home_repo":"elsewhere","quest":|} book));
+  invalid (observed ~context:(replace_lookup {|"host"|} {|"other"|} raw_context) ~blob book);
+  invalid (observed ~manifest:"{}" ~blob book)
+
+let git_ok bytes = `Ok (0, bytes, "ignored diagnostic")
+let tree_record mode oid path bytes =
+  Printf.sprintf "%s blob %s %7d\t%s\000" mode oid (String.length bytes) path
+
+let case_read_git_plan _ =
+  let cwd = "/caller/sub" and root = "/caller " in
+  let snapshot = lookup_snapshot () ^ "\n" in
+  let files = ["backpack.json", raw_manifest; "context.json", raw_context;
+               "docs/quests/queue/quest.json", lookup_book snapshot;
+               (lookup_blob snapshot).repo_path, snapshot] in
+  let plan = [(cwd, ["rev-parse";"--show-toplevel"], root ^ "\n");
+              (root, ["rev-parse";"--verify";"HEAD^{commit}"], lookup_commit ^ "\n")]
+    @ (files |> List.mapi (fun i (path,bytes) ->
+        let oid = String.make 40 (Char.chr (49+i)) in
+        [root, ["ls-tree";"-z";"-l";lookup_commit;"--";path], tree_record "100644" oid path bytes;
+         root, ["cat-file";"blob";oid], bytes]) |> List.concat) in
+  let ambient = ["GIT_DIR";"GIT_WORK_TREE";"GIT_COMMON_DIR";"GIT_INDEX_FILE";
+                 "GIT_OBJECT_DIRECTORY";"GIT_ALTERNATE_OBJECT_DIRECTORIES";
+                 "GIT_TRACE";"GIT_TRACE_PACKET";"GIT_TRACE2";"GIT_TRACE2_EVENT"] in
+  let env = List.map (fun k -> k ^ "=/host/trace") ambient |> Array.of_list in
+  let pending = ref plan in
+  let run ~overrides ~unset_keys ~stderr_mode ~cap_mode ~timeout_s argv =
+    assert_equal `Separate stderr_mode;
+    assert_bool "bounded" (timeout_s > 0. && match cap_mode with `Abort n -> n > 0);
+    List.iter (fun pair -> assert_bool (fst pair) (List.mem pair overrides))
+      ["GIT_NO_REPLACE_OBJECTS","1";"GIT_NO_LAZY_FETCH","1";"GIT_OPTIONAL_LOCKS","0";
+       "GIT_TRACE2","0";"GIT_TRACE2_EVENT","0";"GIT_TRACE2_PERF","0"];
+    List.iter (fun k -> assert_bool k (List.mem k unset_keys)) ambient;
+    match !pending with
+    | [] -> assert_failure "extra Git invocation"
+    | (dir,args,bytes)::rest ->
+        pending := rest;
+        assert_equal ("git"::"--no-lazy-fetch"::"-C"::dir::args) argv;
+        git_ok bytes in
+  let host = lookup_ok (Code_lookup_io.load ~env ~run ~cwd (Cli.Quest "queue")) in
+  assert_equal [] !pending;
+  assert_equal lookup_commit host.commit;
+  assert_equal (observed ~blob:(Some (lookup_blob snapshot)) (lookup_book snapshot)) (Ok host)
+
+let read_fixture entry outcome =
+  let run ~overrides:_ ~unset_keys:_ ~stderr_mode:_ ~cap_mode:_ ~timeout_s:_ = function
+    | _::_::_::_::"ls-tree"::_ -> entry
+    | _::_::_::_::"cat-file"::_ -> outcome
+    | _ -> assert_failure "unexpected Git invocation" in
+  Code_lookup_io.read_blob ~env:[||] ~run ~root:"/host" ~commit:lookup_commit "context.json"
+
+let fixture_entry mode bytes = tree_record mode (String.make 40 'a') "context.json" bytes
+
+let case_raw_blob_bytes _ =
+  let bytes = "  value\000\r\n\n" in
+  let b = lookup_ok (read_fixture (git_ok (fixture_entry "100755" bytes)) (git_ok bytes)) in
+  assert_equal bytes b.bytes;
+  assert_equal "100755" b.mode
+
+let case_incomplete_git_reads _ =
+  let bytes = raw_context in
+  let entry = fixture_entry "100644" bytes in
+  let reject = refused "E_INVALID_SPEC" in
+  List.iter (fun outcome ->
+    reject (read_fixture outcome (git_ok bytes));
+    reject (read_fixture (git_ok entry) outcome))
+    [`Timeout;`Overflow 10;`Ok (128,bytes,"missing");`Io_err "failed"];
+  List.iter (fun raw -> reject (read_fixture (git_ok raw) (git_ok bytes)))
+    ["";fixture_entry "120000" bytes;String.sub entry 0 (String.length entry - 1);entry ^ entry];
+  reject (read_fixture (git_ok (fixture_entry "100644" (bytes ^ "\n"))) (git_ok bytes))
 let case_bp3_cli_run_captured_in_process _ =
   let orig_cwd = Sys.getcwd () in
   (* --version and -h run in-process with exact exit codes and stdout *)
@@ -475,8 +800,12 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
   g_with_tmp "bp3-g-unit2" (fun work ->
       let repo = Filename.concat work "repo" in
       let db = Filename.concat work "bp3.sqlite" in
-      g_mk_stub_repo ~self:true repo;
-      g_write (Filename.concat repo "backpack.json") {|{"version":1,"repo":"g-fx","lifecycle":"alpha","execution":{"gate":"true"}}|};
+      ignore (Grade_fixture.init_git_repo ~repo_name:"g-fx" ~gate:"true" repo);
+      g_mkdir_p (Filename.concat repo "src/quest");
+      g_mkdir_p (Filename.concat repo "bin");
+      g_write (Filename.concat repo "src/quest/main.ml") "";
+      g_write (Filename.concat repo "bin/bp3") "";
+      ignore (Grade_fixture.git_commit_all repo "self markers");
       let run ?(extra = []) ?(cwd = repo) argv =
         Bp3_cli.run_captured ~cwd
           ~env:(extra @ [ ("BP3_ROOT", repo); ("BP3_DB", db); ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model") ])
@@ -491,6 +820,7 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
       assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "--file"; top_nodes ]).stdout);
       let good_spec = Filename.concat repo "docs/quests/qc-demo/quest.json" in
       g_write good_spec {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Valid quest book.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"Validate canonical quest check.","kind":"human-actor","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      ignore (Grade_fixture.git_commit_all repo "add qc-demo quest.json");
       assert_equal 2 (run [ "q"; "c"; "--file"; good_spec; "--scaffold" ]).exit_code;
       assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "wrong-slug"; "--file"; good_spec ]).stdout);
       assert_equal 0 (run [ "q"; "c"; "--file"; good_spec ]).exit_code;
@@ -524,7 +854,8 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
       assert_equal 2 (run [ "q"; "qc-demo"; "n"; "node-qc-1-check"; "e"; "block"; "--expect-seq"; "1"; "--reason"; "bad" ]).exit_code;
       assert_equal ~printer:Fun.id "E_STALE_WORLD"
         (g_err_code (run ~extra:[ ("BP3_DECIDER", "human") ] [ "q"; "approve"; "--expect-seq"; "99"; "--reason"; "stale" ]).stdout);
-      assert_equal 0 (run [ "q"; "qc-demo"; "c"; "g-two"; "--kind"; "human-gate" ]).exit_code;
+      assert_equal 0 (run [ "q"; "c"; "g-adhoc" ]).exit_code;
+      assert_equal 0 (run [ "q"; "g-adhoc"; "c"; "g-two"; "--kind"; "human-gate" ]).exit_code;
       let r_conf = run [ "q"; "approve"; "--show" ] in
       assert_equal 1 r_conf.exit_code;
       assert_equal ~printer:Fun.id "E_CONFLICT" (g_err_code r_conf.stdout);
@@ -559,17 +890,17 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
       (* Version guard (99.0.0 -> E_VERSION_AHEAD on all write forms; reads warn; --fast skips warning) *)
       g_exec_sql db
         "INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
-         SELECT repo_id,'qc-demo','g-two',9,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'v99','t','t','agent','99.0.0','',NULL,'{}' FROM nodes WHERE quest='qc-demo' AND node='g-two';";
+         SELECT repo_id,'g-adhoc','g-two',9,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'v99','t','t','agent','99.0.0','',NULL,'{}' FROM nodes WHERE quest='g-adhoc' AND node='g-two';";
       List.iter (fun args ->
           let r = run args in
           assert_equal 1 r.exit_code;
           assert_equal ~printer:Fun.id "E_VERSION_AHEAD" (g_err_code r.stdout))
-        [ [ "q"; "c"; "vf-new" ]; [ "q"; "qc-demo"; "c"; "vf-n" ];
-          [ "q"; "qc-demo"; "n"; "g-two"; "e"; "block"; "--reason"; "x" ];
-          [ "q"; "qc-demo"; "dep"; "g-two"; "--depends-on"; ""; "--reason"; "x" ];
-          [ "q"; "qc-demo"; "d"; "g-two"; "--reason"; "x" ] ];
-      assert_bool "read warns W_VERSION_AHEAD" (Util.contains_sub (run [ "q"; "r"; "qc-demo" ]).stdout "W_VERSION_AHEAD");
-      assert_bool "--fast skips W_VERSION_AHEAD" (not (Util.contains_sub (run [ "q"; "r"; "qc-demo"; "--fast" ]).stdout "W_VERSION_AHEAD"));
+        [ [ "q"; "c"; "vf-new" ]; [ "q"; "g-adhoc"; "c"; "vf-n" ];
+          [ "q"; "g-adhoc"; "n"; "g-two"; "e"; "block"; "--reason"; "x" ];
+          [ "q"; "g-adhoc"; "dep"; "g-two"; "--depends-on"; ""; "--reason"; "x" ];
+          [ "q"; "g-adhoc"; "d"; "g-two"; "--reason"; "x" ] ];
+      assert_bool "read warns W_VERSION_AHEAD" (Util.contains_sub (run [ "q"; "r"; "g-adhoc" ]).stdout "W_VERSION_AHEAD");
+      assert_bool "--fast skips W_VERSION_AHEAD" (not (Util.contains_sub (run [ "q"; "r"; "g-adhoc"; "--fast" ]).stdout "W_VERSION_AHEAD"));
       assert_bool "icebox --fast skips W_VERSION_AHEAD" (not (Util.contains_sub (run [ "q"; "icebox"; "r"; "--fast" ]).stdout "W_VERSION_AHEAD"));
       List.iter (fun args ->
           let r = run args in
@@ -597,6 +928,20 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
 let () =
   run_test_tt_main
     ("main" >::: [
+       "case_read_git_plan" >:: case_read_git_plan;
+       "case_raw_blob_bytes" >:: case_raw_blob_bytes;
+       "case_incomplete_git_reads" >:: case_incomplete_git_reads;
+       "case_lookup_relevance" >:: case_lookup_relevance;
+       "case_show_outside" >:: case_show_outside;
+       "case_advice_not_policy" >:: case_advice_not_policy;
+       "case_binding_drift" >:: case_binding_drift;
+       "case_exact_snapshot" >:: case_exact_snapshot;
+       "case_wrong_book" >:: case_wrong_book;
+       "case_scoped_checks" >:: case_scoped_checks;
+       "case_missing_scope" >:: case_missing_scope;
+       "case_code_argv" >:: case_code_argv;
+       "case_code_refusals" >:: case_code_refusals;
+       "case_code_kind" >:: case_code_kind;
        "case_split_flags_separates_positionals_from_flags" >:: case_split_flags_separates_positionals_from_flags;
        "case_split_flags_returns_every_positional_in_order_when_no_flag_follows" >:: case_split_flags_returns_every_positional_in_order_when_no_flag_follows;
        "case_parse_flags_stores_each_flag_in_its_own_field" >:: case_parse_flags_stores_each_flag_in_its_own_field;

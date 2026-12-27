@@ -22,6 +22,8 @@ hdesk() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk "$@"; }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# Independent repos, databases and desk roots. Join both before cleanup.
+(
 # --- derive: exact central path under $BP3_DESKS_DIR/<repo>-<hash8>/runs/... ---
 out=$(wt derive demo node-a R1)
 p0=$(echo "$out" | jq -r '.path')
@@ -641,5 +643,645 @@ git show-ref --verify --quiet refs/heads/quest/canmap || fail "canceled map prun
 hdesk release --map propmap >/dev/null
 # Clean up fixture branches
 git branch -d map/activemap map/propmap quest/termmap quest/canmap >/dev/null
+
+# Deferred preparation: failed desk acquisition spends a number, not a revision.
+mkdir -p plans
+cp "$root/plans/default.yaml" plans/
+printf '%s\n' '{"version":1,"repo":"desk-fx","lifecycle":"alpha","execution":{"gate":"./gate"}}' > backpack.json
+printf '%s\n' '#!/bin/sh' 'test -f a.txt' > gate
+chmod +x gate
+git add plans/default.yaml backpack.json gate
+git commit -qm 'commit approved review policy'
+review() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
+review c retryq >/dev/null
+review retryq c node-retry >/dev/null
+echo next >> a.txt
+git commit -qam candidate
+candidate=$(git rev-parse HEAD)
+retry() { review retryq n node-retry "$@"; }
+retry e handoff --commit "$candidate" --reason ready >/dev/null
+retry r | jq -e '.preparation.next_attempt == 1 and (.revisions|length)==1' >/dev/null
+hdesk prepare foreign node-retry --run grade-node-retry-c1-a1 --commit "$candidate" >/dev/null
+if out=$(retry prepare-grades --attempt 1); then fail "adopted foreign run"; fi
+jq -e '.error.code=="E_WORKTREE" and .error.facts.handoff_committed and .error.facts.next_attempt==2' <<<"$out" >/dev/null
+if retry prepare-grades --attempt 1 >/dev/null; then fail "reused reservation"; fi
+retry r | jq -e '.preparation.status=="reserved" and .preparation.next_attempt==2' >/dev/null
+brief_dir="$repo_dir/briefs/retryq/node-retry"
+mkdir -p "$brief_dir"
+touch "$brief_dir/c1-a2-correctness.md"
+if out=$(retry prepare-grades --attempt 2); then fail "overwrote pre-existing brief"; fi
+jq -e '.error.facts.handoff_committed and .error.facts.next_attempt==3' <<<"$out" >/dev/null
+retry r | jq -e '.preparation.next_attempt==3' >/dev/null
+prep=$(retry prepare-grades --attempt 3)
+dir=$(jq -r .grade_prep.binding.directory <<<"$prep")
+if retry prepare-grades --attempt 4 >/dev/null; then fail "lost dispatch history"; fi
+retry r | jq -e '.preparation.next_attempt==4' >/dev/null
+jq '.grade_prep.binding | {binding:.id,launches:[.roles[] | {role,model,brief_digest,child_id:("child-"+.role)}]}' <<<"$prep" > "$dir/dispatch.json"
+prep4=$(retry prepare-grades --attempt 4)
+echo "$prep4" | jq -e '.grade_prep.binding.previous | index("child-correctness")!=null' >/dev/null
+retry r | jq -e '.preparation.status=="prepared" and .preparation.next_attempt==5 and (.revisions|length)==1' >/dev/null
+
+dir4=$(jq -r .grade_prep.binding.directory <<<"$prep4")
+jq '.grade_prep.binding | {binding:.id,launches:[.roles[] | {role,model,brief_digest,child_id:"not-launched"}]}' <<<"$prep4" > "$dir4/dispatch.json"
+rm "$dir/dispatch.json"
+if out=$(retry prepare-grades --attempt 5); then fail "forgot oldest launch"; fi
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==5' <<<"$out" >/dev/null
+
+# A scratch owner rebind cannot silently turn a Book node into an ad hoc node.
+mkdir -p docs/quests/rebind
+printf '%s\n' '{"version":1,"quest":"rebind","status":"proposed","date":"2026-12-18","title":"Rebind","tldr":"Preserve review.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-book-1-keep","title":"Keep","tldr":"Keep gate.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./gate"],"done_when":"d"}}]}}' > docs/quests/rebind/quest.json
+git add docs/quests/rebind/quest.json
+git commit -qm 'declare node'
+review c --file docs/quests/rebind/quest.json >/dev/null
+book() { review rebind n node-book-1-keep e "$@"; }
+book block --reason test >/dev/null
+BP3_DECIDER=human book resume --commit "$candidate" --reason fixture >/dev/null
+echo change >> a.txt
+git commit -qam 'change'
+if out=$(book handoff --commit "$(git rev-parse HEAD)" --prepare-grades --reason test); then fail "lost declaration"; fi
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
+
+) &
+desks_pid=$!
+
+# Interrupt the actual wave writer at both Git boundaries. No DB edits,
+# production fault flags or test-only allocation path.
+(
+  cd "$work"
+  mkdir -p review/{docs/maps/last,docs/quests/sink,plans} review-bin review-home
+  cd review
+  export HOME="$work/review-home" BP3_ROOT="$PWD" BP3_DB="$work/review.sqlite" BP3_DESKS_DIR="$work/review-desks"
+  review_bin="$root/_build/default/src/quest/main.exe"
+  cp "$root/plans/default.yaml" plans/
+  # shellcheck source=test/grade-evidence.sh
+  source "$root/test/grade-evidence.sh"
+  git init -qb master
+  git config user.email t@t.t; git config user.name t
+  fixture_policy review
+  echo 'echo "checks: ok 1/1"' >>fixture-gate
+  cat >docs/maps/last/map.json <<'EOF'
+{"version":1,"id":"last","title":"Last","context":"c","status":"proposed","tldr":"t",
+ "tracks":[{"id":"integration","title":"Last"}],
+ "quests":[{"slug":"sink","track":"integration","summary":"b","owns":["final"]}]}
+EOF
+  cat >docs/quests/sink/quest.json <<'EOF'
+{"version":1,"quest":"sink","status":"proposed","date":"2026-11-30","title":"Sink","tldr":"t","bump":"patch",
+ "chapters":{"nodes":[{"id":"one","title":"one","kind":"code","intent":"i","output":"o",
+  "acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+  git add .; git commit -qm approved
+  git switch -qc map/last
+# Exercise all terminal interruption boundaries using the real Git child.
+terminal_cases() {
+  local source="$work/terminal-template" real scenario base dir run desk first second original_path=$PATH
+  local BP3_ROOT BP3_DB BP3_DESKS_DIR
+  real=$(command -v git)
+  mkdir "$work/start-bin"
+  cat >"$work/start-bin/git" <<'GIT'
+#!/bin/sh
+set -eu
+stop() { kill -9 "$(cat "$base/pid")"; exit 1; }
+if test "$scenario" = reserve && test -f "$base/armed"; then stop; fi
+if test "$scenario" = locked; then
+  for lock in "$base"/repo/.git/worktrees/*/HEAD.lock; do
+    if test -f "$lock" && test -f "${lock%/*}/index.lock"; then stop; fi
+  done
+fi
+case " $* " in
+  *' show-ref --verify --quiet refs/heads/quest/sink ') touch "$base/armed" ;;
+  *' rev-parse --verify refs/heads/quest/sink ')
+    if test "$scenario" = retire && test ! -e "$desk" && test -f .git/refs/heads/quest/sink.lock; then stop; fi ;;
+  *' worktree add '*)
+    case "$scenario" in
+      activation)
+        if PATH="$original" "$candidate" map start last >"$base/activation"; then exit 1; fi ;;
+      seed) stop ;;
+      allocate) "$real" "$@"; stop ;;
+      swap)
+        "$real" branch -D quest/sink >"$base/swapped"
+        "$real" branch quest/sink master ;;
+      cancel|dirty|drift|replace|retire)
+        "$real" "$@"
+        if test "$scenario" = dirty; then echo keep >"$desk/local"; fi
+        if test "$scenario" != cancel && test "$scenario" != dirty; then
+          "$real" commit --allow-empty -qm drift
+        else
+          PATH="$original" "$candidate" map cancel last --reason race >"$base/canceled"
+        fi
+        exit 0 ;;
+    esac ;;
+esac
+exec "$real" "$@"
+GIT
+  chmod +x "$work/start-bin/git"
+  for scenario in reserve seed allocate locked init cancel dirty drift replace retire foreign activation; do
+    base="$work/start-$scenario"
+    dir="$base/repo"
+    mkdir "$base"; cp -R "$source" "$dir"
+    cd "$dir"
+    # shellcheck disable=SC2031 # Each child deliberately owns its own repository and ledger.
+    export BP3_ROOT="$dir" BP3_DB="$base/db" BP3_DESKS_DIR="$base/desks"
+    if test "$scenario" = activation; then
+      original="$original_path" PATH="$work/start-bin:$PATH" real="$real" scenario="$scenario" \
+        candidate="$review_bin" base="$base" "$review_bin" worktree prepare --quest sink --base map/last >/dev/null
+      jq -e '.error.code=="E_STALE_WORLD"' "$base/activation" >/dev/null
+      "$review_bin" map r last | jq -e '.map_events==[]' >/dev/null
+      continue
+    fi
+    "$review_bin" map start last >/dev/null
+    run=$("$review_bin" worktree derive sink one R1 | jq -er .path)
+    desk="${run%/runs/*}/quests/sink"
+    init=(q c --file docs/quests/sink/quest.json --base map/last)
+    start=(harness d prepare --quest sink --base map/last)
+    case "$scenario" in
+      init|foreign)
+        "$review_bin" "${init[@]}" | jq -e '.dispatch==false' >/dev/null
+        test ! -e "$desk"
+        if test "$scenario" = foreign; then
+          git worktree add -q -b quest/sink "$desk" HEAD
+          if "$review_bin" "${start[@]}" >/dev/null; then fail "adopted foreign checkout"; fi
+          git -C "$desk" status --porcelain
+          continue
+        fi ;;
+      *)
+        if original="$original_path" PATH="$work/start-bin:$PATH" real="$real" scenario="$scenario" \
+           candidate="$review_bin" base="$base" desk="$desk" \
+           bash -c 'echo $$ >"$base/pid"; exec "$@"' _ "$review_bin" "${init[@]}" --prepare-desk >"$base/refused"; then
+          fail "unexpected dispatch at $scenario"
+        fi
+        "$review_bin" map r last | jq -e '
+          ([.map_events[]|select(.edge=="wave_start" and .quest=="sink")]|length)==1 and
+          all(.map_events[];.edge!="quest_started")' >/dev/null
+        if test "$scenario" = reserve; then
+          if "$review_bin" q r sink >/dev/null; then fail "seeded before reservation"; fi
+        else
+          "$review_bin" q r sink | jq -e '(.nodes|length)==1' >/dev/null
+        fi
+        case "$scenario" in
+          dirty) grep -q keep "$desk/local"; continue ;;
+          drift|cancel|replace|retire)
+            test ! -e "$desk"
+            test "$(git rev-parse quest/sink)" = "$(git rev-parse master)"
+            if test "$scenario" = cancel; then continue; fi
+            git reset --hard -q master
+            if test "$scenario" = retire; then
+              test -f .git/refs/heads/quest/sink.lock
+              test .git/refs/heads/quest/sink.lock -ef .git/bp3-terminal-*/locked
+            elif test "$scenario" = replace; then
+              if PATH="$work/start-bin:$PATH" real="$real" scenario=swap base="$base" \
+                "$review_bin" "${start[@]}" >"$base/refused"; then fail "dispatched on replacement ref"; fi
+              test -s "$base/swapped"; test -f "$desk/.git"
+              if "$review_bin" "${start[@]}" >/dev/null; then fail "adopted replacement on retry"; fi
+              "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="quest_started")' >/dev/null
+              test "$(git -C "$desk" rev-parse HEAD)" = "$(git rev-parse master)"
+              continue
+            elif test "$scenario" = drift; then
+              git worktree add -q "$base/competitor" quest/sink
+              echo keep >>"$base/competitor/fixture-gate"
+              if "$review_bin" "${start[@]}" >/dev/null; then fail "reclaimed busy branch"; fi
+              test "$(git -C "$base/competitor" rev-parse HEAD)" = "$(git rev-parse master)"
+              grep -q keep "$base/competitor/fixture-gate"
+              git -C "$base/competitor" restore fixture-gate
+              git worktree remove "$base/competitor"
+              echo foreign >.git/refs/heads/quest/sink.lock
+              if "$review_bin" "${start[@]}" >"$base/locked"; then fail "ignored foreign ref lock"; fi
+              grep -q foreign .git/refs/heads/quest/sink.lock
+              rm .git/refs/heads/quest/sink.lock
+            fi ;;
+          locked)
+            admin=$(git -C "$desk" rev-parse --absolute-git-dir)
+            test "$admin/HEAD.lock" -ef "$admin/locked"
+            test "$admin/index.lock" -ef "$admin/locked" ;;
+          allocate)
+            admin=$(git -C "$desk" rev-parse --absolute-git-dir)
+            echo foreign >"$admin/index.lock"
+            if "$review_bin" "${start[@]}" >/dev/null; then fail "ignored foreign lock"; fi
+            grep -q foreign "$admin/index.lock"
+            rm "$admin/index.lock" ;;
+          *) test ! -e "$desk" ;;
+        esac ;;
+    esac
+    if test "$scenario" = init; then
+      "$review_bin" "${start[@]}" >"$base/first" &
+    else
+      "$review_bin" "${init[@]}" --prepare-desk >"$base/first" &
+    fi
+    first=$!
+    "$review_bin" "${init[@]}" --prepare-desk >"$base/second" &
+    second=$!
+    wait "$first"; wait "$second"
+    jq -se 'map(.dispatch)|sort==[false,true]' "$base/first" "$base/second" >/dev/null
+    "$review_bin" "${start[@]}" | jq -e '.dispatch==false and .existing' >/dev/null
+    "$review_bin" map r last | jq -e '
+      ([.map_events[]|select(.edge=="quest_started")]|length)==1' >/dev/null
+    test "$(git -C "$desk" rev-parse HEAD)" = "$(git rev-parse map/last)"
+  done
+}
+cp -R "$PWD" "$work/terminal-template"
+terminal_cases &
+terminal_pid=$!
+
+  "$review_bin" map start last >/dev/null
+  "$review_bin" q c --file docs/quests/sink/quest.json --base map/last >/dev/null
+  git switch -qc quest/sink
+  echo yes >final
+  mkdir nested; ln -s ../final nested/link
+  git add final nested; git commit -qm final
+  "$review_bin" q sink n one e handoff --commit HEAD --reason built >/dev/null
+  # shellcheck disable=SC2329
+  review_q() { "$review_bin" q "$@"; }
+  fixture_grade review_q sink n one e grade --verdict ship --reason fixture >/dev/null
+  git switch -q map/last; git merge -q --no-ff -m assembled quest/sink
+  sha=$(git rev-parse HEAD)
+  "$review_bin" map merged last --quest sink --commit "$sha" --reason assembled >/dev/null
+  index="$work/phase"
+  wave=(map wave-pass last --wave 1 --commit "$sha" --reason fixture --evidence "$index")
+  review_gate() {
+    echo '{"phase":"open"}' >"$index"
+    "$review_bin" "${wave[@]}" >"$work/open"
+    dir=$(jq -er .directory "$work/open")
+    mkdir -p "$dir"
+    jq --arg out "$(./fixture-gate)" '{attempt,binding,command:.candidate.gate,exit:0,output:$out,
+       head_before:.candidate.source,head_after:.candidate.source,clean_before:true,clean_after:true}' "$work/open" >"$dir/gate.json"
+    jq '{binding,revision:.candidate.source,baseline:.candidate.reference,series:[]}' "$work/open" >"$dir/checks.json"
+    jq --arg a "$(shasum -a 256 "$dir/gate.json"|awk '{print $1}')" --arg b "$(shasum -a 256 "$dir/checks.json"|awk '{print $1}')" \
+      '{binding,files:{"gate.json":$a,"checks.json":$b}}' "$work/open" >"$dir/retained.json"
+    jq '{phase:"gate",attempt,gate:"gate.json",checks:"checks.json"}' "$work/open" >"$index"
+  }
+  review_gate
+  real=$(command -v git)
+  cat >"$work/review-bin/git" <<'EOF'
+#!/bin/sh
+await_file() {
+  n=0
+  while test ! -e "$1"; do
+    n=$((n+1))
+    if test "$n" -gt 500; then echo "timeout waiting for $1" >&2; exit 1; fi
+    sleep .02
+  done
+}
+if test -n "$dirty" && test -e "$dirty/review.md" && test ! -e "$dirty/changed"; then
+  echo changed >>"$dirty/desk/final"
+  touch "$dirty/changed"
+fi
+case " $* " in
+  *' --git-common-dir '*)
+    if test -n "$contender"; then touch "$contender/ready"; fi ;;
+  *' status '*)
+    if test -n "$swap" && test "$2" = "$swap/desk"; then
+      "$real" "$@" && "$real" -C "$swap/desk" switch -qc '(detached)' HEAD
+      exit $?
+    fi
+    if test -n "$late$race$stage" && test "${2##*/}" = desk; then
+      admin=$("$real" -C "$2" rev-parse --absolute-git-dir) || exit 1
+      if test ! -e "$admin/index.lock"; then exec "$real" "$@"; fi
+    fi
+    if test -n "$late" && test "$2" = "$late/desk"; then
+      "$real" "$@" || exit 1
+      echo preserve >"$late/desk/private.ignored"
+      exit 0
+    fi
+    if test -n "$race" && test "$2" = "$race/desk"; then
+      touch "$race/fenced"
+      await_file "$race/go"
+      "$real" "$@" || exit 1
+      if "$real" -C "$2" switch -qc late HEAD 2>"$race/switch"; then
+        touch "$race/switched"
+      fi
+      if "$real" -C "$2" update-ref --no-deref HEAD master 2>"$race/conflict"; then
+        touch "$race/switched"
+      fi
+      exit 0
+    fi
+    if test -n "$stage" && test "$2" = "$stage/desk"; then
+      "$real" "$@" || exit 1
+      if "$real" worktree move "$2" "$stage/moved" 2>"$stage/blocked"; then
+        "$real" worktree move "$stage/foreign" "$2" || exit 1
+      fi
+      if "$real" -C "$2" rm --cached final >"$stage/output" 2>"$stage/conflict"; then
+        touch "$stage/staged"
+      fi
+      exit 0
+    fi
+    if test -n "$drift" && test -f "$drift/review.md" && test "$2" = "$drift/desk"; then
+      "$real" update-ref refs/heads/master "$tip" || exit 1
+    fi ;;
+  *' rev-parse --absolute-git-dir ')
+    if test "$nested" = pointer || test "$nested" = regular; then
+      if test "$2" != .; then exec "$real" "$@"; fi
+      "$real" "$@" || exit 1
+      mv .git "$replace/pointer" || exit 1
+      if test "$nested" = regular; then
+        mv "$replace/linked/.git" "$replace/linked/notes" . || exit 1
+        exec "$real" -C "$replace/other" worktree repair "$replace/desk" >/dev/null
+      fi
+      mkdir .git || exit 1
+      exec "$real" -C "$replace/other" worktree move "$replace/linked" "$replace/desk/.git/new"
+    fi
+    if test -n "$replace" && test "$2" = "$replace/desk"; then
+      "$real" "$@" || exit 1
+      test -f "$admin/locked" && test -f "$admin/HEAD.lock" && test -f "$admin/index.lock" || exit 1
+      if test "$nested" = yes; then
+        "$real" -C "$replace/other" worktree move "$replace/linked" "$2/nested/new"
+      else
+        mv "$2" "$replace/original" && "$real" -C "$replace/other" worktree move "$replace/linked" "$2"
+      fi
+      exit $?
+    fi ;;
+  *' worktree list --porcelain -z '*)
+    if test -n "$rewrite"; then
+      # A writer can retain an open pointer across the rename. Rewrite
+      # the same inode after validation; no replacement via mv.
+      mv "$rewrite/linked/.git" "$rewrite/linked/notes" "$rewrite/desk/" || exit 1
+      "$real" -C "$rewrite/other" worktree repair "$rewrite/desk" >/dev/null || exit 1
+      for pointer in "$rewrite"/.dispose-*/registration; do
+        test -f "$pointer" || exit 1
+        cat "$rewrite/desk/.git" >"$pointer" || exit 1
+      done
+      mv "$rewrite/desk/.git" "$rewrite/old-pointer" || exit 1
+    fi
+    if test -n "$held"; then
+      touch "$held/write"
+      await_file "$held/written"
+    fi
+    if test -n "$edit"; then
+      for file in "$edit"/.dispose-*/files/final; do test -f "$file" || exit 1; done
+      touch -r "$file" "$edit/time" || exit 1
+      echo new >"$file" && touch -r "$edit/time" "$file" || exit 1
+    fi
+    if test -n "$reuse"; then
+      "$real" worktree prune --expire now || exit 1
+      "$real" worktree add -q --detach "$reuse/desk" master || exit 1
+      echo retain >"$reuse/desk/private.ignored"
+    fi
+    if test -n "$retiring"; then
+      "$real" worktree prune --expire now || exit 1
+      touch "$retiring/removed"
+      kill -KILL "$(cat "$writer")"
+      exit 1
+    fi
+    ;;
+esac
+if test -n "$race"; then
+  case " $* " in
+    *' worktree list --porcelain -z '*)
+      "$real" "$@" || exit 1
+      "$real" update-ref refs/heads/master HEAD
+      exit $? ;;
+  esac
+fi
+if test -e "$cut"; then
+  kill -KILL "$(cat "$writer")"
+  exit 1
+fi
+exec "$real" "$@"
+EOF
+  chmod +x "$work/review-bin/git"
+  interrupt() {
+    PATH="$work/review-bin:$PATH" real="$real" cut="$dir/$1" writer="$work/writer" \
+      bash -c 'echo $$ >"$writer"; exec "$@"' _ "$review_bin" "${wave[@]}" >"$work/lost" && fail "did not interrupt $1"
+    test -e "$dir/$1" && test ! -s "$work/lost"
+  }
+  if PATH="$work/review-bin:$PATH" real="$real" dirty="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "dispatched after late edit"
+  fi
+  grep -q changed "$dir/desk/final"
+  jq -e '.error.code=="E_WORKTREE" and .prompt_stub==null' "$work/refused" >/dev/null
+  review_gate
+  approved=$(git rev-parse master)
+  if PATH="$work/review-bin:$PATH" real="$real" drift="$dir" tip="$sha" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "dispatched after ref drift"
+  fi
+  test "$(git rev-parse master)" = "$sha"
+  jq -e '.error.code=="E_STALE_WORLD" and .prompt_stub==null' "$work/refused" >/dev/null
+  git branch -f master "$approved"
+  review_gate
+  interrupt desk/.git
+  test ! -e "$dir/review.md"
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  interrupt review.md
+  cp "$dir/review.md" "$work/original"
+  "$review_bin" "${wave[@]}" | jq -e '.dispatch and .pending and .prompt_stub' >/dev/null
+  cmp "$dir/review.md" "$work/original"
+  test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  if "$review_bin" "${wave[@]}" >"$work/retry"; then fail "redispatched"; fi
+  jq -e '.ok==false and .prompt_stub==null' "$work/retry" >/dev/null
+  echo '{"phase":"open"}' >"$index"
+  if "$review_bin" "${wave[@]}" >/dev/null; then fail "unknown delivery"; fi
+  echo '{"child_id":"not-launched"}' >"$dir/dispatch.json"
+  echo dirty >>"$dir/desk/final"
+  if "$review_bin" "${wave[@]}" >/dev/null; then fail "discarded dirty desk"; fi
+  grep -q dirty "$dir/desk/final"
+
+  review_gate
+  "$review_bin" "${wave[@]}" >/dev/null
+  echo '{"child_id":"not-launched"}' >"$dir/dispatch.json"
+  echo '{"phase":"open"}' >"$index"
+  if PATH="$work/review-bin:$PATH" real="$real" swap="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "discarded unrelated checkout"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  test "$(git -C "$dir/desk" branch --show-current)" = '(detached)'
+
+  abandon_review() {
+    review_gate
+    "$review_bin" "${wave[@]}" >/dev/null
+    echo '{"child_id":"not-launched"}' >"$dir/dispatch.json"
+    echo '{"phase":"open"}' >"$index"
+  }
+  abandon_review
+  echo '*.ignored' >>.git/info/exclude
+  if PATH="$work/review-bin:$PATH" real="$real" late="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "discarded late ignored file"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -q preserve "$dir/desk/private.ignored"
+  abandon_review
+  # Retire leaves, not the containing directory: a late registration
+  # under that directory must never travel into the archive.
+  if stat -c '%i' . >/dev/null 2>&1; then
+    inode() { stat -c '%i' "$1"; }
+  else
+    inode() { stat -f '%i' "$1"; }
+  fi
+  nested_id=$(inode "$dir/desk/nested")
+  (
+    cd "$dir/desk"
+    touch "$dir/holding"
+    for _ in {1..500}; do
+      if test -e "$dir/write"; then
+        echo preserve >private.ignored
+        touch "$dir/written"
+        exit 0
+      fi
+      sleep .02
+    done
+    fail "timeout waiting for retained cwd write signal"
+  ) &
+  holder=$!
+  for _ in {1..500}; do
+    test ! -e "$dir/holding" || break
+    sleep .02
+  done
+  test -e "$dir/holding" || fail "timeout waiting for retained cwd"
+  if PATH="$work/review-bin:$PATH" real="$real" held="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "missed write through retained working directory"
+  fi
+  wait "$holder"
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -q preserve "$dir/desk/private.ignored"
+  test "$nested_id" != "$(inode "$dir"/.dispose-*/files/nested)"
+  test -L "$dir"/.dispose-*/files/nested/link
+  test -f "$dir"/.dispose-*/registration
+  abandon_review
+  if PATH="$work/review-bin:$PATH" real="$real" edit="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "missed same-size edit with restored timestamp"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -qx new "$dir"/.dispose-*/files/final
+  abandon_review
+  if PATH="$work/review-bin:$PATH" real="$real" reuse="$dir" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "accepted reused retirement path"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -qx retain "$dir/desk/private.ignored"
+  test "$(git -C "$dir/desk" rev-parse HEAD)" = "$approved"
+  abandon_review
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  echo busy >"$admin/index.lock"
+  if "$review_bin" "${wave[@]}" >"$work/refused"; then fail "ignored busy index"; fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  grep -qx busy "$admin/index.lock"
+  test -f "$dir/desk/final"
+  abandon_review
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  if PATH="$work/review-bin:$PATH" real="$real" retiring="$dir" writer="$work/writer" \
+      bash -c 'echo $$ >"$writer"; exec "$@"' _ "$review_bin" "${wave[@]}" >"$work/lost"; then
+    fail "expected interrupted retirement"
+  fi
+  test -f "$dir/removed"
+  git worktree add -q --detach "$dir/desk" master
+  test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  test -f "$dir"/.dispose-*/registration
+  for archive in "$dir"/.dispose-*/files; do
+    test ! -e "$archive/.git" && test -L "$archive/nested/link"
+    if git -C "$archive" rev-parse --absolute-git-dir >/dev/null 2>&1; then fail "stale registration"; fi
+  done
+  if "$review_bin" "${wave[@]}" >"$work/refused"; then fail "accepted unrelated replacement"; fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  test "$admin" = "$(git -C "$dir/desk" rev-parse --absolute-git-dir)"
+  git worktree remove "$dir/desk"
+  abandon_review
+  git worktree add -q --detach "$dir/foreign" master
+  foreign=$(git -C "$dir/foreign" rev-parse --absolute-git-dir)
+  echo staged >"$dir/foreign/notes"
+  git -C "$dir/foreign" add notes
+  echo unstaged >"$dir/foreign/notes"
+  PATH="$work/review-bin:$PATH" real="$real" stage="$dir" "$review_bin" "${wave[@]}" >/dev/null
+  test ! -e "$dir/moved"
+  grep -qi locked "$dir/blocked"
+  test "$foreign" = "$(git -C "$dir/foreign" rev-parse --absolute-git-dir)"
+  test staged = "$(git -C "$dir/foreign" show :notes)"
+  grep -qx unstaged "$dir/foreign/notes"
+  test ! -e "$dir/staged"
+  grep -q index.lock "$dir/conflict"
+  test ! -e "$dir/desk"
+
+  for nested in no yes pointer regular rewrite; do
+  abandon_review
+  admin=$(git -C "$dir/desk" rev-parse --absolute-git-dir)
+  git clone -q --local . "$dir/other"
+  git -C "$dir/other" worktree add -q --relative-paths --detach "$dir/linked" HEAD
+  foreign=$(git -C "$dir/linked" rev-parse --absolute-git-dir)
+  echo staged >"$dir/linked/notes"
+  git -C "$dir/linked" add notes
+  echo unstaged >"$dir/linked/notes"
+  replace="$dir"
+  rewrite=
+  if test "$nested" = rewrite; then
+    replace=
+    rewrite="$dir"
+    pointer_id=$(inode "$dir/desk/.git")
+  fi
+  if PATH="$work/review-bin:$PATH" real="$real" replace="$replace" rewrite="$rewrite" admin="$admin" nested="$nested" "$review_bin" "${wave[@]}" >"$work/refused"; then
+    fail "accepted raw checkout replacement"
+  fi
+  jq -e '.error.code=="E_WORKTREE"' "$work/refused" >/dev/null
+  original="$dir/original"
+  replacement="$dir/desk"
+  if test "$nested" = yes; then
+    original="$dir/desk"
+    replacement="$dir/desk/nested/new"
+  fi
+  if test "$nested" = rewrite; then
+    test "$pointer_id" = "$(inode "$dir/desk/.git")" || fail "lost rewritten registration"
+    test "$pointer_id" = "$(inode "$dir"/.dispose-*/registration)"
+    cmp "$dir/old-pointer" "$replacement/.git"
+  elif test "$nested" = pointer || test "$nested" = regular; then
+    if test "$nested" = pointer; then replacement="$dir/desk/.git/new"; fi
+    grep -Fx "gitdir: $admin" "$dir/pointer" >/dev/null
+    test -f "$dir"/.dispose-*/registration
+    test ! -s "$dir"/.dispose-*/registration
+  else
+    test "$admin" = "$(git -C "$original" rev-parse --absolute-git-dir)"
+    test ! -e "$dir"/.dispose-*/registration || fail "split foreign registration"
+  fi
+  if test "$nested" != rewrite; then test -f "$admin/locked" || fail "lost owner lock"; fi
+  test ! -e "$admin/HEAD.lock" && test ! -e "$admin/index.lock" || fail "wrong lock lifetime"
+  git -C "$dir/other" worktree prune --expire now
+  test -f "$replacement/.git" || fail "split foreign registration"
+  test "$foreign" = "$(git -C "$replacement" rev-parse --absolute-git-dir)"
+  test staged = "$(git -C "$replacement" show :notes)"
+  grep -qx unstaged "$replacement/notes"
+  done
+
+  review_gate
+  "$review_bin" "${wave[@]}" >"$work/pending"
+  jq --slurpfile op "$work/open" '{attempt,pending,binding:$op[0].binding,brief_digest,child_id:"race"}' \
+    "$work/pending" >"$dir/dispatch.json"
+  jq '{child_id:"race",brief_digest,answer:{role:"red-chair",binding:.desk,verdict:"ship",
+        assumption:"terminal produces final",probe:"trace final into fixture-gate",observation:"final exists",
+        proof:{kind:"source",path:"final",first:1,last:1,excerpt:"yes"},uncertainty:"other inputs",
+        findings:[]}}' "$work/pending" >"$dir/review.json"
+  jq --arg a "$(shasum -a 256 "$dir/dispatch.json" | awk '{print $1}')" \
+     --arg b "$(shasum -a 256 "$dir/review.json" | awk '{print $1}')" \
+     '{binding,files:{"dispatch.json":$a,"review.json":$b}}' "$work/open" >"$dir/review-retained.json"
+  jq '{attempt,phase:"review",review:"review.json"}' "$work/open" >"$index"
+  PATH="$work/review-bin:$PATH" real="$real" race="$dir" "$review_bin" "${wave[@]}" >"$work/result" &
+  reviewer=$!
+  for _ in {1..250}; do
+    test ! -e "$dir/fenced" || break
+    sleep .02
+  done
+  test -e "$dir/fenced" || { touch "$dir/go"; fail "did not reach cleanup"; }
+  (
+    PATH="$work/review-bin:$PATH" real="$real" contender="$dir" "$review_bin" worktree remove "$dir/desk" >/dev/null || :
+    # The retired record now names this path until ordinary Git maintenance.
+    git worktree prune --expire now
+    "$review_bin" worktree create "$dir/desk" --commit "$sha" >"$work/new"
+    touch "$dir/replaced"
+  ) &
+  replacer=$!
+  for _ in {1..250}; do
+    test ! -e "$dir/ready" || break
+    sleep .02
+  done
+  touch "$dir/go"
+  test -e "$dir/ready"
+  if wait "$reviewer"; then fail "passed after target drift"; fi
+  wait "$replacer"
+  test -f "$dir/replaced"
+  test -f "$dir/desk/final"
+  test ! -e "$dir/switched"
+  grep -q 'HEAD.lock' "$dir/conflict"
+  jq -e '.error.code=="E_STALE_WORLD"' "$work/result" >/dev/null
+  "$review_bin" map r last | jq -e 'all(.map_events[];.edge!="wave_pass")' >/dev/null
+  wait "$terminal_pid"
+) &
+reviews_pid=$!
+rc=0
+wait "$desks_pid" || rc=1
+wait "$reviews_pid" || rc=1
+test "$rc" = 0 || fail "desk or review fixtures failed"
 
 echo "worktree tests: ok"

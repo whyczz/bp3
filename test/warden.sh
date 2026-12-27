@@ -7,6 +7,8 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/bp3-warden-tests.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
@@ -20,11 +22,14 @@ cp "$root"/plans/*.yaml "$work/repo/plans/"
 cd "$work/repo"
 git init -q -b master && git config user.email t@t.t && git config user.name t
 echo base > a.txt && printf '.bp3/\ng-bin\n' > .gitignore
-printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","release":{"target":"master"}}\n' > backpack.json
+fixture_policy warden-fx
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate"},"release":{"target":"master"}}\n' > backpack.json
 printf '0.0.0\n' > VERSION
 git add . && git commit -qm base
 
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
+# shellcheck disable=SC2329 # invoked by fixture_grade
+bp_q() { bp q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 refuse() {
   local want_rc=$1 code=$2 out rc=0; shift 2
@@ -38,9 +43,9 @@ mk_q() { # $1 slug $2 nodes_json [$3 extra_fields]
 }
 land_n() { # $1 quest $2 node $3 commit
   bp q "$1" n "$2" e handoff --commit "$3" --reason "done" >/dev/null
-  bp q "$1" n "$2" e grade --verdict ship --reason "clean" >/dev/null
+  fixture_grade bp_q "$1" n "$2" e grade --verdict ship --reason "clean" >/dev/null
 }
-ONE_NODE='[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]'
+ONE_NODE='[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]'
 
 # 1. Smoke: demo/, log.json, feedback.json, status-only quest.json flip (0 post_land_bugfix);
 #    open grade desk (desk_leak); post-land quest.json node edit + hotfix (post_land_bugfix);
@@ -51,8 +56,8 @@ bp q c 2026-12-18-q1 --file docs/quests/2026-12-18-q1/quest.json >/dev/null
 git checkout -qb quest/2026-12-18-q1
 echo q1 >> a.txt && git add a.txt && git commit -qm "feat: q1"
 sha1=$(git rev-parse HEAD)
-bp harness desk prepare 2026-12-18-q1 n1 --run grade-n1-c1-a1 --commit "$sha1" >/dev/null
 land_n 2026-12-18-q1 n1 "$sha1"
+bp harness desk prepare 2026-12-18-q1 n1 --run grade-n1-c1-a9 --commit "$sha1" >/dev/null
 mkdir -p docs/quests/2026-12-18-q1/demo
 printf '#!/usr/bin/env bash\necho demo\n' > docs/quests/2026-12-18-q1/demo/demo.sh
 printf '{"entries":[]}\n' > docs/quests/2026-12-18-q1/log.json
@@ -81,11 +86,11 @@ bp warden human-log 2026-12-18-q1 --dir "$work/empty" --pi-dir "$work/empty" --a
 bp warden -h | grep -qF "bp3 warden" || fail "-h"
 refuse 2 E_USAGE warden --bad-flag
 refuse 2 E_NOT_FOUND warden no-such-quest
-bp harness desk release --run grade-n1-c1-a1 >/dev/null
+bp harness desk release --run grade-n1-c1-a9 >/dev/null
 git checkout -q master && sqlite3 "$BP3_DB" "UPDATE quests SET status='landed';"
 
 # 2. Ticket #37(2): commit during open human-gate (tab in subject) -> human_gate_fix (Minor); after goal_fin -> post_land_bugfix (Major)
-mk_q 2026-12-18-qgf '[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"g2","title":"G2","tldr":"t","kind":"human-gate","lane":"micro","depends_on":["n1"],"intent":"i","output":"ok","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]'
+mk_q 2026-12-18-qgf '[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}},{"id":"g2","title":"G2","tldr":"t","kind":"human-gate","lane":"micro","depends_on":["n1"],"intent":"i","output":"ok","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]'
 git add docs/quests/2026-12-18-qgf && git commit -qm "frame qgf"
 bp q c 2026-12-18-qgf --file docs/quests/2026-12-18-qgf/quest.json >/dev/null
 git checkout -qb quest/2026-12-18-qgf

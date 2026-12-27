@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "quest": "readable-blueprints",
+  "date": "2026-12-19",
+  "human_feedback": {
+    "summary": "Wave 1 Stage A, before map integration. No post-land owner feedback or release approval."
+  },
+  "warden_summary": {
+    "sessions_scanned": 25,
+    "human_turns_count": 2,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "coverage_gap": 1,
+        "cycle_outlier": 5,
+        "grade_inversion": 3,
+        "multi_active_quest": 1,
+        "tool_retry_loop": 1
+      },
+      "by_layer": {
+        "git": 10,
+        "session": 1
+      },
+      "total": 11
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "5 active quests (4 independent units)",
+      "classification": "TP",
+      "assessment": "Five active quests across four units confirmed by q r. Repo-wide concurrency, not evidence of another writer on this quest."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-pin-1-hash-snapshot-bytes:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Two failed receipts on the same SHA before a clean c3 run; Warden timeouts, not a hash change."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-pin-2-decode-scoped-checks",
+      "observed": "grade 1953s vs author 357s (5.47x)",
+      "classification": "TP",
+      "assessment": "Multiple full-suite retries; the unchanged decoder shipped in c2."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-pin-2-decode-scoped-checks:c1",
+      "observed": "997s grade active",
+      "classification": "TP",
+      "assessment": "c1 hit suite timeouts including the Neovim fixture."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-pin-3-resolve-bound-checks",
+      "observed": "grade 672s vs author 343s (1.96x)",
+      "classification": "TP",
+      "assessment": "Repeated gate work exceeded implementation time."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-pin-3-resolve-bound-checks:c1",
+      "observed": "672s grade active",
+      "classification": "TP",
+      "assessment": "At least one Warden timeout before a clean receipt."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-plan-1-challenge-node-splits:c1",
+      "observed": "1145s grade active",
+      "classification": "TP",
+      "assessment": "The simplifier grade needed reduced concurrency to pass the unchanged suite budgets."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-risk-1-surface-assessment-gaps",
+      "observed": "grade 434s vs author 226s (1.92x)",
+      "classification": "TP",
+      "assessment": "pi-ext, pi-e2e and Warden failures preceded a passing retry."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-skills-1-frame-readable-nodes:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "c1 exceeded 180 lines; c2 fixed it but the stacked review skill was still oversized and multiple suites failed. Both caps and the full gate passed at c3."
+    },
+    {
+      "rule_id": "tool_retry_loop",
+      "severity": "major",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-runs-readable-blueprints-node-pin-1-hash-snapshot-bytes-grade-node-pin-1-hash-snapshot-bytes-c1-a1--/2026-12-18T23-06-59-740Z_fb293eec-ce37-4c2c-84ee-81a21cfb13a3.jsonl#step:19",
+      "observed": "3x failing \"export BP3_COMPLETIONS_DIR=\\\"$(mktemp -d)\\\"; unset BP3_RECEIPT_GATE; ./scripts/rec\"",
+      "classification": "TP",
+      "assessment": "Receipt failures confirmed at steps 20, 34 and 48. Intervening diagnostics and retries were necessary; not three different hash defects."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-pin-4-compare-reviewed-obligations:c1",
+      "observed": "1/2 roles measured (missing: craft)",
+      "classification": "TP",
+      "assessment": "True measurement gap, not a skipped role. Only correctness joined; c1-a2 ship results from both roles are recorded at ledger:node-pin-4-compare-reviewed-obligations:c1. Do not credit the interrupted attempt."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Two induct instructions: unattended launch, then recovery after coordinator exit. No human steering findings or planned approvals.",
+      "Resumed handed_off 598ede9 without a second handoff. Verified and released obsolete a1; fresh c1-a2 correctness 661f73de-63dc-4eff-ae92-4c270a4b9392 and craft 5b356d1e-417b-4025-9d5a-a1ef6185dc61 both shipped."
+    ],
+    "yolo_approvals": []
+  },
+  "verification": {
+    "summary": "Nine node_fin. Each final ship matches its revision and reports receipt exit 0, 40/40. No open questions, review copies or q check findings. Stage B still owns integration.",
+    "coverage": {
+      "pin.1": "484a4642 c3 ship: exact bytes, fixed digests and padding",
+      "plan.1": "2a6f04af c1 ship: rendered split questions, roster and skip behavior",
+      "pin.2": "262d6005 c2 ship: scoped IDs, strict fields, mix and integer bounds",
+      "book.1": "8303cce1 c1 ship: legacy decode, pin placement, ratings and lifecycle",
+      "pin.3": "7126b431 c1 ship: selected blob, references, contributors and independent ratings",
+      "risk.1": "56f58925 c1 ship: missing pin or rating blocks adoption without changing the original",
+      "pin.4": "598ede99 c1 ship: all binding transitions, rollback, mutation and per-scope changes",
+      "skills.1": "bd379931 c3 ship: independent query/help vs atomic constructors; material pin and ratings",
+      "skills.2": "56300203 c2 ship: approved revision vs repin, no-baseline review and skipped Entry"
+    },
+    "demo": "Scratch archive of bd379931: quest_spec 18/18, chapter 18/18, pass 9/9, map 25/25 from test/unit. queue/scan 100 -> 10000 rejects the stale digest; v2 requires review. test/pass.sh and test/red-ink.sh passed, including three refusals, unchanged original and successful recovery.",
+    "limits": [
+      "Root dune exec --root . test/unit/test_map.exe exits 1 at test/unit/test_map.ml:921 (also on parent per book.1). Same 25 tests pass from test/unit and through the gate. Outside owns.",
+      "No automatic approval, runtime loader, integration grade or release. Demo deliberately outside the checkout per wave ownership."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 15,
+    "grades_measured": 15,
+    "partial_grades": 1,
+    "author_wall_s": 8744,
+    "author_active_s": 5659.257,
+    "grade_wall_s": 12490.773,
+    "grade_tool_s": 6126.797,
+    "brief_check": "Independent transcript check, not scrape totals: 24 role stubs matched the digest of the brief read, zero edited detected, excluding pin.4 a1."
+  },
+  "wave_auto": [],
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-pin-2-decode-scoped-checks:c1",
+      "target": "scripts/receipt; src/quest/run_suites.ml",
+      "proposal": "Retain the failing suite names and elapsed times on receipt failure so retries can distinguish budget overruns from assertions without a separate diagnostic full run. Keep budgets and gate unchanged.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-skills-1-frame-readable-nodes:c3",
+      "target": "scripts/check-skills; test/skills.sh",
+      "proposal": "Run the existing 180/200 skill budgets in fast validation as well as the full gate, sharing the assertions. Both overages passed the fast checks.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "metrics:node-pin-4-compare-reviewed-obligations:c1",
+      "target": "src/quest/metrics_io.ml; test/unit/test_pi_tx.ml",
+      "proposal": "Test interrupted a1 plus complete a2. Report per-attempt claimants and distinguish measurement gaps from missing reviews without guessing which verdict to trust.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 4,
+      "evidence_ref": "ledger:node-book-1-decode-design-pins:c1",
+      "target": "test/unit/test_map.ml:921",
+      "proposal": "Resolve the sqlite-engine fixture consistently from the repo root and test/unit; exercise both working directories.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

@@ -1481,6 +1481,167 @@ let graph_digest (spec : t) : string =
       ]) in
   Digest.to_hex (Digest.string canonical)
 
+(* The track, not a title or caller flag, selects integrated review. *)
+let integration_terminal spec =
+  let terminals = List.filter (fun q -> q.q_track = "integration") spec.quests in
+  match List.exists (fun t -> t.tr_id = "integration") spec.tracks, terminals with
+  | false, [] -> Ok None
+  | true, [sink] when find_cycle spec = None ->
+      let rec visit seen = function
+        | [] -> seen
+        | slug :: rest when List.mem slug seen -> visit seen rest
+        | slug :: rest ->
+            match List.find_opt (fun q -> q.q_slug = slug) spec.quests with
+            | None -> visit seen rest
+            | Some q -> visit (slug :: seen) (q.q_depends_on @ rest) in
+      if List.length (visit [] [sink.q_slug]) = List.length spec.quests then Ok (Some sink.q_slug)
+      else Error "integration terminal must depend on every contributor"
+  | _ -> Error "integration requires one terminal in an acyclic map"
+
+(* Only an independently read Book can establish that no pin is required.
+   The caller obtains landed identities from checked contributor ancestry. *)
+type book_snapshot = { book : Blueprint.blob; blueprint : Blueprint.blob option }
+type combined = {
+  bindings : (string * Blueprint.binding) list;
+  definitions : (Workload.key * string) list;
+  reference : string;
+  source : string;
+}
+
+let resolve_snapshot quest revision snapshot =
+  let open Syntax.Result_syntax in
+  let b = snapshot.book in
+  if b.revision <> revision || b.repo_path <> Store.quest_json_path quest ||
+     b.mode <> "100644" then Error ["wrong Book source: " ^ quest]
+  else
+    let* spec = Quest_spec.parse_string b.bytes in
+    if Option.is_some (Quest_spec.quest_pin spec.chapters) <> Option.is_some snapshot.blueprint
+    then Error ["missing or unexpected blueprint: " ^ quest]
+    else
+      let+ binding = Quest_spec.resolve_blueprint ~quest ~revision ~blob:snapshot.blueprint spec in
+      binding, List.map (fun (n:Blueprint.node_scope) -> quest,n.node_id)
+        (Quest_spec.blueprint_scopes spec)
+
+let combined_contract ~members ~landed ~reference ~source books =
+  let open Syntax.Result_syntax in
+  let add acc (quest, before, after) =
+    let* bindings, nodes = acc in
+    let* binding, ids = resolve_snapshot quest reference before in
+    let* _ = resolve_snapshot quest source after in
+    if before.book.bytes <> after.book.bytes then Error ["changed Book: " ^ quest]
+    else Ok ((quest,binding)::bindings, ids @ nodes) in
+  let owners = List.map (fun (q,_,_) -> q) books in
+  if List.sort String.compare owners <> List.sort_uniq String.compare members then
+    Error ["missing, duplicate or unexpected combined Book"]
+  else
+    let* bindings, nodes = List.fold_left add (Ok ([],[])) books in
+    let* checks = Workload.required ~approved:bindings in
+    let present id = List.mem id nodes && List.mem id landed in
+    if List.for_all (fun (o:Workload.obligation) ->
+        List.for_all present o.definition.contributors) checks then
+      let definitions = List.map (fun (o:Workload.obligation) -> o.key,o.definition_digest) checks in
+      Ok {bindings;definitions;reference;source}
+    else Error ["unverified workload contributor"]
+
+let combined_checks contract ~binding raw =
+  let open Syntax.Result_syntax in
+  let expected = Workload_evidence.{binding; revision=contract.source; baseline=Some contract.reference} in
+  let+ report = Workload_evidence.evaluate ~approved:contract.bindings ~expected (Some raw) in
+  Workload_evidence.satisfied report
+
+type landing = Revision of string | Approval of string option
+
+let revisions nodes = List.filter_map (function
+  | _,Revision sha -> Some sha | _,Approval _ -> None) nodes
+
+type contribution = {
+  owner : string; wave : int; event_id : int; merge : string;
+  parents : string list; tip : string option; nodes : (string * landing) list;
+}
+
+(* A reviewed Book opts a specific code node into a correction by naming it
+   in notes. The link selects the entire original contract, not a copy. *)
+let correction_scope ~fix ~deps (spec:Quest_spec.t) =
+  let named (n:Quest_spec.node_spec) = List.mem ("correction:"^fix) n.notes in
+  match List.filter named spec.chapters.ch_nodes with
+  | [n] when n.kind=Store.Code && n.lane="standard" && deps=[n.id] &&
+             Quest_spec.find_node spec fix=None -> Ok n
+  | _ -> Error "Reframe the Book: require a unique correction:<node> on the original standard code node"
+
+let supersede ~owner ~prior ~base ~first ~tip ~merge ~event_id ~fix rows =
+  match List.find_opt (fun c -> c.owner=owner) rows with
+  | Some c when c.merge=prior && base=first && first<>tip && event_id>c.event_id ->
+      let next = {c with merge;event_id;tip=Some tip;parents=[first;tip];
+                        nodes=(fix,Revision tip)::c.nodes} in
+      Ok (List.map (fun row -> if row.owner=owner then next else row) rows)
+  | _ -> Error "Correction does not supersede the current contribution"
+
+type wave_proof = {
+  opened : int; completed : int; number : int; checked : string; topology : string;
+}
+
+(* Compute the fixed schedule from the approved DAG, not the live ready set. *)
+let schedule ~external_states spec =
+  let rec step wave assigned remaining =
+    match remaining with
+    | [] -> Ok assigned
+    | _ ->
+        let satisfied dep = List.mem_assoc dep assigned ||
+          (not (List.exists (fun q -> q.q_slug = dep) spec.quests) &&
+           Option.fold ~none:false ~some:is_ext_dep_satisfied (List.assoc_opt dep external_states)) in
+        let ready, rest = List.partition (fun q -> List.for_all satisfied q.q_depends_on) remaining in
+        if ready = [] then Error "cyclic contributor graph or unmet external dependency"
+        else step (wave+1) (List.map (fun q -> q.q_slug,wave) ready @ assigned) rest in
+  step 1 [] spec.quests
+
+let assembled ~external_states ~spec ~through ~base ~head rows =
+  let open Syntax.Result_syntax in
+  let* waves = schedule ~external_states spec in
+  let expected = List.filter (fun (_,w) -> w <= through) waves in
+  let actual = List.map (fun c -> c.owner,c.wave) rows in
+  let rec serial previous last_wave last_id = function
+    | [] -> if previous = head then Ok () else Error "assembled tip changed"
+    | c::rest ->
+        let commits = revisions c.nodes in
+        let valid = match c.tip, c.parents with
+          | None, [] -> commits = [] && c.merge = previous
+          | Some tip, [first;second] ->
+              first = previous && second = tip && first <> second
+          | _ -> false in
+        if not valid || c.nodes = [] || c.event_id <= last_id || c.wave < last_wave
+        then Error ("invalid serial contribution: " ^ c.owner)
+        else serial c.merge c.wave c.event_id rest in
+  if through < 1 || not (List.exists (fun (_,w) -> w=through) waves)
+     || List.sort compare expected <> List.sort compare actual
+  then Error "incomplete, duplicate or misattributed contributors"
+  else serial base 0 0 rows
+
+let terminal_eligibility ~external_states ~spec ~terminal ~wave ~base ~head ~active ~unlocked ~proof rows =
+  let open Syntax.Result_syntax in
+  let* sink = integration_terminal spec in
+  let* waves = schedule ~external_states spec in
+  let manual = List.exists (fun q -> q.q_slug=terminal && q.q_manual) spec.quests in
+  if not active || sink <> Some terminal || List.assoc_opt terminal waves <> Some wave ||
+     (manual && not unlocked) then Error "terminal membership, wave or unlock mismatch"
+  else if wave = 1 then
+    if rows = [] && head = base then Ok () else Error "unexpected initial integration base"
+  else
+    let* () = assembled ~external_states ~spec ~through:(wave-1) ~base ~head rows in
+    match proof with
+    | Some p when p.number = wave-1 && p.checked = head && p.topology = graph_digest spec &&
+                  p.completed > p.opened && List.for_all (fun c -> c.event_id < p.opened) rows -> Ok ()
+    | _ -> Error "missing or stale preceding wave evidence"
+
+(* Final challenge shares the specialist answer and committed source proof.
+   Unlike a node grade, it never requests a correctness run. *)
+let final_challenge ~desk ~blob (a:Grade_evidence.challenge) =
+  let open Grade_evidence in
+  let anchored = match a.proof with Source s -> matches_source ~blob s | Run _ -> false in
+  if a.role<>Backpack.Red_chair || a.binding<>desk || not anchored ||
+     not (List.for_all (valid_rule a.role) a.findings)
+  then Error "Expected red-chair challenge with a committed anchor on the reviewed desk"
+  else Ok (a.verdict="ship" && List.for_all (fun f -> f.severity="minor") a.findings)
+
 let rollup_json ?source ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   let src = Option.value source ~default:("checkout:" ^ path) in

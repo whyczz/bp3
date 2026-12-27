@@ -519,6 +519,16 @@ let node_chapter_texts (nc : Quest_spec.node_chapters) =
       nc.nc_decisions in
   ct_ts @ ds_ts @ dec_ts
 
+let check_blueprint_radii (q : Quest_spec.t) =
+  match Quest_spec.quest_pin q.chapters with
+  | None -> []
+  | Some _ ->
+      Quest_spec.blueprint_scopes q |> List.concat_map (fun scope ->
+        Blueprint.missing_axes scope |> List.map (fun axis ->
+          mk Design ("chapter.missing_" ^ axis) Major
+            (Printf.sprintf "%s: assess %s on this node or in the quest design."
+               scope.Blueprint.node_id axis)))
+
 let check_design (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let ds_opt = q.chapters.ch_design in
@@ -552,7 +562,7 @@ let check_design (ctx : repo_ctx) =
               "Prod / high-blast-radius quests must declare blast_radius.rollback." ]
     else [] in
   let texts = match ds_opt with None -> [] | Some ds -> design_chapter_texts ds in
-  missing_alt @ missing_fm @ missing_ui_wireframe @ missing_rb @ check_design_red_ink_dims ctx @ check_avoided_aliases ~chapter:Design ctx texts
+  check_blueprint_radii q @ missing_alt @ missing_fm @ missing_ui_wireframe @ missing_rb @ check_design_red_ink_dims ctx @ check_avoided_aliases ~chapter:Design ctx texts
 
 let check_decisions (ctx : repo_ctx) =
   let q = ctx.rc_quest in

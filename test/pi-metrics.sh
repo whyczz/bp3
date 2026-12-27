@@ -5,6 +5,8 @@
 # Full Pi codemode/cross-dir/micro-lane/interrupted-wait matrices live in test/unit/test_pi_tx.ml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home" "$work/pi-sessions" "$work/pi-bad"
@@ -13,11 +15,13 @@ cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"
 cp "$root"/plans/*.yaml "$work/repo/plans/"
 cd "$work/repo"
 git init -q -b master && git config user.email t@t.t && git config user.name t
-printf '{"version":1,"repo":"pi-fx","lifecycle":"alpha"}\n' > backpack.json
+fixture_policy pi-fx
 echo base > a.txt && git add . && git commit -qm base
 
 export BP3_HARNESS=pi BP3_MODEL=claude-sonnet-4-6 HOME="$work/home" BP3_DESKS_DIR="$work/desks" BP3_DB="$work/bp3.sqlite"
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
+# shellcheck disable=SC2329 # invoked by fixture_grade
+bp_q() { bp q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 expect() { [ "$2" = "$3" ] || fail "$1: want '$2', got '$3'"; }
 
@@ -27,9 +31,9 @@ bp q q-pi c n1 --kind code >/dev/null
 bp q q-pi c n2 --kind code >/dev/null
 echo c1 >> a.txt && git add a.txt && git commit -qm c1; sha1=$(git rev-parse HEAD)
 PI_SESSION_ID=pi-smoke-1 bp q q-pi n n1 e handoff --commit "$sha1" --reason c1 >/dev/null
-bp q q-pi n n1 e grade --verdict ship --reason ok >/dev/null
+fixture_grade bp_q q-pi n n1 e grade --verdict ship --reason ok >/dev/null
 PI_SESSION_ID="../bad id" bp q q-pi n n2 e handoff --commit "$sha1" --reason "invalid sid" >/dev/null
-bp q q-pi n n2 e grade --verdict ship --reason ok >/dev/null
+fixture_grade bp_q q-pi n n2 e grade --verdict ship --reason ok >/dev/null
 sqlite3 "$BP3_DB" "
   UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='q-pi' AND edge='create';
   UPDATE ledger_events SET ts='2026-12-18T10:00:10Z' WHERE quest='q-pi' AND edge='handoff';

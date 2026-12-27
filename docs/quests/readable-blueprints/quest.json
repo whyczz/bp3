@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "readable-blueprints",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Readable blueprints: pin the design, split the change",
   "tldr": "Bind material changes to reviewed checks and split independently testable work before coding.",
@@ -26,33 +26,17 @@
         "mode": "full",
         "summary": "Wave 1, no prerequisites. Nested designs and the simplifier already exist. Chapter receives only existence, sometimes historical. The frozen writer sketch does not authorize concurrent writes. Entry: codebase-spirit 57829287-0246-4aee-947c-c7225fa36e50; external-sota 037e31d6-e531-4272-9805-e236d1dde3fd; simplifier fdf2f772-986d-487f-a928-1e444eec7f7b.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "Makefile",
-          "scripts/receipt",
-          "scripts/red-first",
-          "test/suites.tsv",
-          "src/quest/dune",
-          "test/unit/dune",
-          "src/quest/json_decode.ml",
-          "src/quest/main.ml",
-          "skills/induct-quest/SKILL.md",
-          "skills/induct-map/SKILL.md",
-          "src/quest/quest_spec.ml",
-          "src/quest/chapter.ml",
-          "src/quest/pass.ml",
-          "skills/quest/SKILL.md",
-          "skills/red-ink/SKILL.md",
-          "test/unit/test_quest_spec.ml",
-          "test/unit/test_chapter.ml",
-          "test/unit/test_pass.ml",
-          "test/pass.sh",
-          "test/red-ink.sh",
-          "src/quest/brief.ml",
-          "src/quest/store.ml",
-          "src/red_ink/red_ink_io.ml",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "RELEASING.md", "Makefile", "scripts/receipt",
+          "scripts/red-first", "test/suites.tsv", "src/quest/dune",
+          "test/unit/dune", "src/quest/json_decode.ml", "src/quest/main.ml",
+          "skills/induct-quest/SKILL.md", "skills/induct-map/SKILL.md",
+          "src/quest/quest_spec.ml", "src/quest/chapter.ml",
+          "src/quest/pass.ml", "skills/quest/SKILL.md",
+          "skills/red-ink/SKILL.md", "test/unit/test_quest_spec.ml",
+          "test/unit/test_chapter.ml", "test/unit/test_pass.ml",
+          "test/pass.sh", "test/red-ink.sh", "src/quest/brief.ml",
+          "src/quest/store.ml", "src/red_ink/red_ink_io.ml",
           "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
         ],
         "sota_refs": [
@@ -216,14 +200,9 @@
         "output": "src/quest/blueprint.ml, test/unit/test_quest_spec.ml",
         "acceptance": {
           "objective": "Compute SHA-256 without modifying the source bytes.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_quest_spec.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_quest_spec.exe" ],
           "done_when": "Empty, abc, multi-block and padding-boundary inputs match fixed independent digests. Appending LF changes identity.",
-          "trace": [
-            "FIPS 180-4",
-            "src/quest/brief.ml:349"
-          ]
+          "trace": [ "FIPS 180-4", "src/quest/brief.ml:349" ]
         }
       },
       {
@@ -240,14 +219,10 @@
           "objective": "Ask the existing simplifier to split or justify each node.",
           "prove_by": [
             "dune exec --root . test/unit/test_pass.exe",
-            "dune build --root . src/quest/main.exe",
-            "./test/pass.sh"
+            "dune build --root . src/quest/main.exe", "./test/pass.sh"
           ],
           "done_when": "Brief asks for a concrete test per responsibility and treats size as guidance. Roster, digest/stub checks and red-ink entry skips stay intact. Judge sample decisions separately from prompt delivery.",
-          "trace": [
-            "Pass.simplifier_rules_lines",
-            "test/pass.sh"
-          ]
+          "trace": [ "Pass.simplifier_rules_lines", "test/pass.sh" ]
         }
       },
       {
@@ -262,13 +237,10 @@
         "output": "src/quest/blueprint.ml, test/unit/test_quest_spec.ml",
         "acceptance": {
           "objective": "Reject ambiguous definitions before resolving any check.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_quest_spec.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_quest_spec.exe" ],
           "done_when": "A complete v1 fixture contains both absolute and amplification checks. Accept scan in two components. Reject duplicate keys or local IDs, bad profile digests, conflicting mix, unknown metric, authored unit, empty contributors, invalid bounds and incomplete v2. Reject volume 3 at 80/20; accept 5 at 80/20. For absolute counts accept 9007199254740991 and reject the next integer before conversion.",
           "trace": [
-            "Json_decode.strict_object",
-            "map design: complete snapshots"
+            "Json_decode.strict_object", "map design: complete snapshots"
           ]
         }
       },
@@ -279,9 +251,7 @@
         "tldr": "Teach Quest and node designs to carry references and separate risk ratings.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-pin-2-decode-scoped-checks"
-        ],
+        "depends_on": [ "node-pin-2-decode-scoped-checks" ],
         "intent": "Decode path and digest, typed local references and radii. Update literal constructors atomically.",
         "output": "src/quest/quest_spec.ml, src/quest/blueprint.ml, test/unit/test_quest_spec.ml, test/unit/test_chapter.ml",
         "acceptance": {
@@ -293,8 +263,7 @@
           ],
           "done_when": "Legacy Books and Maps decode. Reject traversal, absolute or latest paths, invalid hash, missing pin, local pin, explicit null, duplicate root chapters or node design, nested thresholds and unknown radius. Preserve alpha/beta/prod blast_radius tests.",
           "trace": [
-            "Quest_spec.decode_design_chapter",
-            "test/unit/test_chapter.ml"
+            "Quest_spec.decode_design_chapter", "test/unit/test_chapter.ml"
           ]
         }
       },
@@ -306,21 +275,15 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-pin-1-hash-snapshot-bytes",
-          "node-book-1-decode-design-pins"
+          "node-pin-1-hash-snapshot-bytes", "node-book-1-decode-design-pins"
         ],
         "intent": "Join the revision, quest path, mode and verified bytes to normalized references.",
         "output": "src/quest/blueprint.ml, src/quest/quest_spec.ml, test/unit/test_quest_spec.ml",
         "acceptance": {
           "objective": "Resolve inherited and local checks only from the selected regular blob.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_quest_spec.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_quest_spec.exe" ],
           "done_when": "Complete v2 works alone. Reject absent blob, wrong quest or SHA, symlink, version mismatch, stale digest, changed newline, missing effective rating, dangling local contributor and unknown pair. Two nodes referencing one check yield one obligation with both referrers and the original contributor set. A facet alone selects no check.",
-          "trace": [
-            "Blueprint.verify",
-            "Quest_spec node design"
-          ]
+          "trace": [ "Blueprint.verify", "Quest_spec node design" ]
         }
       },
       {
@@ -330,22 +293,18 @@
         "tldr": "Block unassessed pinned changes without conflating resource and correctness risk.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-book-1-decode-design-pins"
-        ],
+        "depends_on": [ "node-book-1-decode-design-pins" ],
         "intent": "Check independent inheritance and pin structure at existing Chapter and red-ink boundaries.",
         "output": "src/quest/chapter.ml, test/unit/test_chapter.ml, test/red-ink.sh",
         "acceptance": {
           "objective": "Block unassessed pinned changes without conflating resource and correctness risk.",
           "prove_by": [
             "dune exec --root . test/unit/test_chapter.exe",
-            "dune build --root . src/quest/main.exe",
-            "./test/red-ink.sh"
+            "dune build --root . src/quest/main.exe", "./test/red-ink.sh"
           ],
           "done_when": "Low inherited correctness with high local resource exposure passes. Missing either effective rating blocks q check and pre-adopt even if a sibling is fully rated. Unpinned legacy help passes. A working copy with node references but no quest pin fails pre-adopt and leaves the original untouched.",
           "trace": [
-            "Chapter.check_design",
-            "src/red_ink/red_ink_io.ml:263"
+            "Chapter.check_design", "src/red_ink/red_ink_io.ml:263"
           ]
         }
       },
@@ -356,16 +315,12 @@
         "tldr": "Distinguish valid new bytes from approval to use changed checks.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-pin-3-resolve-bound-checks"
-        ],
+        "depends_on": [ "node-pin-3-resolve-bound-checks" ],
         "intent": "Compare approved and proposed resolved scopes, including deletions and contributor sets.",
         "output": "src/quest/blueprint.ml, test/unit/test_quest_spec.ml",
         "acceptance": {
           "objective": "Distinguish valid new bytes from approval to use changed checks.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_quest_spec.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_quest_spec.exe" ],
           "done_when": "Test all four pinned/unpinned transitions, missing bytes vs actual removal, unchanged input, v2→v1 and same-version mutation (reject). Higher version always needs review, even when changed scopes are empty. Isolate changes to limit, workload, direction, contributor, rating and node refs.",
           "trace": [
             "map design: changed budget under same ID",
@@ -396,10 +351,7 @@
             "grep -nF '120' skills/quest/SKILL.md"
           ],
           "done_when": "Walk the examples: query plus independent help becomes two nodes; a shared type and required constructors stay together with rationale. For material work, include the complete snapshot and its verified pin together in the planning commit. Record ratings and churn separately. Verify the worked decisions directly; grep only locates the rubric.",
-          "trace": [
-            "skills/quest/SKILL.md",
-            "map decomposition guidance"
-          ]
+          "trace": [ "skills/quest/SKILL.md", "map decomposition guidance" ]
         }
       },
       {
@@ -426,8 +378,7 @@
           ],
           "done_when": "Walk an already reviewed Book: changing scan limit under its old ID demands renewed review. Separate unrelated help; accept the indivisible record change only with reason and test. Verify the worked decisions directly; grep only locates the rubric. Trace the recorded approved revision and compare a repinned budget. Without baseline require fresh review of all scopes.",
           "trace": [
-            "skills/red-ink/SKILL.md",
-            "map decomposition guidance"
+            "skills/red-ink/SKILL.md", "map decomposition guidance"
           ]
         }
       }
@@ -617,10 +568,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "craft.simple-made-easy-density",
-        "craft.explicit-over-implicit",
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "craft.simple-made-easy-density", "craft.explicit-over-implicit",
         "engineering-canon.small-steps-transfers-agents",
         "review-loops.an-approval-covers-one"
       ]

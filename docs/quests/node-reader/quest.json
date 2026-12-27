@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "node-reader",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Read a node at its handoff",
   "tldr": "Open a recorded handoff by commit, starting with the lines worth understanding.",
@@ -23,27 +23,14 @@
         "mode": "full",
         "summary": "engineering-blueprints 3.1 (design, wave 3, manual=false). Only map dependency: code-lookup on the passed map tip, not a sibling release on master. Require its separate human-actor /teach decision and dated actual owner words in context.json#chapters.rules.signoffs for bp3 code before implementation. Unlock is not consent. Entry bp3-job-1 codebase-spirit 2079ec32-783d-4f90-b0f3-564958a57511; external-sota e0cf183d-8587-4a22-a187-e53aa5714f3e; simplifier 946ba5dd-10b9-43fc-a714-a80ce8d7fc68. Reuse the revision projection, raw Git runner and renderer tests; upstream lookup files are planned, not present at framing. Cold exit bp3-job-2 red-chair 691badac-ca04-4fc4-82c3-26569540a897; simplifier 1ba6e14b-0626-4dc4-8fbd-6252aa8612cb.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "Makefile",
-          "test/suites.tsv",
-          "scripts/receipt",
-          "src/quest/quest_spec.ml",
-          "RELEASING.md",
-          "src/quest/store.ml",
-          "src/quest/store_db.ml",
-          "src/db/db.ml",
-          "src/quest/gitx.ml",
-          "src/quest/dune",
-          "src/skills/skills_io.ml",
-          "test/mode.sh",
-          "test/unit/dune",
-          "src/quest/render.ml",
-          "test/unit/test_render.ml",
-          "src/skills/skills.ml",
-          "test/unit/test_skills.ml",
-          "src/quest/chapter.ml",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "Makefile", "test/suites.tsv", "scripts/receipt",
+          "src/quest/quest_spec.ml", "RELEASING.md", "src/quest/store.ml",
+          "src/quest/store_db.ml", "src/db/db.ml", "src/quest/gitx.ml",
+          "src/quest/dune", "src/skills/skills_io.ml", "test/mode.sh",
+          "test/unit/dune", "src/quest/render.ml",
+          "test/unit/test_render.ml", "src/skills/skills.ml",
+          "test/unit/test_skills.ml", "src/quest/chapter.ml",
           "test/unit/test_chapter.ml"
         ],
         "sota_refs": [
@@ -68,16 +55,11 @@
     },
     "scope": {
       "in": [
-        "src/quest/node_reading.ml",
-        "src/quest/node_reading_io.ml",
-        "src/quest/render.ml",
-        "test/unit/test_render.ml",
-        "src/quest/code_lookup.ml",
-        "src/quest/code_lookup_io.ml",
-        "skills/code-reader/SKILL.md",
-        "src/skills/skills.ml",
-        "test/code-lookup.sh",
-        "test/unit/test_skills.ml"
+        "src/quest/node_reading.ml", "src/quest/node_reading_io.ml",
+        "src/quest/render.ml", "test/unit/test_render.ml",
+        "src/quest/code_lookup.ml", "src/quest/code_lookup_io.ml",
+        "skills/code-reader/SKILL.md", "src/skills/skills.ml",
+        "test/code-lookup.sh", "test/unit/test_skills.ml"
       ],
       "out": [
         "New top-level routes, list/show changes, completion or suite registration, caches, skill installation on the owner host, grading, integration scheduling and release."
@@ -270,10 +252,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.terms",
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
-        "context.json#chapters.grading",
+        "context.json#chapters.terms", "context.json#chapters.rules",
+        "context.json#chapters.craft", "context.json#chapters.grading",
         "context.json#chapters.claims"
       ]
     },
@@ -290,15 +270,11 @@
         "output": "src/quest/node_reading.ml, test/unit/test_render.ml",
         "acceptance": {
           "objective": "Prove the selected cycle and explanation belong to the requested handoff.",
-          "prove_by": [
-            "make check",
-            "make check-full"
-          ],
+          "prove_by": [ "make check", "make check-full" ],
           "done_when": "Reversed timestamps, repeated SHA, two different retries, empty history and a foreign resolved SHA produce the specified match or refusal.",
           "trace": [
             "engineering-blueprints 3.1 · node-reader",
-            "src/quest/node_reading.ml",
-            "test/unit/test_render.ml"
+            "src/quest/node_reading.ml", "test/unit/test_render.ml"
           ]
         }
       },
@@ -309,22 +285,16 @@
         "tldr": "Choose excerpts and derive signal from actual additions and deletions, not the planned size.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-read-1-select-handoff"
-        ],
+        "depends_on": [ "node-read-1-select-handoff" ],
         "intent": "Slice unified patch bytes without changing them. Count changed body lines, not headers. Keep anchor failures local.",
         "output": "src/quest/node_reading.ml, test/unit/test_render.ml",
         "acceptance": {
           "objective": "Establish excerpt provenance and stable tie-breaking independently of Git.",
-          "prove_by": [
-            "make check",
-            "make check-full"
-          ],
+          "prove_by": [ "make check", "make check-full" ],
           "done_when": "Unit cases match offsets in the original patch for deletion-only, header-like body text, tied counts, trailing spaces and no final newline. Missing heading, binary, metadata-only and empty patches never fabricate a symbol or hunk.",
           "trace": [
             "engineering-blueprints 3.1 · node-reader",
-            "src/quest/node_reading.ml",
-            "test/unit/test_render.ml"
+            "src/quest/node_reading.ml", "test/unit/test_render.ml"
           ]
         }
       },
@@ -335,22 +305,16 @@
         "tldr": "Put the key change and its reason before the full patch, with a reproducible reading estimate.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-read-2-extract-key-hunks"
-        ],
+        "depends_on": [ "node-read-2-extract-key-hunks" ],
         "intent": "Render one selected revision and one patch analysis; keep existing q output untouched.",
         "output": "src/quest/render.ml, test/unit/test_render.ml",
         "acceptance": {
           "objective": "Prove the excerpts precede the complete diff and refer to the same bytes.",
-          "prove_by": [
-            "make check",
-            "make check-full"
-          ],
+          "prove_by": [ "make check", "make check-full" ],
           "done_when": "Inline renderer fixtures recover every byte, including a non-UTF-8 path and control characters, through the documented escaping. Low signal and unknown remain distinct; existing table cases are unchanged.",
           "trace": [
             "engineering-blueprints 3.1 · node-reader",
-            "src/quest/render.ml",
-            "test/unit/test_render.ml"
+            "src/quest/render.ml", "test/unit/test_render.ml"
           ]
         }
       },
@@ -361,25 +325,19 @@
         "tldr": "Route code read through the existing code dispatcher and verify membership before showing a patch.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-read-3-render-reading-packet"
-        ],
+        "depends_on": [ "node-read-3-render-reading-packet" ],
         "intent": "Connect the read branch to the readonly projection and exact Git object pair in one vertical CLI change. Use the upstream shell fixture, not a new suite.",
         "output": "src/quest/code_lookup.ml, src/quest/code_lookup_io.ml, src/quest/node_reading_io.ml, test/code-lookup.sh",
         "acceptance": {
           "objective": "Read an older handoff after an unrelated commit on a dirty checkout with no Makefile in the fixture host.",
           "prove_by": [
-            "make check",
-            "./test/code-lookup.sh",
-            "make check-full"
+            "make check", "./test/code-lookup.sh", "make check-full"
           ],
           "done_when": "Compare SHA, cycle, reason and complete patch to Git bytes for root, retry and first-parent merge from a linked desk under conflicting Git env. In a scratch registered host with a declared tiny gate, seed retries by handoff, block, fixture human resume and re-handoff, never a bare grade. Reject malformed scopes, foreign and missing SHAs, absent DB and unavailable parent. Verify no helper ran and no repo or public state changed on success or error. Include a legacy node spelling, tag, tree and blob IDs, timeout/overflow refusal, a shallow missing parent and unchanged list/show. Read help needs neither DB nor repo. Configure ignore=all on a changed gitlink: retain the path and both object IDs.",
           "trace": [
             "engineering-blueprints 3.1 · node-reader",
-            "src/quest/code_lookup.ml",
-            "src/quest/code_lookup_io.ml",
-            "src/quest/node_reading_io.ml",
-            "test/code-lookup.sh"
+            "src/quest/code_lookup.ml", "src/quest/code_lookup_io.ml",
+            "src/quest/node_reading_io.ml", "test/code-lookup.sh"
           ]
         }
       },
@@ -390,23 +348,16 @@
         "tldr": "Register code-reader exactly once as a core skill and check all global installation targets.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-read-4-bind-read-command"
-        ],
+        "depends_on": [ "node-read-4-bind-read-command" ],
         "intent": "Register code-reader as core and add the minimal working skill in the same commit. Invoke bp3 code read for a requested node, retain revision and diff links and explain one cited hunk. Check core versus dev/retired membership. Do not change installer logic or other source files.",
         "output": "src/skills/skills.ml, skills/code-reader/SKILL.md, test/unit/test_skills.ml",
         "acceptance": {
           "objective": "Ensure every core install has a source and every source has one class.",
-          "prove_by": [
-            "make check",
-            "./test/mode.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "make check", "./test/mode.sh", "make check-full" ],
           "done_when": "Parent lacks the core entry. Verify a working read of a recorded revision, one core membership, installation in every scratch harness and rejection of missing or unclassified sources. No placeholders, relaxed checks, generated edits or unrelated src changes.",
           "trace": [
             "engineering-blueprints 3.1 · node-reader",
-            "src/skills/skills.ml",
-            "skills/code-reader/SKILL.md",
+            "src/skills/skills.ml", "skills/code-reader/SKILL.md",
             "test/unit/test_skills.ml"
           ]
         }
@@ -418,19 +369,15 @@
         "tldr": "Teach one unfamiliar change from a pinned packet without asking the reader to review or approve.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-skills-1-register-code-reader"
-        ],
+        "depends_on": [ "node-skills-1-register-code-reader" ],
         "intent": "Refine only the installed skill’s source with contrasting examples; preserve the basic walkthrough from skills.1. Trigger on a learning request in a backpack.json repo; explain syntax, design tradeoff and one concept from the cited lines. Identify inference, ask no acknowledgment and route requested fixes separately.",
         "output": "skills/code-reader/SKILL.md",
         "acceptance": {
           "objective": "Keep teaching optional and separate from technical verdicts.",
           "prove_by": [
             "test -s skills/code-reader/SKILL.md",
-            "./scripts/check-skills skills",
-            "./test/mode.sh",
-            "./test/code-lookup.sh",
-            "make check-full"
+            "./scripts/check-skills skills", "./test/mode.sh",
+            "./test/code-lookup.sh", "make check-full"
           ],
           "done_when": "Parent lacks both contrasting examples. Verify the refined source in every scratch install. Walk a deletion and a missing anchor from the CLI fixture: cite only observed lines, retain full diff access, stop without grade, pause or reply. CLI still works without invoking the skill.",
           "trace": [

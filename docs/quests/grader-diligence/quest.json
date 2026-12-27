@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "grader-diligence",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Prove each cold review before casting a grade",
   "tldr": "Bind independent challenges and required checks to one attempt. Reject incomplete evidence without moving the node.",
@@ -9,36 +9,17 @@
   "lifecycle": "alpha",
   "blast_radius": {
     "surfaces": [
-      "src/quest/brief.ml",
-      "src/quest/main.ml",
-      "src/quest/store.ml",
-      "src/quest/store_db.ml",
-      "src/quest/grade_evidence.ml",
-      "skills/induct-quest/SKILL.md",
-      "test/unit/test_brief.ml",
-      "test/unit/test_store.ml",
-      "test/skills.sh",
-      "test/g.sh",
-      "test/receipt.sh",
-      "src/quest/cli.ml",
-      "src/quest/worktree.ml",
-      "skills/using-bp3/SKILL.md",
-      "skills/warden/SKILL.md",
-      "test/grade-evidence.sh",
-      "test/suites.tsv",
-      "test/agy-statusline.sh",
-      "test/blocked.sh",
-      "test/completion.sh",
-      "test/diagram.sh",
-      "test/metrics.sh",
-      "test/pi-metrics.sh",
-      "test/ready.sh",
-      "test/sqlite-engine-e2e.sh",
-      "test/warden.sh",
-      "test/worktree.sh",
-      "test/pass.sh",
-      "test/config.sh",
-      "test/release-door.sh"
+      "src/quest/brief.ml", "src/quest/main.ml", "src/quest/store.ml",
+      "src/quest/store_db.ml", "src/quest/grade_evidence.ml",
+      "skills/induct-quest/SKILL.md", "test/unit/test_brief.ml",
+      "test/unit/test_store.ml", "test/skills.sh", "test/g.sh",
+      "test/receipt.sh", "src/quest/cli.ml", "src/quest/worktree.ml",
+      "skills/using-bp3/SKILL.md", "skills/warden/SKILL.md",
+      "test/grade-evidence.sh", "test/suites.tsv", "test/agy-statusline.sh",
+      "test/blocked.sh", "test/completion.sh", "test/diagram.sh",
+      "test/metrics.sh", "test/pi-metrics.sh", "test/ready.sh",
+      "test/sqlite-engine-e2e.sh", "test/warden.sh", "test/worktree.sh",
+      "test/pass.sh", "test/config.sh", "test/release-door.sh"
     ],
     "backwards_compat": "New casts require evidence. Preserve historical reads and non-grading edges.",
     "rollback": "Stop dispatch, revert CLI and skills together, preserve ledger extras and quarantine in-flight attempts until independently verified. Do not recast committed grades."
@@ -59,32 +40,16 @@
         "mode": "full",
         "summary": "Alpha bp3, no domains or tool dependencies. main.ml chooses roles from the checkout; commit briefs and seq-checked Store_db appends already exist. Extend those, not the metrics scraper. Recheck the shared main.ml after wave 2. Entry: codebase-spirit cb6ef417-8354-456b-8f51-e3b8dee3d3bc; external-sota d4516fc2-343f-4a1d-83fc-be0e642c5a4c; simplifier 88ca4a21-0d0c-4d2d-bfeb-8bcc8c090cf6.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "Makefile",
-          "test/suites.tsv",
-          "src/quest/quest_spec.ml",
-          "src/quest/main.ml",
-          "src/quest/cli.ml",
-          "src/quest/brief.ml",
-          "src/quest/store.ml",
-          "src/quest/store_db.ml",
-          "src/quest/worktree.ml",
-          "skills/induct-quest/SKILL.md",
-          "skills/using-bp3/SKILL.md",
-          "skills/warden/SKILL.md",
-          "scripts/receipt",
-          "test/receipt.sh",
-          "test/g.sh",
-          "test/pi-metrics.sh",
-          "test/metrics.sh",
-          "test/warden.sh",
-          "test/sqlite-engine-e2e.sh",
-          "test/skills.sh",
-          "test/unit/test_store.ml",
-          "test/unit/test_brief.ml",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "RELEASING.md", "Makefile", "test/suites.tsv",
+          "src/quest/quest_spec.ml", "src/quest/main.ml", "src/quest/cli.ml",
+          "src/quest/brief.ml", "src/quest/store.ml",
+          "src/quest/store_db.ml", "src/quest/worktree.ml",
+          "skills/induct-quest/SKILL.md", "skills/using-bp3/SKILL.md",
+          "skills/warden/SKILL.md", "scripts/receipt", "test/receipt.sh",
+          "test/g.sh", "test/pi-metrics.sh", "test/metrics.sh",
+          "test/warden.sh", "test/sqlite-engine-e2e.sh", "test/skills.sh",
+          "test/unit/test_store.ml", "test/unit/test_brief.ml",
           "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
         ],
         "sota_refs": [
@@ -359,10 +324,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims"
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "context.json#chapters.craft", "context.json#chapters.claims"
       ]
     },
     "nodes": [
@@ -378,14 +341,9 @@
         "output": "test/g.sh + test/skills.sh",
         "acceptance": {
           "objective": "Separate missing policy from the ordinary success fixture.",
-          "prove_by": [
-            "./test/g.sh",
-            "./test/skills.sh"
-          ],
+          "prove_by": [ "./test/g.sh", "./test/skills.sh" ],
           "done_when": "The scratch gate actually runs and detects a failing input; missing-manifest and ordinary cases do not share mutable policy.",
-          "trace": [
-            "test/g.sh:14 → committed host basis"
-          ]
+          "trace": [ "test/g.sh:14 → committed host basis" ]
         }
       },
       {
@@ -400,9 +358,7 @@
         "output": "src/quest/brief.ml + test/unit/test_brief.ml",
         "acceptance": {
           "objective": "Give every cold role catalog access and ask what could falsify its verdict.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_brief.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_brief.exe" ],
           "done_when": "All role stubs round-trip; unrestricted list/show and evidence shape precede digest. An appended instruction fails. Static roles get no gate execution instruction, even if acceptance mentions receipt. Prove a single output shape, every mandatory delta check, historical verbatim recognition and unchanged legacy callers before wiring preparation.",
           "trace": [
             "brief.1 → challenge-assumptions → src/quest/brief.ml + test/unit/test_brief.ml"
@@ -421,9 +377,7 @@
         "output": "src/quest/grade_evidence.ml + test/unit/test_store.ml",
         "acceptance": {
           "objective": "Compare role challenges with the exact expected dispatch before aggregation.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_store.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_store.exe" ],
           "done_when": "Reject duplicate keys, missing craft, extra role, reused child, static execution proof, edited excerpt and wrong digest; allow a real counterexample trace that finds no bug.",
           "trace": [
             "proof.1 → verify-role-set → src/quest/grade_evidence.ml + test/unit/test_store.ml"
@@ -437,16 +391,12 @@
         "tldr": "Evaluate mandatory checks and derive the only admissible aggregate.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-proof-1-verify-role-set"
-        ],
+        "depends_on": [ "node-proof-1-verify-role-set" ],
         "intent": "Use upstream workload evaluation and check flag assertions, including mechanical classification.",
         "output": "src/quest/grade_evidence.ml + test/unit/test_store.ml",
         "acceptance": {
           "objective": "Evaluate mandatory checks and derive the only admissible aggregate.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_store.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_store.exe" ],
           "done_when": "One failed cold budget defeats warm success. Changed definition, wrong baseline, missing acceptance or noisy proof refuses both casts; a concurrent measured breach remains reported. Minor-only clean ships, major blocks, owner choice parks. No mechanical escape on gate failure or empty findings.",
           "trace": [
             "proof.2 → derive-verdict → src/quest/grade_evidence.ml + test/unit/test_store.ml"
@@ -469,8 +419,7 @@
         "acceptance": {
           "objective": "Resolve the roster and contract from trusted inputs, never the candidate's weaker rules.",
           "prove_by": [
-            "dune exec --root . test/unit/test_store.exe",
-            "./test/g.sh"
+            "dune exec --root . test/unit/test_store.exe", "./test/g.sh"
           ],
           "done_when": "A candidate deleting a check, changing lane or setting grade.required=false still owes the original. An untrusted basis cannot authorize a run. Ad hoc nodes and genuine mechanical retries resolve deterministically; a correction without reviewed scope or with weaker roles, acceptance or workload checks parks for reframing even when --depends-on names the original.",
           "trace": [
@@ -485,16 +434,12 @@
         "tldr": "Reserve the next attempt in the ledger without manufacturing a revision.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-basis-1-freeze-review-policy"
-        ],
+        "depends_on": [ "node-basis-1-freeze-review-policy" ],
         "intent": "Fold prepared attempts separately from handoffs and preserve old histories.",
         "output": "src/quest/store.ml + src/quest/store_db.ml + test/unit/test_store.ml",
         "acceptance": {
           "objective": "Reserve the next attempt in the ledger without manufacturing a revision.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_store.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_store.exe" ],
           "done_when": "Two reservations at one sequence have one winner. Supersession on identical SHA leaves one active binding. Historical samples project unchanged.",
           "trace": [
             "run.1 → reserve-attempt → src/quest/store.ml + src/quest/store_db.ml + test/unit/test_store.ml"
@@ -509,17 +454,14 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-run-1-reserve-attempt",
-          "node-host-1-commit-fixture-gate"
+          "node-run-1-reserve-attempt", "node-host-1-commit-fixture-gate"
         ],
         "intent": "Expose nested prepare-grades and human resume binding for committed host fixtures. Connect the prepared brief renderer and freeze basis at handoff. During migration only, retain legacy behavior for callers not yet providing trusted inputs or evidence, including the bare mechanical retry in test/g.sh. No release before cast.2.",
         "output": "src/quest/main.ml + src/quest/worktree.ml + test/worktree.sh",
         "acceptance": {
           "objective": "Use one preparation path for immediate, deferred and interrupted reviews.",
           "prove_by": [
-            "./test/worktree.sh",
-            "./test/g.sh",
-            "make check-full"
+            "./test/worktree.sh", "./test/g.sh", "make check-full"
           ],
           "done_when": "Interrupt after handoff, reservation and desk creation. Read status and next attempt; retry with new binding and no duplicate revision. A pre-reservation race spends no extra number. A raw desk or cross-quest name collision cannot issue authority. Fail closed on lost dispatch history; retain previous child IDs so proof.3 can reject reuse at the same SHA.",
           "trace": [
@@ -535,8 +477,7 @@
         "kind": "code",
         "lane": "high-blast-radius",
         "depends_on": [
-          "node-run-2-prepare-retry",
-          "node-proof-2-derive-verdict"
+          "node-run-2-prepare-retry", "node-proof-2-derive-verdict"
         ],
         "intent": "Read the bound artifacts, verify actual receipt and specialist results, reject substituted proof.",
         "output": "src/quest/main.ml + src/quest/grade_evidence.ml + test/unit/test_store.ml + test/receipt.sh",
@@ -559,16 +500,13 @@
         "tldr": "Consume an evidenced verdict once through both grade finish paths.",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-proof-3-check-observations"
-        ],
+        "depends_on": [ "node-proof-3-check-observations" ],
         "intent": "Stage --evidence parsing and transactional enforcement for submitted packets before migrating callers; not a releasable intermediate state.",
         "output": "src/quest/{cli,main,store_db}.ml + test/unit/test_store.ml",
         "acceptance": {
           "objective": "Consume an evidenced verdict once through both grade finish paths.",
           "prove_by": [
-            "dune exec --root . test/unit/test_store.exe",
-            "./test/g.sh"
+            "dune exec --root . test/unit/test_store.exe", "./test/g.sh"
           ],
           "done_when": "One write records proof and verdict. Inject rollback before node update: no grade or consumption. A stale sequence loses; no release on failed cast.",
           "trace": [
@@ -583,16 +521,12 @@
         "tldr": "Generate evidence from actual scratch attempts rather than a bypass switch.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-cast-1-consume-attempt"
-        ],
+        "depends_on": [ "node-cast-1-consume-attempt" ],
         "intent": "Add a sourceable fixture and register the concurrent-writer suite. Use isolated BP3_DB, desks and a tiny committed host gate, never recursive make check-full.",
         "output": "test/grade-evidence.sh + test/suites.tsv",
         "acceptance": {
           "objective": "Generate evidence from actual scratch attempts rather than a bypass switch.",
-          "prove_by": [
-            "./test/grade-evidence.sh"
-          ],
+          "prove_by": [ "./test/grade-evidence.sh" ],
           "done_when": "Direct invocation exercises both verdicts and races two casts with exactly one success. Sourcing runs no tests. Assert all outcomes via CLI reads.",
           "trace": [
             "fixture.1 → build-grade-fixtures → test/grade-evidence.sh + test/suites.tsv"
@@ -606,17 +540,13 @@
         "tldr": "Exercise canonical and shorthand grades with valid evidence on all success paths.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-fixture-1-build-grade-fixtures"
-        ],
+        "depends_on": [ "node-fixture-1-build-grade-fixtures" ],
         "intent": "Inventory grade and --verdict callers. Migrate positives and give unrelated refusal tests valid packets to reach their intended guards. Seed policy before quest creation and rebase scratch candidates on it; separate intentional gate-switch fixtures from evidenced success.",
         "output": "test/g.sh + test/blocked.sh + test/ready.sh + test/diagram.sh",
         "acceptance": {
           "objective": "Exercise canonical and shorthand grades with valid evidence on all success paths.",
           "prove_by": [
-            "./test/g.sh",
-            "./test/blocked.sh",
-            "./test/ready.sh",
+            "./test/g.sh", "./test/blocked.sh", "./test/ready.sh",
             "./test/diagram.sh"
           ],
           "done_when": "Auto/manual, cap, mechanical and dirty-desk cases retain intended states and precise errors. Contradictory verify flags now assert refusal.",
@@ -632,17 +562,13 @@
         "tldr": "Keep actual grades and inert transcript examples distinct in audit suites.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-fixture-1-build-grade-fixtures"
-        ],
+        "depends_on": [ "node-fixture-1-build-grade-fixtures" ],
         "intent": "Migrate executable casts only. Preserve role joins, historical samples and audit sentinels. Keep Warden’s deliberate minor needs_fix example as historical input or a misleading reason on a separately evidenced blocker, never accept a minor-only rejection.",
         "output": "test/metrics.sh + test/pi-metrics.sh + test/warden.sh",
         "acceptance": {
           "objective": "Keep actual grades and inert transcript examples distinct in audit suites.",
           "prove_by": [
-            "./test/metrics.sh",
-            "./test/pi-metrics.sh",
-            "./test/warden.sh"
+            "./test/metrics.sh", "./test/pi-metrics.sh", "./test/warden.sh"
           ],
           "done_when": "Each live cast consumes proof while historical joins and deliberate attribution gaps still produce expected counts.",
           "trace": [
@@ -657,16 +583,13 @@
         "tldr": "Move host and end-to-end grade callers onto the shared evidence fixture.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-fixture-1-build-grade-fixtures"
-        ],
+        "depends_on": [ "node-fixture-1-build-grade-fixtures" ],
         "intent": "Cover fast, legacy and real desk paths without changing the host's declared gate.",
         "output": "test/agy-statusline.sh + test/sqlite-engine-e2e.sh",
         "acceptance": {
           "objective": "Move host and end-to-end grade callers onto the shared evidence fixture.",
           "prove_by": [
-            "./test/agy-statusline.sh",
-            "./test/sqlite-engine-e2e.sh"
+            "./test/agy-statusline.sh", "./test/sqlite-engine-e2e.sh"
           ],
           "done_when": "Both map fixtures and each statusline success reach the expected landing through evidenced casts, with no global writes.",
           "trace": [
@@ -681,9 +604,7 @@
         "tldr": "Teach direct collection, fresh retries and a single checked aggregate.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-fixture-1-build-grade-fixtures"
-        ],
+        "depends_on": [ "node-fixture-1-build-grade-fixtures" ],
         "intent": "Skills only. Keep exact stubs, parallel roles and one correctness gate. The coordinator may inspect a scoped proposal but owns author checks and handoff. In bp3 require make check-full before handoff, not in the fast editing loop. Keep preparation and retries at author boundaries so another node’s metrics window is not split. Replace bare examples and raw desk retries; distinguish cleanup from validation and legacy absence from failure. Describe direct capture, retention and coordinator trust.",
         "output": "skills/induct-quest/SKILL.md + skills/using-bp3/SKILL.md + skills/warden/SKILL.md",
         "acceptance": {
@@ -718,9 +639,7 @@
         "acceptance": {
           "objective": "Close every unevidenced path after migrating the last successful caller.",
           "prove_by": [
-            "./test/grade-evidence.sh",
-            "./test/g.sh",
-            "./test/skills.sh",
+            "./test/grade-evidence.sh", "./test/g.sh", "./test/skills.sh",
             "make check-full"
           ],
           "done_when": "Bare e grade, u, update, omitted cleanup with invalid proof, superseded attempt and replay all refuse without state change. Valid cleanup-free cast verifies the desk. No flag bypass or test exemption. Handoff-only hosts (test/install.sh, test/scratchpad.sh) remain inspectable; no approved gate means no run or grade. Neither retry nor a declared ship can change policy; only reviewed human resume can rebind. Exercise release failure after commit, mismatched cleanup ID, all read aliases and a candidate that edits its plan to skip grade.",

@@ -56,7 +56,8 @@ let parse_json label raw =
     assert_failure (Printf.sprintf "%s: invalid JSON (%s): %s" label msg raw)
 
 let cli_ok ~cwd ~env ?stdin args =
-  let r = Bp3_cli.run_captured ~cwd ~env ?stdin args in
+  let run a = Bp3_cli.run_captured ~cwd ~env ?stdin a in
+  let r = Grade_fixture.run_grade ~run args in
   if r.exit_code <> 0 then
     assert_failure (Printf.sprintf "cli [%s] exit=%d stdout=%s stderr=%s"
       (String.concat " " args) r.exit_code r.stdout r.stderr);
@@ -116,16 +117,21 @@ let case_ready_doors_matrix _ =
     let repo = Filename.concat base "repo" in
     let db = Filename.concat base "bp3.sqlite" in
     let home = Filename.concat base "home" in
-    init_fake_repo ~max_cycles:1 repo;
+    ignore (Grade_fixture.init_git_repo ~max_cycles:1 ~repo_name:"ready-fx" repo);
     mkdir_p home;
     let env = [
       ("BP3_DB", db); ("BP3_ROOT", repo); ("HOME", home);
+      ("BP3_DESKS_DIR", Filename.concat base "desks");
       ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model"); ("BP3_DECIDER", "");
     ] in
     let qj args = cli_json ~cwd:repo ~env ("q" :: args) in
     let qerr ~want_rc args = cli_err ~cwd:repo ~env ~want_rc ("q" :: args) in
     (* Diamond: deps declared, waves, ready, setup=[] compat *)
     ignore (qj [ "c"; "sched" ]);
+    write_file (Filename.concat repo "a.txt") "a\n";
+    let sha_a = Grade_fixture.git_commit_all repo "a" in
+    write_file (Filename.concat repo "b.txt") "b\n";
+    let sha_b = Grade_fixture.git_commit_all repo "b" in
     ignore (qj [ "sched"; "c"; "na" ]);
     ignore (qj [ "sched"; "c"; "nb" ]);
     ignore (qj [ "sched"; "c"; "nd" ]);
@@ -148,11 +154,9 @@ let case_ready_doors_matrix _ =
            | `Assoc _ as o -> Util.get_str o "code" "" = "W_SETUP_SLOW"
            | _ -> false) xs)
        | _ -> true);
-    (* Land na & nb via seeded handoff + CLI grade (auto-lands) -> nc & nd become ready *)
-    let sha_a = "1111111111111111111111111111111111111111" in
-    let sha_b = "2222222222222222222222222222222222222222" in
-    seed_event ~db ~repo_root:repo ~quest:"sched" ~node:"na" ~edge:"handoff" ~from_st:"todo" ~to_st:"handed_off" ~cycle:1 ~commit:(Some sha_a) ();
-    seed_event ~db ~repo_root:repo ~quest:"sched" ~node:"nb" ~edge:"handoff" ~from_st:"todo" ~to_st:"handed_off" ~cycle:1 ~commit:(Some sha_b) ();
+    (* Land na & nb via CLI handoff + CLI grade (auto-lands) -> nc & nd become ready *)
+    ignore (qj [ "sched"; "u"; "na"; "handoff"; "--commit"; sha_a; "--reason"; "work" ]);
+    ignore (qj [ "sched"; "u"; "nb"; "handoff"; "--commit"; sha_b; "--reason"; "work" ]);
     assert_equal "landed" (qj [ "sched"; "u"; "na"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ] |> member "state" |> to_string);
     assert_equal "landed" (qj [ "sched"; "u"; "nb"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ] |> member "state" |> to_string);
     let roll2 = qj [ "r"; "sched" ] in
@@ -225,8 +229,8 @@ let case_ready_doors_matrix _ =
     ignore (qj [ "c"; "serial"; "--type"; "manual" ]);
     ignore (qj [ "serial"; "c"; "sl-a" ]);
     ignore (qj [ "serial"; "c"; "sl-b" ]);
-    seed_event ~db ~repo_root:repo ~quest:"serial" ~node:"sl-a" ~edge:"handoff" ~from_st:"todo" ~to_st:"handed_off" ~cycle:1 ~commit:(Some sha_a) ();
-    seed_event ~db ~repo_root:repo ~quest:"serial" ~node:"sl-b" ~edge:"handoff" ~from_st:"todo" ~to_st:"handed_off" ~cycle:1 ~commit:(Some sha_b) ();
+    ignore (qj [ "serial"; "u"; "sl-a"; "handoff"; "--commit"; sha_b; "--reason"; "work" ]);
+    ignore (qj [ "serial"; "u"; "sl-b"; "handoff"; "--commit"; sha_b; "--reason"; "work" ]);
     assert_equal "approved" (qj [ "serial"; "u"; "sl-a"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ] |> member "state" |> to_string);
     assert_equal "approved" (qj [ "serial"; "u"; "sl-b"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ] |> member "state" |> to_string);
     assert_equal "landed" (qj [ "serial"; "u"; "sl-a"; "land"; "--reason"; "first" ] |> member "state" |> to_string);
@@ -241,7 +245,7 @@ let case_ready_doors_matrix _ =
       (Util.contains_sub nh "dep" && Util.contains_sub nh "--depends-on");
     (* Quest-level deps + cross-repo deps (<repo>:<slug>) with human-gate approve *)
     let sib = Filename.concat base "exp-sib" in
-    init_fake_repo sib;
+    ignore (Grade_fixture.init_git_repo ~repo_name:"exp-sib" sib);
     write_file (Filename.concat sib "docs/quests/sib-landed/quest.json")
       {|{"version":1,"quest":"sib-landed","status":"landed","title":"Landed","tldr":"Landed","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
     write_file (Filename.concat sib "docs/quests/sib-wip/quest.json")
@@ -255,6 +259,7 @@ let case_ready_doors_matrix _ =
       {|{"version":1,"quest":"qx-ok","status":"proposed","title":"OK","tldr":"OK","bump":"patch","lifecycle":"alpha","depends_on":["exp-sib:sib-landed","exp-sib:sib-map-landed"],"chapters":{"nodes":[{"id":"g1","title":"G1","kind":"human-gate","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
     write_file (Filename.concat repo "docs/quests/qx-wait/quest.json")
       {|{"version":1,"quest":"qx-wait","status":"proposed","title":"Wait","tldr":"Wait","bump":"patch","lifecycle":"alpha","depends_on":["exp-sib:sib-wip"],"chapters":{"nodes":[{"id":"g1","title":"G1","kind":"human-gate","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+    ignore (Grade_fixture.git_commit_all repo "add qx books");
     ignore (qj [ "c"; "--file"; "docs/quests/qx-ok/quest.json" ]);
     ignore (qj [ "c"; "--file"; "docs/quests/qx-wait/quest.json" ]);
     let human_env = ("BP3_DECIDER", "human") :: List.remove_assoc "BP3_DECIDER" env in
@@ -272,19 +277,19 @@ let case_blocked_doors_matrix _ =
     let repo = Filename.concat base "repo" in
     let db = Filename.concat base "bp3.sqlite" in
     let home = Filename.concat base "home" in
-    init_fake_repo ~max_cycles:1 repo;
+    let sha1 = Grade_fixture.init_git_repo ~max_cycles:1 ~repo_name:"blk-fx" repo in
     mkdir_p home;
     let env = [
       ("BP3_DB", db); ("BP3_ROOT", repo); ("HOME", home);
+      ("BP3_DESKS_DIR", Filename.concat base "desks");
       ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model"); ("BP3_DECIDER", "");
     ] in
     let human_env = ("BP3_DECIDER", "human") :: List.remove_assoc "BP3_DECIDER" env in
     let qj ?(e = env) args = cli_json ~cwd:repo ~env:e ("q" :: args) in
     let qerr ?(e = env) ~want_rc args = cli_err ~cwd:repo ~env:e ~want_rc ("q" :: args) in
-    let sha1 = "1111111111111111111111111111111111111111" in
     ignore (qj [ "c"; "demo" ]);
     ignore (qj [ "demo"; "c"; "cap-node" ]);
-    seed_event ~db ~repo_root:repo ~quest:"demo" ~node:"cap-node" ~edge:"handoff" ~from_st:"todo" ~to_st:"handed_off" ~cycle:1 ~commit:(Some sha1) ();
+    ignore (qj [ "demo"; "u"; "cap-node"; "handoff"; "--commit"; sha1; "--reason"; "work" ]);
     (* Cap escalation blocks node and puts decision point on node read + inbox *)
     let g = qj [ "demo"; "u"; "cap-node"; "grade"; "--verdict"; "needs_fix"; "--reason"; "choose storage shape" ] in
     assert_equal "blocked" (g |> member "state" |> to_string);
@@ -340,18 +345,18 @@ let case_diagram_doors_matrix _ =
     let repo = Filename.concat base "repo" in
     let db = Filename.concat base "bp3.sqlite" in
     let home = Filename.concat base "home" in
-    init_fake_repo ~max_cycles:1 repo;
+    let sha_a = Grade_fixture.init_git_repo ~max_cycles:1 ~repo_name:"diag-fx" repo in
     mkdir_p home;
     let env = [
       ("BP3_DB", db); ("BP3_ROOT", repo); ("HOME", home);
+      ("BP3_DESKS_DIR", Filename.concat base "desks");
       ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model");
     ] in
-    let sha_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in
     ignore (cli_json ~cwd:repo ~env [ "q"; "c"; "quest1" ]);
     ignore (cli_json ~cwd:repo ~env [ "q"; "quest1"; "c"; "na" ]);
     ignore (cli_json ~cwd:repo ~env [ "q"; "quest1"; "c"; "nb" ]);
     ignore (cli_json ~cwd:repo ~env [ "q"; "quest1"; "c"; "nc"; "--depends-on"; "na,nb" ]);
-    seed_event ~db ~repo_root:repo ~quest:"quest1" ~node:"na" ~edge:"handoff" ~from_st:"todo" ~to_st:"handed_off" ~cycle:1 ~commit:(Some sha_a) ();
+    ignore (cli_json ~cwd:repo ~env [ "q"; "quest1"; "u"; "na"; "handoff"; "--commit"; sha_a; "--reason"; "work" ]);
     ignore (cli_json ~cwd:repo ~env [ "q"; "quest1"; "u"; "na"; "grade"; "--verdict"; "ship"; "--reason"; "ok" ]);
     let ascii = (cli_ok ~cwd:repo ~env [ "q"; "quest1"; "diagram"; "--format"; "ascii" ]).stdout in
     let mermaid = (cli_ok ~cwd:repo ~env [ "q"; "quest1"; "diagram"; "--format"; "mermaid" ]).stdout in
@@ -464,7 +469,7 @@ let case_red_ink_doors_matrix _ =
     let repo = Filename.concat base "repo" in
     let db = Filename.concat base "bp3.sqlite" in
     let home = Filename.concat base "home" in
-    init_fake_repo repo;
+    ignore (Grade_fixture.init_git_repo ~repo_name:"ri-test" repo);
     mkdir_p home;
     write_file (Filename.concat repo "src/core.ml") "let x = 1\n";
     write_file (Filename.concat repo "backpack.json")
@@ -566,6 +571,7 @@ let case_red_ink_doors_matrix _ =
       {|{"version":1,"id":"m-canceled","title":"C","tldr":"c","context":"c","status":"canceled","lifecycle":"alpha","tracks":[{"id":"core","title":"Core"}],"quests":[{"slug":"q-landed","track":"core","summary":"B","owns":["src/old/**"]},{"slug":"q-ghost","track":"core","summary":"G","depends_on":["q-landed"],"owns":["src/ghost/**"]}]}|} ;
     write_file (Filename.concat repo "docs/maps/m-sql-cancel/map.json")
       {|{"version":1,"id":"m-sql-cancel","title":"S","tldr":"s","context":"s","status":"proposed","lifecycle":"alpha","tracks":[{"id":"core","title":"Core"}],"quests":[{"slug":"q-landed","track":"core","summary":"B","owns":["src/old/**"]},{"slug":"q-sql-ghost","track":"core","summary":"G","depends_on":["q-landed"],"owns":["src/sg/**"]}]}|} ;
+    ignore (Grade_fixture.git_commit_all repo "add m-sql-cancel");
     ignore (cli_json ~cwd:repo ~env [ "map"; "start"; "m-sql-cancel" ]);
     ignore (cli_json ~cwd:repo ~env [ "map"; "cancel"; "m-sql-cancel"; "--reason"; "test" ]);
     write_file (Filename.concat repo "docs/maps/m-broken/map.json") "{not valid json";
@@ -782,21 +788,22 @@ let case_geometric_cycle_cap_cli_matrix _ =
     let repo = Filename.concat base "repo" in
     let db = Filename.concat base "bp3.sqlite" in
     let home = Filename.concat base "home" in
-    init_fake_repo ~max_cycles:10 repo;
+    ignore (Grade_fixture.init_git_repo ~max_cycles:10 ~repo_name:"cap-fx" repo);
     write_file (Filename.concat repo "plans/small.yaml")
       "goal_type: small\nmax_cycles: 3\ngrade:\n  required: true\nland: auto\n";
+    let base_sha = Grade_fixture.git_commit_all repo "add small plan" in
     mkdir_p home;
     let env = [
       ("BP3_DB", db); ("BP3_ROOT", repo); ("HOME", home);
+      ("BP3_DESKS_DIR", Filename.concat base "desks");
       ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model"); ("BP3_DECIDER", "");
     ] in
     let human_env = ("BP3_DECIDER", "human") :: List.remove_assoc "BP3_DECIDER" env in
     let qj ?(e = env) args = cli_json ~cwd:repo ~env:e ("q" :: args) in
     let qerr ?(e = env) ~want_rc args = cli_err ~cwd:repo ~env:e ~want_rc ("q" :: args) in
-    let sha i = Printf.sprintf "%040x" i in
+    let sha _i = base_sha in
     let handoff_and_fail ~quest ~node ~cycle ?(mechanical = false) reason =
-      seed_event ~db ~repo_root:repo ~quest ~node ~edge:"handoff" ~from_st:"todo"
-        ~to_st:"handed_off" ~cycle ~commit:(Some (sha cycle)) ();
+      ignore (qj [ quest; "u"; node; "handoff"; "--commit"; sha cycle; "--reason"; "work" ]);
       let mflags = if mechanical then [ "--mechanical" ] else [] in
       qj ([ quest; "u"; node; "grade"; "--verdict"; "needs_fix"; "--reason"; reason ] @ mflags) in
     (* 1. Base 10 -> 20 -> 40 with independent sibling, restart replay, rejected/duplicate resumes, ship landing *)
@@ -874,8 +881,7 @@ let case_geometric_cycle_cap_cli_matrix _ =
     assert_equal 21 (res2 |> member "cycle" |> to_int);
     assert_equal 40 (res2 |> member "cycle_cap" |> to_int);
     assert_equal 40 (res2 |> member "next_escalation_cycle" |> to_int);
-    seed_event ~db ~repo_root:repo ~quest:"q10" ~node:"na" ~edge:"handoff" ~from_st:"todo"
-      ~to_st:"handed_off" ~cycle:21 ~commit:(Some (sha 21)) ();
+    ignore (qj [ "q10"; "u"; "na"; "handoff"; "--commit"; sha 21; "--reason"; "work" ]);
     let ship = qj [ "q10"; "u"; "na"; "grade"; "--verdict"; "ship"; "--reason"; "clean" ] in
     assert_equal "landed" (ship |> member "state" |> to_string);
     let rland = qj [ "q10"; "n"; "na"; "r" ] in

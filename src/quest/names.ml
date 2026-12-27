@@ -22,6 +22,8 @@ let door_pass = "pass"
 let door_tool = "tool"
 let door_registry = "registry"
 let door_log = "log"
+(* Dispatch only: all_doors also reserves slugs in existing Books. *)
+let door_code = "code"
 let door_taste = "taste"
 
 let all_doors =

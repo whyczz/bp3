@@ -57,9 +57,9 @@ General coding in this repo does not need this skill.
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
    non-self `todo` node entries inside `chapters.nodes[]`). `backpack.json#execution.graders` (exposed via
    `bp3 config` `.repo_config.execution.graders`) configures parallel specialist
-   grader roles (`correctness`, `craft`, `red-chair`) per lane, collapsing
-   verdicts into one `e grade --rule-ids` edge (`chapters.grading`,
-   `chapters.craft`, `red-chair.*`). Live quest/node state is
+   grader roles (`correctness`, `craft`, `red-chair`) per lane. The
+   engine derives rule IDs from checked evidence, not caller assertions. Legacy
+   `--rule-ids` only asserts the derived union. Live quest/node state is
    written transactionally to `~/.local/share/bp3/bp3.sqlite` (`BP3_DB`
    override) with zero hidden `refs/heads/bp3/*` branches and never dirties
    the working tree; `quest.json` stays status-immutable (`proposed`) during
@@ -83,11 +83,29 @@ General coding in this repo does not need this skill.
 4. Take only legal moves: the verdict JSON's `legal_edges`
    lists them, cast as `./bin/bp3 q <quest> n <node> e <edge>`.
    Default happy path for `code` nodes is two edges (`land: auto`):
-   from `todo`, `handoff --commit <sha> [--prepare-grades [--attempt N]]` -> `handed_off` (`--prepare-grades` also prepares the detached grade desk and writes sibling brief files returning `grade_prep.roles[].prompt_stub`); from
-   `handed_off`, `grade --verdict ship|needs_fix [--rule-ids <a,b>] [--release-desk <run_id>]` -> `landed` directly
-   on `ship` (`--release-desk` verifies clean desk + `HEAD == bound_commit` before casting, releases the desk, and returns `quest_ready` and `quest_fin`; or `approved` -> `land` under opt-in `land: manual`
-   plans; standalone `verify` is retired and refuses `E_USAGE`);
-   `block` from any of the three. `handoff` refuses edits to protected
+   from `todo`, `handoff --commit <sha> --prepare-grades --reason "..."`
+   binds the approved basis and returns `handed_off`, a detached desk
+   and `grade_prep.roles[].prompt_stub`. For deferred preparation or
+   interruption read `bp3 q <quest> n <node> r` and at an author boundary
+   use `bp3 q <quest> n <node> prepare-grades --attempt N` with the
+   recorded next attempt. Never repeat a committed handoff. A new
+   reservation supersedes the old attempt; a standalone brief cannot.
+   Follow induct-quest's direct collection protocol: dispatch all roles
+   with exact stubs, record launch IDs before wait, retain unchanged
+   answers and actual correctness captures with exact-byte hashes.
+   Missing role? Keep dispatch history and retry the whole roster fresh.
+   Without verifiable captures do not cast. Submit only
+   `bp3 q <quest> n <node> e grade --evidence FILE [--release-desk <run_id>] --reason "..."`
+   with the registered evidence.json. Same guard through `u` and `update`.
+   The engine checks the clean bound desk even without cleanup, derives
+   one verdict and consumes once. Ship lands directly (or `approved` ->
+   `land` under `land: manual`); a verified mandatory failure forces
+   `needs_fix`. Missing proof is not a failed check. Cleanup runs after
+   commit; on warning re-read, never recast. Untrusted policy or owner
+   findings require separate block and human resume, not a retry with
+   different policy. Standalone `verify` is retired (`E_USAGE`).
+   Use `block` from any of the three active states (todo, handed_off,
+   approved) for unplanned blockers. `handoff` refuses edits to protected
    governance paths (`context.json`, `quest.json`, `scripts/receipt`,
    `scripts/red-first`) with
    `E_PROTECTED_FILE` unless `--allow-protected` is passed.
@@ -161,7 +179,8 @@ General coding in this repo does not need this skill.
    `next_escalation_cycle` in status and blocked diagnostics (unrelated
    manual `block` resumes do not double the cap). A `--mechanical`
    `needs_fix` (an exact file, line and text fix, no judgment call)
-   returns to todo at any cycle and never blocks.
+   requires verified all-mechanical blockers and all checks passed; it
+   returns to todo at any cycle and never blocks (flags cannot select it).
 5. Commit work before handing it off. Only clean commits move:
    `handoff` refuses any dirty working tree (`E_DIRTY_TREE`),
    quest folders included, and binds only a commit that exists

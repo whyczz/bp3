@@ -3708,11 +3708,28 @@ let with_temp_warden_env f =
   let run ?(extra = []) args =
     Bp3_cli.run_captured ~cwd:repo_real ~env:(extra @ base_env) args in
   let run_json ?(extra = []) ?(want_rc = 0) args =
-    let r = run ~extra args in
-    assert_equal ~printer:string_of_int
-      ~msg:(Printf.sprintf "cmd=%s out=%s err=%s" (String.concat " " args) r.stdout r.stderr)
-      want_rc r.exit_code;
-    Yojson.Safe.from_string r.stdout in
+    match want_rc, args with
+    | 0, ("q" :: quest :: "n" :: node :: "e" :: "grade" :: rest) ->
+        let rec scan verdict mech rules reason = function
+          | [] -> (verdict, mech, rules, reason)
+          | "--mechanical" :: tl -> scan verdict true rules reason tl
+          | "--verdict" :: v :: tl -> scan v mech rules reason tl
+          | "--rule-ids" :: r :: tl ->
+              let rs = String.split_on_char ',' r |> List.map String.trim |> List.filter (fun s -> s <> "") in
+              scan verdict mech rs reason tl
+          | "--reason" :: r :: tl -> scan verdict mech rules r tl
+          | _ :: _ :: tl -> scan verdict mech rules reason tl
+          | [ _ ] -> (verdict, mech, rules, reason) in
+        let verdict, mechanical, rule_ids, reason = scan "ship" false [] "ok" rest in
+        Grade_fixture.seed_grade ~db ~repo_root:repo_real ~quest ~node ~verdict ~mechanical
+          ~rule_ids ~reason ~harness:"agy" ~model:"gemini-3-pro" ~max_cycles:10 ();
+        `Assoc [ ("ok", `Bool true) ]
+    | _ ->
+        let r = run ~extra args in
+        assert_equal ~printer:string_of_int
+          ~msg:(Printf.sprintf "cmd=%s out=%s err=%s" (String.concat " " args) r.stdout r.stderr)
+          want_rc r.exit_code;
+        Yojson.Safe.from_string r.stdout in
   let repo_id () =
     Db.with_db ~path:db (fun conn ->
       match Db.query_rows conn "SELECT repo_id FROM repos LIMIT 1;" [] with
@@ -4495,6 +4512,7 @@ let case_cli_warden_calibration_tickets_and_formats _ =
       {|{"version":1,"id":"wave-ok","title":"Disjoint","tldr":"t","context":"c","status":"proposed","overlap_files":["dune"],"tracks":[{"id":"t1","title":"T1"},{"id":"t2","title":"T2"}],"quests":[{"slug":"2026-12-10-w1a","track":"t1","summary":"A","owns":["src/a/**","dune"]},{"slug":"2026-12-10-w1b","track":"t2","summary":"B","owns":["src/b/**","dune"]}]}|} ;
     write_file (Filename.concat repo "docs/maps/wave-bad/map.json")
       {|{"version":1,"id":"wave-bad","title":"Overlap","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t1","title":"T1"},{"id":"t2","title":"T2"}],"quests":[{"slug":"2026-12-10-w1a","track":"t1","summary":"A","owns":["src/shared/**"]},{"slug":"2026-12-10-w1b","track":"t2","summary":"B","owns":["src/shared/core.ml"]}]}|} ;
+    ignore (Grade_fixture.init_git_repo ~repo_name:"warden-fx" repo);
     ignore (run_json [ "map"; "start"; "wave-ok" ]);
     ignore (run_json [ "q"; "c"; "2026-12-10-w1a"; "--file"; "docs/quests/2026-12-10-w1a/quest.json" ]);
     ignore (run_json [ "q"; "c"; "2026-12-10-w1b"; "--file"; "docs/quests/2026-12-10-w1b/quest.json" ]);

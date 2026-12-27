@@ -68,12 +68,20 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 | 4 | Names first (with `naming` — bp3 vocabulary + architectural mental models, reconciled against `context.json#chapters.terms`) | every CLI verb, flag, state, table, and term defined cleanly before nodes spend it |
 | 5 | Draft the auto-red-inked Quest Book `docs/quests/<date>-<slug>/quest.json` (`version: 1`, `status: "proposed"`, `date`, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, and `chapters: { nodes, shape, scope, contract, design, decisions, red_chair }` with `shape.preflight_research`, `shape.demo[]`, `design.{layout[], names[], concepts[]}`, and optional depth-2 `node.chapters: { contract, design, decisions }`; nested `node.chapters.nodes` is forbidden). Resolve lifecycle via `quest > map > repo` (refuse `E_LIFECYCLE_MISSING` if unresolved): `alpha` is **MOVE FAST** — prefer the simplest breaking change with zero compat shims, migration helpers, or rollback busywork, skip `blast_radius`, and call out breaks via `## Breaking changes` in release notes (non-micro domain quests — `domain="llm-tool"`, `web-automation`, and/or `rich-web-ui` — still require `contract` inputs/outputs + `error_codes` (`domain.missing_error_codes`), `web-automation` / `rich-web-ui` also require `design.failure_modes`, and `rich-web-ui` or UI quests include a Slice 1 ASCII UI wireframe for mobile `<768px` + desktop `>=1280px` mobile-first layout in `chapters.design.diagrams[]` (`domain.missing_ui_wireframe`, dispatching UI review to `expert-ui`, with optional static `docs/quests/<quest>/mockup.html` only when requested)), `beta` requires `surfaces` + `backwards_compat`, `prod` requires `+ rollback`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless `--bump major`. Leave SQLite (`bp3.sqlite`) uninitialized until `/induct` (`quest.json` stays status-immutable `proposed` until `bp3 release` stamps `landed` once) | `quest.json` passes `bp3 q check <quest>` cleanly with zero open questions |
 | 6 | Break into **2–4 node wide DAGs** with concrete descriptive node names (never `sub.1`/`node.1`/`part-1`), required 1-line `tldr` (20..160 chars, non-duplicate of title), and failing-today acceptance; mark docs/skills-only nodes `lane: micro` | a check that cannot fail gets rewritten; `chapter.missing_node_tldr` and `chapter.vague_node_name` clean |
-| 6.5 | Diligence gate per node: design settled (no open questions), acceptance fails today, acceptance gates defined up front | unsettled nodes go through `/red-ink` before `/induct` |
+| 6.5 | Apply **Readable nodes and material designs** below, even if Entry skipped. Settle design and acceptance before coding; repeat after any Exit cuts | unsettled nodes go through `/red-ink` before `/induct` |
 | 6.6 | Skill changes ride as their own node: any touch to `skills/` gets a dedicated skill-change node (zero `src/` or `scripts/` edits) | never fold skill edits into a code node or edit inline during framing (except explicit `/add-yap-skill` or `/add-bp3-skill`) |
 | 6.7 | Human touchpoints are irreducible: name only what a human must give (approval, secret, money, judgment); script everything a machine can observe so a live run is one command the human starts and the approval they give | never ask a human to do low-value clicks/typing a script can check |
 | 7 | Exit Pass: run `bp3 pass render quest --stage exit --quest <quest>` and fan out returned `prompt_stub`s verbatim in parallel (`red-chair` \|\| `simplifier` + any custom passes) on every chapter plus two fixed passes recorded in `chapters.red_chair` (`simplifier.*` cuts + `craft.simple-made-easy-density`) and checked with `bp3 q check <quest>`. The **constraints pass**: does the plan add a language, library or surface outside `context.json#chapters.rules`? Each addition needs a `/teach` pitch and the owner's words before approval. The **common-sense pass**: how would another team build this (`context.json#chapters.claims`), and why do we differ? Re-run a claim's saved search first when it is older than 90 days | cuts applied, both fixed passes recorded, `bp3 q check <quest>` exits `0` |
 | 7.5 | Red-chair the source itself (icebox entry or owner prompt): every **critical or major** concern is either settled by a recorded design change or appended as a **follow-up node** whose acceptance proves it | zero critical/major concerns left in prose |
-| 8 | Stage fat nodes as substeps (`mvp.1.1`, `mvp.1.2`, ...) only when needed | each substep passes on its own |
+
+## Readable nodes and material designs
+
+Give each implementation node **one responsibility and a test that fails today**; split independently provable behavior (e.g. query scan budget vs unrelated `--help`), or record in `chapters.decisions` the invariant a split would break (e.g. a required record field with its constructors). Aim for 5 minutes of review, ~120 authored lines, and ~4 files (guidance, not quotas; estimate generated/fixture churn separately; learning value never sets risk or gates).
+
+**Material work** (behavior depending on a reviewed component design or mandatory measurement; even in alpha; help alone needs neither):
+1. Write `blueprints/blueprint.vN.json` relative to the Quest Book (start at 1, bump for replacements, no patches): components with `id`, `facets`, `checks` (`id`, `workload`, `metric`, `direction`, `limit`, `repeats`, `max_spread`, `contributors`). Pin `chapters.design.blueprint` (`pin: {path, sha256}`, `components[]`, `checks: [{component, check}]`); nodes only add references (never repin or set local thresholds).
+2. Rate `chapters.design.correctness_radius` and `perf_radius` independently (`low`|`medium`|`high`|`critical`) on quest or node design; never infer from size/lane or substitute for `blast_radius`.
+3. Commit snapshot and pinned Book together; before landing verify the regular Git blob (exact path/version, 64-hex SHA-256, referenced pairs). `bp3 q check` checks structure only; take changed obligations through `/red-ink`.
 
 ## Promotion from the icebox
 
@@ -94,25 +102,14 @@ Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<sl
 
 ## Declarative `quest.json` (`version: 1`, single source of truth)
 
-**External CLI health checks (#72).** During Entry research, identify commands
-that must already work **before** this quest starts. Declare only those in
-optional top-level `prerequisites` (0–8). Omit it when none are needed.
-These are the only supported forms; adapt the registered tool slug and
-single-line remediation, not the command shape:
-
+**External CLI health checks (#72).** Declare only commands that must already work before the quest starts in optional top-level `prerequisites` (0–8; omit if none) using only these two shapes (`data.status` `ok`|`healthy`), plus single-line `remediation`:
 ```json
 "prerequisites": [
   {"argv":["bp3","tool","list","--format","json"],"remediation":"Upgrade the installed bp3 to a build with tool support."},
   {"argv":["margin","health"],"remediation":"Check the registered Margin installation."}
 ]
 ```
-
-The first checks installed `bp3` on PATH; the second runs the registered
-llm-tool's canonical binary and requires a valid health response with
-`data.status` equal to `ok` or `healthy`. Never probe the feature this
-quest will build, unrelated tools, or arbitrary commands. Plan unsupported
-prerequisites explicitly instead. Planning uses static `bp3 q check`;
-`/induct` adds `--probe` on the trusted book before work.
+Never probe the unbuilt feature or arbitrary commands; planning runs static `bp3 q check`, `/induct` adds `--probe`.
 
 **Default for new quests:** author `docs/quests/<quest>/quest.json`, validate via `bp3 q check <quest> [--chapter <id>]`, and initialize SQLite atomically at `/induct` via `bp3 q c [<quest>] --file docs/quests/<quest>/quest.json` (validates full DAG + stage-gated `blast_radius`, refusing `E_INVALID_SPEC` / `E_LIFECYCLE_MISSING` with zero partial rows). Live execution history (`revisions[]`, `grades[]`), `scratchpad_entries`, and `red_ink_events` live solely in `bp3.sqlite`; post-quest review lives in `feedback.json`.
 

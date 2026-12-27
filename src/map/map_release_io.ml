@@ -13,9 +13,10 @@ let map_release_commit_msg ~slug ~tag_opt ~body_summary =
     | None -> Printf.sprintf "chore(promote): map %s" slug in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let quest_bump_at ~source_tip q =
+let quest_bump_at ~root ~source_tip q =
+  let* book = Map_store.optional_blob root (Some source_tip) (Store.quest_json_path q) in
   let raw_opt =
-    match git_show source_tip (Store.quest_json_path q) with
+    match book with
     | Some raw -> (Release.parse_quest_json raw).Release.bump
     | None -> None in
   match raw_opt with
@@ -38,29 +39,277 @@ let map_desk_dirs ~slug map_ref =
     default_desk :: wts
   else wts
 
-let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
-  let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
-  let* () = check_slug_r slug in
-  let* () =
-    if not opts.dry_run && not id.decider_human && opts.ack_session = None then
-      cli_error Names.e_human_required
-        (`Assoc [ ("mode", json_str "map"); ("map", json_str slug) ])
-        "Releasing a map requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest); use --dry-run to preview." 1
-    else Ok () in
-  let* () = if opts.dry_run then Ok () else Release_io.precheck_ack_replay_opts opts in
+let self_at ~root ~base_tree =
+  let tracked path =
+    let+ entries = Map_store.git_read root path ["ls-tree";"-r";"-z";base_tree;"--";path] in
+    entries <> "" in
+  let* engine = tracked Layout.engine_src in
+  let+ tool = tracked "bin/bp3" in engine && tool
 
-  let* manifest_opt = Release_io.load_manifest () in
-  let manifest_target =
-    match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
-  let* target = Release_io.detect_target_branch (Release_io.first_some opts.target manifest_target) in
-  let target_ref = "refs/heads/" ^ target in
+let stamp_files ~self ~root ~base_tree ~promoted ~map_path ~next_ver =
+  let transform path rewrite acc =
+    let* files = acc in
+    let* blob = Map_store.blob ~root ~commit:base_tree path in
+    match rewrite blob.bytes with
+    | Ok updated -> Ok ((path,updated)::files)
+    | Error _ -> Release_io.stamp_failure path in
+  let quests = List.fold_left (fun acc q ->
+      transform (Store.quest_json_path q)
+        (Quest_spec.rewrite_quest_status_json ~new_status:"landed") acc)
+      (Ok []) promoted in
+  let* books = transform map_path
+      (Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed) quests in
+  match next_ver with
+  | None -> Ok books
+  | Some new_version when self ->
+      transform "src/quest/gitx.ml" (Release.sync_bp3_version ~new_version) (Ok books)
+  | Some version ->
+      let+ version_file = Map_store.optional_blob root (Some base_tree) "VERSION" in
+      match version_file with None -> books | Some _ -> ("VERSION",version ^ "\n")::books
+
+(* A different release spelling must not carry an active reviewed map's
+   work into the target. Check durable merge and node evidence as well as
+   live refs: a branch may already have been moved or removed. *)
+(* Inclusion-exclusion over Git's reachable sets catches shared intermediate
+   commits even when neither tip is an ancestor of the other. *)
+let disjoint_since ~root ~slug ~baseline protected proposed =
+  let count heads =
+    let* raw = Map_store.git_read root slug
+        (["rev-list";"--count"] @ heads @ ["--not";baseline;"--"]) in
+    match int_of_string_opt (String.trim raw) with
+    | Some n when n>=0 -> Ok n
+    | _ -> Map_store.invalid slug "Cannot count release ancestry" in
+  match protected with
+  | [] -> Ok true
+  | _ ->
+      let* left = count protected in
+      let* right = count proposed in
+      let+ union = count (protected @ proposed) in
+      union=left+right
+
+let guard_alternate ~except ~root ~quests ~tips:proposed ~target =
+  let inspect db repo_id acc (row:Map_store.map_row) =
+    let* () = acc in
+    let slug = row.mr_slug in
+    if Some slug=except then Ok () else
+    let events = Map_store.events_in db repo_id slug in
+    let* () = Map_store.unclaimed slug events in
+    let* pinned = Map_store.policy_of_events slug events in
+    let* policy = match pinned with
+      | Some _ -> Ok pinned
+      | None -> Map_store.resolve_policy ~root ~slug ~branch:row.mr_branch ~allow_pin:true events in
+    match policy with
+    | None -> Ok ()
+    | Some p ->
+        let* approved = Map_store.map_at ~root slug (Some p.revision) in
+        let* members = match approved with
+          | Some (spec,Some _) -> Ok (List.map (fun q -> q.Quest_map.q_slug) spec.quests)
+          | _ -> Map_store.invalid slug "Missing approved integration map" in
+        let branches = row.mr_branch :: List.map Layout.work_branch members in
+        let refuse () = Quest_map_io.not_ready slug "Release this work through its reviewed map" in
+        if List.mem target branches || List.exists (fun q -> List.mem q quests) members then refuse () else
+        let* tips = List.fold_left (fun acc branch ->
+          let* prior = acc in
+          let+ tip = Map_store.fresh_tip ~root branch in
+          Option.to_list tip @ prior) (Ok []) branches in
+        let merges = List.filter_map (fun e -> match e.Quest_map.me_edge with
+          | "quest_merged" | "wave_pass" -> e.me_commit_sha
+          | _ -> None) events in
+        let revisions = List.concat_map (fun quest ->
+          Store_db.list_nodes_in db ~repo_id ~quest |> List.concat_map (fun n ->
+            Store_db.read_node_events_in db ~repo_id ~quest ~node:n.Store_db.n_node
+            |> List.filter_map (fun e ->
+              if e.Store_db.ev_edge="handoff" then e.ev_commit_sha else None))) members in
+        let baseline = Option.value (Map_store.upstream events) ~default:p.revision in
+        let* separate = disjoint_since ~root ~slug ~baseline
+            (List.sort_uniq String.compare (tips @ merges @ revisions)) proposed in
+        if not separate then refuse () else
+        (* Even a recorded upstream cannot exempt actual handoffs or merges. *)
+        let check acc commit =
+          let* () = acc in
+          let* shared = Quest_map_io.ancestry ~root commit baseline in
+          if not shared then Ok () else
+          let* clean = disjoint_since ~root ~slug ~baseline:p.revision [commit] proposed in
+          if clean then Ok () else refuse () in
+        if baseline=p.revision then Ok () else
+          List.fold_left check (Ok ()) (List.sort_uniq String.compare (merges @ revisions)) in
+  Map_store.with_repo_read_r ~root ~default:(Ok ()) (fun db repo_id ->
+    List.fold_left (inspect db repo_id) (Ok ()) (Map_store.active_in db repo_id))
+  |> Result.join
+
+let terminal_proof ~expected db ~repo_id ~root ~slug ~source ~target ~target_tip ~promoted policy =
+  let open Quest_map_io in
+  let* row = Map_store.active_row_in db ~repo_id ~slug ~edge:"promote" in
+  let* () = Map_store.ensure_policy ?expected db ~repo_id ~root ~slug row in
+  let events = Map_store.events_in db repo_id slug in
+  let wave = row.mr_current_wave - 1 in
+  let* proof = Map_store.reviewed_pass ~slug ~wave events in
+  match proof with
+  | None -> not_ready slug "Require current terminal gate and independent review"
+  | Some (pass,attempt,receipt,subject) ->
+      let* c = wave_candidate db ~repo_id ~root ~slug ~wave ~policy events in
+      let owners = List.map (fun r -> r.Quest_map.owner) c.rows in
+      if Map_store.reframe_scopes events<>[] || c.contract=None ||
+         List.sort compare owners <> List.sort compare promoted then
+        not_ready slug "Require complete reviewed contributors"
+      else if target<>policy.target || c.source<>source || c.target<>target_tip ||
+              c.subject<>subject || pass.me_commit_sha<>Some source then
+        wave_error slug Names.e_stale_world "Reviewed source, target or contributor bindings changed"
+      else Ok (pass.me_id,attempt,receipt)
+
+let stale slug = Quest_map_io.wave_error slug Names.e_stale_world
+
+(* Compare and consume the very proof inspected by this release, never a
+   replacement at the same tip. Db.with_tx_immediate commits Result errors. *)
+let consume ~root ~slug ~events ~policy ~proof (c:Map_store.promotion) =
+  Map_store.with_repo_write_r ~root (fun db repo_id ->
+    let* row = Map_store.active_row_in db ~repo_id ~slug ~edge:"promote" in
+    let now = Map_store.events_in db repo_id slug in
+    if now<>events then stale slug "Map changed during promotion" else
+    let wave = row.mr_current_wave-1 in
+    let _,attempt,_ = proof in
+    match terminal_proof ~expected:(Some (c.source,c.base_tip)) db ~repo_id ~root ~slug ~source:c.source ~target:c.target_branch
+            ~target_tip:c.base_tip ~promoted:c.members policy with
+    | Ok current when current=proof ->
+        let id = Map_store.reserve_promotion db ~repo_id ~slug ~wave ~attempt c in
+        Ok (id,c)
+    | Ok _ -> stale slug "Terminal proof changed"
+    | Error e ->
+        Map_store.spend_in db ~repo_id ~slug ~wave ~source:c.source ~attempt;
+        Error e)
+
+let record_promotion ~root ~slug ~claim ~reason ?(skip_verify = false) ~id ~auth (c:Map_store.promotion) =
+  let record quest =
+    match fold_quest quest with
+    | None when claim=None -> Ok ()
+    | None -> Map_store.invalid slug "Missing promoted quest"
+    | Some (row,qs,_,_,text) ->
+        match Release_io.quest_promoted_info text with
+        | Some facts when claim=None || facts=(c.tag,Some c.stamped,Some c.target_branch) -> Ok ()
+        | Some _ -> stale slug "Conflicting quest promotion; reconcile manually"
+        | None when claim<>None && row.Store_db.q_status<>"active" ->
+            stale slug "Conflicting member lifecycle; reconcile manually"
+        | None ->
+            Release_io.append_quest_promote_line ~quest ~from_st:qs.st ~commit:c.stamped
+              ~tag:c.tag ~bump_str:c.bump ~target:c.target_branch ~release_kind:c.release_kind
+              ~reason ~skip_verify ~id ~auth in
+  let* () = result_iter record c.members in
+  Map_store.promote_map ~root ~slug ~claim ~branch:(Layout.map_branch slug)
+    ~commit_sha:c.stamped ~decider:(Store.decider_to_string id.decider) ~reason
+
+(* Wait for Git to own the ref locks before sending commit. If this process
+   dies earlier the child sees EOF and aborts. A recovering process must
+   itself verify under ref locks before concluding that no update happened. *)
+let reviewed_cas ~map_ref (c:Map_store.promotion) =
+  let* () =
+    try !Gitx.write_guard (); Ok ()
+    with Verdict (code,json) ->
+      Result.map_error (fun err -> `Refused err) (Store.cli_error_of_db_error code json) in
+  let args = Array.of_list (git ["update-ref";"--stdin"]) in
+  let transaction () =
+    let ((ic,oc) as pipes) = Unix.open_process_args "git" args in
+    Fun.protect ~finally:(fun () -> ignore (Unix.close_process pipes)) (fun () ->
+      let send line = output_string oc (line^"\n"); flush oc in
+      let ack phase =
+        send phase;
+        match input_line ic with
+        | s when s=phase^": ok" -> Ok ()
+        | _ -> Error ("Unexpected Git response at "^phase)
+        | exception End_of_file -> Error ("Git transaction failed at "^phase) in
+      let* () = ack "start" in
+      send (Printf.sprintf "verify %s %s" map_ref c.source);
+      send (Printf.sprintf "update refs/heads/%s %s %s" c.target_branch c.stamped c.base_tip);
+      (match c.tag,c.tag_object with
+       | Some tag,Some obj -> send (Printf.sprintf "create refs/tags/%s %s" tag obj)
+       | _ -> ());
+      let* () = ack "prepare" in
+      match ack "commit" with
+      | Ok () -> Ok ()
+      | Error _ -> Error "uncertain commit") in
+  let prior = Sys.signal Sys.sigpipe Sys.Signal_ignore in
+  Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigpipe prior; invalidate_ref_caches ())
+    (fun () -> try transaction () with
+      | Unix.Unix_error _ | Sys_error _ -> Error "uncertain commit")
+  |> Result.map_error (function "uncertain commit" -> `Uncertain | s -> `Git s)
+
+let verified_refs (c:Map_store.promotion) tip tag_object =
+  let tag = match c.tag with
+    | None -> ""
+    | Some name -> Printf.sprintf "verify refs/tags/%s %s\n" name
+        (Option.value tag_object ~default:(String.make (String.length tip) '0')) in
+  let input = Printf.sprintf "start\nverify refs/heads/%s %s\n%scommit\n" c.target_branch tip tag in
+  snd (git_out ~input ["update-ref";"--stdin"])=0
+
+let recover ~root ~slug ~(opts:Release_io.opts) ~id ((_,(c:Map_store.promotion)) as claim) =
+  let open Map_store in
+  if opts.dry_run then Quest_map_io.not_ready slug "Promotion awaits owner reconciliation"
+  else if not id.decider_human then
+    cli_error Names.e_human_required (`Assoc ["map",json_str slug]) "Manual owner reconciliation required." 1
+  else if Option.fold ~none:false ~some:((<>) c.target_branch) opts.target then
+    stale slug "Use the original promotion target"
+  else if verified_refs c c.stamped c.tag_object then
+    let* () = record_promotion ~root ~slug ~claim:(Some claim) ~reason:"Reconcile completed promotion"
+        ~id ~auth:Release.Manual_human c in
+    Release_io.emit_verdict ~fmt:opts.fmt
+      (`Assoc ["ok",`Bool true;"map",json_str slug;"commit",json_str c.stamped;
+               "tag",Release_io.opt_json c.tag;"recovered",`Bool true;
+               "guidance",json_str "Ledger reconciled only. Inspect checkouts, tickets, publication and deployment manually."]);
+    Ok 0
+  else if verified_refs c c.base_tip None then
+    let* () = fail_claim ~root ~slug claim in
+    stale slug "Interrupted before promotion. Repeat the full gate and review."
+  else stale slug "Ambiguous promotion refs; claim retained for owner reconciliation"
+
+(* Do not reset a target checkout that changed between preflight and CAS. *)
+let sync_reviewed ~slug (c:Map_store.promotion) paths =
+  result_iter (fun path ->
+    let run args = run_status (["git";"-C";path] @ args)=0 in
+    if run ["diff-index";"--quiet";"--cached";c.base_tip;"--"] &&
+       run ["diff-files";"--quiet";"--"] &&
+       fst (run_capture ["git";"-C";path;"symbolic-ref";"-q";"HEAD"])="refs/heads/"^c.target_branch &&
+       run ["read-tree";"-u";"-m";c.base_tip;c.stamped] then Ok ()
+    else stale slug "Promotion committed; reconcile changed target checkout manually") paths
+
+(* On an observed mismatch persist the failure of THIS comparison. Never
+   query live refs a second time to decide whether the mismatch happened. *)
+let binding_result ~root ~slug inspected result =
+  match inspected,result with
+  | Some (wave,pass,source,attempt,_),Error e ->
+      Map_store.with_repo_write_r ~root (fun db repo_id ->
+        let* _ = Map_store.active_row_in db ~repo_id ~slug ~edge:"promote" in
+        let now = Map_store.events_in db repo_id slug in
+        let* () = Map_store.unclaimed slug now in
+        let* current = Map_store.reviewed_pass ~slug ~wave now in
+        if current=pass then Map_store.spend_in db ~repo_id ~slug ~wave ~source ~attempt;
+        Error e)
+  | _ -> result
+
+let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspected =
+
   let map_branch = Layout.map_branch slug in
   let map_ref = "refs/heads/" ^ map_branch in
 
-  let* source_tip =
-    match ref_tip map_ref with
-    | Some s -> Ok s
-    | None -> cli_not_found "branch" map_branch in
+  let root = current_root () in
+
+  let expected = Option.map (fun (_,_,s,_,t) -> s,t) inspected in
+  let binding result = binding_result ~root ~slug inspected result in
+  let* policy = Map_store.resolve_policy ?expected ~root ~slug ~branch:map_branch ~allow_pin:false events
+                |> binding in
+  let* manifest_opt = Release_io.load_manifest () in
+  let manifest_target = Option.bind manifest_opt (fun cfg -> cfg.Backpack.release_target) in
+  let* target = match policy with
+    | Some p when Option.fold ~none:false ~some:((<>) p.target) opts.target ->
+        stale slug "Use the pinned target"
+    | Some p -> Ok p.target
+    | None -> Release_io.detect_target_branch (Release_io.first_some opts.target manifest_target) in
+  let target_ref = "refs/heads/" ^ target in
+  let read_tip branch select =
+    let* live = Map_store.fresh_tip ~root branch in
+    match live,expected with
+    | Some tip,Some pair when tip<>select pair -> stale slug "Reviewed ref changed"
+    | Some tip,_ -> Ok tip
+    | None,_ -> cli_not_found "branch" branch in
+  let* source_tip = binding (read_tip map_branch fst) in
 
   let map_wts = map_desk_dirs ~slug map_ref in
   let* () =
@@ -69,8 +318,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       Release_io.check_worktree_blockers
         (Release_io.collect_worktree_blockers (current_root () :: map_wts)) in
 
-  let root = current_root () in
-  let lm = Quest_map_io.load_map_from_ref ~root ~slug (Some map_branch) in
+  let* lm = Quest_map_io.load_map_from_ref_r ~root ~slug (Some source_tip) in
   let facts = Quest_map_io.collect_facts ~root ~spec:lm.lm_spec ~map_branch:(Some map_branch) in
   let ev = Quest_map.evaluate lm.lm_spec facts in
 
@@ -112,7 +360,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
          | None -> None) in
   let* bump_opts =
     List.fold_right (fun q acc ->
-      let* b = quest_bump_at ~source_tip q in
+      let* b = quest_bump_at ~root ~source_tip q in
       let+ bs = acc in
       b :: bs) promoted (Ok []) in
   let bumps = List.filter_map Fun.id bump_opts in
@@ -152,12 +400,19 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
     Release_io.mk_progress ~dry_run:opts.dry_run ~force:opts.progress
       ~heartbeat_s:(Release_io.resolve_heartbeat_s ()) () in
 
-  let max_attempts = 3 in
-  let rec try_release attempt =
-    let* target_tip =
-      match ref_tip target_ref with
-      | Some s -> Ok s
-      | None -> cli_not_found "branch" target in
+  let try_release attempt =
+    let* target_tip = binding (read_tip target snd) in
+    let guard tips = guard_alternate ~except:(Some slug) ~root ~quests:promoted ~tips ~target in
+    let* () = guard [source_tip;target_tip] in
+    let* reviewed = match policy with
+      | None -> Ok None
+      | Some p ->
+          let check db repo_id =
+            let+ proof = terminal_proof ~expected db ~repo_id ~root ~slug ~source:source_tip
+                ~target ~target_tip ~promoted p in Some proof in
+          Map_store.with_repo_read_r ~root
+            ~default:(Quest_map_io.not_ready slug "Missing active reviewed map") check
+          |> Result.join |> binding in
     let target_wts = Release_io.worktrees_on_branch target_ref in
     let blockers =
       Release_io.collect_worktree_blockers (current_root () :: target_wts @ map_wts) in
@@ -201,8 +456,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
 
     let* (strategy, drift, base_tree, parents, verified_merged) =
       Release_io.prepare_merge_and_verify ~quest:None ~target ~source_label:map_branch
-        ~source_tip ~target_tip ~ff_only:opts.ff_only ~dry_run:opts.dry_run
-        ~skip_verify:opts.skip_verify ~attempt ~progress in
+        ~source_tip ~target_tip ~ff_only:(opts.ff_only || reviewed <> None) ~dry_run:opts.dry_run
+        ~skip_verify:(if reviewed <> None then false else opts.skip_verify) ~attempt ~progress in
 
     let commits = Release_io.commits_since prev_tag source_tip in
     let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
@@ -219,12 +474,13 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
     let skip_verify_fields =
       if opts.skip_verify then [ ("skip_verify", `Bool true) ] else [] in
 
-    (* Read each promoted quest's quest.json at base_tree once per try_release pass
-       for both pre-CAS closes_tickets validation/rollup and status rewriting. *)
-    let promoted_qjs =
-      List.map (fun q ->
+    (* Ticket validation only. Stamps use exact blobs from the base tree. *)
+    let* promoted_qjs =
+      List.fold_right (fun q acc ->
+        let* rest = acc in
         let path = Store.quest_json_path q in
-        (q, path, git_show base_tree path)) promoted in
+        let+ bytes = Map_store.optional_blob root (Some base_tree) path in
+        (q,path,bytes)::rest) promoted (Ok []) in
     let* map_closes_tickets =
       List.fold_left (fun acc (q, path, raw_opt) ->
         let* ids_acc = acc in
@@ -253,6 +509,16 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
          else [ ("warnings", `List all_warnings) ]) in
 
     if opts.dry_run then begin
+      let* preview = match policy,reviewed with
+        | Some p,Some (proof,_,_) ->
+            let* self = self_at ~root ~base_tree in
+            let+ files = stamp_files ~self ~root ~base_tree ~promoted ~map_path:lm.lm_path ~next_ver in
+            let stamp (path,bytes) =
+              `Assoc ["path",json_str path;"sha256",json_str (Blueprint.sha256 bytes)] in
+            ["target_ref",json_str target_ref;"target_tip",json_str target_tip;
+             "graph_digest",json_str p.graph;"reviewed_pass",`Int proof;
+             "stamp_plan",`List (List.map stamp files)]
+        | _ -> Ok [] in
       let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:source_tip in
       let (ticket_fields, ticket_warnings) =
         Release_io.close_tickets_fields ~dry_run:true ~reason:treasons ~ids:map_closes_tickets in
@@ -287,6 +553,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ("installed_prefix", `Null);
         ("deploy_status", json_str "skipped");
         ("deployments", `List []);
+      ] @ preview @ [
         ("ready_to_release", `Bool (blockers = []));
         ("worktree_blockers", `List (List.map Release_io.worktree_blocker_to_json blockers));
         ("preview_digest", json_str preview_digest);
@@ -298,44 +565,14 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       Release_io.emit_verdict ~fmt:opts.fmt v;
       Ok 0
     end else begin
-      let quest_files =
-        List.filter_map (fun (_q, qj_path, raw_opt) ->
-          match raw_opt with
-          | Some raw ->
-              (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
-               | Ok updated when updated <> raw -> Some (qj_path, updated)
-               | _ -> None)
-          | None -> None) promoted_qjs in
-      let* map_files =
-        let cur_map_raw = Option.value (git_show base_tree lm.lm_path) ~default:lm.lm_raw in
-        match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
-        | Ok updated_map ->
-            Ok (if updated_map <> cur_map_raw then [ (lm.lm_path, updated_map) ] else [])
-        | Error msg ->
-            cli_error Names.e_invalid_spec
-              (`Assoc [ ("file", json_str lm.lm_path); ("detail", json_str msg) ])
-              ("Failed to rewrite map status to landed in " ^ lm.lm_path ^ ": " ^ msg) 1 in
-      let* ver_files =
-        match next_ver with
-        | None -> Ok []
-        | Some nv ->
-            if repo_mode () = "self" then
-              match git_show base_tree "src/quest/gitx.ml" with
-              | Some gitx_txt ->
-                  (match Release.sync_bp3_version ~new_version:nv gitx_txt with
-                   | Ok updated -> Ok [ ("src/quest/gitx.ml", updated) ]
-                   | Error msg -> cli_error Names.e_stale_world (`Assoc [ ("detail", json_str msg) ]) msg 1)
-              | None -> Ok []
-            else
-              match git_show base_tree "VERSION" with
-              | Some _ -> Ok [ ("VERSION", nv ^ "\n") ]
-              | None -> Ok [] in
-      let files = quest_files @ map_files @ ver_files in
-      let* new_tip =
-        if strategy = "fast_forward" && files = [] then Ok source_tip
-        else
-          let msg = map_release_commit_msg ~slug ~tag_opt ~body_summary:notes.Release.body in
-          Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
+
+      let* self = self_at ~root ~base_tree in
+      let plan () = stamp_files ~self ~root ~base_tree ~promoted ~map_path:lm.lm_path ~next_ver in
+      let* files = plan () in
+      let msg = map_release_commit_msg ~slug ~tag_opt ~body_summary:notes.Release.body in
+      let* new_tip = Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
+      let* expected = plan () in
+      let* () = Release_io.verify_stamp ~root ~base_tree ~parents ~files:expected ~commit:new_tip in
       let* tag_obj_opt =
         match tag_opt with
         | Some t ->
@@ -344,38 +581,53 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         | None -> Ok None in
 
       let* () = Store.check_write_ready_r () in
+      let* () = guard [new_tip] in
       let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
       progress.Release_io.pr_emit
         (match tag_opt with
          | Some t -> Printf.sprintf "cas: updating %s and tagging %s..." target t
          | None -> Printf.sprintf "cas: updating %s..." target);
-      match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
-      | Error err_s ->
+      let promotion = Map_store.{source=source_tip;target_branch=target;base_tip=target_tip;
+        stamped=new_tip;tag=tag_opt;tag_object=tag_obj_opt;members=promoted;
+        bump=Release.bump_to_string bump;release_kind} in
+      let* claim = match policy,reviewed with
+        | Some p,Some proof ->
+            (match consume ~root ~slug ~events ~policy:p ~proof promotion with
+             | Ok claim -> Ok (Some claim)
+             | Error e -> Release_io.rollback_release_ack_opt ack_row_id; Error e)
+        | None,None -> Ok None
+        | _ -> Map_store.invalid slug "Missing reviewed proof" in
+      let cas = match claim with
+        | Some _ -> reviewed_cas ~map_ref promotion
+        | None -> Release_io.try_atomic_cas_update ~source:(Some (map_ref,source_tip))
+            ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt
+            |> Result.map_error (fun s -> `Git s) in
+      match cas with
+      | Error `Uncertain -> stale slug "Uncertain Git acknowledgement; reconcile the claim"
+      | Error ((`Refused _ | `Git _) as failure) ->
+          let* () = match claim with
+            | None -> Ok ()
+            | Some pending -> Map_store.fail_claim ~root ~slug pending in
           Release_io.rollback_release_ack_opt ack_row_id;
-          if attempt >= max_attempts then
-            cli_error Names.e_stale_world
+          (match failure with
+           | `Refused e -> Error e
+           | `Git err_s ->
+          cli_error Names.e_stale_world
               (`Assoc [ ("target", json_str target); ("tag", Release_io.opt_json tag_opt);
                         ("attempts", `Int attempt); ("detail", json_str err_s) ])
-              "Target branch moved or release tag already exists; re-read and retry." 1
-          else try_release (attempt + 1)
+              "Source or target moved, or tag creation failed. Recheck both refs before retrying." 1)
       | Ok () ->
-          Release_io.sync_clean_worktrees target_wts;
+          let* () = match claim with
+            | None -> Release_io.sync_clean_worktrees target_wts; Ok ()
+            | Some _ when verified_refs promotion new_tip tag_obj_opt ->
+                sync_reviewed ~slug promotion target_wts
+            | Some _ -> stale slug "Promotion refs changed; reconcile the claim" in
           let reason = match opts.reason with
             | Some r when r <> "" -> r
             | _ -> "release map " ^ slug in
-          let* () =
-            result_iter (fun q ->
-              match fold_quest q with
-              | Some (_, qs, _, _, qtext) when Release_io.quest_promoted_info qtext = None ->
-                  Release_io.append_quest_promote_line ~quest:q ~from_st:qs.st ~commit:new_tip
-                    ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                    ~release_kind ~reason ~skip_verify:opts.skip_verify ~id ~auth
-              | _ -> Ok ()) promoted in
+          let* () = record_promotion ~root ~slug ~claim ~reason ~skip_verify:opts.skip_verify ~id ~auth promotion in
           let decider = Store.decider_to_string id.decider in
-          let* () =
-            Map_store.promote_map ~root ~slug ~branch:map_branch ~commit_sha:new_tip
-              ~decider ~reason in
           let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:new_tip in
           let (ticket_fields, ticket_warnings) =
             Release_io.close_tickets_fields ~dry_run:false ~reason:treasons ~ids:map_closes_tickets in
@@ -435,3 +687,40 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
           end
     end in
   try_release 1
+
+let inspected_pass ~slug ~events row =
+  let wave = row.Map_store.mr_current_wave-1 in
+  let* pass = Map_store.reviewed_pass ~slug ~wave events in
+  match pass with
+  | Some ({me_commit_sha=Some source;_},attempt,_,subject) ->
+      (match Json_decode.run_string (Json_decode.req_non_empty_string "target") subject with
+       | Ok target -> Ok (Some (wave,pass,source,attempt,target))
+       | Error _ -> Map_store.invalid slug "Missing reviewed target")
+  | _ -> Ok None
+
+
+let run ?on_release_deploy (opts:Release_io.opts) id =
+  let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
+  let* () = check_slug_r slug in
+  let* () =
+    if not opts.dry_run && not id.decider_human && opts.ack_session = None then
+      cli_error Names.e_human_required
+        (`Assoc [ ("mode", json_str "map"); ("map", json_str slug) ])
+        "Releasing a map requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest); use --dry-run to preview." 1
+    else Ok () in
+  let* () = if opts.dry_run then Ok () else Release_io.precheck_ack_replay_opts opts in
+  let root = current_root () in
+  let* row = Map_store.get_map ~root slug in
+  let* () = match row with
+    | Some r when r.mr_status<>Quest_map.Map_active ->
+        Map_store.illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"promote"
+    | _ -> Ok () in
+  let* events = Map_store.list_events ~root slug in
+  let* pending = Map_store.outstanding slug events in
+  match pending with
+  | Some claim -> recover ~root ~slug ~opts ~id claim
+  | None ->
+      let* inspected = match row with
+        | Some r when not opts.dry_run -> inspected_pass ~slug ~events r
+        | _ -> Ok None in
+      release ?on_release_deploy opts id ~slug ~events ~inspected

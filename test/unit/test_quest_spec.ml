@@ -624,9 +624,211 @@ let case_closes_tickets_validation_and_diff_guard _ =
   assert_invalid "duplicate ticket" (mk "[69, 70, 69]") "duplicate";
   assert_invalid "non-array closes_tickets" (mk "69") "must be an array"
 
+let case_sha256 _ =
+  (* Fixed hashlib vectors, including the one- and two-block padding boundary. *)
+  [ "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    "abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    "abc\n", "edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb";
+    String.make 55 'a', "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318";
+    String.make 56 'a', "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a";
+    String.make 64 'a', "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb";
+    String.make 1000 'a', "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3";
+    String.init 256 Char.chr, "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880" ]
+  |> List.iter (fun (bytes, digest) ->
+         assert_equal ~printer:Fun.id digest (Blueprint.sha256 bytes))
+
+let replace_once from into s =
+  let re = Str.regexp_string from in
+  let _ = Str.search_forward re s 0 in
+  Str.replace_first re into s
+
+let scan = {|
+  {"id":"scan","direction":"at_most","limit":100,"max_spread":0,"repeats":2,
+   "workload":{"operation":"read","phase":"mixed",
+    "fixture":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "load":{"volume":5,"concurrency":2,"mix":[
+      {"operation":"read","weight":80},{"operation":"write","weight":20}]}},
+   "metric":{"name":"logical_scans","comparison":"absolute"},
+   "contributors":[{"quest":"2026-11-27-demo","node":"node-r-1-research"}]}|}
+
+let snapshot version =
+  Printf.sprintf {|{"version":%d,"components":[
+    {"id":"queue","facets":["query"],"checks":[%s]},
+    {"id":"cache","facets":[],"checks":[%s]}]}|} version scan
+    (replace_once "absolute" "amplification" scan)
+
+let decoded = function Ok x -> x | Error es -> assert_failure (String.concat "; " es)
+
+let case_snapshot _ =
+  let open Blueprint in
+  let raw = snapshot 1 in
+  let s = decoded (decode_snapshot raw) in
+  assert_equal 1 s.version;
+  assert_equal [("cache","scan","x"); ("queue","scan","count")]
+    (List.map (fun c -> let check = List.hd c.checks in
+       c.component_id, check.check_id, compared_unit check.metric) s.components);
+  let change value = replace_once "\"limit\":100" ("\"limit\":" ^ value) raw in
+  let largest = decoded (decode_snapshot (change "9007199254740991")) in
+  assert_equal 9007199254740991. (List.hd (List.nth largest.components 1).checks).limit;
+  let reject s = assert_bool s (Result.is_error (decode_snapshot s)) in
+  reject (change "9007199254740992");
+  reject (change "100.0");
+  reject (change "-1");
+  reject {|{"version":2,"components":[{"id":"queue"}]}|};
+  List.iter (fun (a,b) -> reject (replace_once a b raw))
+    [ "queue","cache"; "queue","queue-"; "scan"," scan";
+      scan, scan ^ "," ^ scan; "\"query\"", "\"query\",\"query\"";
+      "\"limit\":100", "\"limit\":1,\"limit\":100";
+      "\"volume\":5", "\"volume\":3"; "concurrency\":2","concurrency\":1";
+      "weight\":80","weight\":70"; "write","read"; "read","absent";
+      "aaaaaaaa","Aaaaaaaa"; "bbbbbbbb","b"; "logical_scans","other";
+      "\"name\"", "\"unit\":\"ms\",\"name\""; "absolute","relative";
+      "repeats\":2","repeats\":10001"; "max_spread\":0","max_spread\":0.5";
+      "mixed","hot"; "at_most","less";
+      "node-r-1-research","r.1";
+      {|{"quest":"2026-11-27-demo","node":"node-r-1-research"}|}, "" ];
+  reject (replace_once "logical_scans" "cpu" (change "1e999"))
+
+let pin_json version digest =
+  Printf.sprintf {|{"path":"blueprints/blueprint.v%d.json","sha256":"%s"}|} version digest
+
+let with_design ~quest ~local =
+  sample_valid
+  |> replace_once {|"nodes": [|} ({|"design":|} ^ quest ^ {|,"nodes": [|})
+  |> replace_once {|"node": "r.1"|} ({|"chapters":{"design":|} ^ local ^ {|},"node": "r.1"|})
+
+let scan_refs = {|"checks":[{"component":"queue","check":"scan"}]|}
+
+let case_design_pin _ =
+  let pin = pin_json 1 (String.make 64 'a') in
+  let quest = {|{"blueprint":{"pin":|} ^ pin ^ {|},"correctness_radius":"low"}|} in
+  let local = {|{"blueprint":{|} ^ scan_refs ^ {|},"perf_radius":"high"}|} in
+  let raw = with_design ~quest ~local in
+  let spec = decoded (Quest_spec.parse_string raw) in
+  let d = Option.get spec.chapters.ch_design in
+  assert_equal (Some Blueprint.Low) d.ds_correctness_radius;
+  assert_equal None d.ds_perf_radius;
+  let n = List.hd spec.chapters.ch_nodes in
+  let nd = Option.get (Option.get n.chapters).nc_design in
+  assert_equal (Some Blueprint.High) nd.ds_perf_radius;
+  assert_equal [("queue","scan")] (Option.get nd.ds_blueprint).check_refs;
+  assert_invalid "local pin" (with_design ~quest ~local:quest) "pin";
+  assert_invalid "missing pin" (with_design ~quest:"{}" ~local) "pin";
+  assert_invalid "quest pin" (with_design ~quest:local ~local:"{}") "pin";
+  List.iter (fun (a,b,msg) -> assert_invalid a (replace_once a b raw) msg)
+    [ "blueprints/","../blueprints/","path"; "blueprints/","/blueprints/","path";
+      "v1.json","latest.json","path"; "v1.json","v01.json","path";
+      "v1.json","v0.json","path"; "aaaa","Aaaa","sha256";
+      {|"low"|},"null","correctness_radius"; "high","severe","perf_radius";
+      pin,"null","pin"; scan_refs,{|"checks":null|},"checks";
+      scan_refs,scan_refs ^ "," ^ scan_refs,"duplicate";
+      {|"check":"scan"|},{|"check":"scan","limit":1|},"unknown key";
+      {|"chapters": {|},{|"chapters": {}, "chapters": {|},"duplicate";
+      {|"chapters":{"design":|},{|"chapters":{"design":{},"design":|},"duplicate";
+      {|"blueprint":|},{|"blueprint":null,"blueprint":|},"duplicate" ]
+
+let owner = "2026-11-27-demo"
+let revision = String.make 40 '1'
+let first_id = "node-r-1-research"
+let second_id = "node-ex-1-probe"
+
+let blob version bytes : Blueprint.blob =
+  { revision; mode = "100644"; bytes;
+    repo_path = Printf.sprintf "docs/quests/%s/blueprints/blueprint.v%d.json" owner version }
+
+let pinned_book version bytes =
+  let pin = pin_json version (Blueprint.sha256 bytes) in
+  let quest = Printf.sprintf
+    {|{"blueprint":{"pin":%s,"components":["cache"]},"correctness_radius":"low","perf_radius":"medium"}|} pin in
+  let local = {|{"blueprint":{|} ^ scan_refs ^ {|},"perf_radius":"high"}|} in
+  with_design ~quest ~local
+  |> replace_once {|"node": "ex.1"|} ({|"chapters":{"design":|} ^ local ^ {|},"node": "ex.1"|})
+
+let resolve_book raw selected =
+  let spec = decoded (Quest_spec.parse_string raw) in
+  Quest_spec.resolve_blueprint ~quest:owner ~revision ~blob:selected spec
+
+let expect_error label = function
+  | Error es -> assert_bool (String.concat "; " es) (List.exists (fun e -> has e label) es)
+  | Ok _ -> assert_failure ("expected " ^ label)
+
+let case_resolve_blueprint _ =
+  let open Blueprint in
+  let bytes = snapshot 2 in
+  let book = pinned_book 2 bytes and b = blob 2 bytes in
+  let binding = decoded (resolve_book book (Some b)) in
+  let r = match binding with Pinned r -> r | Unpinned -> assert_failure "lost pin" in
+  let one = List.hd (decoded (obligations r)) in
+  assert_equal 1 (List.length (decoded (obligations r)));
+  assert_equal (owner,"queue","scan") one.key;
+  assert_equal (List.sort compare [first_id;second_id]) one.referrers;
+  assert_equal [owner,first_id] one.definition.contributors;
+  assert_equal [first_id] (List.hd (decoded (obligations ~node:first_id r))).referrers;
+  assert_equal [] (decoded (obligations ~node:"node-g-1-gate" r));
+  expect_error "unknown_ref" (obligations ~node:"r.1" r);
+  let first = List.find (fun n -> n.node_id = first_id) r.scopes in
+  assert_equal ["cache";"queue"] first.components_used;
+  assert_equal (Some Low,Some High) (first.correctness_radius,first.perf_radius);
+  let inherited = replace_once {|"components":["cache"]|} scan_refs book in
+  let all = match decoded (resolve_book inherited (Some b)) with
+    | Pinned x -> decoded (obligations x) | _ -> assert_failure "lost inherited" in
+  assert_equal 4 (List.length (List.hd all).referrers);
+  expect_error "missing_blob" (resolve_book book None);
+  List.iter (fun wrong -> expect_error "wrong_source" (resolve_book book (Some wrong)))
+    [{b with revision=String.make 40 '2'}; {b with mode="120000"};
+     {b with repo_path=replace_once owner "other" b.repo_path}];
+  expect_error "wrong_source" (resolve_book (replace_once owner "other" book) (Some b));
+  expect_error "invalid_snapshot" (resolve_book (pinned_book 1 bytes) (Some (blob 1 bytes)));
+  expect_error "digest_mismatch" (resolve_book book (Some {b with bytes=bytes ^ "\n"}));
+  expect_error "correctness_radius" (resolve_book
+    (replace_once {|"correctness_radius":"low",|} "" book) (Some b));
+  expect_error "queue/absent" (resolve_book (replace_once "scan" "absent" book) (Some b));
+  let dangling = replace_once first_id "absent" bytes in
+  expect_error "absent" (resolve_book (pinned_book 2 dangling) (Some (blob 2 dangling)))
+
+let case_review _ =
+  let open Blueprint in
+  let side v bytes edit =
+    decoded (resolve_book (edit (pinned_book v bytes)) (Some (blob v bytes))) in
+  let v1 = snapshot 1 and v2 = snapshot 2 in
+  let base = side 1 v1 Fun.id and next = side 2 v2 Fun.id in
+  let legacy = decoded (resolve_book sample_valid None) in
+  let compare approved proposed = decoded (compare_review ~approved ~proposed) in
+  let unchanged = {review_required=false; changed_scopes=[]} in
+  assert_equal unchanged (compare legacy legacy);
+  assert_equal unchanged (compare base base);
+  let added = compare legacy base in
+  assert_bool "addition" added.review_required;
+  assert_bool "includes unreferenced checks" (List.mem (Check ("cache","scan")) added.changed_scopes);
+  assert_equal added (compare base legacy);
+  expect_error "missing_blob" (resolve_book (pinned_book 1 v1) None);
+  assert_equal {review_required=true; changed_scopes=[]} (compare base next);
+  expect_error "version" (compare_review ~approved:next ~proposed:base);
+  let raise_limit = replace_once "\"limit\":100" "\"limit\":10000" in
+  expect_error "digest_mismatch"
+    (resolve_book (pinned_book 1 v1) (Some (blob 1 (raise_limit v1))));
+  expect_error "version" (compare_review ~approved:base ~proposed:(side 1 (raise_limit v1) Fun.id));
+  let changed scopes proposed =
+    assert_equal {review_required=true; changed_scopes=scopes} (compare base proposed) in
+  List.iter (fun edit -> changed [Check ("queue","scan")] (side 2 (edit v2) Fun.id))
+    [raise_limit; replace_once "mixed" "warm"; replace_once "at_most" "at_least";
+     replace_once first_id second_id; replace_once "absolute" "amplification";
+     replace_once "\"repeats\":2" "\"repeats\":3"];
+  changed [Component "queue"] (side 2 (replace_once "query" "reader" v2) Fun.id);
+  changed [Node first_id] (side 1 v1 (replace_once "high" "critical"));
+  changed [Node first_id] (side 1 v1 (replace_once scan_refs {|"checks":[]|}));
+  let no_cache_check = replace_once (replace_once "absolute" "amplification" scan) "" v2 in
+  changed [Check ("cache","scan")] (side 2 no_cache_check Fun.id)
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_review" >:: case_review;
+       "case_resolve_blueprint" >:: case_resolve_blueprint;
+       "case_design_pin" >:: case_design_pin;
+       "case_snapshot" >:: case_snapshot;
+       "case_sha256" >:: case_sha256;
        "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
        "case_closes_tickets_validation_and_diff_guard" >:: case_closes_tickets_validation_and_diff_guard;
        "case_parse_valid_spec_and_render_acceptance" >:: case_parse_valid_spec_and_render_acceptance;

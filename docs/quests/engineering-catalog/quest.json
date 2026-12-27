@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "engineering-catalog",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "A pure catalog of engineering practices",
   "tldr": "Give writers and graders the same browsable CLI and OCaml examples without deciding what the host allows or what passed.",
@@ -23,21 +23,12 @@
         "mode": "full",
         "summary": "Wave 1.1 has no dependencies. The unwrapped bp3_quest library includes new modules automatically. Reuse Suites.select’s single ordered pass and OUnit cases, not its exception on unknown filters. Alpha, no domains or tool imports. Entry: codebase-spirit, external-sota, simplifier.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "Makefile",
-          "scripts/receipt",
-          "scripts/red-first",
-          "src/quest/quest_spec.ml",
-          "src/quest/chapter.ml",
-          "src/quest/dune",
-          "test/unit/dune",
-          "skills/induct-quest/SKILL.md",
-          "src/quest/suites.ml",
-          "test/unit/test_suites.ml",
-          "src/quest/concepts.ml",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "RELEASING.md", "Makefile", "scripts/receipt",
+          "scripts/red-first", "src/quest/quest_spec.ml",
+          "src/quest/chapter.ml", "src/quest/dune", "test/unit/dune",
+          "skills/induct-quest/SKILL.md", "src/quest/suites.ml",
+          "test/unit/test_suites.ml", "src/quest/concepts.ml",
           "test/unit/test_concepts.ml",
           "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
         ],
@@ -66,8 +57,7 @@
       "in": [
         "Map engineering-blueprints 1.1 (practice). Exact owns:",
         "src/quest/engineering_catalog.ml",
-        "test/unit/test_engineering_catalog.ml",
-        "test/unit/dune"
+        "test/unit/test_engineering_catalog.ml", "test/unit/dune"
       ],
       "out": [
         "No door, git or disk reads, registry, policy evaluation, prompt delivery, skill or CLI changes. code-lookup owns list/show and binds revisions.",
@@ -276,8 +266,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
+        "context.json#chapters.rules", "context.json#chapters.grading",
         "context.json#chapters.craft",
         "engineering-canon.hickey-simple-made-easy",
         "engineering-canon.style-guides-transfer-as"
@@ -302,8 +291,7 @@
           ],
           "done_when": "Errors identify offending ID or field for malformed IDs, duplicate packs, repeated entries within or across packs, empty packs, blank or whitespace-only details and nonpositive versions. Reordered and reworded fixtures retain IDs; reject doubled or trailing hyphens. Absent IDs yield None.",
           "trace": [
-            "case_catalog_identity",
-            "case_invalid_packs",
+            "case_catalog_identity", "case_invalid_packs",
             "case_find_missing"
           ]
         }
@@ -315,9 +303,7 @@
         "tldr": "Select by facet union and kind intersection, including explicit partial and empty matches.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-catalog-1-validate-practice-ids"
-        ],
+        "depends_on": [ "node-catalog-1-validate-practice-ids" ],
         "intent": "Filter canonical rows once; derive reasons from request and row.",
         "output": "src/quest/engineering_catalog.ml, test/unit/test_engineering_catalog.ml",
         "acceptance": {
@@ -328,8 +314,7 @@
           ],
           "done_when": "Fixture CLI-only, OCaml-only, combined, unknown, mixed, empty and unrestricted cases match exact rows and gaps. A supported facet lacking the kind is a gap. Duplicate and reversed requests are identical. For All, All plus kind, facet-only and facet plus kind, assert exact pack provenance and derived match reasons, invariant under reordering. Even with zero hits the full pack inventory is unchanged and find returns the same row as unrestricted selection.",
           "trace": [
-            "case_facet_intersection",
-            "law_selection_order",
+            "case_facet_intersection", "law_selection_order",
             "case_detail_outside_scope"
           ]
         }
@@ -341,9 +326,7 @@
         "tldr": "Publish both practice packs with opposing examples and review probes for every subject.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-catalog-2-compose-practice-facets"
-        ],
+        "depends_on": [ "node-catalog-2-compose-practice-facets" ],
         "intent": "Author the eight named entries. Exercise the published catalog via select and independently via find.",
         "output": "src/quest/engineering_catalog.ml, test/unit/test_engineering_catalog.ml",
         "acceptance": {
@@ -354,10 +337,8 @@
           ],
           "done_when": "Assert exact v1 ID/kind pairs in both packs, distinct opposed examples and concrete rationales. Check decoder extraction versus separation and bounded result versus scan. A library example yields only advisory data, never an approval, verdict or check receipt. On built-ins, testing over cli + ocaml gives [cli-exits, ocaml-decode], no gaps; cli + rust gives [cli-exits], gap rust. CLI-only still allows find ocaml-layout.",
           "trace": [
-            "case_builtin_inventory",
-            "case_opposing_examples",
-            "case_advisory_detail",
-            "case_builtin_selection"
+            "case_builtin_inventory", "case_opposing_examples",
+            "case_advisory_detail", "case_builtin_selection"
           ]
         }
       }

@@ -900,10 +900,7 @@ let case_cli_pi_metrics_full_matrix _ =
                 ~next_last_commit:sha ~event:ev () with
         | Ok _ -> () | Error _ -> assert_failure "seed_handoff") in
     let seed_grade ~ts ~quest ~node ?(verdict = "ship") () =
-      ignore (run_json [ "q"; quest; "n"; node; "e"; "grade"; "--verdict"; verdict; "--reason"; "ok" ]);
-      exec_sql (Printf.sprintf
-        "UPDATE ledger_events SET ts='%s' WHERE quest='%s' AND node='%s' AND id=(SELECT MAX(id) FROM ledger_events WHERE quest='%s' AND node='%s');"
-        ts quest node quest node) in
+      Grade_fixture.seed_grade ~db ~repo_root:repo_real ~quest ~node ~verdict ~reason:"ok" ~ts ~harness:"pi" ~model:"claude-sonnet-4-6" () in
     (* 1. Multi-cycle Pi author session + ask_question human-log *)
     let pi_s = Filename.concat base "pi-sessions" in
     ignore (run_json [ "q"; "c"; "q-pi"; "--type"; "default" ]);

@@ -1964,11 +1964,8 @@ let with_metrics_cli_env f =
               ~next_last_commit:sha ~event:ev () with
       | Ok _ -> () | Error _ -> assert_failure "seed_handoff") in
   let seed_grade ~ts ~quest ~node ?(verdict = "ship") ?(mechanical = false) () =
-    ignore (run_json ([ "q"; quest; "u"; node; "grade"; "--verdict"; verdict; "--reason"; "ok" ]
-                      @ (if mechanical then [ "--mechanical" ] else [])));
-    exec_sql (Printf.sprintf
-      "UPDATE ledger_events SET ts='%s' WHERE quest='%s' AND node='%s' AND id=(SELECT MAX(id) FROM ledger_events WHERE quest='%s' AND node='%s');"
-      ts quest node quest node) in
+    Grade_fixture.seed_grade ~db ~repo_root:repo_real ~quest ~node ~verdict ~mechanical
+      ~reason:"ok" ~ts ~harness:"muse-code" ~model:"test-model" () in
   Fun.protect ~finally:(fun () -> rm_rf_m base) (fun () ->
     f ~base ~repo:repo_real ~home ~desks ~empty ~db ~run ~run_json ~exec_sql ~metric_count ~seed_handoff ~seed_grade)
 

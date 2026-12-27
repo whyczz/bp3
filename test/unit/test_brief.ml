@@ -557,6 +557,34 @@ let case_ticket_95_gate_receipt_and_red_first_on_commit_presence _ =
   assert_bool "bp3-like keeps scripts/red-first" (has b_bp3 "scripts/red-first");
   assert_bool "bp3-like is_verbatim" (Brief.is_verbatim b_bp3 bp3_like)
 
+let case_prepared_challenges _ =
+  let prepared = Brief.{ basis_commit = "approved"; trusted_bp3 = "/trusted/bp3";
+    mandatory = ["acceptance-1"; "load-2"]; gate_command = "./scripts/receipt" } in
+  let desk = "/tmp/grade" in
+  let i = {base with cycle = 2; prev = Some "1234567";
+    quest_json = Some (Str.global_replace (Str.regexp_string "make check-full") "run ./scripts/receipt" sample_qjson)} in
+  List.iter (fun role ->
+    let rendered = Brief.render ~prepared ~role ~desk i in
+    let digest, stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path:"/tmp/brief" ~rendered i in
+    assert_equal digest (Brief.digest_of rendered);
+    let _, old_stub = Brief.prompt_stub_of_rendered ~role ~brief_path:"/tmp/brief"
+      ~rendered:(Brief.render ~role i) i in
+    assert_bool "historical stub" (Brief.is_verbatim old_stub i);
+    assert_bool "no historical stub" (not (Brief.is_verbatim ~prepared old_stub i));
+    assert_bool "no historical body" (not (Brief.is_verbatim ~prepared (Brief.render_legacy_untagged ~desk i) i));
+    assert_bool "desk required" (not (Brief.is_verbatim ~prepared (Brief.render ~prepared ~role i) i));
+    let conflict = Brief.render ~prepared ~role ~desk {i with gate=Some "wrong"; context_json=None} in
+    assert_bool "no gate fallback" (not (has conflict "documented test gate" || has conflict "wrong"));
+    assert_bool "prepared stub" (Brief.is_verbatim ~prepared stub i);
+    assert_bool "prepared body" (Brief.is_verbatim ~prepared rendered i);
+    assert_bool "reject append" (not (Brief.is_verbatim ~prepared (stub ^ "more") i));
+    assert_bool "bound obligations" (not (Brief.is_verbatim ~prepared:{prepared with mandatory=[]} stub i));
+    List.iter (fun part -> assert_bool part (has rendered part))
+      ["bp3 code list"; "bp3 code show ID"; "acceptance-1"; "load-2"; "assumption"; "uncertainty"; "\"proof\"" ];
+    assert_bool "one shape" (not (has rendered "FOLLOW-UPS" || has rendered "## Gate" || has rendered "VERDICT:" || has rendered "re-verify only"));
+    assert_equal (role = Backpack.Correctness) (has rendered "run ./scripts/receipt");
+    assert_bool "legacy" (Brief.is_verbatim (Brief.render ~role ~desk i) i))
+    Backpack.[Correctness; Craft; Red_chair]
 let case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none _ =
   let br = { Quest_spec.br_surfaces = [ "src/quest/" ]; br_backwards_compat = "json-only"; br_rollback = Some "revert commit" } in
   let with_lc lc = { base with lifecycle = lc; blast_radius = Some br } in
@@ -630,6 +658,7 @@ let case_skip_verify_waiver_renders_only_for_correctness_and_verbatim _ =
 let () =
   run_test_tt_main
     ("brief" >::: [
+       "prepared_challenges" >:: case_prepared_challenges;
        "case_cycle_one_brief_holds_every_part_in_order" >:: case_cycle_one_brief_holds_every_part_in_order;
        "case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none" >:: case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none;
        "case_desk_adds_one_line" >:: case_desk_adds_one_line;

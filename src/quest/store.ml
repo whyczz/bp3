@@ -120,53 +120,68 @@ let leading_spaces s =
   let rec go i = if i < n && (s.[i] = ' ' || s.[i] = '\t') then go (i + 1) else i in
   go 0
 
+let plan_setting knobs name value =
+  match name, value with
+  | "goal_type", s when valid_slug s -> Some ("goal_type",knobs)
+  | "max_cycles", s ->
+      Option.bind (int_of_string_opt s) (fun n ->
+        if n < 0 then None else Some (name,{knobs with max_cycles=n}))
+  | "grade.required", ("true" | "false") ->
+      Some (name,{knobs with grade_required=value="true"})
+  | "verify.required", ("true" | "false") ->
+      Some (name,{knobs with verify_required=value="true"})
+  | "verify", ("optional" | "none" | "required") ->
+      Some ("verify.required",{knobs with verify_required=value="required"})
+  | "land", ("manual" | "auto") -> Some (name,{knobs with auto_land=value="auto"})
+  | _ -> None
+
+let strict_plan_line line =
+  let rec scan i =
+    if i = String.length line then line
+    else if line.[i] = '#' && (i = 0 || List.mem line.[i-1] [' ';'\t'])
+    then String.sub line 0 i else scan (i+1) in
+  scan 0
+
+let mapping_line line =
+  let n = String.length line in
+  match String.index_opt line ':' with
+  | Some i -> i + 1 = n || line.[i+1] = ' '
+  | None -> false
+
+let decode_plan ~strict text =
+  let defaults = {max_cycles=1;grade_required=true;verify_required=true;auto_land=true} in
+  let invalid = Error ["untrusted_policy: plan"] in
+  let rec loop knobs parent seen = function
+    | [] -> if strict && (seen = [] || parent <> "") then invalid else Ok knobs
+    | line :: rest ->
+        let nested = leading_spaces line > 0 in
+        let section = if nested then parent else "" in
+        let skip () = if strict then invalid else loop knobs section seen rest in
+        if strict && not (mapping_line line) then invalid else
+        match String.split_on_char ':' line |> List.map String.trim with
+        | ("stages" | "edges") :: _ -> invalid
+        | [("grade" | "verify") as key; ""] when not nested && (not strict || parent = "") ->
+            loop knobs key seen rest
+        | [key;value] when not strict || nested = (parent <> "") ->
+            let name = if nested && parent <> "" then parent ^ "." ^ key else key in
+            (match plan_setting knobs name value with
+             | None -> skip ()
+             | Some (canonical,next) ->
+                 if strict && List.mem canonical seen then invalid
+                 else loop next (if strict then "" else section) (canonical::seen) rest)
+        | _ -> skip () in
+  let text = if strict then Str.global_replace (Str.regexp_string "\r\n") "\n" text else text in
+  let printable c = c = '\n' || (c >= ' ' && c <> '\127') in
+  if strict && not (String.is_valid_utf_8 text && String.for_all printable text) then invalid else
+  String.split_on_char '\n' text |> List.map (if strict then strict_plan_line else strip_yaml_comment)
+  |> List.filter (fun s -> String.trim s <> "") |> loop defaults "" []
+
 let plan_knobs_from_text text =
-  let lines = String.split_on_char '\n' text in
-  let max_cycles = ref 1 in
-  let grade_required = ref true in
-  let verify_required = ref true in
-  let auto_land = ref true in
-  let section = ref "" in
-  List.iter (fun raw ->
-    let clean = strip_yaml_comment raw in
-    let indent = leading_spaces clean in
-    let t = String.trim clean in
-    if t <> "" then begin
-      if t = "stages:" || String.starts_with ~prefix:"stages:" t ||
-         t = "edges:" || String.starts_with ~prefix:"edges:" t then
-        err Names.e_invalid_plan (`Assoc []) "Plan contains stages:/edges: keys; plans carry knobs only." 1;
-      match String.index_opt t ':' with
-      | None -> ()
-      | Some idx ->
-          let key = String.trim (String.sub t 0 idx) in
-          let value = String.trim (String.sub t (idx + 1) (String.length t - idx - 1)) in
-          if indent = 0 || !section = "" then begin
-            if indent = 0 then section := (if value = "" then key else "");
-            (match key with
-             | "max_cycles" -> (match int_of_string_opt value with Some n -> max_cycles := n | None -> ())
-             | "grade.required" ->
-                 if value = "false" then grade_required := false
-                 else if value = "true" then grade_required := true
-             | "verify" ->
-                 if value = "optional" || value = "none" then verify_required := false
-             | "land" ->
-                 if value = "manual" then auto_land := false
-                 else if value = "auto" then auto_land := true
-             | _ -> ())
-          end else begin
-            match (!section, key) with
-            | ("grade", "required") ->
-                if value = "false" then grade_required := false
-                else if value = "true" then grade_required := true
-            | ("verify", "required") ->
-                if value = "false" then verify_required := false
-                else if value = "true" then verify_required := true
-            | _ -> ()
-          end
-    end
-  ) lines;
-  { max_cycles = !max_cycles; grade_required = !grade_required;
-    verify_required = !verify_required; auto_land = !auto_land }
+  match decode_plan ~strict:false text with
+  | Ok knobs -> knobs
+  | Error _ -> err Names.e_invalid_plan (`Assoc []) "Plan contains stages:/edges: keys; plans carry knobs only." 1
+
+let approved_knobs = decode_plan ~strict:true
 
 let load_plan_file path =
   let full = Filename.concat (current_root ()) path in
@@ -176,9 +191,12 @@ let load_plan_file path =
 
 let quest_knobs quest_type = load_plan_file ("plans/" ^ quest_type ^ ".yaml")
 
+let plan_path ~quest_type ~node_type =
+  if node_type = "default" || node_type = "" then "plans/" ^ quest_type ^ ".yaml"
+  else "plans/node-" ^ node_type ^ ".yaml"
+
 let effective_knobs ~quest_type ~node_type =
-  if node_type = "default" || node_type = "" then quest_knobs quest_type
-  else load_plan_file ("plans/node-" ^ node_type ^ ".yaml")
+  load_plan_file (plan_path ~quest_type ~node_type)
 
 (* ---------- ledger fold ---------- *)
 type node_state = {
@@ -781,6 +799,67 @@ let create_node ~quest ~node ~kind ~lane ~depends_on ~event =
   in
   bump_statusline ~quest ~seq:row.n_seq;
   row
+
+(* Grade attempts share the handed-off revision. A reservation invalidates
+   the previous binding before any filesystem work starts. *)
+type preparation = Idle | Reserved of int | Prepared of int * Yojson.Safe.t
+type review_state = {
+  review_cycle : int;
+  next_attempt : int;
+  preparation : preparation;
+  bindings : Yojson.Safe.t list; (* newest first, including superseded launches *)
+}
+
+let grade_run_id ~node ~cycle ~attempt =
+  Printf.sprintf "grade-%s-c%d-a%d" node cycle attempt
+
+let review_state events =
+  let initial = { review_cycle=1; next_attempt=1; preparation=Idle; bindings=[] } in
+  let step s (ev:Store_db.ledger_event) =
+    let s = if ev.ev_cycle = s.review_cycle then s
+      else { s with review_cycle=ev.ev_cycle; next_attempt=1; preparation=Idle } in
+    let j = Store_db.event_to_json ev in
+    let attempt = get_int j "attempt" 0 in
+    match fold_edge ev.ev_edge, s.preparation with
+    | "reserve_grade", _ ->
+        { s with next_attempt=attempt+1; preparation=Reserved attempt }
+    | "prepare_grade", Reserved n when n = attempt ->
+        let binding = member "binding" j in
+        { s with preparation=Prepared (n,binding); bindings=binding :: s.bindings }
+    | ("handoff" | "resume" | "grade" | "block" | "delete" | "prepare_grade"), _ ->
+        { s with preparation=Idle }
+    | _ -> s
+  in
+  List.fold_left step initial events
+
+type review_step = Reserve | Prepare of Yojson.Safe.t
+
+let append_attempt_in db ~(row:Store_db.node_row) ~id ~attempt step =
+  let node = row.n_node and cycle = row.n_cycle in
+  let edge, fields = match step with
+    | Reserve -> "reserve_grade", []
+    | Prepare binding -> "prepare_grade", ["binding", binding] in
+  let review_guard (cur:Store_db.node_row) events =
+    let s = review_state events in
+    let run_id = grade_run_id ~node ~cycle ~attempt in
+    let valid = match step with
+      | Reserve -> attempt = s.next_attempt
+      | Prepare binding ->
+          s.preparation = Reserved attempt &&
+          get_str binding "run_id" "" = run_id &&
+          get_int binding "attempt" 0 = attempt &&
+          get_int binding "cycle" 0 = cycle &&
+          get_str binding "quest" "" = row.n_quest &&
+          get_str binding "node" "" = node &&
+          get_opt binding "commit" = cur.n_last_commit in
+    if valid && cur.n_cycle = cycle && cur.n_last_commit <> None then Ok ()
+    else cli_error Names.e_stale_world
+      (`Assoc ["reason", `String "attempt"; "expected_attempt", `Int s.next_attempt])
+      "Re-read the current review and next attempt." 1 in
+  let event = mk_event ~edge ~from:"handed_off" ~to_:"handed_off" ~cycle
+    ~commit:None ~verdict:None ~reason:edge ~id ~extra:(("attempt", `Int attempt)::fields) () in
+  Store_db.append_node_event_in db ~repo_id:row.n_repo_id ~quest:row.n_quest ~node
+    ~expect_seq:row.n_seq ~next_state:"handed_off" ~next_cycle:cycle ~review_guard ~event ()
 
 let append_node_event ~quest ~node ~expect_seq ~next_state ~next_cycle ?next_last_commit ~event () =
   let node = canon_node_id node in

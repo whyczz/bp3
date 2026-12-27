@@ -52,9 +52,10 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    cold-grader briefs (`bp3 q <quest> n <node> brief`; see
    `bp3 q <quest> scratchpad --help`).
 2. On every read, in this order:
-   - each `handed_off` node with no grader for its current attempt
+   - each `handed_off` node: reconcile its recorded preparation and dispatch
+     before starting a grader. If there is no job for the current attempt
      (running, or finished with its verdict not yet cast): start one
-     in the background (Grade, below);
+     fresh batch in the background only for a known unlaunched attempt;
    - when nothing is being authored, take the first `todo` node in
      `ready` order and follow its `kind`:
      - `code` (default) — **main session holds full context and just codes**:
@@ -64,8 +65,10 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `write_file(Overwrite=true)` when rewriting >40% of a file and
        a small python/sed script for mechanical multi-file renames);
        run the **fast inner loop** (`make check` plus touched `test/*.sh`)
-       until green, commit clean, run `./scripts/red-first HEAD` when touching
-       `test/` on a fix commit, and cast the 1-shot
+       until green. Inspect any scoped proposal; the coordinator owns the
+       diff, checks, clean commit and handoff. In bp3 run `make check-full`
+       before handoff, plus `./scripts/red-first HEAD` on test fixes.
+       Stop on failure. Cast the 1-shot
        `bp3 q <quest> n <node> e handoff --commit <sha> --prepare-grades --reason "..."`
        (when running as a map worker under an active owner-authorized
        `/induct <map> --skip-verify --reason "<text>"`, pass
@@ -76,10 +79,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        updates a protected governance path; otherwise `E_PROTECTED_FILE`
        refuses it), with the quest and node spelled out (or set as
        variables in the same command), so the scrape finds the author's
-       window. Do **not** run the heavy full-repo suite in the author
-       loop — the parallel cold `correctness` verifier owns 100% of
-       heavy verification (`./scripts/receipt` / `make check-full`,
-       `./scripts/red-first`, and `prove_by`) on the bound commit;
+       window. The independent correctness gate is still required;
      - `direct`: run fast verification, commit clean, and cast `e handoff`
        (auto-lands directly without a cold grader; `E_PROTECTED_FILE`
        still applies);
@@ -143,18 +143,11 @@ bp3 q approve --show
   --reason "verified physical action"
 ```
    - at the **cast boundary** (right after that handoff, or when
-     nothing is left to author), wait for all parallel specialist roles
-     spawned for a finished attempt, aggregate their verdicts into ONE
-     1-shot
-     `e grade --verdict ship|needs_fix [--mechanical] [--rule-ids <union>] --release-desk <run_id> --reason "..."`
-     edge in handoff order (`--release-desk` verifies `HEAD == bound_commit`
-     and clean desk BEFORE casting, refuses `E_WORKTREE` without casting
-     if dirty/mismatched, casts, releases the desk, and returns
-     `quest_ready` and `quest_fin`; `needs_fix` iff ANY role returns
-     `[critical]` or `[major]`; `ship` iff ALL roles return `ship`; pass
-     the union of cited `context.json#chapters.grading`,
-     `context.json#chapters.craft`, and `red-chair.*` rule IDs in
-     `--rule-ids`) — `grade --verdict ship` auto-lands directly on
+     nothing is left to author), collect complete attempts in handoff
+     order. Prepare, retry and cast only at these author boundaries;
+     never split another node's metrics window. Submit ONE
+     `e grade --evidence FILE [--release-desk <run_id>] --reason "..."`
+     per decision. Read `quest_ready` and `quest_fin`; ship auto-lands directly on
      default `land: auto` plans (only cast `e land --reason "..."` if a
      `land: manual` plan stopped in `approved`);
    - `blocked`: park by default (so other ready nodes keep moving, reporting
@@ -235,34 +228,30 @@ it never words the grader's brief either.
   desk. Passing `--prepare-grades [--attempt N]` on `e handoff` prepares
   `grade-<node>-c<cycle>-a<attempt>`, resolves `repo_config.execution.graders`
   (`backpack.json#execution.graders`) for the node's lane (`micro`, `standard`,
-  `high-blast-radius`, or `mechanical_delta` on `c2+` after a
-  `--mechanical` `needs_fix`), writes each role's verbatim brief to a
+  `high-blast-radius`, or `mechanical_delta` on `c2+` after a verified
+  all-mechanical rejection), writes each role's verbatim brief to a
   sibling file under `<repo_desks_dir>/briefs/...` (never inside the
   grade desk), and returns `grade_prep.roles[]` with `{role, model,
   brief_path, brief_digest, prompt_stub}`. Pass each role's 3-line
   `prompt_stub` verbatim to `invoke_subagent` (NEVER paste 8 KB full
   briefs into coordinator context — the grader reads `brief_path` cold).
   Attempts count from `a1`; a grade dispatched again gets the next
-  attempt, so it never inherits a leftover desk. Manual fallback when
-  preparing a retry desk separately:
-  `bp3 harness desk prepare <quest> <node> --run grade-<node>-c<cycle>-a<attempt> --commit <sha>`.
-  Then render each role brief with
-  `bp3 q <quest> n <node> brief --role <role> --desk <grade desk path> --out <path>`
-  (or inline `bp3 q <quest> n <node> brief --desk <grade desk path>` and pass
+  attempt via `bp3 q <quest> n <node> prepare-grades --attempt N`.
+  Use the node read's `preparation.next_attempt` for deferred or replacement
+  preparation. If `handoff_committed=true`, never repeat handoff. Re-read
+  after races: reservation spends the number even if publication fails.
+  Only the latest prepared binding is usable. A raw desk or standalone
+  `brief --role <role> --desk <grade desk path>` is inspection only; keep
   its `brief` text verbatim, adding nothing and leaving nothing
-  out — extract with `jq -j .brief`, not `jq -r`, so trailing newlines
-  stay intact).
-- **The brief is bp3's (role-scoped)**: `bp3 q` renders each configured
-  role (`correctness` | `craft` | `red-chair`) strictly from the bound
-  commit. The scrape checks either the exact 3-line digest-verified
-  `prompt_stub` or the full inline brief verbatim, counting any added
-  prose or altered digest as `brief_edited`. Only `correctness` executes
-  `./scripts/receipt`, `./scripts/red-first`, builds, and acceptance
-  probes (with `context.json#chapters.grading` naming the repo gate
-  `make check-full`); `craft` runs pure read-only static review strictly
-  against `context.json#chapters.craft` rule IDs; `red-chair` runs pure
-  read-only static adversarial review (`red-chair.*` rule IDs); no
-  author rationale enters any brief.
+  out. Never substitute it for a prepared stub.
+- **The brief is bp3's (role-scoped)**: `correctness` | `craft` | `red-chair`
+  investigate independently against the approved basis, not candidate
+  policy. Use the pinned bp3 executable for advisory code lookup, not
+  the checkout wrapper. Lookup failure waives nothing. Craft traces a
+  caller under `context.json#chapters.craft`; red-chair traces a
+  counterexample (`red-chair.*`). Both are static, with exact committed
+  excerpts. Only correctness runs commands for proof. Follow the
+  approved `context.json#chapters.grading` rules.
 - **Parallel specialist fan-out (subagent available)** (Claude Code's
   Agent tool, Antigravity's `invoke_subagent`, Pi's `bp3_subagent` with
   `action: "start"`/`"wait"`, `brief_path`, `brief_digest`, `tier`, `thinking`,
@@ -277,48 +266,80 @@ it never words the grader's brief either.
   - `micro` / docs / skill nodes -> `correctness`: `Model: "flash"`
   - `standard` nodes -> `Model: "flash"` (`correctness`: `"flash"`, `craft`: `"flash"`)
   - `high-blast-radius` nodes -> `correctness`: `"flash"`, `craft`: `"pro"`, `red-chair`: `"pro"`
-  - `c2+` mechanical delta re-grades (`mechanical_delta`, following a `--mechanical`
-    `needs_fix`) -> `correctness`: `Model: "flash"`
-  When Pi's `bp3_subagent` returns `missing_verdict: true` (exit `0` with
-  empty `final_text` and separate `stderr`), never treat `stderr` warnings
-  as a verdict: re-dispatch that single role once on a fresh attempt
-  (`--attempt 2` / `a2`) with a fresh `--session-id`. Integrity-clean
-  empty runs isolate as `status: "empty_verdict"` so the single fresh
-  retry joins cleanly, while corrupt empty runs fail `mismatched` and two
-  substantive verdicts stay `ambiguous`.
-- **Single aggregated cast**: at the cast boundary, wait for EVERY
-  specialist role spawned for the attempt and collapse all role verdicts
-  into ONE 1-shot
-  `bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--mechanical] [--rule-ids <union>] --release-desk <run_id> --reason "..."`
-  edge (`needs_fix` iff ANY role returned `[critical]` or `[major]`;
-  `ship` iff ALL roles returned `ship`; set `--mechanical` only when
-  every `needs_fix` role reported `MECHANICAL: yes`; pass the union of
-  cited `chapters.grading`, `chapters.craft`, and `red-chair.*` rule
-  IDs in `--rule-ids`).
+  - `c2+` mechanical delta re-grades after verified mechanical blockers
+    -> `correctness`: `Model: "flash"`. Delta never drops mandatory checks.
+- **Direct collection**: use the registered `grade_prep.binding.directory`
+  outside the desk. Before reading answers, write `dispatch.json` once:
+  `{binding: binding.id, launches: [{role, model, brief_digest, child_id}]}`.
+  Copy role, instructed model and digest from preparation. For example,
+  let C be the actual correctness session ID returned by Pi start, not
+  the batch job ID or a value printed by a child. Record C even on
+  interruption; use `not-launched` only for proven pre-spawn failure.
+  Keep all dispatch records through cycle closure. On wait, match the
+  direct return for C to its launch and save the exact JSON bytes as
+  `correctness.json` (likewise `<role>.json` for every specialist).
+  Each answer's binding is the exact desk path, not the packet ID.
+  Never infer results from transcripts, stderr, examples or author runs.
+- **Capture**: correctness checks clean detached HEAD, then runs the
+  approved gate once (in bp3 unset `BP3_RECEIPT_GATE`, run
+  `./scripts/receipt` once, no second make or red-first). On a busy bp3
+  host, bound suite concurrency in the executing environment where
+  supported (e.g. `BP3_SUITE_JOBS=2 ./scripts/receipt`). An export in
+  the handoff shell does not configure a separate grader. Never edit
+  the stub or change the gate. Capture full HEAD separately from the
+  four receipt lines. Then cover every remaining
+  acceptance check, pinned workload and an independent probe. Retain C's
+  actual external captures as `captures.json`:
+  `{binding: binding.id, child_id: C, head: fullSHA, receipt_override: null, runs: [{command, exit, output, checks, probe}]}`.
+  Gate first, raw output untrimmed, checks list the exact covered commands
+  (including the gate if required); mark the distinct probe true. Run
+  proof's receipt is SHA-256 of output. For pinned workloads also retain
+  `workload.json` and `measurements.json` with paired samples, environment,
+  offered load and recovery timing against the approved baseline.
+  Record probe cost (elapsed seconds) and lookup bytes per attempt in the
+  check-in, outside the strict packet. Without verifiable direct captures
+  and child IDs the harness cannot cast.
+- **Retention**: hash exact bytes as collected; seal `retained.json` once
+  as `{binding: binding.id, files: {filename: SHA256, ...}}` for dispatch,
+  answers, captures and any workload pair. Never rehash from a later index.
+  Store `evidence.json` beside it: `{version: 1, binding: binding.id, commit: fullSHA, results: ["correctness.json", ...], captures: "captures.json"}`
+  plus `workload: "workload.json"` only when required. Use regular files
+  with those names, no links. This checks consistency, not the honesty
+  of the trusted coordinator or another process with its permissions.
+- **Missing proof**: `missing_verdict: true`, even an exit-zero
+  `empty_verdict`, is not a failure verdict. Preserve dispatch, retry
+  once with a fresh registered attempt and **all** roles, fresh IDs and
+  captures; never splice attempts. If history is lost or uncertain, park
+  for block and human resume. Never invent a child or grade.
+- **Single aggregated cast**: bp3 derives verdict, rule union and fix
+  class. Only unanimous ship with all mandatory checks passed ships.
+  Complete verified failure forces needs_fix even on unanimous ship;
+  missing or inconsistent evidence refuses either decision. Mechanical
+  requires all blockers mechanical and all mandatory checks passed.
+  Omit `--rule-ids`, `--verdict` and `--mechanical`: assertions only.
 - **Severity gate (read-only grader)**: the grader never edits
-  code and casts `needs_fix` ONLY for `[critical]` or `[major]`
+  code and reports `needs_fix` ONLY for `[critical]` or `[major]`
   findings (broken gate, proven bug, unjustified test deletion or
   weakening, vacuous test, or `context.json#chapters.rules` violation).
-  `[minor]` findings ship with follow-ups logged under `FOLLOW-UPS`
-  rather than bouncing the node.
-- **pi grader** (when the owner names pi as the grader runtime):
-  run one headless pi per grade from the grade desk,
+  `[minor]` findings alone ship; record follow-ups in the check-in.
+- **pi grader**: only with direct launch and capture support, pass the
+  exact prepared stub as the cold brief from the grade desk:
   `pi -p --tools read,bash --session-id <fresh id> "<cold brief>"`.
-  The cold brief is the rendered brief, whose first line names the node id
+  The stub points to the rendered brief, whose first line names the node id
   and the commit's first 7 characters; that is how the scrape
   joins it. `--tools read,bash` keeps pi's edit and write tools
   off, and the brief still says no edits, no commits and no
   `bp3 q` calls. One
   session per grade: a fresh `--session-id` each time, never
-  reused. The verdict is the printed text, cast as returned. The
-  scrape reads the session from `~/.pi/agent/sessions/` and counts
-  it as `self_checked`.
+  reused. A printed verdict alone cannot authorize a cast.
 - **Verify, then cast**: before casting a verdict, check its grade
   desk. `git rev-parse HEAD` must print the bound commit, and
   `git status --short` must print nothing. Then cast the verdict
-  verbatim, bound to that commit, and release the desk (`e grade
-  --release-desk <run_id>` enforces this automatically before casting,
-  refusing `E_WORKTREE` without casting if dirty or mismatched). Otherwise
+  through the trusted executable:
+  `bp3 q <quest> n <node> e grade --evidence FILE --release-desk <run_id> --reason "..."`.
+  FILE is the registered evidence.json path. Even without cleanup the
+  desk is validated. Cleanup must match and runs only after consumption;
+  on cleanup warning re-read and reconcile, never recast. On `E_WORKTREE`
   the verdict is void: cast nothing, keep the desk for the owner,
   and start the next attempt in a fresh desk.
 - **Measure once at quest end.** After the final node lands (before
@@ -341,22 +362,20 @@ it never words the grader's brief either.
   moves no edge; it is evidence, never a gate: a `mismatched` grade
   is reported, and so is an edited brief; neither changes the
   verdict or blocks the land.
-- **No subagent tool**: stop at `handed_off` and show the owner
-  the commit, the gate output, and the diff stat; the owner
-  judges, this session casts.
+- **No subagent tool**: park at `handed_off`; report the commit, gate
+  output and diff stat. No substitute verdict.
 - `needs_fix` below the cycle cap is weather: fix here, commit,
   hand off again, fresh grader. At the cycle cap the node escalates
   to `blocked`; never take a scope change autonomously, and note
   that human attestation comes only from actual human words.
 - **Constraints are the owner's.** The grader brief names
   `context.json` (`chapters.rules` is the owner-signed stack). A commit that adds a language, library
-  or surface outside it is `needs_fix`, **owner class**: never
-  a mechanical fix. This session does not fix it; by default it parks
-  the node with the `/teach` pitch in the Check-in report (and under
-  `/induct-human-in-loop` stops and pitches the addition to the owner).
-  A diff to `context.json#chapters.rules` without a
-  new dated **owner-words row** in its Sign-off log (`signoffs[]`) is
-  `needs_fix`.
+  or surface outside it, or that changes the stack without a
+  new dated **owner-words row** in its Sign-off log (`signoffs[]`),
+  is `needs_fix`, **owner class**: never cast that finding as a routine fix. On `E_HUMAN_REQUIRED` (owner class or untrusted policy),
+  no grade was consumed. Separately block and park with a
+  `/teach` pitch. Only human resume can rebind to an independently
+  reviewed ancestor; retry cannot change policy.
 
 ## Default no-human rails
 

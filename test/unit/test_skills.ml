@@ -136,6 +136,12 @@ let case_cli_arg_parsing_and_skill_set_completeness _ =
   let entries = Sys.readdir skills_dir |> Array.to_list |> List.filter (fun name ->
       Sys.file_exists (Filename.concat (Filename.concat skills_dir name) "SKILL.md")) in
   assert_bool "found repo skills" (List.length entries >= 13);
+  assert_equal ~msg:"every registered skill has exactly one classified source"
+    (List.sort String.compare entries)
+    (List.sort String.compare (Skills.core_skills @ Skills.dev_skills));
+  assert_equal ["code-reader"] (List.filter ((=) "code-reader") Skills.core_skills);
+  assert_bool "code-reader is neither dev nor retired"
+    (not (List.mem "code-reader" (Skills.dev_skills @ Skills.retired_skills)));
   List.iter (fun s ->
       assert_bool (s ^ " is a core skill") (List.mem s Skills.core_skills))
     [ "pitch"; "map"; "induct"; "induct-quest"; "induct-map"; "induct-human-in-loop" ];
@@ -624,7 +630,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     "pi -p --tools read,bash --session-id <fresh id> \"<cold brief>\"";
     "session per grade: a fresh `--session-id` each time, never";
     "whose first line names the node id";
-    "The verdict is the printed text, cast as returned.";
+    "returns its verdict as data, and makes no";
     "mechanical delta re-grades"; "auto-lands directly"; "E_MISSING_ANCESTOR";
     "E_PROTECTED_FILE"; "E_DOC_ONLY_NODE"; "E_EXPLORE_BOUND"; "BP3_DECIDER=human-approved-llm-yolo";
     "planned_gates"; "`human-actor`"; "ALWAYS park in `todo`"; "E_HUMAN_REQUIRED";

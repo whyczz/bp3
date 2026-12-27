@@ -6,6 +6,8 @@ unset AGY_CONVERSATION_ID CLAUDE_SESSION_ID
 export BP3_STATUSLINE_WIDTH=0
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=/dev/null
+source "$repo/test/grade-evidence.sh"
 script="$repo/scripts/agy-statusline"
 work="$(mktemp -d "${TMPDIR:-/tmp}/bp3-agy-statusline.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
@@ -21,18 +23,22 @@ assert_has "$("$script" --help)" "agy-statusline" "help"
 proj="$work/different-dir"
 mkdir -p "$proj/docs/quests/demo-q" "$proj/plans"
 cp "$repo/plans/default.yaml" "$proj/plans/default.yaml"
-printf '{"version":1,"repo":"predictor","lifecycle":"alpha"}\n' > "$proj/backpack.json"
-printf '{"version":1,"quest":"demo-q","status":"active","title":"D","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' > "$proj/docs/quests/demo-q/quest.json"
+printf '{"version":1,"repo":"predictor","lifecycle":"alpha","execution":{"gate":"./fixture-gate"}}\n' > "$proj/backpack.json"
+printf '%s\n' '#!/bin/sh' 'grep -qx pass gate.input' > "$proj/fixture-gate"
+chmod +x "$proj/fixture-gate"
+echo pass > "$proj/gate.input"
+printf '{"version":1,"quest":"demo-q","status":"active","title":"D","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"node-1-first","title":"First","kind":"code","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}},{"id":"node-2-second","title":"Second","kind":"code","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$proj/docs/quests/demo-q/quest.json"
 git -C "$proj" init -q -b master && git -C "$proj" config user.email t@t.t && git -C "$proj" config user.name t
 git -C "$proj" add -A && git -C "$proj" commit -qm init
 echo work > "$proj/work.txt" && git -C "$proj" add work.txt && git -C "$proj" commit -qm work
 sha="$(git -C "$proj" rev-parse HEAD)"
-(cd "$proj" && BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q c demo-q >/dev/null)
-(cd "$proj" && BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q demo-q c node-1-first >/dev/null)
-(cd "$proj" && BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q demo-q c node-2-second >/dev/null)
-(cd "$proj" && BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q demo-q n node-1-first e handoff --commit "$sha" --reason ok >/dev/null)
-(cd "$proj" && BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q demo-q n node-1-first e grade --verdict ship --reason ok >/dev/null)
-(cd "$proj" && BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q demo-q n node-2-second e handoff --commit "$sha" --reason wip >/dev/null)
+export BP3_DESKS_DIR="$work/desks"
+# shellcheck disable=SC2329 # invoked by fixture_grade
+sl_q() { BP3_ROOT="$proj" "$repo/_build/default/src/quest/main.exe" q "$@"; }
+(cd "$proj" && sl_q c --file docs/quests/demo-q/quest.json >/dev/null)
+(cd "$proj" && sl_q demo-q n node-1-first e handoff --commit "$sha" --reason ok >/dev/null)
+(cd "$proj" && fixture_grade sl_q demo-q n node-1-first e grade --verdict ship --reason ok >/dev/null)
+(cd "$proj" && sl_q demo-q n node-2-second e handoff --commit "$sha" --reason wip >/dev/null)
 
 # Poison PATH for git/jq/grep/awk/date to prove zero sub-forks inside native statusline
 pdir="$work/poison"; mkdir -p "$pdir"

@@ -189,11 +189,49 @@ _bp3_format_values_for() {
   fi
 }
 
+# Only completed tokens precede the last (partial) word. No live quest reads.
+_bp3_code_candidates() {
+  local verb="$1" quest=0 node=0 kind=0
+  if [ "$#" -eq 1 ]; then printf '%s\n' list show -h --help; return 0; fi
+  shift
+  case "$verb" in
+    list) if [ "$#" -eq 1 ]; then printf '%s\n' -h --help; fi ;;
+    show)
+      if [ "$#" -eq 1 ]; then printf '%s\n' -h --help; return 0; fi
+      case "$1" in ''|-*) return 0 ;; esac
+      shift ;;
+    *) return 0 ;;
+  esac
+  while [ "$#" -gt 1 ]; do
+    case "$1" in
+      --quest) [ "$quest" = 0 ] || return 0; quest=1 ;;
+      --node) [ "$node" = 0 ] || return 0; node=1 ;;
+      --kind)
+        [ "$verb" = list ] && [ "$kind" = 0 ] || return 0
+        if [ "$#" -eq 2 ]; then printf '%s\n' coding testing profiling reference; return 0; fi
+        case "$2" in coding|testing|profiling|reference) kind=1 ;; *) return 0 ;; esac ;;
+      *) return 0 ;;
+    esac
+    if [ "$#" -eq 2 ]; then return 0; fi
+    case "$2" in ''|-*) return 0 ;; esac
+    shift 2
+  done
+  if [ "$quest" = 0 ]; then printf '%s\n' --quest
+  elif [ "$node" = 0 ]; then printf '%s\n' --node; fi
+  if [ "$verb" = list ] && [ "$kind" = 0 ]; then printf '%s\n' --kind; fi
+}
+
 _bp3_candidates() {
   local -a words=("$@")
   local n=${#words[@]} cur='' prev_last=''
   if [ "$n" -gt 0 ]; then cur="${words[$((n - 1))]}"; fi
   if [ "$n" -gt 1 ]; then prev_last="${words[$((n - 2))]}"; fi
+
+  if [ "$n" -gt 1 ] && [ "$1" = code ]; then
+    shift
+    _bp3_code_candidates "$@" | _bp3_filter "$cur"
+    return 0
+  fi
 
   local in_sp=0 in_brief=0 w taste_fmt='' i
   if [ "${words[0]:-}" = 'q' ]; then
@@ -330,7 +368,7 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q map red-ink pass tool registry taste log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q code map red-ink pass tool registry taste log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
     elif [ "${a[0]}" = 'taste' ]; then
       if [ "${#a[@]}" -eq 1 ]; then
         printf '%s\n' list status review compare -h --help | _bp3_filter "$cur"

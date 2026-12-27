@@ -5,7 +5,7 @@
 open Gitx
 
 type flags = {
-  reason : string option; commit : string option; verdict : string option;
+  evidence : string option; reason : string option; commit : string option; verdict : string option;
   target : string option; typ : string option; kind : string option;
   depends_on : string option; fmt : string option; verify_verdict : string option;
   mechanical : bool; allow_protected : bool;
@@ -154,7 +154,7 @@ let parse_flags args =
            | Error msg -> usage msg)
     | _ -> usage ("unknown flag --" ^ name)
   in
-  loop { reason = None; commit = None; verdict = None; target = None;
+  loop { evidence = None; reason = None; commit = None; verdict = None; target = None;
          typ = None; kind = None; depends_on = None; fmt = None;
          verify_verdict = None; mechanical = false; allow_protected = false;
          max_iterations = None; outcome = None; note = None;
@@ -176,6 +176,26 @@ let split_flags args =
   let (pos, fl) = go [] [] args in
   (pos, parse_flags fl)
 
+(* Evidence belongs to the grade edge, never to the generic quest flags.
+   Validate the edge grammar before delegating shared value decoding. *)
+let edge_flags edge args =
+  if edge <> "grade" then split_flags args else
+  let rec collect evidence rev = function
+    | [] -> evidence,List.rev rev
+    | "--mechanical"::tail -> collect evidence ("--mechanical"::rev) tail
+    | (("--evidence"|"--verdict"|"--verify-verdict"|"--rule-ids"|"--release-desk"|
+        "--reason"|"--commit"|"--format") as flag)::v::tail
+        when String.trim v <> "" && not (String.starts_with ~prefix:"--" v) ->
+        if flag <> "--evidence" then collect evidence (v::flag::rev) tail
+        else if evidence <> None then usage "duplicate flag --evidence"
+        else collect (Some v) rev tail
+    | f::tail when String.starts_with ~prefix:"--format=" f -> collect evidence (f::rev) tail
+    | flag::_ -> usage ("misplaced grade flag or missing value: " ^ flag) in
+  let evidence,shared = collect None [] args in
+  let parsed = parse_flags shared in
+  (match parsed.verdict with None | Some ("ship"|"needs_fix") -> () | _ -> usage "invalid verdict");
+  (match parsed.verify_verdict with None | Some ("pass"|"fail") -> () | _ -> usage "invalid verification");
+  [],{parsed with evidence}
 
 let parse_dep_list = function
   | Some s when s <> "" ->
@@ -237,4 +257,41 @@ let select_pending_approval ?quest candidates =
         | None -> `Assoc [ ("candidates", cands_json) ] in
       cli_error Names.e_conflict facts
         "Multiple pending human approval nodes; pass <quest> <node> explicitly." 1
+
+type code_scope = All | Quest of string | Node of string * string
+type code_action = List of Engineering_catalog.kind option | Show of string
+type code_query = { scope : code_scope; action : code_action }
+
+let code_kinds =
+  let open Engineering_catalog in
+  [ "coding", Coding; "testing", Testing; "profiling", Profiling; "reference", Reference ]
+
+let parse_code argv =
+  let open Syntax.Result_syntax in
+  let rec flags action quest node = function
+    | [] ->
+        let+ scope = match quest, node with
+          | None, None -> Ok All
+          | Some q, None -> Ok (Quest q)
+          | Some q, Some n -> Ok (Node (q, n))
+          | None, Some _ -> cli_usage "--node requires --quest" in
+        { scope; action }
+    | "--quest" :: q :: rest when quest = None ->
+        let* () = Store.check_slug_r q in
+        flags action (Some q) node rest
+    | "--node" :: n :: rest when node = None ->
+        let* () = Store.check_slug_r n in
+        flags action quest (Some n) rest
+    | "--kind" :: k :: rest when action = List None ->
+        (match List.assoc_opt k code_kinds with
+         | Some kind -> flags (List (Some kind)) quest node rest
+         | None -> cli_usage ("unknown --kind: " ^ k))
+    | arg :: _ -> cli_usage ("unexpected, incomplete or duplicate argument: " ^ arg) in
+  match argv with
+  | verb :: rest when verb = Names.verb_list -> flags (List None) None None rest
+  | "show" :: id :: rest when Engineering_catalog.valid_id id -> flags (Show id) None None rest
+  | "show" :: id :: _ -> cli_usage ("invalid practice id: " ^ id)
+  | [ "show" ] -> cli_usage "show requires a practice id"
+  | arg :: _ -> cli_usage ("unknown code verb: " ^ arg)
+  | [] -> cli_usage "expected code list or show"
 

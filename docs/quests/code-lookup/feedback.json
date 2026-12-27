@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "quest": "code-lookup",
+  "date": "2026-12-19",
+  "human_feedback": [],
+  "warden_summary": {
+    "sessions_scanned": 3,
+    "human_turns_count": 11,
+    "planned_gates": 1,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "coverage_gap": 1,
+        "cycle_outlier": 3,
+        "grade_inversion": 3
+      },
+      "by_layer": {
+        "git": 7,
+        "session": 0
+      },
+      "total": 7
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-lookup-1-parse-code-queries",
+      "observed": "grade 1562s vs author 107s (14.58x)",
+      "classification": "TP",
+      "assessment": "Measured 1561.849s grading against 107.093s author time. An unchanged second attempt shipped after full-gate retries."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-lookup-1-parse-code-queries:c1",
+      "observed": "1166s grade active",
+      "classification": "TP",
+      "assessment": "Cycle one consumed 1165.836 active seconds; distinguish timeouts from actual changes."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-lookup-3-explain-catalog-matches",
+      "observed": "grade 1042s vs author 331s (3.14x)",
+      "classification": "TP",
+      "assessment": "Measured 1041.769s against 331.378s. Same SHA 4211bd56 shipped with a successful fresh receipt after the failed gate."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-owner-2-record-code-signoff",
+      "observed": "grade 1563s vs author 974s (1.60x)",
+      "classification": "TP",
+      "assessment": "Measured 1562.957s grading against 974.379s author time for the guarded signoff."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-owner-2-record-code-signoff:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "The same f1dd9785 passed cycle three after two unsuccessful gate runs."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-source-1-read-commit-blobs:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Two distinct Git tracing write paths required separate fixes before abbfc9a4 shipped. Keep both regression cases."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-lookup-2-project-required-checks:c1",
+      "observed": "1/2 roles measured (missing: craft)",
+      "classification": "TP",
+      "assessment": "Cycle one measured correctness only. Its recorded grade includes craft observations, but metrics cannot uniquely credit them. Cycle two shipped; do not impute the missing sample."
+    }
+  ],
+  "human_involvement": {
+    "sessions": 8,
+    "interactions": 11,
+    "summary": "Human-log includes delegated prompts, not eleven owner decisions. One planned human-only CLI signoff after teaching. Repeated continuation requests recovered interrupted work. No automated approvals."
+  },
+  "verification": {
+    "head": "e561f48ff2b3adbaba09c6c0acadae78c172218d",
+    "diligence": "Book check clean. Human-actor landed, dated owner words and surface verified. All eight code nodes have ship on their last handoff SHA, with passing final receipts. No unresolved review copies.",
+    "checks": [
+      "make check passed",
+      "./scripts/run-suites --only code-lookup,completion passed 2/2",
+      "Final correctness receipt: 41/41 suites and red-first completion",
+      "Isolated no-Make host: profiling list cli-scan + ocaml-alloc; unknown ID E_NOT_FOUND exit 2; recovered via show cli-scan; scoped testing retained acceptance and gate despite missing facet. No SQLite file or host change."
+    ],
+    "limits": "Only list and show; read is Wave 3. No installed command or release claimed."
+  },
+  "metrics": {
+    "grades": 17,
+    "grades_measured": 17,
+    "partial_grades": 1,
+    "handoffs": 17,
+    "handoffs_measured": 17,
+    "author_active_s": 4007.964,
+    "grade_active_s": 6120.534
+  },
+  "wave_auto": [],
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "ledger:node-owner-2-record-code-signoff:c3",
+      "target": "scripts/receipt, test/warden.sh, test/suites.tsv",
+      "proposal": "Retain failed suite timings and profile Warden under concurrent load. Split slow fixtures without lowering coverage or relaxing budgets.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "metrics:node-lookup-2-project-required-checks:c1",
+      "target": "src/quest/metrics_io.ml, test/pi-metrics.sh",
+      "proposal": "Separate interrupted attempts from completed specialist transcripts. Retain an explicit partial result when the match remains ambiguous.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

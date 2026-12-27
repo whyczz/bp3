@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "workload-proof",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Workload proof: test every pinned budget",
   "tldr": "Evaluate raw baseline and candidate measurements against approved checks without letting a fast result hide a failed or missing one.",
@@ -26,23 +26,13 @@
         "mode": "full",
         "summary": "Wave 2 follows only readable-blueprints via the map. Its proposed typed checks supply scope and policy. No workload modules exist yet. Dune discovers library modules; register one additional unit test without replacing prior entries. The grade branch already checks commits, not raw evidence. Entry: codebase-spirit aa694756-7b63-4958-8b10-ec3af0658dee; external-sota b951003f-d140-40f0-b6de-ab6e12f9c383; simplifier 794072b3-ea63-4cd2-8739-ef2bb9c6213d.",
         "files_read": [
-          "docs/maps/engineering-blueprints/map.json",
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "Makefile",
-          "scripts/receipt",
-          "scripts/red-first",
-          "test/suites.tsv",
-          "src/quest/dune",
-          "test/unit/dune",
-          "src/quest/json_decode.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/main.ml",
-          "skills/induct-quest/SKILL.md",
-          "skills/induct-map/SKILL.md",
-          "src/quest/brief.ml",
-          "test/unit/test_json_decode.ml",
+          "docs/maps/engineering-blueprints/map.json", "backpack.json",
+          "context.json", "RELEASING.md", "Makefile", "scripts/receipt",
+          "scripts/red-first", "test/suites.tsv", "src/quest/dune",
+          "test/unit/dune", "src/quest/json_decode.ml",
+          "src/quest/quest_spec.ml", "src/quest/main.ml",
+          "skills/induct-quest/SKILL.md", "skills/induct-map/SKILL.md",
+          "src/quest/brief.ml", "test/unit/test_json_decode.ml",
           "test/unit/test_brief.ml"
         ],
         "sota_refs": [
@@ -222,8 +212,7 @@
           ],
           "done_when": "Distinguish the same scan ID across components and across owning quests. Union shared and local once; a component alone selects no checks. Reject conflicting or unresolved obligations. Verify a fixed digest vector and changed-limit repin. Approved legacy absence is empty; lost resolution is not. No catalog inputs. Reject impossible volume 3 at 80/20; accept 5. Refuse out-of-range count policy.",
           "trace": [
-            "readable-blueprints: Blueprint.resolve",
-            "test/unit/dune"
+            "readable-blueprints: Blueprint.resolve", "test/unit/dune"
           ]
         }
       },
@@ -234,20 +223,15 @@
         "tldr": "Decode paired raw samples without accepting budgets or derived claims.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-checks-1-select-pinned-checks"
-        ],
+        "depends_on": [ "node-checks-1-select-pinned-checks" ],
         "intent": "Decode each observation object independently. Keep raw indexed siblings until their identities are known.",
         "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
         "acceptance": {
           "objective": "Decode paired raw samples without accepting budgets or derived claims.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_workload.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_workload.exe" ],
           "done_when": "Decode one well-formed pair and accumulate independent errors for unknown limit, reported variance, duplicate keys, malformed counts, negative or nonfinite values. Reject incomplete pair objects. Empty pairs remain distinguishable from invalid JSON. Accept 9007199254740991 as an integer count; reject 9007199254740992 and 9007199254740993 without rounding.",
           "trace": [
-            "Json_decode.strict_object",
-            "test/unit/test_json_decode.ml"
+            "Json_decode.strict_object", "test/unit/test_json_decode.ml"
           ]
         }
       },
@@ -258,20 +242,15 @@
         "tldr": "Match observations to the frozen attempt and the full required set.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-proof-1-decode-raw-pairs"
-        ],
+        "depends_on": [ "node-proof-1-decode-raw-pairs" ],
         "intent": "Compare trusted binding, revisions and definition identity. Join series to obligations without silent overwrite.",
         "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
         "acceptance": {
           "objective": "Match observations to the frozen attempt and the full required set.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_workload.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_workload.exe" ],
           "done_when": "Reject a stale retry at the same commit, changed contract, padded binding, wrong baseline (including the immediately preceding commit substituted for a fixed cumulative reference), node proof at integration, another component's digest, duplicate index, duplicate or unexpected series. Omit the envelope: approved empty scope returns not applicable, required checks are Missing. Short series stay Missing. Permutations preserve keyed results; error paths track input positions. A bad outer binding attributes no values. Quarantine both duplicates while retaining valid siblings.",
           "trace": [
-            "map contract.inputs: grade binding",
-            "Workload.required"
+            "map contract.inputs: grade binding", "Workload.required"
           ]
         }
       },
@@ -282,16 +261,12 @@
         "tldr": "Reject incomparable workload profiles and missing competing operations.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-proof-2-match-attempt-and-scope"
-        ],
+        "depends_on": [ "node-proof-2-match-attempt-and-scope" ],
         "intent": "Check both sides of each pair against the pinned workload and canonical raw unit.",
         "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
         "acceptance": {
           "objective": "Reject incomparable workload profiles and missing competing operations.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_workload.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_workload.exe" ],
           "done_when": "Refuse phase swaps, stale data or environment, bytes for counts, reduced concurrency, wrong operation, duplicate mix entries and 100 reads replacing 80 reads plus 20 writes. Accept the exact mix in either order. Recovery cannot borrow saturation evidence.",
           "trace": [
             "map design: mixed load and recovery",
@@ -306,20 +281,15 @@
         "tldr": "Check each absolute or amplification sample against its pinned direction.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-proof-2-match-attempt-and-scope"
-        ],
+        "depends_on": [ "node-proof-2-match-attempt-and-scope" ],
         "intent": "Keep arithmetic independent of phase. Use only the matching policy and validate finite results.",
         "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
         "acceptance": {
           "objective": "Check each absolute or amplification sample against its pinned direction.",
-          "prove_by": [
-            "dune exec --root . test/unit/test_workload.exe"
-          ],
+          "prove_by": [ "dune exec --root . test/unit/test_workload.exe" ],
           "done_when": "Inclusive equality passes both directions. Reject zero amplification baseline and overflow. Baseline zero is valid for absolute CPU. Latency success does not excuse a scan breach. Peak RSS, buffer counts, logical scans and physical reads cannot substitute for one another. Count 9007199254740991 breaches 9007199254740990. Larger unsupported inputs cannot pass via float conversion.",
           "trace": [
-            "map design: resource measures",
-            "Workload_evidence.compare_pair"
+            "map design: resource measures", "Workload_evidence.compare_pair"
           ]
         }
       },
@@ -343,10 +313,7 @@
             "dune runtest --root . test/unit"
           ],
           "done_when": "For [2,4] variance is 1 and spread is 2. Check equality and exceedance at the spread threshold. A short noisy series with a breach retains Missing, Noisy and Failing. A complete noisy breach retains both Noisy and Failing. Cover warm pass plus cold omission, failed scans, amplified reads, slow mixed writes, saturation throughput floor, delayed recovery and a complete passing run. No averaging or order dependence. A valid scan breach plus a malformed adjacent series or pair retains Failing and invalid_proof, refusing cast.",
-          "trace": [
-            "shape.demo",
-            "map workload-proof acceptance"
-          ]
+          "trace": [ "shape.demo", "map workload-proof acceptance" ]
         }
       }
     ],
@@ -505,10 +472,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "craft.simple-made-easy-density",
-        "craft.explicit-over-implicit",
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "craft.simple-made-easy-density", "craft.explicit-over-implicit",
         "review-loops.deterministic-checks-beat-model",
         "review-loops.flaky-tests-train-the"
       ]
