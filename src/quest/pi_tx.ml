@@ -302,7 +302,7 @@ let cost tx =
 
 (* ---------- author windows (pi-author-metrics-and-hooks pi-tx.1) ---------- *)
 
-let wrapper_fields = [ "stdout"; "output"; "result"; "text" ]
+let wrapper_fields = [ "stdout"; "output"; "result"; "text"; "data" ]
 
 let non_diff_json_candidate line =
   let t = String.trim line in

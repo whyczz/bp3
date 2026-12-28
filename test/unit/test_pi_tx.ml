@@ -1053,10 +1053,78 @@ let case_cli_pi_metrics_full_matrix _ =
     let sc_mb = run_json ~want_rc:1 [ "q"; "q-micro-bad"; "metrics"; "scrape"; "--pi-dir"; pi_mbad ] in
     assert_equal "bad_usage" (sc_mb |> member "nodes" |> member "nm-bad" |> member "role_joins" |> index 0 |> member "reason" |> to_string))
 
+let case_pi_codemode_bp3_run_data_wrapper_attribution _ =
+  let cm_call ~id ~ts ~call_id ~code =
+    msg ~id ~ts [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "codemode");
+                                   ("arguments", `Assoc [ ("code", s code) ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 120); ("output", `Int 25); ("cacheRead", `Int 0);
+                         ("cacheWrite", `Int 0); ("totalTokens", `Int 145) ]) ] in
+  let sha = "abcdef0123456789abcdef0123456789abcdef01" in
+  let receipt_json =
+    `Assoc [
+      ("ok", `Bool true);
+      ("quest", s "q-cm-data");
+      ("node", s "n-data");
+      ("kind", s "code");
+      ("state", s "handed_off");
+      ("cycle", `Int 1);
+      ("commit", s sha);
+    ] in
+  let bp3_run_envelope =
+    Yojson.Safe.to_string
+      (`Assoc [
+        ("ok", `Bool true);
+        ("exit_code", `Int 0);
+        ("data", receipt_json);
+        ("stdout", `Null);
+        ("stderr", `Null);
+      ]) in
+  let t0 = Option.get (Tx.seconds "2026-12-25T10:00:00.000Z") in
+  let t1 = Option.get (Tx.seconds "2026-12-25T10:00:20.000Z") in
+  let tx =
+    Pi_tx.parse (Gen.text [
+      header "cm-data";
+      user ~ts:"2026-12-25T10:00:05.000Z" "work";
+      cm_call ~id:"a1" ~ts:"2026-12-25T10:00:10.000Z" ~call_id:"c1"
+        ~code:"return await tools.bp3.run({ args: ['q', 'q-cm-data', 'n', 'n-data', 'e', 'handoff', '--commit', sha] });";
+      tool_result_text ~id:"r1" ~ts:"2026-12-25T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" bp3_run_envelope;
+      user ~ts:"2026-12-25T10:00:18.000Z" "post-handoff chatter";
+    ]) in
+  assert_bool "bp3__run data wrapper attributes codemode handoff"
+    (Pi_tx.casts_handoff tx ~quest:"q-cm-data" ~node:"n-data" ~commit:sha ~from:t0 ~upto:t1);
+  let ws = Pi_tx.assign tx [ ("n-data", t0, t1) ] in
+  assert_equal 1 (List.length ws);
+  (* Post-handoff user message at line 5 must be excluded from w_user_steps because handoff_step was found at line 3 *)
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [] (List.map fst (List.hd ws).w_user_steps);
+  (* Negative: non-handoff payload under data must not falsely attribute *)
+  let non_handoff =
+    Yojson.Safe.to_string
+      (`Assoc [
+        ("ok", `Bool true);
+        ("exit_code", `Int 0);
+        ("data", `Assoc [ ("ok", `Bool true); ("quest", s "q-cm-data"); ("node", s "n-data"); ("state", s "todo") ]);
+        ("stdout", `Null);
+        ("stderr", `Null);
+      ]) in
+  let tx_neg =
+    Pi_tx.parse (Gen.text [
+      header "cm-data-neg";
+      user ~ts:"2026-12-25T10:00:05.000Z" "read";
+      cm_call ~id:"a1" ~ts:"2026-12-25T10:00:10.000Z" ~call_id:"c1"
+        ~code:"return await tools.bp3.run({ args: ['q', 'q-cm-data', 'n', 'n-data', 'r'] });";
+      tool_result_text ~id:"r1" ~ts:"2026-12-25T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" non_handoff;
+    ]) in
+  assert_bool "non-handoff data wrapper does not match casts_handoff"
+    (not (Pi_tx.casts_handoff tx_neg ~quest:"q-cm-data" ~node:"n-data" ~commit:sha ~from:t0 ~upto:t1))
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
        "case_cli_pi_metrics_full_matrix" >:: case_cli_pi_metrics_full_matrix;
+       "case_pi_codemode_bp3_run_data_wrapper_attribution" >:: case_pi_codemode_bp3_run_data_wrapper_attribution;
        "case_session_bound_codemode_handoffs" >:: case_session_bound_codemode_handoffs;
        "case_pi_check_integrity_and_has_verdict_output" >:: case_pi_check_integrity_and_has_verdict_output;
        "case_pi_codemode_wrapped_receipts_multistep_and_spanning_window" >:: case_pi_codemode_wrapped_receipts_multistep_and_spanning_window;
