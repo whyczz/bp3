@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "quest": "2026-12-25-bp3-codemode-friendly-cli",
+  "quest": "2026-12-28-bp3-codemode-friendly-cli",
   "status": "proposed",
-  "date": "2026-12-25",
+  "date": "2026-12-28",
   "title": "Codemode-friendly bp3 CLI and Pi codemode bridge",
   "tldr": "Add native global bp3 -C <dir>, structured exposure=codemode tools (tools.bp3.run, tools.bp3.read_json), Pi_tx attribution, and branch-safe codemode-store auto-pruning.",
   "bump": "minor",
