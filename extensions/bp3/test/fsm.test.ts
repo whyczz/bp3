@@ -734,9 +734,9 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
       registerTool: (def: { name: string }) => { tools.push(def.name); },
     };
     bp3Extension(fakePi as unknown as Parameters<typeof bp3Extension>[0]);
-    assert.deepEqual(events, ["session_start", "session_shutdown", "before_agent_start", "message_end", "agent_settled", "tool_call", "tool_execution_end"]);
+    assert.deepEqual(events, ["session_start", "session_shutdown", "before_agent_start", "message_end", "agent_settled", "tool_execution_start", "tool_call", "tool_execution_end"]);
     assert.deepEqual(commands, ["bp3"]);
-    assert.deepEqual(tools, ["ask_question"]);
+    assert.deepEqual(tools, ["ask_question", "bp3__run", "bp3__read_json"]);
   });
 
   it("injects bp3-fsm into Pi Record<string, string> sections while preserving other keys", () => {
@@ -1411,6 +1411,108 @@ esac
       process.env.PATH = prevPath;
       if (prevColsDesc) Object.defineProperty(process.stdout, "columns", prevColsDesc);
       else delete (process.stdout as { columns?: number }).columns;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("defers node_fin compaction during codemode, anchors FSM refresh to ctx.cwd, resets on agent_settled, and prunes codemode-store", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bp3-cm-wire-"));
+    const repoDir = path.join(tmp, "repo");
+    const otherDir = path.join(tmp, "other");
+    const fakeBin = path.join(tmp, "bin");
+    const cwdLog = path.join(tmp, "statusline-cwds.log");
+    fs.mkdirSync(repoDir);
+    fs.mkdirSync(otherDir);
+    fs.mkdirSync(fakeBin);
+    fs.writeFileSync(
+      path.join(fakeBin, "bp3"),
+      `#!/usr/bin/env bash
+if [ "$1" = "harness" ] && [ "$2" = "statusline" ]; then
+  pwd >> ${JSON.stringify(cwdLog)}
+  printf '%s\\n' '{"repo_root":${JSON.stringify(fs.realpathSync(repoDir))},"repo_name":"demo","quest":{"ok":true,"quest":"q1","state":"proposed","rollup":"active","ready":["n1"],"nodes":[{"node":"n1","kind":"code","state":"todo","cycle":1,"legal_edges":["handoff"]}]}}'
+  exit 0
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${fakeBin}${path.delimiter}${prevPath ?? ""}`;
+    try {
+      const hooks = new Map<string, (event: unknown, ctx?: unknown) => unknown>();
+      const tools = new Map<string, {
+        name: string;
+        exposure?: string;
+        namespace?: { name: string };
+        execute: (id: string, params: unknown, sig: unknown, upd: unknown, ctx: unknown) => Promise<Record<string, unknown>>;
+      }>();
+      const appended: Array<{ type: string; data: unknown }> = [];
+      let nextStdout = '{"ok":true,"fin":"node_fin"}';
+
+      installBp3(
+        {
+          on: (name: string, fn: (event: unknown, ctx?: unknown) => unknown) => { hooks.set(name, fn); },
+          registerCommand: () => {},
+          registerTool: (def: { name: string; exposure?: string; namespace?: { name: string }; execute: never }) => {
+            tools.set(def.name, def);
+          },
+          appendEntry: (type: string, data: unknown) => { appended.push({ type, data }); },
+        } as unknown as Parameters<typeof installBp3>[0],
+        {
+          execBp3: async () => ({ kind: "exited", exitCode: 0, stdout: nextStdout, stderr: "" }),
+        },
+      );
+
+      assert.equal(tools.get("bp3__run")?.exposure, "codemode");
+      assert.equal(tools.get("bp3__run")?.namespace?.name, "bp3");
+      assert.equal(tools.get("bp3__read_json")?.exposure, "codemode");
+
+      let compactCalls = 0;
+      const bigBranch = [
+        { type: "custom", customType: "codemode-store", data: { set: { helper: "small", blob1: "x".repeat(750_000) } } },
+      ];
+      const ctx = {
+        cwd: repoDir,
+        hasUI: true,
+        compact: () => { compactCalls += 1; },
+        sessionManager: {
+          getSessionId: () => "sess-cm",
+          getBranch: () => bigBranch,
+        },
+        ui: { setStatus: () => {}, notify: () => {} },
+      };
+
+      hooks.get("session_start")!({}, ctx);
+
+      // 1. Inside codemode: bp3__run with cross-repo cwd does NOT compact mid-script and keeps refreshFsmFromCli anchored to repoDir
+      hooks.get("tool_execution_start")!({ toolName: "codemode" }, ctx);
+      await tools.get("bp3__run")!.execute("c1", { args: ["q", "q1", "n", "n1", "e", "grade"], cwd: otherDir }, undefined, undefined, ctx);
+      assert.equal(compactCalls, 0);
+      const refreshedCwds = fs.readFileSync(cwdLog, "utf8").trim().split("\n");
+      assert.ok(refreshedCwds.every((p) => p === fs.realpathSync(repoDir)));
+
+      // 2. Enclosing codemode tool_execution_end flushes deferred compact (even on isError) AND prunes codemode-store
+      await hooks.get("tool_execution_end")!({ toolName: "codemode", isError: true }, ctx);
+      assert.equal(compactCalls, 1);
+      assert.equal(appended.length, 1);
+      assert.deepEqual(appended[0], { type: "codemode-store", data: { set: {}, delete: ["blob1"] } });
+
+      // 3. Aborted codemode turn reset by agent_settled does NOT compact or wedge inCodemode
+      hooks.get("tool_execution_start")!({ toolName: "codemode" }, ctx);
+      await tools.get("bp3__run")!.execute("c2", { args: ["q", "q1", "n", "n1", "e", "grade"] }, undefined, undefined, ctx);
+      assert.equal(compactCalls, 1);
+      hooks.get("agent_settled")!({ aborted: true }, ctx);
+      assert.equal(compactCalls, 1);
+
+      // 4. Subsequent non-codemode bash node_fin compacts immediately (proving inCodemode was reset to 0)
+      hooks.get("tool_call")!({ toolName: "bash", toolCallId: "b-fin", input: { command: "bp3 q q1 n n1 e grade" } }, ctx);
+      await hooks.get("tool_execution_end")!({ toolName: "bash", toolCallId: "b-fin", isError: false, resultText: '{"ok":true,"fin":"node_fin"}' }, ctx);
+      assert.equal(compactCalls, 2);
+      nextStdout = '{"ok":true}';
+      await hooks.get("session_shutdown")!({ reason: "done" });
+    } finally {
+      process.env.PATH = prevPath;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });

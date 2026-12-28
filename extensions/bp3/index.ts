@@ -19,6 +19,12 @@ import {
 import { formatBp3Report, renderStatusline } from "./statusline.ts";
 import { emitHookEvent } from "./hooks.ts";
 import { runAskQuestion, type AskQuestionParams } from "./ask.ts";
+import {
+  pruneCodemodeStore,
+  registerCodemodeBridge,
+  type Bp3ExecFn,
+  type Bp3InvocationReport,
+} from "./codemode.ts";
 
 const EXPECTED_FS_ERRNOS = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "EISDIR"]);
 const VALID_SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -356,12 +362,14 @@ export default function bp3Extension(pi: ExtensionAPI): void {
 }
 
 // The returned accessor lets isolated SDK callers exercise this same wiring.
-export function installBp3(pi: ExtensionAPI) {
+export function installBp3(pi: ExtensionAPI, opts?: { readonly execBp3?: Bp3ExecFn }) {
   let review: ReturnType<typeof reviewController> | undefined;
   let state: { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
   let retryTracker: RetryTracker | null = null;
   let busy = false;
   let awaitingInput = false;
+  let inCodemode = 0;
+  let pendingNodeFinCompact = false;
   const pendingInputs = new Map<string, Record<string, unknown>>();
 
   const currentMaxWidth = (): number | undefined => {
@@ -384,11 +392,52 @@ export function installBp3(pi: ExtensionAPI) {
     }
   };
 
+  const triggerCompact = (ctx: unknown) => {
+    const compactFn = (ctx as { compact?: (opts: { customInstructions: string }) => void } | undefined)?.compact;
+    if (typeof compactFn === "function") {
+      compactFn({
+        customInstructions: "Preserve active quest/map state and scratchpad; drop finished node diffs.",
+      });
+    }
+  };
+
+  const handleBp3Invocation = async (
+    ctx: ExtensionContext,
+    report: Bp3InvocationReport,
+    emitHook: boolean,
+  ) => {
+    if (emitHook) {
+      await emitHookEvent({
+        harness: "pi",
+        event: "tool_execution_end",
+        session_id: ctx?.sessionManager?.getSessionId?.() ?? "",
+        cwd: report.cwd,
+        tool_name: "bash",
+        tool_input: { command: report.command },
+        tool_error: report.isError,
+      });
+    }
+    retryTracker = updateRetryTracker(retryTracker, report.command, report.isError);
+    // Keep refreshFsmFromCli anchored to ctx.cwd so cross-repo bp3__run calls
+    // never clobber state.repoRoot or checkToolCallGuard.
+    state = refreshFsmFromCli(ctx.cwd);
+    syncUi(ctx);
+    if (!report.isError && isNodeFinOutput(report.resultText)) {
+      if (inCodemode > 0) {
+        pendingNodeFinCompact = true;
+      } else {
+        triggerCompact(ctx);
+      }
+    }
+  };
+
   pi.on("session_start", (_event, ctx) => {
     void review?.close();
     review = reviewController(ctx, pi);
     busy = false;
     awaitingInput = false;
+    inCodemode = 0;
+    pendingNodeFinCompact = false;
     state = refreshFsmFromCli(ctx.cwd);
     syncUi(ctx);
   });
@@ -396,6 +445,8 @@ export function installBp3(pi: ExtensionAPI) {
   pi.on("session_shutdown", () => {
     busy = false;
     awaitingInput = false;
+    inCodemode = 0;
+    pendingNodeFinCompact = false;
     const old = review;
     review = undefined;
     return old?.close();
@@ -416,9 +467,17 @@ export function installBp3(pi: ExtensionAPI) {
   pi.on("agent_settled", (event, ctx) => {
     busy = false;
     awaitingInput = false;
+    inCodemode = 0;
+    pendingNodeFinCompact = false;
     review?.replies.settled(event.aborted);
     review?.flush();
     syncUi(ctx);
+  });
+
+  pi.on("tool_execution_start", (event) => {
+    if (event.toolName === "codemode") {
+      inCodemode += 1;
+    }
   });
 
   pi.on("tool_call", (event, ctx) => {
@@ -488,19 +547,27 @@ export function installBp3(pi: ExtensionAPI) {
 
     if (event.toolName === "bash") {
       const cmd = typeof input.command === "string" ? input.command : "";
-      retryTracker = updateRetryTracker(retryTracker, cmd, Boolean(event.isError));
       if (cmd.includes("bp3")) {
-        state = refreshFsmFromCli(ctx.cwd);
-        syncUi(ctx);
         const resultText = typeof (event as { resultText?: unknown }).resultText === "string"
           ? ((event as { resultText: string }).resultText)
           : JSON.stringify((event as { result?: unknown }).result ?? "");
-        const compactFn = (ctx as { compact?: (opts: { customInstructions: string }) => void }).compact;
-        if (!event.isError && isNodeFinOutput(resultText) && typeof compactFn === "function") {
-          compactFn({
-            customInstructions: "Preserve active quest/map state and scratchpad; drop finished node diffs.",
-          });
-        }
+        await handleBp3Invocation(ctx, {
+          command: cmd,
+          cwd: ctx.cwd,
+          isError: Boolean(event.isError),
+          resultText,
+        }, false);
+      } else {
+        retryTracker = updateRetryTracker(retryTracker, cmd, Boolean(event.isError));
+      }
+    }
+
+    if (event.toolName === "codemode") {
+      inCodemode = Math.max(0, inCodemode - 1);
+      pruneCodemodeStore(pi, ctx);
+      if (inCodemode === 0 && pendingNodeFinCompact) {
+        pendingNodeFinCompact = false;
+        triggerCompact(ctx);
       }
     }
   });
@@ -541,5 +608,11 @@ export function installBp3(pi: ExtensionAPI) {
       }
     },
   });
+  registerCodemodeBridge(pi, {
+    sanitizeSessionId,
+    execBp3: opts?.execBp3,
+    onBp3Result: (ctx, report) => handleBp3Invocation(ctx, report, true),
+  });
+
   return () => review?.replies;
 }
