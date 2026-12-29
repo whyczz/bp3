@@ -1405,6 +1405,12 @@ let grade_observations _ =
   let opam_receipt = {gate with checks=[opam_gate]} in
   assert_equal (Ok [opam_gate, true])
     (mandatory ~gate:"make check-full" ~command ~acceptance:[opam_gate] [opam_receipt]);
+  assert_equal (Ok ["make check-full", true; opam_gate, true])
+    (mandatory ~gate:"make check-full" ~command
+       ~acceptance:["make check-full"; opam_gate]
+       [{gate with checks=["make check-full"; opam_gate]}]);
+  assert_bool "extra whitespace in opam exec not aliased"
+    (not (covers_gate ~gate:"make check-full" "opam exec  -- make check-full"));
   assert_bool "switch-altering opam exec not covered by receipt"
     (Result.is_error (mandatory ~gate:"make check-full" ~command
        ~acceptance:["opam exec --switch=other -- make check-full"]
