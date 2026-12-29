@@ -151,26 +151,26 @@
         "src/cli/bp3_cli.ml: parse_leading_cwd_flags (pure recursive splitter handling '-C dir' and '-C=dir'), with_global_cwd (exception-safe orig_cwd_opt + Fun.protect + Db.with_env [('BP3_ROOT', None)] + explicit Unix_error chdir + Gitx.set_root)",
         "src/quest/hooks.ml: strip_leading_cwd_flags (pure helper skipping '-C dir' and '-C=dir' tokens in extract_bp3_action, extract_quest_phase_from_segment_detail, and Hooks.handle reentrancy detection for 'bp3 -C <dir> q hooks')",
         "src/quest/pi_tx.ml: wrapper_fields extended with \"data\" so structured bp3__run handoff envelopes unpack cleanly in json_objects_of_text",
-        "extensions/bp3/codemode.ts: parseBp3Stdout (pure JSON-or-raw parser preserving non-zero bp3 error JSON), formatSynthesizedBp3Command (pure argv->command string sanitizing newlines and quoting whitespace/;|&#'\" tokens compatibly with Hooks.tokenize_segment — single-quoting when no ', double-quoting when no \", replacing matching inner quotes only when both appear), readJsonFileBounded (explicit fs.statSync/readFileSync verifying stat.isFile() with 2 MiB cap & EXPECTED_FS_ERRNOS), replayStoreBranch + planStoreEvictions + pruneCodemodeStore (pure Map-based branch replay tolerant of set-only or delete-only entries, two-pass watermark eviction, fail-open guarded pi.appendEntry & ctx.sessionManager.getBranch), registerCodemodeBridge (registers bp3__run and bp3__read_json with plain JSON Schema as const + injected exec runner for zero-fork unit tests, stripping BP3_ROOT from child env when explicit cwd is provided)",
+        "extensions/bp3/codemode.ts: parseBp3Stdout (pure JSON-or-raw parser preserving non-zero bp3 error JSON), formatSynthesizedBp3Command (pure argv->command string sanitizing newlines and quoting whitespace/;|&#'\" tokens compatibly with Hooks.tokenize_segment \u2014 single-quoting when no ', double-quoting when no \", replacing matching inner quotes only when both appear), readJsonFileBounded (explicit fs.statSync/readFileSync verifying stat.isFile() with 2 MiB cap & EXPECTED_FS_ERRNOS), replayStoreBranch + planStoreEvictions + pruneCodemodeStore (pure Map-based branch replay tolerant of set-only or delete-only entries, two-pass watermark eviction, fail-open guarded pi.appendEntry & ctx.sessionManager.getBranch), registerCodemodeBridge (registers bp3__run and bp3__read_json with plain JSON Schema as const + injected exec runner for zero-fork unit tests, stripping BP3_ROOT from child env when explicit cwd is provided)",
         "extensions/bp3/index.ts: shared handleBp3Invocation(ctx, report) used by both bash tool_execution_end and bp3__run onBp3Result (passes report.cwd to emitHookEvent, keeps refreshFsmFromCli(ctx.cwd) anchored to Pi's ctx.cwd so cross-repo calls never clobber state.repoRoot or checkToolCallGuard, checks inCodemode > 0 directly for deferred compaction), plus tool_execution_start/end codemode lifecycle & guarded store pruner"
       ],
       "layout": [
-        "src/cli/bp3_cli.ml — global -C parser, exception-safe with_global_cwd wrapper in main, updated usage_text",
-        "src/quest/hooks.ml — strip_leading_cwd_flags before command dispatch extraction",
-        "completions/_bp3 and completions/bp3.bash — strip/forward leading -C <dir> before subcommand dispatch and dynamic helpers (kept out of _bp3_flags)",
-        "src/quest/pi_tx.ml — add \"data\" to wrapper_fields for bp3__run handoff attribution",
-        "extensions/bp3/codemode.ts — pure codemode helpers, structured tool builders (bp3__run, bp3__read_json), and branch-safe codemode-store auto-pruner",
-        "extensions/bp3/index.ts — shared handleBp3Invocation, registerCodemodeBridge, inCodemode/pendingNodeFinCompact lifecycle, and codemode-store pruner inside installBp3(pi)",
-        "src/skills/skills.ml — add 'codemode.ts' to pi_extension_files",
-        "test/unit/test_cli_doors.ml, test/unit/test_hooks.ml, test/unit/test_pi_tx.ml, test/unit/test_skills.ml, test/completion.sh, test/pi-e2e.sh, extensions/bp3/test/codemode.test.ts, extensions/bp3/test/fsm.test.ts — unit, completion, and e2e coverage",
-        "skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md — dedicated skills.1 micro documentation update"
+        "src/cli/bp3_cli.ml \u2014 global -C parser, exception-safe with_global_cwd wrapper in main, updated usage_text",
+        "src/quest/hooks.ml \u2014 strip_leading_cwd_flags before command dispatch extraction",
+        "completions/_bp3 and completions/bp3.bash \u2014 strip/forward leading -C <dir> before subcommand dispatch and dynamic helpers (kept out of _bp3_flags)",
+        "src/quest/pi_tx.ml \u2014 add \"data\" to wrapper_fields for bp3__run handoff attribution",
+        "extensions/bp3/codemode.ts \u2014 pure codemode helpers, structured tool builders (bp3__run, bp3__read_json), and branch-safe codemode-store auto-pruner",
+        "extensions/bp3/index.ts \u2014 shared handleBp3Invocation, registerCodemodeBridge, inCodemode/pendingNodeFinCompact lifecycle, and codemode-store pruner inside installBp3(pi)",
+        "src/skills/skills.ml \u2014 add 'codemode.ts' to pi_extension_files",
+        "test/unit/test_cli_doors.ml, test/unit/test_hooks.ml, test/unit/test_pi_tx.ml, test/unit/test_skills.ml, test/completion.sh, test/pi-e2e.sh, extensions/bp3/test/codemode.test.ts, extensions/bp3/test/fsm.test.ts \u2014 unit, completion, and e2e coverage",
+        "skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md \u2014 dedicated skills.1 micro documentation update"
       ],
       "names": [
-        "bp3 -C <dir> / -C=<dir> — mirrors git -C <path>; global working-directory flag before subcommand",
-        "bp3__run (ToolNamespace 'bp3', callable as tools.bp3.run in Pi codemode) — runs bp3 CLI with argv array and cwd",
-        "bp3__read_json (ToolNamespace 'bp3', callable as tools.bp3.read_json in Pi codemode) — reads and parses a bounded JSON file directly",
-        "handleBp3Invocation — single shared post-bp3 FSM/hook/retry/compact coordinator inside installBp3(pi)",
-        "planStoreEvictions / pruneCodemodeStore — pure watermark eviction planner and appendEntry executor for Pi's 'codemode-store' branch entries"
+        "bp3 -C <dir> / -C=<dir> \u2014 mirrors git -C <path>; global working-directory flag before subcommand",
+        "bp3__run (ToolNamespace 'bp3', callable as tools.bp3.run in Pi codemode) \u2014 runs bp3 CLI with argv array and cwd",
+        "bp3__read_json (ToolNamespace 'bp3', callable as tools.bp3.read_json in Pi codemode) \u2014 reads and parses a bounded JSON file directly",
+        "handleBp3Invocation \u2014 single shared post-bp3 FSM/hook/retry/compact coordinator inside installBp3(pi)",
+        "planStoreEvictions / pruneCodemodeStore \u2014 pure watermark eviction planner and appendEntry executor for Pi's 'codemode-store' branch entries"
       ],
       "concepts": [
         "Structured ToolNamespace codemode exposure: Pi tools registered with exposure='codemode' and plain JSON Schema outputSchema/structuredContent stay out of the model's direct tool prompt (zero token tax) while returning typed JS objects inside QuickJS scripts.",
@@ -301,21 +301,21 @@
         "topic": "[shadow] Slice 3 Inputs: strip BP3_ROOT when explicit cwd is passed to bp3__run and fail loud on invalid timeout_s",
         "before": "bp3__run inherited ambient BP3_ROOT even when cwd was explicitly specified and mixed fail-loud with silent clamping on timeout_s",
         "after": "When params.cwd is explicitly supplied to bp3__run, resolve it against ctx.cwd and delete BP3_ROOT from the child env copy (matching bp3 -C <dir> precedence); uniformly reject any non-finite or out-of-[1, 600] timeout_s with E_USAGE (no silent clamping).",
-        "owner_words": "[shadow — auto-red-ink via expert-cli & Exit simplifier #4; owner delegated 'lgtm, let's /auto-red-ink rest']",
+        "owner_words": "[shadow \u2014 auto-red-ink via expert-cli & Exit simplifier #4; owner delegated 'lgtm, let's /auto-red-ink rest']",
         "date": "2026-12-25"
       },
       {
         "topic": "[shadow] Slice 5 State: unify inCodemode > 0 check in handleBp3Invocation, keep refreshFsmFromCli(ctx.cwd) anchored, and reset-only on agent_settled",
         "before": "Bp3InvocationReport carried deferCompact, refreshFsmFromCli used effectiveCwd, and agent_settled flushed pendingNodeFinCompact",
         "after": "Drop deferCompact so handleBp3Invocation checks inCodemode > 0 directly (fixing tools.bash inside codemode too); anchor refreshFsmFromCli(ctx.cwd) so cross-repo bp3__run calls never clobber state.repoRoot/checkToolCallGuard (while emitHookEvent still uses report.cwd); keep tool_execution_end(codemode) as the sole flush point while session_start/session_shutdown/agent_settled only reset inCodemode=0 & pendingNodeFinCompact=false.",
-        "owner_words": "[shadow — auto-red-ink via Exit red-chair #1 & Exit simplifier #2,#3; owner delegated 'lgtm, let's /auto-red-ink rest']",
+        "owner_words": "[shadow \u2014 auto-red-ink via Exit red-chair #1 & Exit simplifier #2,#3; owner delegated 'lgtm, let's /auto-red-ink rest']",
         "date": "2026-12-25"
       },
       {
         "topic": "[shadow] Slice 6 Functions: Hooks.tokenize_segment-exact quoting for args containing both quote styles or newlines",
         "before": "Unspecified handling when an arg contains newlines or both single and double quotes",
         "after": "formatSynthesizedBp3Command collapses \\r/\\n to spaces, emits bare safe tokens, single-quotes tokens without ', double-quotes tokens without \", and neutralizes inner matching quotes only when both ' and \" appear (matching hooks.ml:170-243 which has no backslash unescaping).",
-        "owner_words": "[shadow — auto-red-ink via src/quest/hooks.ml:170-243 inspection; owner delegated 'lgtm, let's /auto-red-ink rest']",
+        "owner_words": "[shadow \u2014 auto-red-ink via src/quest/hooks.ml:170-243 inspection; owner delegated 'lgtm, let's /auto-red-ink rest']",
         "date": "2026-12-25"
       }
     ],
@@ -532,11 +532,9 @@
         "acceptance": {
           "objective": "Global bp3 -C <dir> runs subcommands in <dir> with BP3_ROOT overridden, fails closed with JSON verdicts on bad paths, preserves hooks.ml action detection, forwards -C in shell completions, and passes all in-process unit and completion tests.",
           "prove_by": [
-            "In-process Bp3_cli.run_captured unit tests in test/unit/test_cli_doors.ml covering: -C <dir> and -C=<dir> running config/q/map against another repo, sequential -C a -C b, ambient BP3_ROOT overridden by -C, missing arg E_USAGE (exit 2), nonexistent/file path E_NOT_FOUND (exit 2), and caller cwd/root restored after return.",
-            "In-process unit tests in test/unit/test_hooks.ml proving extract_bp3_action and extract_quest_phase_from_segment_detail parse bp3 -C /desk q ... and bp3 -C=/desk map ... identically to non-C invocations.",
-            "Bash and zsh -C completion traces in test/completion.sh passing alongside full make check-full."
+            "make check-full"
           ],
-          "done_when": "All new OUnit2 and completion tests fail on parent HEAD (BASE_FAIL_HEAD_PASS) and pass with ./scripts/receipt exit 0.",
+          "done_when": "All new OUnit2 and completion tests fail on parent HEAD (BASE_FAIL_HEAD_PASS) and pass with ./scripts/receipt exit 0. Verified details: In-process Bp3_cli.run_captured unit tests in test/unit/test_cli_doors.ml covering: -C <dir> and -C=<dir> running config/q/map against another repo, sequential -C a -C b, ambient BP3_ROOT overridden by -C, missing arg E_USAGE (exit 2), nonexistent/file path E_NOT_FOUND (exit 2), and caller cwd/root restored after return. In-process unit tests in test/unit/test_hooks.ml proving extract_bp3_action and extract_quest_phase_from_segment_detail parse bp3 -C /desk q ... and bp3 -C=/desk map ... identically to non-C invocations. Bash and zsh -C completion traces in test/completion.sh passing alongside full make check-full.",
           "trace": [
             "src/cli/bp3_cli.ml",
             "src/quest/hooks.ml",
@@ -580,9 +578,9 @@
         "acceptance": {
           "objective": "Pi_tx unpacks { ok, exit_code, data: <handoff receipt> } from codemode toolResults for Warden and Metrics attribution.",
           "prove_by": [
-            "In-process OUnit2 test in test/unit/test_pi_tx.ml proving Pi_tx.parse and Pi_tx.assign extract handoff_step and casts_handoff from a codemode toolResult wrapping the receipt under 'data'."
+            "make check-full"
           ],
-          "done_when": "New test fails on parent HEAD (BASE_FAIL_HEAD_PASS) and ./scripts/receipt exits 0.",
+          "done_when": "New test fails on parent HEAD (BASE_FAIL_HEAD_PASS) and ./scripts/receipt exits 0. Verified details: In-process OUnit2 test in test/unit/test_pi_tx.ml proving Pi_tx.parse and Pi_tx.assign extract handoff_step and casts_handoff from a codemode toolResult wrapping the receipt under 'data'.",
           "trace": [
             "src/quest/pi_tx.ml",
             "test/unit/test_pi_tx.ml"
@@ -636,11 +634,9 @@
         "acceptance": {
           "objective": "extensions/bp3/codemode.ts and index.ts expose structured bp3__run + bp3__read_json with unified FSM/hook/deferred-compact parity, branch-safe codemode-store auto-pruning, and clean skills installation.",
           "prove_by": [
-            "Node native unit tests in extensions/bp3/test/codemode.test.ts covering: bp3__run JSON success (isError: false, ok: true, 5 fields without duration_ms), non-zero bp3 JSON error envelope preservation (isError: true, ok: false, structuredContent present), non-JSON raw stdout fallback, PI_SESSION_ID env injection without process.env mutation, empty args E_USAGE (isError: true, no structuredContent), timeout/spawn E_EXEC_ERROR (isError: true, no structuredContent), formatSynthesizedBp3Command quoting with spaces/;|&#'\" metacharacters, bp3__read_json valid/missing/oversize(>2MiB)/invalid JSON, and planStoreEvictions + pruneCodemodeStore (under watermark no-op, over 700K evicts oldest >=8K blobs down to <=500K sparing <8K helpers, Pass-2 fallback for tiny-key flood, fail-open on malformed entries, branch replay with deletes).",
-            "Updated extensions/bp3/test/fsm.test.ts proving installBp3 registers bp3__run + bp3__read_json (exposure='codemode', ToolNamespace 'bp3') and tool_execution_start, routes both bash and bp3__run through shared handleBp3Invocation (emitHookEvent uses effectiveCwd while refreshFsmFromCli stays anchored to ctx.cwd so cross-repo calls never clobber state.repoRoot; child env clears BP3_ROOT when cwd is explicit), defers node_fin ctx.compact whenever inCodemode > 0 until outer codemode tool_execution_end (flushing even on isError), and resets counters without compacting on session_start/session_shutdown/agent_settled.",
-            "Updated test/unit/test_skills.ml and test/pi-e2e.sh verifying bp3 skills install copies codemode.ts byte-identically and ./scripts/receipt passes."
+            "make check-full"
           ],
-          "done_when": "All new tests fail on parent HEAD (BASE_FAIL_HEAD_PASS) and ./scripts/receipt exits 0 including dune test, pi-ext, and pi-e2e.",
+          "done_when": "All new tests fail on parent HEAD (BASE_FAIL_HEAD_PASS) and ./scripts/receipt exits 0 including dune test, pi-ext, and pi-e2e. Verified details: Node native unit tests in extensions/bp3/test/codemode.test.ts covering: bp3__run JSON success (isError: false, ok: true, 5 fields without duration_ms), non-zero bp3 JSON error envelope preservation (isError: true, ok: false, structuredContent present), non-JSON raw stdout fallback, PI_SESSION_ID env injection without process.env mutation, empty args E_USAGE (isError: true, no structuredContent), timeout/spawn E_EXEC_ERROR (isError: true, no structuredContent), formatSynthesizedBp3Command quoting with spaces/;|&#'\" metacharacters, bp3__read_json valid/missing/oversize(>2MiB)/invalid JSON, and planStoreEvictions + pruneCodemodeStore (under watermark no-op, over 700K evicts oldest >=8K blobs down to <=500K sparing <8K helpers, Pass-2 fallback for tiny-key flood, fail-open on malformed entries, branch replay with deletes). Updated extensions/bp3/test/fsm.test.ts proving installBp3 registers bp3__run + bp3__read_json (exposure='codemode', ToolNamespace 'bp3') and tool_execution_start, routes both bash and bp3__run through shared handleBp3Invocation (emitHookEvent uses effectiveCwd while refreshFsmFromCli stays anchored to ctx.cwd so cross-repo calls never clobber state.repoRoot; child env clears BP3_ROOT when cwd is explicit), defers node_fin ctx.compact whenever inCodemode > 0 until outer codemode tool_execution_end (flushing even on isError), and resets counters without compacting on session_start/session_shutdown/agent_settled. Updated test/unit/test_skills.ml and test/pi-e2e.sh verifying bp3 skills install copies codemode.ts byte-identically and ./scripts/receipt passes.",
           "trace": [
             "extensions/bp3/codemode.ts",
             "extensions/bp3/index.ts",
@@ -686,10 +682,9 @@
         "acceptance": {
           "objective": "Skills, tracked dev renders, and agent docs accurately reflect bp3 -C <dir> and Pi codemode tools.bp3.* while passing all skill and doc lints.",
           "prove_by": [
-            "skills/using-bp3/SKILL.md and its three tracked dev renders reference tools.bp3.run, tools.bp3.read_json, and bp3 -C.",
-            "bp3 skills check reports zero E_RENDER_STALE findings, cmp -s AGENTS.md CLAUDE.md exits 0, and ./scripts/receipt exits 0."
+            "make check-full"
           ],
-          "done_when": "Docs/skills-only commit passes ./scripts/receipt with zero code-path diffs.",
+          "done_when": "Docs/skills-only commit passes ./scripts/receipt with zero code-path diffs. Verified details: skills/using-bp3/SKILL.md and its three tracked dev renders reference tools.bp3.run, tools.bp3.read_json, and bp3 -C. bp3 skills check reports zero E_RENDER_STALE findings, cmp -s AGENTS.md CLAUDE.md exits 0, and ./scripts/receipt exits 0.",
           "trace": [
             "skills/using-bp3/SKILL.md",
             ".pi/skills/using-bp3/SKILL.md",
