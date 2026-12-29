@@ -1,0 +1,484 @@
+{
+  "version": 1,
+  "quest": "2026-12-29-tail-node-two-tier-gate",
+  "status": "proposed",
+  "date": "2026-12-29",
+  "title": "Two-tier execution gate: fast gate on intermediate nodes, full gate on tail code nodes",
+  "tldr": "Add optional backpack.json#execution.fast_gate for intermediate code nodes while reserving full execution.gate (./scripts/receipt) for tail code nodes.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [176],
+  "depends_on": [
+    "bp3:2026-12-29-structured-prove-by"
+  ],
+  "chapters": {
+    "shape": {
+      "problem": "backpack.json#execution has a single gate string (make check-full), so Grade_evidence forces ./scripts/receipt and all 46 shell/fixture suites to run on every intermediate code node of a quest instead of running the fast inner-loop gate (make check) on intermediate nodes and reserving the full gate for terminal code nodes.",
+      "goal": "Allow repos to declare optional backpack.json#execution.fast_gate alongside execution.gate, derive intermediate vs tail code nodes purely from the approved quest.json DAG (code-subgraph sinks), enforce fast_gate directly on intermediate code nodes and full execution.gate (./scripts/receipt) on tail code nodes, lint accidental full-gate pins in intermediate prove_by, enable fast_gate in bp3's backpack.json on a tail node, and update skills.",
+      "demo": [
+        "$ bp3 config --format json -> repo_config.execution shows gate: \"make check-full\" and fast_gate: \"make check\"",
+        "$ bp3 q <quest> n <intermediate-code-node> brief -> renders fast gate (make check) without ./scripts/receipt or check-full-only warning notes",
+        "$ bp3 q <quest> n <tail-code-node> brief -> renders full gate (./scripts/receipt / make check-full)",
+        "$ bp3 q check <quest-with-full-gate-in-intermediate-prove_by> -> flags Major chapter.intermediate_pins_full_gate"
+      ],
+      "success_picture": [
+        "backpack.json accepts optional execution.fast_gate (rejected with E_INVALID_CONFIG if blank or if execution.gate is absent) while keeping 100% of single-tier repos unchanged and within Backpack.render's 15/16-line QCheck budget.",
+        "Quest_spec.is_tail_code_node derives tail vs intermediate code nodes purely from approved quest.json DAG topology (resolving short n.node aliases via find_node): a code node is tail iff no other code node transitively depends on it; code nodes followed only by non-code nodes remain tail code nodes.",
+        "One shared pure node-gate resolver drives Grade_evidence.Basis.resolve, Bp3_cli.Review.producers, and Brief.inputs (keeping metrics scrape verbatim-identical); Context_spec.effective_gate_command stays unchanged while Brief suppresses has_receipt/has_red_first on fast-tier nodes.",
+        "Review.producers verifies BOTH candidate execution.gate == approved execution.gate AND candidate resolved node gate (using approved is_tail) == r.gate; bookless quests, mechanical_delta re-grades on tail nodes, Map Stage B wave gates, and bp3 release keep full execution.gate; correction_of inherits original's tier gate consistently in Basis and Brief.",
+        "bp3 q check flags intermediate code nodes whose prove_by.cmds pins full execution.gate or ./scripts/receipt (wired in red_ink_io.ml).",
+        "Enabling fast_gate: \"make check\" in bp3's backpack.json lands in a trailing tail code node (never an intermediate node) so it never self-parks with untrusted_policy.",
+        "Skills and test_skills.ml gate_grep_lines document two-tier fast_gate vs tail execution.gate within line budgets."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Exit Pass (red-chair, simplifier) audited Backpack, Quest_spec, Grade_evidence, Bp3_cli.Review, Context_spec, Brief, Metrics_io, Chapter, Red_ink_io, scripts/receipt, test_skills.ml, and skills. Caught grade.1 self-parking hazard when editing backpack.json in an intermediate node, preserved Context_spec.effective_gate_command (test_context_spec.ml:152-156) by gating has_receipt/has_red_first in Brief.render_body, caught Review.producers needing both execution.gate and resolved-tier checks against approved is_tail, caught dead bp3_cli.ml rc_execution_gates wiring, and caught test_skills.ml gate_grep_lines.",
+        "files_read": [
+          "backpack.json",
+          "src/quest/backpack.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/grade_evidence.ml",
+          "src/quest/brief.ml",
+          "src/quest/context_spec.ml",
+          "src/quest/chapter.ml",
+          "src/cli/bp3_cli.ml",
+          "scripts/receipt",
+          "scripts/check-gates"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://martinfowler.com/bliki/DeploymentPipeline.html",
+            "takeaway": "Two-stage deployment pipelines pair a fast commit stage (compile, lint, unit tests) for intermediate feedback with a mandatory slower full-suite acceptance stage."
+          },
+          {
+            "source": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue",
+            "takeaway": "Deterministic tier routing at the node/stage level prevents stalled queues and guarantees full-suite verification on combined changes."
+          },
+          {
+            "source": "https://arxiv.org/abs/2510.20270",
+            "takeaway": "Pin gate tier selection and gate producers in the approved basis revision so candidate commits can never downgrade their own verification tier."
+          },
+          {
+            "source": "review-loops.evidence-not-done-every",
+            "takeaway": "Every commit must stamp the exact tier gate that actually ran, never spoofing a check-full receipt for a fast gate."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding --fast mode to scripts/receipt or widening receipt_result: keeping ./scripts/receipt strictly for tail make check-full nodes and letting intermediate nodes run fast_gate directly via Observations.gate_result (receipt=None) eliminates false-green receipt spoofing and touches zero Makefile/check-gates/receipt invariants.",
+          "Challenged adding per-node gate_tier fields to quest.json or bp3.sqlite: deriving tail code nodes purely from the approved DAG guarantees every quest with >=1 code node has >=1 full-gated tail code node and prevents tier-dodging.",
+          "Challenged editing Context_spec.effective_gate_command: keeping Context_spec unchanged preserves test_context_spec.ml:152-156 and tail ./scripts/receipt rendering while Brief.render_body passes ~has_receipt:(i.has_receipt && uses_receipt) and ~has_red_first:(i.has_red_first && uses_receipt)."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Optional backpack.json#execution.fast_gate decoded/serialized/rendered in src/quest/backpack.ml (requiring execution.gate when present, staying within test_backpack.ml rendered line budget and gen_cfg invariant).",
+        "Pure Quest_spec.is_tail_code_node over chapters.nodes[] (resolving short n.node aliases via find_node; sinks of the Code subgraph).",
+        "Shared pure node-tier gate resolution in Grade_evidence.Basis.resolve, Bp3_cli.Review.producers (checking both execution.gate and resolved tier gate against approved is_tail), Brief.inputs (including correction_of inheritance and metrics_io parity), and Brief.render_body (gating has_receipt/has_red_first on full-tier receipt nodes).",
+        "Chapter.repo_ctx optional rc_execution_gates wired in src/red_ink/red_ink_io.ml (passing None at bp3_cli.ml:1461) to emit Major chapter.intermediate_pins_full_gate.",
+        "Dedicated skills.1 micro node updating quest, induct-quest, using-bp3 (+ .agents/.claude/.pi mirrors), and test/unit/test_skills.ml gate_grep_lines.",
+        "Trailing tail Code node enable.1 flipping execution.fast_gate: \"make check\" in bp3's backpack.json so no intermediate node ever self-parks."
+      ],
+      "out": [
+        "Modifying Context_spec.effective_gate_command, scripts/receipt, scripts/check-gates, or Makefile targets.",
+        "Adding per-node gate_tier flags to quest.json, bp3.sqlite, or bp3 q c CLI.",
+        "Changing Map Stage B wave gates (src/map/quest_map_io.ml, skills/induct-map/SKILL.md) or bp3 release merged-tree verification (src/quest/release_io.ml) — both stay full-gate.",
+        "Structured prove_by.{cmds, checks} parsing/diagnostics — handled in prerequisite Quest 1 (2026-12-29-structured-prove-by)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "backpack.json#execution.fast_gate (optional non-empty string; requires execution.gate)",
+        "Approved quest.json#chapters.nodes[] DAG at r.revision"
+      ],
+      "outputs": [
+        "bp3 config exposes repo_config.execution.fast_gate (nullable string)",
+        "Grade_evidence.Basis.resolve binds review.gate = fast_gate on intermediate code nodes when fast_gate is configured, and full execution.gate on tail code nodes, bookless quests, and when fast_gate is unset (correction_of inherits original's tier gate in both Basis and Brief)",
+        "Brief renders the exact resolved node gate (make check without receipt/red-first notes on intermediate; ./scripts/receipt on tail) matching metrics scrape verbatim",
+        "bp3 q check emits Major chapter.intermediate_pins_full_gate when an intermediate code node pins full execution.gate or ./scripts/receipt in prove_by.cmds"
+      ],
+      "error_codes": [
+        "E_INVALID_CONFIG — blank execution.fast_gate or fast_gate declared without execution.gate in backpack.json (E_HUMAN_REQUIRED during Grade_evidence basis resolution)",
+        "E_HUMAN_REQUIRED — untrusted_policy if candidate commit alters execution.gate, resolved tier gate, or gate producers between revision and commit"
+      ]
+    },
+    "design": {
+      "summary": "Add one optional Backpack.t.execution_fast_gate field and a pure Quest_spec.is_tail_code_node predicate, share one pure node-gate resolver across Grade_evidence, Bp3_cli.Review, Brief, and Metrics_io, lint intermediate full-gate pins in Chapter via Red_ink_io, and enable fast_gate in bp3's backpack.json on a trailing tail Code node.",
+      "data_models": [
+        "Backpack.t adds execution_fast_gate : string option",
+        "Grade_evidence.Basis.review adds is_tail : bool (pinned from approved revision DAG for Review.producers)",
+        "Chapter.repo_ctx adds rc_execution_gates : (string * string option) option (* full_gate, fast_gate *)"
+      ],
+      "state_machine": [
+        "No node FSM or SQLite schema changes; gate tier is a pure function of (approved backpack.json, approved quest.json DAG, node_id)."
+      ],
+      "functions": [
+        "Backpack.decode_execution : decodes optional fast_gate alongside gate and rejects fast_gate without gate",
+        "Quest_spec.is_tail_code_node : t -> string -> bool (resolves short aliases via find_node; true iff node is Code and has zero transitive downstream Code dependents)",
+        "Grade_evidence.Basis.resolve_node_gate : Backpack.t -> (Quest_spec.t * Quest_spec.node_spec) option -> (string * bool) (* resolved gate, is_tail *)",
+        "Bp3_cli.Review.producers : verifies candidate execution.gate == approved execution.gate AND candidate resolved gate for approved r.is_tail == r.gate",
+        "Brief.render_body : passes ~has_receipt:(i.has_receipt && node_uses_receipt) and ~has_red_first:(i.has_red_first && node_uses_receipt) without altering Context_spec.effective_gate_command",
+        "Chapter.check_intermediate_gate_pin : flags forward-only intermediate Code nodes pinning full execution.gate or ./scripts/receipt in prove_by.cmds"
+      ],
+      "layout": [
+        "src/quest/backpack.ml — execution_fast_gate field, Applicative decoder, single-line render, to_json",
+        "src/quest/quest_spec.ml — is_tail_code_node resolving short aliases via find_node over canonicalized DAG",
+        "src/quest/grade_evidence.ml — Basis.resolve_node_gate and Basis.review.is_tail",
+        "src/quest/brief.ml, src/cli/bp3_cli.ml — shared node-gate resolver in Review.producers and Brief.inputs (including correction_of) + Brief.render_body receipt gating",
+        "src/quest/chapter.ml, src/red_ink/red_ink_io.ml — rc_execution_gates + chapter.intermediate_pins_full_gate lint (None passed at bp3_cli.ml:1461)",
+        "skills/{quest,induct-quest,using-bp3}/SKILL.md, .agents/.claude/.pi mirrors, test/unit/test_skills.ml — dedicated skills.1 micro node",
+        "backpack.json — trailing tail Code node enable.1 declaring fast_gate: \"make check\" alongside gate: \"make check-full\""
+      ],
+      "names": [
+        "execution.fast_gate — optional fast inner-loop gate command in backpack.json#execution",
+        "tail code node — a Code node with zero transitive downstream Code dependents in quest.json",
+        "intermediate code node — a Code node with >=1 transitive downstream Code dependent in quest.json",
+        "chapter.intermediate_pins_full_gate — Major bp3 q check rule flagging intermediate Code nodes whose prove_by.cmds pins execution.gate or ./scripts/receipt"
+      ],
+      "concepts": [
+        "Two-tier verification: fast inner-loop gate on intermediate Code nodes + mandatory full gate on every Code-subgraph sink",
+        "Basis-pinned tier routing: derived purely from approved revision so candidate commits cannot downgrade their own tier or tamper with execution.gate",
+        "Honest receipts: ./scripts/receipt stays strictly tied to full make check-full; intermediate nodes run fast_gate directly with exit-code verification"
+      ],
+      "pseudocode": [
+        "def is_tail_code_node(spec, node_id) -> bool:",
+        "    n = find_node(spec, node_id)",
+        "    return n is not None and n.kind == Code and not any(m.kind == Code for m in transitive_dependents(spec, n.id))",
+        "def resolve_node_gate(cfg, decl_opt) -> tuple[str, bool]:",
+        "    match decl_opt, cfg.execution_fast_gate:",
+        "        case Some((spec, n)), Some(fg) if not is_tail_code_node(spec, n.id): return (fg, False)",
+        "        case _: return (cfg.execution_gate, True)"
+      ],
+      "diagrams": [
+        {
+          "title": "Two-tier Code-subgraph gate resolution",
+          "format": "ascii",
+          "lines": [
+            "approved quest.json DAG + backpack.json {gate, fast_gate}",
+            "  [code A] ──▶ [code B (tail)] ──▶ [human-actor C]",
+            "     │              │                    │",
+            "  intermediate    tail code           non-code (Skip)",
+            "  runs fast_gate  runs ./scripts/receipt",
+            "  (make check)    (make check-full + red-first)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add --fast mode to scripts/receipt and widen Observations.receipt_result header parsing",
+          "why_rejected": "Unnecessary blast radius across scripts/receipt, test/receipt.sh, and receipt_result; direct fast_gate execution via Observations.gate_result (receipt=None) is already supported and avoids spoofing check-full headers."
+        },
+        {
+          "option": "Store explicit gate_tier on every node in quest.json or bp3.sqlite",
+          "why_rejected": "Creates reward-hacking surface (all-intermediate quests) and redundant state; pure DAG Code-sink derivation guarantees every quest with Code nodes runs the full gate."
+        },
+        {
+          "option": "Enable fast_gate in bp3's backpack.json inside intermediate node grade.1",
+          "why_rejected": "Exit Pass Red Chair proved grade.1 would self-park with E_HUMAN_REQUIRED (untrusted_policy: gate changed) because revision has fast_gate=None while candidate has fast_gate=Some \"make check\"; moving backpack.json flip to trailing tail node enable.1 avoids self-parking cleanly."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Quest ends in a human-actor or direct node after code nodes; naive sink detection treats all code nodes as intermediate and skips full gate",
+          "mitigation": "is_tail_code_node inspects transitive Code dependents only, so the final Code node(s) before non-code nodes always run full execution.gate."
+        },
+        {
+          "scenario": "Intermediate commit edits backpack.json to weaken execution.gate, or tail commit adds a dummy downstream Code node to downgrade itself",
+          "mitigation": "Review.producers verifies BOTH candidate execution.gate == approved execution.gate AND candidate resolved gate for approved r.is_tail == r.gate (never re-deriving is_tail from candidate quest.json)."
+        },
+        {
+          "scenario": "Intermediate fast-gate brief prints ./scripts/receipt or check-full-only warning notes, or breaks test_context_spec.ml:152-156",
+          "mitigation": "Keep Context_spec.effective_gate_command untouched and gate has_receipt/has_red_first inside Brief.render_body on full-tier receipt nodes."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Split two-tier tail-node gating into its own quest",
+        "before": "Considered folding two-tier tail-node gating into Ticket #173 (structured prove_by).",
+        "after": "Split into Quest 1 (2026-12-29-structured-prove-by, #173) and Quest 2 (2026-12-29-tail-node-two-tier-gate, #176) depending on Quest 1.",
+        "owner_words": "lets split this into two quests",
+        "date": "2026-12-29"
+      },
+      {
+        "topic": "Keep manifest.1 cohesive and grade.1 coupled by shared tier invariant",
+        "before": "Evaluated splitting manifest.1 into two tiny 20-line nodes or splitting Basis.resolve from Review.producers and Brief.inputs.",
+        "after": "Keep manifest.1 together (~45 authored LOC across 2 pure src/ files) and keep grade.1 together because Basis.resolve, Review.producers, and Brief.inputs must resolve the exact same node gate to avoid untrusted_policy / brief_digest divergence; move bp3's backpack.json flip into trailing tail node enable.1.",
+        "owner_words": "and we have a \"tail node\" at the end with the final gates, that way the quest is more lean",
+        "date": "2026-12-29"
+      },
+      {
+        "topic": "correction_of tier inheritance and pre-induct structured prove_by upgrade",
+        "before": "Draft claimed correction_of fails closed to full execution.gate, and Quest 2 nodes currently use legacy prove_by: [\"make check-full\"] because Quest 1 has not yet landed on master.",
+        "after": "correction_of inherits original's tier gate in both Review.resolve_review and Brief.inputs (matching bp3_cli.ml:609-610). Once Quest 1 lands and before inducting Quest 2, upgrade Quest 2's node prove_by blocks to canonical {\"cmds\": [], \"checks\": [...]} on intermediate nodes and {\"cmds\": [\"make check-full\"], \"checks\": [...]} on tail node enable.1.",
+        "owner_words": "lets split this into two quests",
+        "date": "2026-12-29"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "layer": "llm",
+          "rule_id": "red-chair.grade1-self-park",
+          "severity": "critical",
+          "claim": "Move enabling execution.fast_gate in bp3's backpack.json out of intermediate node grade.1 into trailing tail node enable.1 so grade.1 never self-parks with untrusted_policy.",
+          "evidence": "src/cli/bp3_cli.ml:841-847 checks candidate resolved gate against approved r.gate; an intermediate node enabling fast_gate flips its own gate from make check-full to make check.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-2",
+          "layer": "llm",
+          "rule_id": "red-chair.context-spec-test-and-tail-brief-break",
+          "severity": "major",
+          "claim": "Keep Context_spec.effective_gate_command unchanged and gate has_receipt/has_red_first in Brief.render_body on full-tier receipt nodes.",
+          "evidence": "test/unit/test_context_spec.ml:152-156 asserts gate_override='make check-full' + has_receipt=true keeps ./scripts/receipt; context.json:512 warning must not render on fast-tier briefs.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-3",
+          "layer": "llm",
+          "rule_id": "red-chair.producers-ignores-other-tier-gate",
+          "severity": "major",
+          "claim": "In Review.producers verify BOTH candidate execution.gate == approved execution.gate AND candidate resolved gate for approved r.is_tail == r.gate.",
+          "evidence": "src/quest/store.ml:561-565 does not protect backpack.json; checking only resolved gate would let intermediate nodes weaken execution.gate.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-4",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Cut dead bp3_cli.ml rc_execution_gates wiring from check.1, cut redundant is_intermediate_code_node, cut skills/induct-map from skills.1, and add test/unit/test_skills.ml to skills.1 for gate_grep_lines.",
+          "evidence": "src/cli/bp3_cli.ml:1461 runs check_pre_grade only; test/unit/test_skills.ml:404-414 enforces gate_grep_lines.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-5",
+          "layer": "llm",
+          "rule_id": "red-chair.correction-of-tier-contradiction",
+          "severity": "major",
+          "claim": "Align correction_of tier inheritance across Review.resolve_review and Brief.inputs and fix E_INVALID_CONFIG / find_node alias / gen_cfg invariants.",
+          "evidence": "src/cli/bp3_cli.ml:614-618 resolves original; src/quest/config.ml:99 emits E_INVALID_CONFIG; test/unit/test_backpack.ml:599-622 QCheck roundtrip.",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "review-loops.evidence-not-done-every",
+        "scaling.merging-is-its-own"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-manifest-1-fast-gate-and-tail-dag",
+        "node": "manifest.1",
+        "title": "Backpack execution.fast_gate and pure Code-subgraph tail predicate",
+        "tldr": "Decode optional execution.fast_gate in Backpack and derive tail Code nodes purely in Quest_spec.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add optional execution_fast_gate : string option to Backpack.t (decoded via Applicative Json_decode in decode_execution, rejecting blank fast_gate or fast_gate without execution.gate with E_INVALID_CONFIG; rendered on the existing single execution line to preserve test_backpack.ml 15/16-line QCheck budget; serialized in to_json; condition gen_cfg execution_fast_gate on execution_gate <> None). Export pure Quest_spec.is_tail_code_node : t -> string -> bool over chapters.nodes[] (resolving short n.node aliases via find_node; true iff node is Code and no other Code node transitively depends on it, canonicalized via Store.canon_node_id). Add unit and QCheck tests in test_backpack.ml and test_quest_spec.ml (and update Backpack.t record literals in test_tool.ml).",
+        "output": "src/quest/backpack.ml, src/quest/quest_spec.ml, test/unit/test_backpack.ml, test/unit/test_quest_spec.ml, test/unit/test_tool.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "backpack.json#execution.{gate, fast_gate}",
+              "Quest_spec.t and node id or short n.node alias"
+            ],
+            "outputs": [
+              "Backpack.t.execution_fast_gate : string option",
+              "Quest_spec.is_tail_code_node : t -> string -> bool"
+            ],
+            "error_codes": [
+              "E_INVALID_CONFIG on blank fast_gate or fast_gate without gate"
+            ]
+          },
+          "design": {
+            "summary": "Pure manifest field plus pure DAG transitive-dependent predicate over Code nodes only.",
+            "pseudocode": [
+              "is_tail_code_node spec id = match find_node spec id with Some n -> n.kind = Code && no downstream Code dep | None -> false"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Backpack parses/renders/serializes optional execution.fast_gate cleanly within QCheck line limits and Quest_spec.is_tail_code_node identifies tail Code nodes accurately across linear, branching, parallel-tail, short-alias, and non-code-tail DAGs.",
+          "prove_by": [
+            "make check-full"
+          ],
+          "done_when": "Unit + QCheck tests in test_backpack.ml and test_quest_spec.ml verify valid/invalid fast_gate, <=16-line render budget, short alias resolution, and tail detection with trailing human-actor/direct/research nodes, and make check-full passes.",
+          "trace": [
+            "Before: Backpack.parse rejects execution.fast_gate with unknown key fast_gate.",
+            "After: Backpack.parse decodes execution_fast_gate=Some \"make check\"; Quest_spec.is_tail_code_node returns false for intermediate Code nodes and true for Code nodes followed only by human-actor."
+          ]
+        }
+      },
+      {
+        "id": "node-grade-1-two-tier-gate-resolution",
+        "node": "grade.1",
+        "title": "Two-tier node gate resolution in Grade_evidence, Review, and Brief",
+        "tldr": "Resolve fast_gate on intermediate Code nodes and full gate on tail Code nodes across Grade_evidence, Review.producers, and Brief.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-manifest-1-fast-gate-and-tail-dag"
+        ],
+        "intent": "Add shared pure Grade_evidence.Basis.resolve_node_gate returning (gate, is_tail) using Quest_spec.is_tail_code_node (fast_gate when intermediate and configured, else full execution.gate; bookless quests fail closed to full gate; correction_of inherits original's tier gate in both Review.resolve_review and Brief.inputs). Record is_tail on Basis.review and update Review.producers (bp3_cli.ml:841-858) to verify BOTH candidate execution.gate == approved execution.gate AND candidate resolved gate for approved r.is_tail == r.gate. Wire node-resolved gate into Brief.inputs (keeping metrics scrape verbatim-identical) and gate has_receipt/has_red_first inside Brief.render_body on full-tier receipt nodes without altering Context_spec.effective_gate_command. Add unit + e2e tests in test_store.ml, test_brief.ml, and test/grade-evidence.sh.",
+        "output": "src/quest/grade_evidence.ml, src/quest/brief.ml, src/cli/bp3_cli.ml, test/unit/test_store.ml, test/unit/test_brief.ml, test/grade-evidence.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Approved backpack.json + quest.json at r.revision, candidate commit"
+            ],
+            "outputs": [
+              "Basis.review.{gate, is_tail} resolved from approved revision",
+              "Brief renders resolved node gate verbatim (fast_gate without receipt notes on intermediate; ./scripts/receipt on tail)",
+              "Review.producers verifies both execution.gate and resolved tier gate against approved is_tail"
+            ],
+            "error_codes": [
+              "E_HUMAN_REQUIRED (untrusted_policy) if candidate commit changes execution.gate, resolved tier gate, or gate producers"
+            ]
+          },
+          "design": {
+            "summary": "Keep Context_spec.effective_gate_command untouched; share one pure resolver across Basis, Review.producers, and Brief so metrics scrape stays verbatim.",
+            "pseudocode": [
+              "let uses_receipt = i.has_receipt && resolved_gate = full_gate && full_gate = \"make check-full\""
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Intermediate Code nodes grade with fast_gate directly while tail Code nodes require ./scripts/receipt (make check-full), with verbatim Brief parity and tamper refusal for both execution.gate and tier downgrades.",
+          "prove_by": [
+            "make check-full"
+          ],
+          "done_when": "Unit tests in test_store.ml and test_brief.ml plus test/grade-evidence.sh prove intermediate fast_gate grading, tail full-gate receipt grading, candidate execution.gate and tier-downgrade refusal, mechanical_delta tail preservation, and make check-full passes.",
+          "trace": [
+            "Before: every Code node binds make check-full and ./scripts/receipt; Review.producers parks if r.gate <> cfg.execution_gate.",
+            "After: intermediate Code node binds make check directly without receipt notes; tail Code node binds make check-full + ./scripts/receipt; Brief matches verbatim."
+          ]
+        }
+      },
+      {
+        "id": "node-check-1-intermediate-gate-lint",
+        "node": "check.1",
+        "title": "Chapter lint against full-gate pins on intermediate Code nodes",
+        "tldr": "Wire execution gates into Chapter.repo_ctx via red_ink_io.ml and flag intermediate Code nodes pinning full execution.gate in prove_by.cmds.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-manifest-1-fast-gate-and-tail-dag"
+        ],
+        "intent": "Add optional rc_execution_gates : (string * string option) option to Chapter.repo_ctx, wire it from backpack.json in src/red_ink/red_ink_io.ml (passing None at bp3_cli.ml:1461 pre-grade call), and add pure check_intermediate_gate_pin in chapter.ml emitting Major chapter.intermediate_pins_full_gate when fast_gate is configured and a forward-only intermediate Code node's prove_by.cmds pins full execution.gate (or opam exec -- <gate>) or ./scripts/receipt. Add unit tests in test/unit/test_chapter.ml.",
+        "output": "src/quest/chapter.ml, src/red_ink/red_ink_io.ml, src/cli/bp3_cli.ml, test/unit/test_chapter.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Chapter.repo_ctx with rc_execution_gates = Some (full_gate, Some fast_gate)"
+            ],
+            "outputs": [
+              "Major chapter.intermediate_pins_full_gate on forward-only intermediate Code nodes pinning full gate"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Pure check prevents authors from accidentally forcing Observations.mandatory to run make check-full on intermediate nodes when fast_gate is active.",
+            "pseudocode": [
+              "if not (is_tail_code_node q n.id) && mentions_full_gate(n.acceptance.prove_by.pb_cmds) then emit Major"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "bp3 q check catches intermediate Code nodes pinning full execution.gate or ./scripts/receipt when fast_gate is configured while allowing tail Code nodes and single-tier repos.",
+          "prove_by": [
+            "make check-full"
+          ],
+          "done_when": "Unit tests in test_chapter.ml cover intermediate pin refusal, tail node allowance, single-tier (fast_gate=None) exemption, landed quest exemption, and make check-full passes.",
+          "trace": [
+            "Before: intermediate Code node with prove_by.cmds: [\"make check-full\"] silently forces full suite despite fast_gate.",
+            "After: bp3 q check emits Major chapter.intermediate_pins_full_gate naming the node and pinned command."
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-two-tier-gate-docs",
+        "node": "skills.1",
+        "title": "Document two-tier fast/tail execution gates in skills",
+        "tldr": "Update quest, induct-quest, using-bp3 SKILL.md guidance and test_skills.ml gate_grep_lines for two-tier fast_gate vs tail execution.gate.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-grade-1-two-tier-gate-resolution",
+          "node-check-1-intermediate-gate-lint"
+        ],
+        "intent": "Update skills/quest/SKILL.md (<= 180L), skills/induct-quest/SKILL.md, and skills/using-bp3/SKILL.md (plus mirrored .agents/.claude/.pi copies) to document two-tier execution.fast_gate on intermediate Code nodes vs full execution.gate (./scripts/receipt) on tail Code nodes, and update test/unit/test_skills.ml gate_grep_lines to permit explicit two-tier fast_gate intermediate guidance while still rejecting unqualified make check grading claims.",
+        "output": "skills/quest/SKILL.md, skills/induct-quest/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/unit/test_skills.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [],
+            "outputs": [
+              "Consistent two-tier gate guidance across SKILL.md sources, mirrors, and test_skills.ml"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Dedicated skills + skill-test node (zero src/ or scripts/ edits).",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Skills accurately teach intermediate fast_gate verification and full-gate tail verification while keeping test_skills.ml and bp3 skills check --frontmatter green.",
+          "prove_by": [
+            "make check-full"
+          ],
+          "done_when": "Skills docs reflect fast_gate vs tail execution.gate cleanly within line budgets, gate_grep_lines passes, and make check-full passes.",
+          "trace": [
+            "Before: skills/induct-quest and skills/using-bp3 tell authors to run make check-full before every single code node handoff.",
+            "After: skills distinguish intermediate fast_gate from tail full execution.gate / ./scripts/receipt."
+          ]
+        }
+      },
+      {
+        "id": "node-enable-1-bp3-fast-gate",
+        "node": "enable.1",
+        "title": "Enable execution.fast_gate in bp3 backpack.json on tail node",
+        "tldr": "Declare fast_gate: \"make check\" in bp3's backpack.json as the final tail Code node so execution.gate stays unchanged and full-verified.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-skills-1-two-tier-gate-docs"
+        ],
+        "intent": "Add \"fast_gate\": \"make check\" under execution in bp3's root backpack.json as the trailing tail Code node so Review.producers sees full execution.gate (\"make check-full\") unchanged at both revision and commit, and bp3 immediately dogfoods two-tier gating for future quests.",
+        "output": "backpack.json",
+        "chapters": {
+          "contract": {
+            "inputs": [],
+            "outputs": [
+              "backpack.json#execution declares gate: \"make check-full\" and fast_gate: \"make check\""
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Trailing tail node ensures enable.1 runs full ./scripts/receipt (make check-full) and avoids intermediate self-parking.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "bp3's backpack.json declares execution.fast_gate: \"make check\" alongside execution.gate: \"make check-full\" and passes full verification.",
+          "prove_by": [
+            "make check-full"
+          ],
+          "done_when": "bp3 config --format json shows execution.fast_gate == \"make check\" and execution.gate == \"make check-full\", and make check-full passes.",
+          "trace": [
+            "Before: bp3's backpack.json declares only execution.gate: \"make check-full\".",
+            "After: bp3's backpack.json declares both gate: \"make check-full\" and fast_gate: \"make check\"."
+          ]
+        }
+      }
+    ]
+  }
+}
