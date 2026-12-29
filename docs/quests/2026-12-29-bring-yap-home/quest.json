@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "quest": "2026-12-24-bring-yap-home",
+  "quest": "2026-12-29-bring-yap-home",
   "status": "proposed",
-  "date": "2026-12-24",
+  "date": "2026-12-29",
   "title": "Bring Yap home",
   "tldr": "Ship all 23 portable skills from bp3 without changing ordinary installs, losing voice settings or overwriting local edits.",
   "bump": "minor",
