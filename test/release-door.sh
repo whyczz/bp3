@@ -1294,6 +1294,18 @@ git -C "$r14" checkout -q master
 if out_bp=$(run_bp3 "$r14" release --commit "$bp_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "backpack edit auto-landed"; fi
 echo "$out_bp" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("protected_path:backpack.json") != null)' >/dev/null || fail "backpack error: $out_bp"; ok
 
+# Renaming protected files (git mv backpack.json -> .bak) must NOT bypass protected-path guard (--no-renames)
+git -C "$r14" checkout -qb fix/rename-bp
+git -C "$r14" mv backpack.json backpack.json.bak
+git -C "$r14" commit -qm "chore: rename backpack.json"
+mv_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+before_m=$(git -C "$r14" rev-parse master)
+if out_mv=$(run_bp3 "$r14" release --commit "$mv_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "renamed backpack auto-landed"; fi
+echo "$out_mv" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("protected_path:backpack.json") != null)' >/dev/null || fail "rename guard error: $out_mv"
+[ "$(git -C "$r14" rev-parse master)" = "$before_m" ] || fail "rename guard moved master"
+run_bp3 "$r14" ticket read "$t3_id" | jq -e '.ticket.status == "open"' >/dev/null || fail "rename guard closed ticket"; ok
+
 # Declared bump: major on alpha quest (soft-clamped to minor) must still fail closed with major_bump_forbidden
 mkdir -p "$r14/docs/quests/q-al-major"
 cat > "$r14/docs/quests/q-al-major/quest.json" <<'EOF'

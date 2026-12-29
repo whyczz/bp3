@@ -881,7 +881,7 @@ let git_drifted_files ~source_tip ~target_tip =
   let mb, mb_code = git_out [ "merge-base"; target_tip; source_tip ] in
   if mb_code <> 0 || mb = "" then Error ()
   else
-    let out, dcode = git_out [ "diff"; "--name-only"; mb ^ ".." ^ target_tip ] in
+    let out, dcode = git_out [ "diff"; "--no-renames"; "--name-only"; mb ^ ".." ^ target_tip ] in
     if dcode <> 0 then Error ()
     else if out = "" then Ok (mb, [])
     else
@@ -1299,7 +1299,7 @@ let git_candidate_changed_paths ~target_tip ~source_tip =
   let mb, mb_code = git_out [ "merge-base"; target_tip; source_tip ] in
   if mb_code <> 0 || mb = "" then Error "merge_base_failed"
   else
-    let out, dcode = git_out [ "diff"; "--name-only"; mb ^ ".." ^ source_tip ] in
+    let out, dcode = git_out [ "diff"; "--no-renames"; "--name-only"; mb ^ ".." ^ source_tip ] in
     if dcode <> 0 then Error "diff_failed"
     else
       let paths =
@@ -1854,17 +1854,20 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
         @ (if all_warnings = [] then []
            else [ ("warnings", `List all_warnings) ]) in
 
+      let close_release_tickets ~dry_run ~commit =
+        match opts.quest, opts.ticket with
+        | Some q, _ ->
+            let treasons = ticket_close_reason ~label:q ~tag_opt ~commit in
+            close_tickets_fields ~dry_run ~reason:treasons ~ids:closes_tickets
+        | None, Some tid ->
+            let treasons =
+              ticket_close_reason ~label:(Printf.sprintf "ticket #%d" tid) ~tag_opt ~commit in
+            close_tickets_fields ~dry_run ~reason:treasons ~ids:[ tid ]
+        | None, None -> ([], []) in
+
       if opts.dry_run then begin
         let (ticket_fields, ticket_warnings) =
-          match opts.quest, opts.ticket with
-          | Some q, _ ->
-              let treasons = ticket_close_reason ~label:q ~tag_opt ~commit:source_tip in
-              close_tickets_fields ~dry_run:true ~reason:treasons ~ids:closes_tickets
-          | None, Some tid ->
-              let treasons =
-                ticket_close_reason ~label:(Printf.sprintf "ticket #%d" tid) ~tag_opt ~commit:source_tip in
-              close_tickets_fields ~dry_run:true ~reason:treasons ~ids:[ tid ]
-          | None, None -> ([], []) in
+          close_release_tickets ~dry_run:true ~commit:source_tip in
         let extra_warnings =
           (if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [])
           @ clamp_warnings @ ticket_warnings in
@@ -1991,15 +1994,7 @@ let run_result ~guard ?on_map ?on_release_deploy (opts:opts) id : (int, cli_err)
                              (match tag_opt with Some t -> " and tagged " ^ t | None -> "") })
               | None -> Ok () in
             let (ticket_fields, ticket_warnings) =
-              match opts.quest, opts.ticket with
-              | Some q, _ ->
-                  let treasons = ticket_close_reason ~label:q ~tag_opt ~commit:new_tip in
-                  close_tickets_fields ~dry_run:false ~reason:treasons ~ids:closes_tickets
-              | None, Some tid ->
-                  let treasons =
-                    ticket_close_reason ~label:(Printf.sprintf "ticket #%d" tid) ~tag_opt ~commit:new_tip in
-                  close_tickets_fields ~dry_run:false ~reason:treasons ~ids:[ tid ]
-              | None, None -> ([], []) in
+              close_release_tickets ~dry_run:false ~commit:new_tip in
             let* release_url =
               match tag_opt, gh_repo with
               | Some t, Some r ->
