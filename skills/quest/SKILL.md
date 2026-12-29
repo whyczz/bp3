@@ -123,6 +123,7 @@ Never probe the unbuilt feature or arbitrary commands; planning runs static `bp3
   "tldr": "<what will be true when this Quest lands>",
   "bump": "minor",
   "lifecycle": "alpha",
+  "auto_land": true,
   "closes_tickets": [69, 70],
   "chapters": {
     "shape": {
@@ -151,7 +152,7 @@ Never probe the unbuilt feature or arbitrary commands; planning runs static `bp3
 }
 ```
 
-Required top-level fields: `version: 1`, `quest`, `status: proposed | active | landed | canceled`, `date`, `title`, `tldr`, `bump: major | minor | patch | none` (optional `lifecycle: alpha | beta | prod`, optional `closes_tickets: [positive unique int, ...]` auto-closed post-CAS on `bp3 release <quest>` and rolled up on `bp3 release --map`).
+Required top-level fields: `version: 1`, `quest`, `status: proposed | active | landed | canceled`, `date`, `title`, `tldr`, `bump: major | minor | patch | none` (optional `lifecycle: alpha | beta | prod`, optional `auto_land: bool` — default `true` for low-blast-radius `alpha`/`beta` infra quests with no `high-blast-radius` nodes or `major` bump, `false` otherwise; read strictly from committed `master:quest.json` by `bp3 release --auto`, optional `closes_tickets: [positive unique int, ...]` auto-closed post-CAS on `bp3 release <quest>` and rolled up on `bp3 release --map`).
 
 At `landed`, run `warden` to record `feedback.json` and the Landing IIUC.
 

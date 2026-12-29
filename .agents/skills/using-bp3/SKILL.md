@@ -2,7 +2,6 @@
 name: using-bp3
 description: "Operate bp3 correctly in this repo: quest folders, bp3 q edges, ledger discipline, and verification, for any Controller or Worker session."
 ---
-<!-- GENERATED from skills/using-bp3/SKILL.md by: bp3 skills install --harness=agy. Edit the source, then re-run. -->
 
 # Using bp3
 
@@ -67,7 +66,7 @@ General coding in this repo does not need this skill.
    `./bin/bp3 q d <quest> --reason "..."` aborts a quest by setting SQLite
    `quests.status = 'canceled'` without dirtying git. `quest.json` and
    `feedback.json` are authored (live ledger, metrics, scratchpad, sessions,
-   desks, `red_ink_events`, `deployments`, and `release_acks` live in `bp3.sqlite`, schema v6). `goal_type` is the plan in
+   desks, `red_ink_events`, `deployments`, and `release_acks` live in `bp3.sqlite`, schema v7). `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
 3. Dependencies are set at create with `--depends-on` (quest
@@ -215,20 +214,30 @@ General coding in this repo does not need this skill.
    a finding to report, not a failed step. Its samples
    live in `bp3.sqlite` `metrics`, GENERATED like `ledger_events`:
    never hand-edit it.
-9. Promote and release only on explicit owner go (either manual
-   `BP3_DECIDER=human` or verified chat-LGTM ack via `--ack-session <id> --ack-step <n> --preview-digest <digest>`):
-   - Preview first: `./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) --dry-run`
+9. Promote and release only on explicit owner go (manual `BP3_DECIDER=human`,
+   verified chat-LGTM ack via `--ack-session <id> --ack-step <n> --preview-digest <digest>`,
+   or up-front `--auto` on an eligible opted-in alpha/beta quest or `--commit --ticket <id>`):
+   - Preview first: `./bin/bp3 release (<quest> | --map <slug> | --commit <sha> [--ticket <id>]) --dry-run`
      is read-only and surfaces `ready_to_release`, deduplicated
-     `worktree_blockers[]` (`Worktree.inspect_info`), and deterministic
-     `preview_digest` (binding repo, target, SHAs, tag, `--no-gh`, `--no-deploy`,
-     and remote).
+     `worktree_blockers[]` (`Worktree.inspect_info`), `auto_land: {eligible, reasons}`,
+     and deterministic `preview_digest` (binding repo, target, SHAs, tag, `--no-gh`,
+     `--no-deploy`, `--ticket`, and remote).
+   - Up-front auto-land (`--auto`, Ticket #174): for low-blast-radius `alpha`/`beta`
+     quests (`master:quest.json` `auto_land: true`) or owner-opted bugfix tickets
+     (`bp3 ticket add --auto-land` / `bp3 ticket auto-land <id> --on`), run
+     `./bin/bp3 release <quest> --auto` or `./bin/bp3 release --commit <sha> --ticket <id> --auto`
+     with `BP3_DECIDER` unset. Reads `backpack.json` (`release.auto_land` kill switch,
+     `execution.gate`) and `quest.json` strictly from `refs/heads/<target>`, runs the
+     trusted gate fresh even on fast-forward, refuses ineligible/prod/major/protected
+     edits with `E_AUTO_LAND_INELIGIBLE`, and records `approver: "policy:auto_land"`
+     (in verdict JSON, ledger promote, git tag trailers, and `bp3 log --kind release`).
    - Chat-LGTM acked release (Ticket #122): after the owner replies LGTM in chat
      to that `--dry-run` preview, the agent may execute with `BP3_DECIDER` unset
      using `--ack-session <id> --ack-step <n> --preview-digest <digest>` (refuses
      `--ack-session latest` and `--publish-only` with `E_USAGE`, dirty checkouts
      with `E_DIRTY_TREE`, scope/SHA drift with `E_STALE_WORLD`, invalid/generic
      turns with `E_ACK_INVALID`, and duplicate turns with `E_ACK_REPLAY`; claims
-     append-only SQLite v6 `release_acks` post-verify with pre-CAS rollback and
+     append-only SQLite v7 `release_acks` post-verify with pre-CAS rollback and
      records `approver: "human"` separately from `executor` and `map_events.decider`):
 
 ```bash
@@ -303,9 +312,10 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 db config [get <k> | set <k> <v> | unset <k>] [--format json|table]` — whitelisted `kv_config` (`backup_dir`, `backup_keep`, `setup_slow_s`, `depth_cap`).
     - `./bin/bp3 repo add [<path>] [--name <slug>] | list | remove <name>` —
       local repo registry (`bp3 init` / `bp3 skills install` / `bp3 init-repo` auto-register).
-    - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss` — cross-repo
+    - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss|auto-land` — cross-repo
       ticket queue (`./bin/bp3 ticket list --to bp3` checks incoming tickets from
-      host repos; host repos file via `bp3 ticket add --to bp3 ...`).
+      host repos; host repos file via `bp3 ticket add --to bp3 ...`; `--auto-land`
+      and `auto-land <id> --on|--off` require `BP3_DECIDER=human` or `human-lgtm-from-llm-session`).
 11. Multi-quest maps (`docs/maps/<slug>/map.json` read-only blueprint with optional typed `chapters: { shape?, contract?, design?, decisions?, red_chair? }` + SQLite `maps`/`map_events` FSM):
     - `./bin/bp3 map list|ls [--format json|table]` — list all repo maps.
     - `./bin/bp3 map r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]` —

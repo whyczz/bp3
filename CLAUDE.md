@@ -37,9 +37,9 @@ backpack.json            authored: repo manifest (version, repo, lifecycle, life
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
-  quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
+  quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, optional `auto_land`, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
   feedback.json          authored: post-quest human feedback, Warden audit, proposals, disposition
-~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v6; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events, deployments, release_acks
+~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v7; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets (with owner-gated `auto_land`), maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events, deployments, release_acks
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
 src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + SQLite Map_store + Quest_map_io)
@@ -92,7 +92,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 log [--last 7d] [--from ...] [--to ...] [--repo ...] [--kind ...] [--milestones] [--branches all|default] [--mine] [--author ...] [--limit N] [--format json|table]  # read-only cross-repo activity feed over `bp3.sqlite` v5 and registered repo git history (works outside git repos; never creates `BP3_DB`)
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
-./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>]  # owner-gated or chat-LGTM-acked Tiered CAS promote, semver release, and post-tag on_release rollout (`--dry-run` surfaces `worktree_blockers[]` + `preview_digest`)
+./bin/bp3 release (<quest> | --map <slug> | --commit <sha> [--ticket <id>]) [--bump ...] [--ff-only] [--no-gh] [--no-deploy] [--dry-run | --auto] [--ack-session <id> --ack-step <n> --preview-digest <hex>]  # owner-gated, chat-LGTM-acked, or up-front `--auto` Tiered CAS promote, semver release, and post-tag on_release rollout (`--dry-run` surfaces `worktree_blockers[]`, `auto_land`, + `preview_digest`; `--auto` emits `approver: "policy:auto_land"`)
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
 ./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk (auto-starts map in SQLite)
 ./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (auto-records map quest_started when --base map/<slug>)
@@ -103,7 +103,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 db backup [--to <dir>] [--keep N]                                         # VACUUM INTO local APFS temp -> integrity_check -> snapshot + daily pruning
 ./bin/bp3 db config [get <k> | set <k> <v> | unset <k>] [--format json|table]       # whitelisted kv_config (backup_dir, backup_keep, setup_slow_s, depth_cap)
 ./bin/bp3 repo add|list|remove [...]                                                # local repo registry (auto-registered on bp3 init)
-./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss [...]                     # cross-repo ticket queue
+./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss|auto-land [...]           # cross-repo ticket queue (`add --auto-land` and `auto-land <id> --on|--off` require owner decider)
 dune build src/quest/main.exe          # (make check does this)
 make check                             # inner loop: lint, dune build, dune test (seconds)
 make check-full                        # grade/land gate: check + all suites in suites.tsv
