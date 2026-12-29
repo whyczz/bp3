@@ -100,22 +100,64 @@ let case_seconds_print_with_one_truncated_decimal _ =
 
 let char_result_lines_for_pass_exit_and_budget _ =
   let r = row ~budget:2 "sleeper" in
-  assert_equal ~printer:Fun.id "  ok   sleeper                   1.5s  (budget 2s)" (Suites.result_line r ~took_ms:1500 Suites.Passed);
-  assert_equal ~printer:Fun.id "  FAIL sleeper                   0.3s  (budget 2s)  rc=3" (Suites.result_line r ~took_ms:300 (Suites.Exit 3));
-  assert_equal ~printer:Fun.id "  FAIL sleeper                   2.0s  (budget 2s)  budget exceeded, group killed"
-    (Suites.result_line r ~took_ms:2049 Suites.Budget)
+  let quiet = { Suites.load1 = Some 3.4; cpus = 10 } in
+  let busy = { Suites.load1 = Some 59.1; cpus = 10 } in
+  let missing = { Suites.load1 = None; cpus = 10 } in
+  assert_equal ~printer:Fun.id "  ok   sleeper                (1.5s, load 3.4/10c)  (budget 2s)"
+    (Suites.result_line r ~took_ms:1500 ~load:quiet Suites.Passed);
+  assert_equal ~printer:Fun.id "  ok   sleeper                (1.5s, load 59.1/10c)  (budget 2s -> 12s)"
+    (Suites.result_line r ~took_ms:1500 ~load:busy Suites.Passed);
+  assert_equal ~printer:Fun.id "  ok   sleeper                (1.5s, load 59.1/10c)  (budget 2s)"
+    (Suites.result_line ~strict_budget:true r ~took_ms:1500 ~load:busy Suites.Passed);
+  assert_equal ~printer:Fun.id "  ok   sleeper                (1.5s, load -/10c)  (budget 2s)"
+    (Suites.result_line r ~took_ms:1500 ~load:missing Suites.Passed);
+  assert_equal ~printer:Fun.id "  FAIL sleeper                (0.3s, load 3.4/10c)  (budget 2s)  rc=3"
+    (Suites.result_line r ~took_ms:300 ~load:quiet (Suites.Exit 3));
+  assert_equal ~printer:Fun.id "  FAIL sleeper                (2.0s, load 3.4/10c)  (budget 2s)  budget exceeded, group killed"
+    (Suites.result_line r ~took_ms:2049 ~load:quiet Suites.Budget)
 
 let char_summaries_and_the_report_sorted_by_share_then_name _ =
-  assert_equal ~printer:Fun.id "run-suites: ok 3/3  wall 25.0s  (serial sum 40.1s)"
-    (Suites.summary_ok ~count:3 ~wall_ms:25_000 ~sum_ms:40_150);
-  assert_equal ~printer:Fun.id "run-suites: FAIL 2/31: forkwin leak  wall 60.3s"
-    (Suites.summary_fail ~failed:[ "forkwin"; "leak" ] ~count:31 ~wall_ms:60_300);
+  let load = { Suites.load1 = Some 59.1; cpus = 10 } in
+  let missing = { Suites.load1 = None; cpus = 10 } in
+  let ok_line = Suites.summary_ok ~count:3 ~wall_ms:25_000 ~sum_ms:40_150 ~load in
+  assert_equal ~printer:Fun.id "run-suites: ok 3/3  wall (25.0s, load 59.1/10c)  (serial sum 40.1s)" ok_line;
+  assert_bool "gate_output accepts tuple summary_ok" (Quest_map_io.gate_output "make check-full" ok_line);
+  let ok_missing = Suites.summary_ok ~count:3 ~wall_ms:25_000 ~sum_ms:40_150 ~load:missing in
+  assert_equal ~printer:Fun.id "run-suites: ok 3/3  wall (25.0s, load -/10c)  (serial sum 40.1s)" ok_missing;
+  assert_bool "gate_output accepts missing-load summary_ok" (Quest_map_io.gate_output "make check-full" ok_missing);
+  assert_equal ~printer:Fun.id "run-suites: FAIL 2/31: forkwin leak  wall (60.3s, load 59.1/10c)"
+    (Suites.summary_fail ~failed:[ "forkwin"; "leak" ] ~count:31 ~wall_ms:60_300 ~load);
   assert_equal ~printer:(String.concat "\n")
     [ "run-suites: report (actual vs budget, highest share first)";
-      "   50%  b                      30.0/60s";
-      "   50%  c                      5.0/10s";
-      "   10%  a                      6.0/60s" ]
-    (Suites.report_lines [ (row ~budget:60 "a", 6000); (row ~budget:10 "c", 5000); (row ~budget:60 "b", 30_000) ])
+      "   50%  b                      (30.0s, load 59.1/10c)  budget 60s";
+      "   50%  c                      (5.0s, load -/10c)  budget 10s";
+      "   10%  a                      (6.0s, load 59.1/10c)  budget 60s" ]
+    (Suites.report_lines [ (row ~budget:60 "a", 6000, load); (row ~budget:10 "c", 5000, missing); (row ~budget:60 "b", 30_000, load) ])
+
+let case_parse_loadavg_and_max_load _ =
+  assert_equal (Some 1.23) (Suites.parse_loadavg "1.23 0.45 0.67 1/234 5678\n");
+  assert_equal (Some 109.77) (Suites.parse_loadavg "{ 109.77 60.14 57.70 }\n");
+  assert_equal (Some 0.0) (Suites.parse_loadavg "0.00 0.00 0.00\n");
+  assert_equal (Some 0.0) (Suites.parse_loadavg "{ 0 0 0 }");
+  List.iter (fun bad ->
+      assert_equal ~msg:("reject " ^ bad) None (Suites.parse_loadavg bad))
+    [ ""; "   "; "{ }"; "{ 1.0"; "-0.0 0.0 0.0"; "-1.5"; "+1.0"; "0x1.0p2"; "1_0.0"; "NaN"; "inf"; ".5"; "5."; "abc" ];
+  assert_equal (Some 5.0) (Suites.max_load (Some 5.0) None);
+  assert_equal (Some 5.0) (Suites.max_load None (Some 5.0));
+  assert_equal (Some 7.5) (Suites.max_load (Some 5.0) (Some 7.5));
+  assert_equal (Some 7.5) (Suites.max_load (Some 7.5) (Some 5.0));
+  assert_equal None (Suites.max_load None None)
+
+let case_effective_budget_scales_under_contention_and_clamps _ =
+  assert_equal ~printer:string_of_int 60 (Suites.effective_budget_s ~budget_s:60 { load1 = None; cpus = 10 });
+  assert_equal ~printer:string_of_int 60 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 0.0; cpus = 10 });
+  assert_equal ~printer:string_of_int 60 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 10.0; cpus = 10 });
+  assert_equal ~printer:string_of_int 120 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 10.1; cpus = 10 });
+  assert_equal ~printer:string_of_int 360 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 59.1; cpus = 10 });
+  assert_equal ~printer:string_of_int 600 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 220.0; cpus = 10 });
+  (* cpus <= 0 is clamped to 1 rather than dividing by zero *)
+  assert_equal ~printer:string_of_int 180 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 2.5; cpus = 0 });
+  assert_equal ~printer:Fun.id "(1.0s, load 2.5/1c)" (Suites.format_tuple ~took_ms:1000 { load1 = Some 2.5; cpus = 0 })
 
 let case_signal_exits_are_128_plus_the_posix_number _ =
   assert_equal ~printer:string_of_int 129 (Suites.signal_exit Sys.sighup);
@@ -183,6 +225,23 @@ let law_over_budget_never_reverts_as_time_grows =
       let now1 = start_ms + min a b and now2 = start_ms + max a b in
       (not (Suites.over_budget ~now_ms:now1 ~start_ms ~budget_s)) || Suites.over_budget ~now_ms:now2 ~start_ms ~budget_s)
 
+let law_effective_budget_is_monotonic_and_bounded =
+  QCheck2.Test.make ~name:"law_effective_budget_is_monotonic_and_bounded" ~count:500
+    QCheck2.Gen.(quad (int_range 1 600) (int_range 0 32) (int_range 0 2500) (int_range 0 2500))
+    (fun (budget_s, cpus, a, b) ->
+      let l1 = float_of_int (min a b) /. 10.0 and l2 = float_of_int (max a b) /. 10.0 in
+      let e1 = Suites.effective_budget_s ~budget_s { load1 = Some l1; cpus } in
+      let e2 = Suites.effective_budget_s ~budget_s { load1 = Some l2; cpus } in
+      budget_s <= e1 && e1 <= e2 && e2 <= budget_s * Suites.max_budget_scale)
+
+let law_summary_ok_always_passes_gate_output =
+  QCheck2.Test.make ~name:"law_summary_ok_always_passes_gate_output" ~count:300
+    QCheck2.Gen.(tup5 (int_range 1 200) (int_range 0 500_000) (int_range 0 500_000) (option (int_range 0 2500)) (int_range 0 64))
+    (fun (count, wall_ms, sum_ms, load_tenths, cpus) ->
+      let load1 = Option.map (fun t -> float_of_int t /. 10.0) load_tenths in
+      let line = Suites.summary_ok ~count ~wall_ms ~sum_ms ~load:{ load1; cpus } in
+      Quest_map_io.gate_output "make check-full" line)
+
 let () =
   run_test_tt_main
     ("suites" >::: [
@@ -201,10 +260,14 @@ let () =
        "case_seconds_print_with_one_truncated_decimal" >:: case_seconds_print_with_one_truncated_decimal;
        "char_result_lines_for_pass_exit_and_budget" >:: char_result_lines_for_pass_exit_and_budget;
        "char_summaries_and_the_report_sorted_by_share_then_name" >:: char_summaries_and_the_report_sorted_by_share_then_name;
+       "case_parse_loadavg_and_max_load" >:: case_parse_loadavg_and_max_load;
+       "case_effective_budget_scales_under_contention_and_clamps" >:: case_effective_budget_scales_under_contention_and_clamps;
        "case_signal_exits_are_128_plus_the_posix_number" >:: case_signal_exits_are_128_plus_the_posix_number;
        "case_suite_env_drops_home_git_and_bp3_and_keeps_the_allowlist" >:: case_suite_env_drops_home_git_and_bp3_and_keeps_the_allowlist;
        "case_resolve_jobs_precedence_and_validation" >:: case_resolve_jobs_precedence_and_validation;
        QCheck_ounit.to_ounit2_test law_launch_order_is_a_permutation_sorted_by_budget_and_stable;
        QCheck_ounit.to_ounit2_test law_a_printed_row_parses_back_to_itself;
        QCheck_ounit.to_ounit2_test law_over_budget_never_reverts_as_time_grows;
+       QCheck_ounit.to_ounit2_test law_effective_budget_is_monotonic_and_bounded;
+       QCheck_ounit.to_ounit2_test law_summary_ok_always_passes_gate_output;
      ])

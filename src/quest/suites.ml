@@ -93,32 +93,88 @@ let launch_order rows = List.stable_sort (fun a b -> compare b.budget_s a.budget
 (* Only a real overrun fails: strictly more than the budget. *)
 let over_budget ~now_ms ~start_ms ~budget_s = now_ms - start_ms > budget_s * 1000
 
+(* Host CPU load sample paired with logical CPU count (clamped >= 1). *)
+type load_sample = { load1 : float option; cpus : int }
+
+let max_budget_scale = 10
+
+let is_nonneg_decimal_float s =
+  match String.split_on_char '.' s with
+  | [ whole ] -> all_digits whole
+  | [ whole; frac ] -> all_digits whole && all_digits frac
+  | _ -> false
+
+let parse_loadavg raw =
+  let tokens =
+    raw
+    |> String.map (function '\t' | '\n' | '\r' -> ' ' | c -> c)
+    |> String.split_on_char ' '
+    |> List.filter ((<>) "") in
+  let first_num =
+    match tokens with
+    | "{" :: v :: rest when List.mem "}" rest -> Some v
+    | v :: _ -> Some v
+    | [] -> None in
+  match first_num with
+  | Some s when is_nonneg_decimal_float s ->
+      (match float_of_string_opt s with
+       | Some v when Float.is_finite v && v >= 0.0 -> Some v
+       | _ -> None)
+  | _ -> None
+
+let max_load prev next =
+  match prev, next with
+  | Some p, Some n -> Some (Float.max p n)
+  | Some p, None -> Some p
+  | None, Some n -> Some n
+  | None, None -> None
+
+let effective_budget_s ~budget_s sample =
+  let cpus = max 1 sample.cpus in
+  match sample.load1 with
+  | Some l when Float.is_finite l && l > float_of_int cpus ->
+      let scale = min max_budget_scale (max 1 (int_of_float (Float.ceil (l /. float_of_int cpus)))) in
+      budget_s * scale
+  | _ -> budget_s
+
 (* Milliseconds as seconds with one decimal, truncated: 1234 -> "1.2". *)
 let secs ms = Printf.sprintf "%d.%d" (ms / 1000) (ms mod 1000 / 100)
 
+let format_tuple ~took_ms sample =
+  let cpus = max 1 sample.cpus in
+  let load_s =
+    match sample.load1 with
+    | Some l when Float.is_finite l && l >= 0.0 -> Printf.sprintf "%.1f" l
+    | _ -> "-" in
+  Printf.sprintf "(%ss, load %s/%dc)" (secs took_ms) load_s cpus
+
 type outcome = Passed | Exit of int | Budget
 
-let result_line r ~took_ms outcome =
+let result_line ?(strict_budget = false) r ~took_ms ~load outcome =
+  let eff = if strict_budget then r.budget_s else effective_budget_s ~budget_s:r.budget_s load in
+  let budget_s =
+    if eff > r.budget_s then Printf.sprintf "(budget %ds -> %ds)" r.budget_s eff
+    else Printf.sprintf "(budget %ds)" r.budget_s in
   let word, note = match outcome with
     | Passed -> "ok", ""
     | Exit rc -> "FAIL", Printf.sprintf "  rc=%d" rc
     | Budget -> "FAIL", "  budget exceeded, group killed" in
-  Printf.sprintf "  %-4s %-22s %6ss  (budget %ds)%s" word r.name (secs took_ms) r.budget_s note
+  Printf.sprintf "  %-4s %-22s %s  %s%s" word r.name (format_tuple ~took_ms load) budget_s note
 
-(* The --report table: share of budget used, highest first, ties by name. *)
+(* The --report table: share of base budget used, highest first, ties by name. *)
 let report_lines results =
-  let rows = List.map (fun (r, took_ms) ->
-      (took_ms / 10 / r.budget_s, r.name, Printf.sprintf "%s/%ds" (secs took_ms) r.budget_s)) results in
-  let sorted = List.sort (fun (p1, n1, _) (p2, n2, _) -> if p1 <> p2 then compare p2 p1 else compare n1 n2) rows in
+  let rows = List.map (fun (r, took_ms, load) ->
+      (took_ms / 10 / r.budget_s, r.name, format_tuple ~took_ms load, r.budget_s)) results in
+  let sorted = List.sort (fun (p1, n1, _, _) (p2, n2, _, _) -> if p1 <> p2 then compare p2 p1 else compare n1 n2) rows in
   "run-suites: report (actual vs budget, highest share first)"
-  :: List.map (fun (pct, n, frac) -> Printf.sprintf "  %3d%%  %-22s %s" pct n frac) sorted
+  :: List.map (fun (pct, n, tup, b) -> Printf.sprintf "  %3d%%  %-22s %s  budget %ds" pct n tup b) sorted
 
-let summary_ok ~count ~wall_ms ~sum_ms =
-  Printf.sprintf "run-suites: ok %d/%d  wall %ss  (serial sum %ss)" count count (secs wall_ms) (secs sum_ms)
+let summary_ok ~count ~wall_ms ~sum_ms ~load =
+  Printf.sprintf "run-suites: ok %d/%d  wall %s  (serial sum %ss)" count count (format_tuple ~took_ms:wall_ms load) (secs sum_ms)
 
-let summary_fail ~failed ~count ~wall_ms =
-  Printf.sprintf "run-suites: FAIL %d/%d:%s  wall %ss" (List.length failed) count
-    (String.concat "" (List.map (fun n -> " " ^ n) failed)) (secs wall_ms)
+let summary_fail ~failed ~count ~wall_ms ~load =
+  Printf.sprintf "run-suites: FAIL %d/%d:%s  wall %s" (List.length failed) count
+    (String.concat "" (List.map (fun n -> " " ^ n) failed)) (format_tuple ~took_ms:wall_ms load)
 
 (* The exit code for a signal that stopped the run: 128 + its number. *)
 let signal_exit s =
