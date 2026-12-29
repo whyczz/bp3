@@ -1391,7 +1391,67 @@ let grade_observations _ =
   let files = ["gate",Blueprint.sha256 "pass"] in
   assert_bool "changed after retention" (Result.is_error (collect ~hashes:files ~read:(fun _ -> Ok "fail")));
   assert_equal (Ok true) (gate_result ~command:"./host" ~receipt:None {gate with command="./host"});
-  assert_bool "gate label alone" (Result.is_error (gate_result ~command:"./host" ~receipt:None gate))
+  assert_bool "gate label alone" (Result.is_error (gate_result ~command:"./host" ~receipt:None gate));
+  (* Ticket #175: exact 'opam exec -- <gate>' alias coverage and symmetric inspect guard *)
+  assert_bool "covers literal gate" (covers_gate ~gate:"make check-full" "make check-full");
+  assert_bool "covers bare opam exec gate" (covers_gate ~gate:"make check-full" "opam exec -- make check-full");
+  assert_bool "rejects switch-altering opam exec"
+    (not (covers_gate ~gate:"make check-full" "opam exec --switch=other -- make check-full"));
+  assert_bool "rejects no-switch opam exec"
+    (not (covers_gate ~gate:"make check-full" "opam exec --no-switch -- make check-full"));
+  assert_bool "rejects non-gate opam exec"
+    (not (covers_gate ~gate:"make check-full" "opam exec -- make check"));
+  let opam_gate = "opam exec -- make check-full" in
+  let opam_receipt = {gate with checks=[opam_gate]} in
+  assert_equal (Ok [opam_gate, true])
+    (mandatory ~gate:"make check-full" ~command ~acceptance:[opam_gate] [opam_receipt]);
+  assert_bool "switch-altering opam exec not covered by receipt"
+    (Result.is_error (mandatory ~gate:"make check-full" ~command
+       ~acceptance:["opam exec --switch=other -- make check-full"]
+       [{gate with checks=["opam exec --switch=other -- make check-full"]}]));
+  assert_bool "non-gate opam exec not covered by receipt"
+    (Result.is_error (mandatory ~gate:"make check-full" ~command
+       ~acceptance:["opam exec -- make check"]
+       [{gate with checks=["opam exec -- make check"]}]));
+  let receipt_pass = run 0 "0" "red (ocaml)" in
+  let receipt_opam = {receipt_pass with checks=[opam_gate]} in
+  let probe_run = {command="./probe"; exit=0; output="ok\n"; checks=[]; probe=true} in
+  let ans : Grade_evidence.challenge = {
+    role=Backpack.Correctness; binding="/desk"; verdict="ship"; findings=[];
+    assumption="a"; probe="p"; observation="o"; uncertainty="u";
+    proof=Grade_evidence.Source {path="f.ml"; first=1; last=1; excerpt="let x = 1"};
+  } in
+  let launches = [Grade_evidence.{specialist=Backpack.Correctness; model="flash"; digest="d1"; child="c1"}] in
+  let packet = Grade_evidence.{binding_id="b1"; results=[{child_id="c1"; brief_digest="d1"; answer=ans}]} in
+  let blob = function "f.ml" -> Some "let x = 1\n" | _ -> None in
+  let req : Grade_evidence.Basis.request = {
+    repo="/repo"; quest="q"; node="n"; commit=String.make 40 'a'; cycle=1;
+    revision=String.make 40 'b'; quest_type="default"; node_type="";
+    kind=Store.Code; lane="standard"; declaration_digest=None;
+    mechanical_from=None; executable_digest=String.make 64 'c';
+  } in
+  let mk_review acceptance : Grade_evidence.Basis.review = {
+    policy={owners=[]; severities=[]}; request=req; gate="make check-full";
+    review_lane="standard"; roles=[Backpack.Correctness, Backpack.Flash];
+    acceptance; approved=Blueprint.Unpinned; required=[];
+    contract_digest=String.make 64 'd'; differences=[];
+  } in
+  (match inspect ~binding:"b1" ~desk:"/desk" ~blob ~previous:[] ~launches ~packet
+           ~runs:[receipt_opam; probe_run] ~review:(mk_review [opam_gate])
+           ~command ~receipt:(Some expected) with
+   | Ok (_, true, checks) -> assert_equal [opam_gate, true] checks
+   | _ -> assert_failure "expected inspect Ok when receipt covers opam exec -- make check-full");
+  let dup_alias_in_others = {gate with command=opam_gate; checks=[]} in
+  assert_equal (Error ["invalid acceptance or missing probe"])
+    (inspect ~binding:"b1" ~desk:"/desk" ~blob ~previous:[] ~launches ~packet
+       ~runs:[receipt_pass; dup_alias_in_others; probe_run] ~review:(mk_review [])
+       ~command ~receipt:(Some expected));
+  let dup_claimed_in_others = {gate with command=opam_gate; checks=[opam_gate]} in
+  assert_bool "duplicate opam exec gate in others rejected even when in acceptance"
+    (Result.is_error
+       (inspect ~binding:"b1" ~desk:"/desk" ~blob ~previous:[] ~launches ~packet
+          ~runs:[receipt_opam; dup_claimed_in_others; probe_run] ~review:(mk_review [opam_gate])
+          ~command ~receipt:(Some expected)))
 
 let grade_roles _ =
   let open Grade_evidence in
