@@ -57,7 +57,8 @@ let default_preflight_full =
 
 let mk_node ?(id = "node-core-1-engine") ?(node = "core.1") ?(tldr = Some "Implement core engine logic cleanly.")
     ?(kind = Store.Code) ?(lane = "micro") ?(depends_on = []) ?(output = "src/a.ml")
-    ?(intent = "do work") ?(prove_by = [ "make check" ]) ?(done_when = "green") ?(chapters = None) () =
+    ?(intent = "do work") ?(prove_by = [ "make check" ]) ?(checks = []) ?(pb_legacy = false)
+    ?(done_when = "green") ?(chapters = None) () =
   {
     Quest_spec.id;
     node;
@@ -69,7 +70,12 @@ let mk_node ?(id = "node-core-1-engine") ?(node = "core.1") ?(tldr = Some "Imple
     depends_on;
     intent;
     output;
-    acceptance = { objective = "obj"; prove_by; done_when; trace = [] };
+    acceptance = {
+      objective = "obj";
+      prove_by = { pb_cmds = prove_by; pb_checks = checks; pb_legacy };
+      done_when;
+      trace = [];
+    };
     target = None;
     max_iterations = None;
     notes = [];

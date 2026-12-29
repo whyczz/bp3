@@ -658,9 +658,19 @@ let case_skip_verify_waiver_renders_only_for_correctness_and_verbatim _ =
   assert_equal (Some sv) (Brief.skip_verify_for_handoff ~commit:"aaa" ~upto:None edges);
   assert_equal None (Brief.skip_verify_for_handoff ~commit:"bbb" ~upto:None edges)
 
+let case_structured_prove_by_renders_cmds_and_checks_verbatim _ =
+  let qj =
+    {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary","bump":"minor","chapters":{"nodes":[{"id":"nd","node":"x.1","title":"Nd","intent":"build","output":"src/x.ml","acceptance":{"objective":"ship structured gates","prove_by":{"cmds":["dune exec test/unit/test_quest_spec.exe"],"checks":["verify empty cmds gate-only"]},"done_when":"all green"}}]}}|} in
+  let inp = { base with quest_json = Some qj } in
+  let b = Brief.render inp in
+  assert_bool "renders cmds" (has b "- **prove by (cmds):** dune exec test/unit/test_quest_spec.exe");
+  assert_bool "renders checks" (has b "- **prove by (checks):** verify empty cmds gate-only");
+  assert_bool "verbatim" (Brief.is_verbatim b inp)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
+       "case_structured_prove_by_renders_cmds_and_checks_verbatim" >:: case_structured_prove_by_renders_cmds_and_checks_verbatim;
        "prepared_challenges" >:: case_prepared_challenges;
        "case_cycle_one_brief_holds_every_part_in_order" >:: case_cycle_one_brief_holds_every_part_in_order;
        "case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none" >:: case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none;

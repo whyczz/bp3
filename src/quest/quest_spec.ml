@@ -3,9 +3,15 @@
    nested Quest Chapters, and Research/Explore JSON diff guard for declarative
    quest.json v1 specs (Ticket #12, Ticket #16, Ticket #18). *)
 
+type prove_by = {
+  pb_cmds : string list;
+  pb_checks : string list;
+  pb_legacy : bool;
+}
+
 type acceptance = {
   objective : string;
-  prove_by : string list;
+  prove_by : prove_by;
   done_when : string;
   trace : string list;
 }
@@ -485,17 +491,57 @@ let decode_node_chapters ~label : node_chapters option Json_decode.t =
          { nc_contract; nc_design; nc_decisions }) c
     | _ -> Error [ scope ^ " must be an object or null" ])
 
+let decode_raw_string_list ~field:name ~allow_empty : string list Json_decode.t =
+  let open Json_decode in
+  function
+  | `List _ as l ->
+      (match
+         list_items ~field:name
+           (fun idx -> function
+             | `String s when String.trim s <> "" -> Ok s
+             | _ -> Error [ Printf.sprintf "%s[%d] must be a non-empty string" name idx ])
+           l
+       with
+       | Ok [] when not allow_empty -> Error [ name ^ " must be a non-empty array" ]
+       | other -> other)
+  | _ -> Error [ name ^ " must be an array of strings" ]
+
+let decode_prove_by ~scope : prove_by Json_decode.t =
+  let open Json_decode in
+  let pb_scope = scope ^ ".prove_by" in
+  let decode_obj =
+    strict_object ~scope:pb_scope ~allowed:[ "cmds"; "checks" ]
+      (let+ pb_cmds =
+         opt_field_default "cmds" []
+           (decode_raw_string_list ~field:(pb_scope ^ ".cmds") ~allow_empty:true)
+       and+ pb_checks =
+         opt_field_default "checks" []
+           (decode_raw_string_list ~field:(pb_scope ^ ".checks") ~allow_empty:true) in
+       { pb_cmds; pb_checks; pb_legacy = false })
+    |> with_check
+         (fun pb -> pb.pb_cmds <> [] || pb.pb_checks <> [])
+         (fun _ -> pb_scope ^ " must declare at least one entry in cmds or checks") in
+  fun obj ->
+    match assoc_opt "prove_by" obj with
+    | None | Some `Null -> Error [ pb_scope ^ " is required" ]
+    | Some (`List _ as l) ->
+        Result.map (fun pb_cmds -> { pb_cmds; pb_checks = []; pb_legacy = true })
+          (decode_raw_string_list ~field:"prove_by" ~allow_empty:false l)
+    | Some (`Assoc _ as p) -> decode_obj p
+    | Some _ -> Error [ pb_scope ^ " must be an object {cmds, checks} or legacy array of strings" ]
+
 let decode_acceptance ~prefix : acceptance Json_decode.t =
   let open Json_decode in
+  let scope = prefix ^ ".acceptance" in
   fun obj ->
     match assoc_opt "acceptance" obj with
     | Some (`Assoc _ as a) ->
-        (let+ objective = req_non_empty_string ~scope:(prefix ^ ".acceptance") "objective"
-         and+ prove_by = string_list_field ~allow_empty:false "prove_by"
-         and+ done_when = req_non_empty_string ~scope:(prefix ^ ".acceptance") "done_when"
+        (let+ objective = req_non_empty_string ~scope "objective"
+         and+ prove_by = decode_prove_by ~scope
+         and+ done_when = req_non_empty_string ~scope "done_when"
          and+ trace = decode_raw_lines_field ~field:"trace" in
          { objective; prove_by; done_when; trace }) a
-    | _ -> Error [ prefix ^ ".acceptance must be an object" ]
+    | _ -> Error [ scope ^ " must be an object" ]
 
 let decode_node idx : node_spec Json_decode.t =
   let open Json_decode in
@@ -977,9 +1023,17 @@ let render_acceptance n =
     | [] -> ""
     | lines ->
         "Design trace:\n\n```text\n" ^ String.concat "\n" lines ^ "\n```\n\n" in
-  let prove = String.concat "; " a.prove_by in
-  Printf.sprintf "%sRunnable goal block:\n- **objective:** %s\n- **prove by:** %s\n- **done when:** %s"
-    trace_part a.objective prove a.done_when
+  let pb = a.prove_by in
+  let prove_lines =
+    (if pb.pb_cmds = [] then []
+     else [ "- **prove by (cmds):** " ^ String.concat "; " pb.pb_cmds ])
+    @ (if pb.pb_checks = [] then []
+       else [ "- **prove by (checks):** " ^ String.concat "; " pb.pb_checks ]) in
+  let body =
+    [ "- **objective:** " ^ a.objective ]
+    @ prove_lines
+    @ [ "- **done when:** " ^ a.done_when ] in
+  Printf.sprintf "%sRunnable goal block:\n%s" trace_part (String.concat "\n" body)
 
 (* Owner-settled Research/Explore JSON diff guard (2026-11-27, extended 2026-12-02):
    when a Research or Explore node modifies docs/quests/<quest>/quest.json,

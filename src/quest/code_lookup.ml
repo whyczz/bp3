@@ -35,10 +35,14 @@ let governance (host : host) =
     "context.json#chapters.rules", ids host.context.rules.rc_rules;
     "context.json#chapters.grading", ids (match grading with None -> [] | Some g -> g.gc_rules) ]
 
+let prove_by_json (pb : Quest_spec.prove_by) =
+  if pb.pb_legacy then strings pb.pb_cmds
+  else `Assoc ["cmds", strings pb.pb_cmds; "checks", strings pb.pb_checks]
+
 let acceptance (n : Quest_spec.node_spec) =
   let a = n.acceptance in
   `Assoc ["node", json_str n.id; "objective", json_str a.objective;
-          "prove_by", strings a.prove_by; "done_when", json_str a.done_when;
+          "prove_by", prove_by_json a.prove_by; "done_when", json_str a.done_when;
           "trace", strings a.trace]
 
 let obligation (v : Blueprint.Verified.t) (o : Blueprint.obligation) =

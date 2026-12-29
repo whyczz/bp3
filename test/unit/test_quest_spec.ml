@@ -198,7 +198,7 @@ let law_topo_sort_places_every_dep_before_dependent =
   let mk_node id deps =
     { Quest_spec.id; node = id; title = id; tldr = None; kind = Store.Code; lane = "standard";
       lane_explicit = true; depends_on = deps; intent = "i"; output = "o";
-      acceptance = { objective = "o"; prove_by = ["p"]; done_when = "d"; trace = [] };
+      acceptance = { objective = "o"; prove_by = { pb_cmds = ["p"]; pb_checks = []; pb_legacy = false }; done_when = "d"; trace = [] };
       target = None; max_iterations = None; notes = []; chapters = None } in
   let dag_gen =
     int_range 1 6 >>= fun n ->
@@ -821,9 +821,65 @@ let case_review _ =
   let no_cache_check = replace_once (replace_once "absolute" "amplification" scan) "" v2 in
   changed [Check ("cache","scan")] (side 2 no_cache_check Fun.id)
 
+let case_structured_prove_by_decode_and_render _ =
+  let raw =
+    {|{"version":1,"quest":"2026-12-29-pb","title":"PB","tldr":"t","bump":"minor","chapters":{"nodes":[
+      {"id":"n-both","title":"Both","intent":"i","output":"src/a.ml",
+       "acceptance":{"objective":"both","prove_by":{"cmds":["dune test"," make check "],"checks":["verify edge"]},"done_when":"d"}},
+      {"id":"n-gate-only","title":"GateOnly","intent":"i","output":"src/b.ml",
+       "acceptance":{"objective":"gate only","prove_by":{"checks":["verify behavior"]},"done_when":"d2"}},
+      {"id":"n-cmds-only","title":"CmdsOnly","intent":"i","output":"src/c.ml",
+       "acceptance":{"objective":"cmds only","prove_by":{"cmds":["dune exec test/unit/test_quest_spec.exe"]},"done_when":"d3"}},
+      {"id":"n-legacy","title":"Legacy","intent":"i","output":"src/d.ml",
+       "acceptance":{"objective":"legacy","prove_by":[" make check-full "],"done_when":"d4"}}
+    ]}}|} in
+  (match Quest_spec.parse_string raw with
+   | Error es -> assert_failure ("structured prove_by failed: " ^ String.concat "; " es)
+   | Ok spec ->
+       let both = Option.get (Quest_spec.find_node spec "n-both") in
+       assert_equal [ "dune test"; " make check " ] both.acceptance.prove_by.pb_cmds;
+       assert_equal [ "verify edge" ] both.acceptance.prove_by.pb_checks;
+       assert_equal false both.acceptance.prove_by.pb_legacy;
+       let acc_both = Quest_spec.render_acceptance both in
+       assert_bool "both cmds rendered" (has acc_both "- **prove by (cmds):** dune test;  make check ");
+       assert_bool "both checks rendered" (has acc_both "- **prove by (checks):** verify edge");
+       let gate_only = Option.get (Quest_spec.find_node spec "n-gate-only") in
+       assert_equal [] gate_only.acceptance.prove_by.pb_cmds;
+       assert_equal [ "verify behavior" ] gate_only.acceptance.prove_by.pb_checks;
+       assert_equal false gate_only.acceptance.prove_by.pb_legacy;
+       let acc_go = Quest_spec.render_acceptance gate_only in
+       assert_bool "gate-only omits cmds line" (not (has acc_go "**prove by (cmds):**"));
+       assert_bool "gate-only renders checks line" (has acc_go "- **prove by (checks):** verify behavior");
+       let cmds_only = Option.get (Quest_spec.find_node spec "n-cmds-only") in
+       assert_equal [ "dune exec test/unit/test_quest_spec.exe" ] cmds_only.acceptance.prove_by.pb_cmds;
+       assert_equal [] cmds_only.acceptance.prove_by.pb_checks;
+       assert_bool "cmds-only omits checks line" (not (has (Quest_spec.render_acceptance cmds_only) "**prove by (checks):**"));
+       let legacy = Option.get (Quest_spec.find_node spec "n-legacy") in
+       assert_equal [ " make check-full " ] legacy.acceptance.prove_by.pb_cmds;
+       assert_equal [] legacy.acceptance.prove_by.pb_checks;
+       assert_equal true legacy.acceptance.prove_by.pb_legacy;
+       let cl_both = Code_lookup.acceptance both in
+       assert_equal (`Assoc [ "cmds", `List [ `String "dune test"; `String " make check " ];
+                              "checks", `List [ `String "verify edge" ] ])
+         (Yojson.Safe.Util.member "prove_by" cl_both);
+       let cl_legacy = Code_lookup.acceptance legacy in
+       assert_equal (`List [ `String " make check-full " ])
+         (Yojson.Safe.Util.member "prove_by" cl_legacy));
+  let wrap pb =
+    Printf.sprintf
+      {|{"version":1,"quest":"q-bad","title":"T","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":%s,"done_when":"d"}}]}}|}
+      pb in
+  assert_invalid "empty obj" (wrap {|{}|}) "at least one entry in cmds or checks";
+  assert_invalid "both empty" (wrap {|{"cmds":[],"checks":[]}|}) "at least one entry in cmds or checks";
+  assert_invalid "unknown key" (wrap {|{"cmds":["ok"],"bogus":["x"]}|}) "unknown key";
+  assert_invalid "blank cmd" (wrap {|{"cmds":["   "]}|}) "non-empty string";
+  assert_invalid "non-string check" (wrap {|{"checks":[123]}|}) "non-empty string";
+  assert_invalid "bad type" (wrap {|"make check"|}) "object {cmds, checks} or legacy array"
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_structured_prove_by_decode_and_render" >:: case_structured_prove_by_decode_and_render;
        "case_review" >:: case_review;
        "case_resolve_blueprint" >:: case_resolve_blueprint;
        "case_design_pin" >:: case_design_pin;

@@ -49,7 +49,8 @@ let case_quest_of_md_valid_and_lossless _ =
        let n = List.hd ns in
        assert_equal "node-core-1-build-core" n.id;
        assert_equal "core.1" n.node;
-       assert_equal 2 (List.length n.acceptance.prove_by)
+       assert_equal 2 (List.length n.acceptance.prove_by.pb_cmds);
+       assert_equal true n.acceptance.prove_by.pb_legacy
    | Error es -> assert_failure ("Quest_spec failed: " ^ String.concat "; " es));
   (* Verbatim legacy_markdown preserved *)
   let open Yojson.Safe.Util in

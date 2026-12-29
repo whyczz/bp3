@@ -150,7 +150,7 @@ module Basis = struct
                 let path = Layout.quest_dir r.quest ^ "/" ^ pin.path in
                 let+ blob = read path in blob, [path,blob] in
           let* approved = Quest_spec.resolve_blueprint ~quest:r.quest ~revision:r.revision ~blob spec in
-          Ok (n.acceptance.prove_by, approved, pins)
+          Ok (n.acceptance.prove_by.pb_cmds, approved, pins)
 
   let required_for_node ~quest ~node approved =
     let* all = Workload.required ~approved:[quest,approved] in

@@ -749,10 +749,11 @@ let is_skill_wiring_path p =
   base = "skills.ml" || base = "dune"
 
 let mentions_skills_install (n : Quest_spec.node_spec) =
+  let pb = n.acceptance.prove_by in
   contains_substr_ci ~haystack:n.acceptance.done_when ~needle:"skills install"
   || List.exists
        (fun s -> contains_substr_ci ~haystack:s ~needle:"skills install")
-       n.acceptance.prove_by
+       (pb.pb_cmds @ pb.pb_checks)
 
 let ancestors_of (ns : Quest_spec.node_spec list) (start_id : string) : (string, bool) Hashtbl.t =
   let deps_tbl = Hashtbl.create (List.length ns) in
