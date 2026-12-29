@@ -140,7 +140,7 @@ let case_resolve_jobs_precedence_and_validation _ =
   assert_equal (Ok 10) (Suites.resolve_jobs ~flag:None ~env:None ~default:10);
   assert_equal (Ok 1) (Suites.resolve_jobs ~flag:None ~env:None ~default:0);
   assert_equal (Ok 1) (Suites.resolve_jobs ~flag:None ~env:None ~default:(-3));
-  let invalid = [ ""; "0"; "-1"; "+2"; " 2"; "2 "; "1_0"; "0x2"; "abc"; "999999999999999999999999" ] in
+  let invalid = [ ""; "0"; "-1"; "+2"; " 2"; "2 "; "2\n"; "\t2"; "1_0"; "0x2"; "abc"; "999999999999999999999999" ] in
   List.iter (fun bad ->
       assert_equal ~msg:("flag " ^ bad) (Error "--jobs must be a positive integer")
         (Suites.resolve_jobs ~flag:(Some bad) ~env:(Some "2") ~default:10);
