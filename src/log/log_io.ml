@@ -566,7 +566,7 @@ let scan_repo ~load_meta ~git_env ~timeout_s ~(query : Log.query) (repo : Repo_s
             [
               "for-each-ref";
               "--sort=creatordate";
-              "--format=%(refname:short)%00%(creatordate:unix)%00%(objectname:short)%00%(contents:subject)";
+              "--format=%1e%(refname:short)%00%(creatordate:unix)%00%(objectname:short)%00%(contents:subject)%00%(contents)";
               "refs/tags";
             ]
         with

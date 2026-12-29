@@ -95,13 +95,25 @@ let case_author_filter_fail_closed _ =
     (not (Log.match_author (Log.Match [ "ali" ]) ~email:"alice@example.com" ~name:"Alice"))
 
 let case_git_plumbing_parsers _ =
-  (* 1. for-each-ref *)
+  (* 1. for-each-ref: %x1e-framed multi-line tag bodies with Approver trailer + legacy tags *)
   let tag_raw =
-    "v0.48.1\x001797187020\x00430c430\x00# v0.48.1 \xe2\x80\x94 Fix bounce\n\
-     v0.48.0\x001797181000\x001112223\x00Release note\n" in
+    "\x1ev0.48.1\x001797187020\x00430c430\x00# v0.48.1 \xe2\x80\x94 Fix bounce\x00# v0.48.1 \xe2\x80\x94 Fix bounce\n\nSummary.\n\nApprover: policy:auto_land\nTicket: #174\n\
+     \x1ev0.48.0\x001797181000\x001112223\x00Release note\x00Release note\n" in
   let tags = Log.parse_for_each_ref tag_raw in
   assert_equal ~printer:string_of_int 2 (List.length tags);
-  assert_equal ~printer:Fun.id "v0.48.1" (List.hd tags).rt_tag;
+  let t1 = List.nth tags 0 in
+  let t2 = List.nth tags 1 in
+  assert_equal ~printer:Fun.id "v0.48.1" t1.rt_tag;
+  assert_equal (Some "policy:auto_land") t1.rt_approver;
+  assert_equal None t2.rt_approver;
+  let ev1 = Log.event_of_tag ~repo:"bp3" ~quest_opt:None t1 in
+  let ev2 = Log.event_of_tag ~repo:"bp3" ~quest_opt:None t2 in
+  assert_equal (Some (`String "policy:auto_land")) (List.assoc_opt "approver" ev1.ev_meta);
+  assert_equal None (List.assoc_opt "approver" ev2.ev_meta);
+  (* Legacy newline-delimited 4-field input still parses with rt_approver = None *)
+  let legacy_tags = Log.parse_for_each_ref "v0.47.0\x001797100000\x00abc1234\x00Legacy tag\n" in
+  assert_equal ~printer:string_of_int 1 (List.length legacy_tags);
+  assert_equal None (List.hd legacy_tags).rt_approver;
   (* 2. git log --numstat with pipes/quotes and binary `- -` *)
   let log_raw =
     "\x1eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x001797187000\x001797187100\x00alice@example.com\x00Alice\x00feat: pipe | \"quote\" & tab\x00HEAD -> master\n\
@@ -142,9 +154,10 @@ let case_link_assemble_and_render _ =
         rg_tags =
           [
             { rt_tag = "v0.48.1"; rt_ts_s = 1797187020; rt_sha = "430c430";
-              rt_subject = "# v0.48.1 \xe2\x80\x94 Fix bounce" };
+              rt_subject = "# v0.48.1 \xe2\x80\x94 Fix bounce";
+              rt_approver = Some "policy:auto_land" };
             { rt_tag = "v0.48.2"; rt_ts_s = 1797188020; rt_sha = "9999999";
-              rt_subject = "Hotfix" };
+              rt_subject = "Hotfix"; rt_approver = None };
           ];
         rg_scoped =
           [ { rq_slug = "2026-12-13-bp3-log"; rq_ts_s = 1797150000;
