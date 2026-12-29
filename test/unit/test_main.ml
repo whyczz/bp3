@@ -925,9 +925,76 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
       assert_equal 1 r_ui.exit_code;
       assert_bool "missing_ui_wireframe" (Util.contains_sub r_ui.stdout "domain.missing_ui_wireframe"))
 
+let case_q_create_binds_head_after_red_ink _ =
+  g_with_tmp "bp3-t171" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let db = Filename.concat work "bp3.sqlite" in
+      let desks = Filename.concat work "desks" in
+      ignore (Grade_fixture.init_git_repo ~repo_name:"t171-fx" ~gate:"true" repo);
+      let run ?(extra = []) ?(cwd = repo) argv =
+        Bp3_cli.run_captured ~cwd
+          ~env:(extra @ [ ("BP3_ROOT", repo); ("BP3_DB", db); ("BP3_DESKS_DIR", desks);
+                          ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model") ])
+          argv in
+      let mk_spec quest tldr kind =
+        Printf.sprintf
+          {|{"version":1,"quest":%S,"status":"proposed","date":"2026-12-27","title":"T171","tldr":%S,"bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r"],"success_picture":["ok"],"preflight_research":{"mode":"full","summary":"Read old_file.ml.","files_read":["old_file.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["a"],"out":["b"]},"design":{"summary":"s","layout":["work.txt"],"names":["w.1"],"concepts":["c"],"alternatives_considered":[{"option":"a","why_rejected":"b"}]},"nodes":[{"id":"node-work-1-fix","node":"w.1","title":"fix","tldr":"Deliver work file cleanly.","kind":%S,"lane":"standard","depends_on":[],"intent":"i","output":"work.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+          quest tldr kind in
+      (* Commit A: initial framing commit (quest_intro_commit) *)
+      g_write (Filename.concat repo "old_file.ml") "let x = 1\n";
+      let spec_path = Filename.concat repo "docs/quests/red-inked/quest.json" in
+      g_write spec_path (mk_spec "red-inked" "Pre-red-ink framing." "code");
+      let adhoc_path = Filename.concat repo "docs/quests/red-inked-adhoc/quest.json" in
+      g_write adhoc_path (mk_spec "red-inked-adhoc" "Pre-red-ink direct." "direct");
+      let commit_a = Grade_fixture.git_commit_all repo "frame quests" in
+      (* Commit B (HEAD): /red-ink edits both Books and relocates old_file.ml *)
+      g_write spec_path (mk_spec "red-inked" "Post-red-ink approved scope." "code");
+      g_write adhoc_path (mk_spec "red-inked-adhoc" "Post-red-ink upgraded to code." "code");
+      ignore (Grade_fixture.run_git repo [ "mv"; "old_file.ml"; "moved_file.ml" ]);
+      let commit_b = Grade_fixture.git_commit_all repo "red-ink quests and move old_file.ml" in
+      assert_bool "distinct commits" (commit_a <> commit_b);
+      (* 1. q c --file without --base must bind HEAD (commit_b), not quest_intro_commit (commit_a) *)
+      let r_create = run [ "q"; "c"; "--file"; spec_path ] in
+      assert_equal ~printer:string_of_int 0 r_create.exit_code;
+      (* Ticket #97 historical preflight_research.files_read still finds old_file.ml via quest_intro_commit *)
+      let r_chk = run [ "q"; "check"; "red-inked"; "--format"; "json" ] in
+      assert_equal ~printer:string_of_int 0 r_chk.exit_code;
+      assert_equal 0 Yojson.Safe.Util.(Yojson.Safe.from_string r_chk.stdout |> member "counts" |> member "major" |> to_int);
+      (* Candidate work commit on top of commit_b hands off + prepares grades cleanly *)
+      g_write (Filename.concat repo "work.txt") "done\n";
+      let commit_c = Grade_fixture.git_commit_all repo "feat: work.txt" in
+      let r_ho = run [ "q"; "red-inked"; "n"; "node-work-1-fix"; "e"; "handoff";
+                       "--commit"; commit_c; "--prepare-grades"; "--reason"; "c1" ] in
+      assert_equal ~msg:("handoff failed: " ^ r_ho.stdout ^ r_ho.stderr) ~printer:string_of_int 0 r_ho.exit_code;
+      let ho_json = Yojson.Safe.from_string r_ho.stdout in
+      let basis = Yojson.Safe.Util.(ho_json |> member "grade_prep" |> member "binding" |> member "basis") in
+      assert_equal ~printer:Fun.id commit_b Yojson.Safe.Util.(basis |> member "revision" |> to_string);
+      assert_equal [] Yojson.Safe.Util.(basis |> member "differences" |> to_list);
+      (* 2. Ad-hoc q c (no --file) after red-ink also binds HEAD (commit_c/current approved Book) *)
+      assert_equal 0 (run [ "q"; "c"; "red-inked-adhoc" ]).exit_code;
+      assert_equal 0 (run [ "q"; "red-inked-adhoc"; "c"; "node-work-1-fix"; "--kind"; "human-gate" ]).exit_code;
+      let r_shadow = run ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ]
+        [ "q"; "red-inked-adhoc"; "approve"; "node-work-1-fix"; "--reason"; "bypass" ] in
+      assert_equal 1 r_shadow.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (g_err_code r_shadow.stdout);
+      (* 3. Explicit --base <commit_a> still pins commit_a (and fails unreviewed scope against commit_b disk file) *)
+      let explicit_spec = Filename.concat repo "docs/quests/explicit-base/quest.json" in
+      g_write explicit_spec (mk_spec "explicit-base" "Pre-red-ink." "code");
+      let exp_a = Grade_fixture.git_commit_all repo "frame explicit-base" in
+      g_write explicit_spec (mk_spec "explicit-base" "Post-red-ink." "code");
+      ignore (Grade_fixture.git_commit_all repo "red-ink explicit-base");
+      assert_equal 0 (run [ "q"; "c"; "--file"; explicit_spec; "--base"; exp_a ]).exit_code;
+      g_write (Filename.concat repo "work2.txt") "done\n";
+      let exp_c = Grade_fixture.git_commit_all repo "feat: work2.txt" in
+      let r_exp = run [ "q"; "explicit-base"; "n"; "node-work-1-fix"; "e"; "handoff";
+                        "--commit"; exp_c; "--prepare-grades"; "--reason"; "c1" ] in
+      assert_equal 1 r_exp.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (g_err_code r_exp.stdout))
+
 let () =
   run_test_tt_main
     ("main" >::: [
+       "case_q_create_binds_head_after_red_ink" >:: case_q_create_binds_head_after_red_ink;
        "case_read_git_plan" >:: case_read_git_plan;
        "case_raw_blob_bytes" >:: case_raw_blob_bytes;
        "case_incomplete_git_reads" >:: case_incomplete_git_reads;

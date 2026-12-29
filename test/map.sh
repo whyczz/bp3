@@ -345,7 +345,7 @@ SH
     awk '{gsub(/integration/,"aggregation");print}' docs/maps/proof/map.json >"$work/leg-map.json"
     cp "$work/leg-map.json" docs/maps/proof/map.json
     PATH="$work/leg-bin:$PATH" proof_cmd map start proof >/dev/null
-    PATH="$work/leg-bin:$PATH" proof_cmd q c --file docs/quests/q1/quest.json >/dev/null
+    PATH="$work/leg-bin:$PATH" proof_cmd q c --file docs/quests/q1/quest.json --base "$approved" >/dev/null
     git restore docs/maps/proof/map.json
     git switch -q quest/q1
     proof_cmd q q1 n n1 e handoff --commit HEAD --reason built >/dev/null

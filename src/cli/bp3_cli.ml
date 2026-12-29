@@ -73,16 +73,16 @@ let quest_dep_satisfied dep =
   | Ok (Dep_ref.Local slug) -> dep_satisfied slug
   | Error _ -> false
 
-let resolve_create_base_sha ~quest fl =
+(* Omitted --base binds HEAD (matching desk prepare and the current
+   approved quest.json/backpack.json/context.json/plans), never
+   quest_intro_commit (which points at pre-red-ink framing; Ticket #171). *)
+let resolve_create_base_sha fl =
   match fl.base with
   | Some b -> (
       match resolve_commit b with
       | Some sha -> Some sha
       | None -> not_found "base ref" b)
-  | None -> (
-      match quest_intro_commit ~root:(current_root ()) ~quest with
-      | Some sha -> Some sha
-      | None -> resolve_commit "HEAD")
+  | None -> resolve_commit "HEAD"
 
 (* Activation and ordinary allocation must never cross. Terminal racers
    queue here before taking desks.lock; activation itself stays nonblocking. *)
@@ -104,7 +104,7 @@ let do_quest_create quest fl id =
     | Some s when s <> "" -> String.split_on_char ',' s |> List.map String.trim
     | _ -> [] in
   List.iter check_quest_dep deps;
-  let base_sha = resolve_create_base_sha ~quest fl in
+  let base_sha = resolve_create_base_sha fl in
   let event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
@@ -210,7 +210,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
   let base_sha = match terminal with
     | Some start -> Some start.head
-    | None -> resolve_create_base_sha ~quest fl in
+    | None -> resolve_create_base_sha fl in
   let record_start =
     if fl.prepare_desk && terminal = None then prepare_map_start ~quest fl.base else (fun () -> ()) in
   let quest_event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
