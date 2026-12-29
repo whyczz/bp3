@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"' EXIT
 export BP3_DB="$work/bp3.sqlite" BP3_Q_BIN="$repo/_build/default/src/quest/main.exe"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-"$repo/bin/bp3" db check | jq -e '.ok and .schema_version == 6 and .integrity == "ok" and .foreign_keys == "ok"' >/dev/null || fail "check"
+"$repo/bin/bp3" db check | jq -e '.ok and .schema_version == 7 and .integrity == "ok" and .foreign_keys == "ok"' >/dev/null || fail "check"
 "$repo/bin/bp3" db check --format table | grep -q "integrity" || fail "check table"
 "$repo/bin/bp3" db config set backup_dir "$work/bks" | jq -e '.ok and .key == "backup_dir"' >/dev/null || fail "config set"
 bk=$(env -u BP3_BACKUP_DIR "$repo/bin/bp3" db backup)

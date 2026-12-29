@@ -237,9 +237,9 @@ let case_db_backup_control_matrix _ =
     assert_bool "no DB on db -h" (not (Sys.file_exists db));
     assert_bool "help mentions verbs"
       (Util.contains_sub h "bp3 db backup" && Util.contains_sub h "bp3 db check" && Util.contains_sub h "bp3 db config");
-    (* 2. db check fresh DB (schema v6, integrity ok, foreign_keys ok, read-only on HOME) *)
+    (* 2. db check fresh DB (schema v7, integrity ok, foreign_keys ok, read-only on HOME) *)
     let ck = cli_json ~cwd:base ~env:(env ()) [ "db"; "check" ] in
-    assert_equal (6, "ok", "ok", 0, 2)
+    assert_equal (7, "ok", "ok", 0, 2)
       (ck |> member "schema_version" |> to_int,
        ck |> member "integrity" |> to_string,
        ck |> member "foreign_keys" |> to_string,
@@ -292,7 +292,7 @@ let case_db_backup_control_matrix _ =
        && Sys.file_exists (Filename.concat pdir "keep-me.txt"));
     let snap = bk_p |> member "snapshot" |> to_string in
     let sck = cli_json ~cwd:base ~env:(env ~db_path:snap ()) [ "db"; "check" ] in
-    assert_equal ("ok", 6) (sck |> member "integrity" |> to_string, sck |> member "schema_version" |> to_int);
+    assert_equal ("ok", 7) (sck |> member "integrity" |> to_string, sck |> member "schema_version" |> to_int);
     (* 7. Cloud sync warning on check and info *)
     let cloud_db = Filename.concat base "CloudStorage/GoogleDrive/bp3.sqlite" in
     let c_ck = cli_json ~cwd:base ~env:(env ~db_path:cloud_db ()) [ "db"; "check" ] in

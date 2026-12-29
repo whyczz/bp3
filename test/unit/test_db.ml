@@ -39,7 +39,7 @@ let case_fresh_init_and_idempotent_reopen _ =
       let p = Filename.concat (Filename.concat d "nested") "bp3.sqlite" in
       let i1 = Db.info ~path:p () in
       assert_equal ~printer:Fun.id p i1.db_path;
-      assert_equal ~printer:string_of_int 6 i1.schema_version;
+      assert_equal ~printer:string_of_int 7 i1.schema_version;
       assert_equal ~printer:Fun.id "wal" i1.journal_mode;
       assert_equal ~printer:string_of_int 0 i1.repos_count;
       assert_equal ~printer:string_of_int 0 i1.tickets_open;
@@ -51,7 +51,7 @@ let case_fresh_init_and_idempotent_reopen _ =
       assert_equal [] i1.warnings;
       (* Re-opening an already-migrated DB is idempotent. *)
       let i2 = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 6 i2.schema_version;
+      assert_equal ~printer:string_of_int 7 i2.schema_version;
       assert_equal ~printer:Fun.id "wal" i2.journal_mode)
 
 let case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral _ =
@@ -134,7 +134,7 @@ PRAGMA user_version = 1;
             []);
       (* Trigger v1 -> v6 migration via Db.info *)
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 6 info.schema_version;
+      assert_equal ~printer:string_of_int 7 info.schema_version;
       assert_equal ~printer:string_of_int 2 info.repos_count;
       assert_equal ~printer:string_of_int 1 info.tickets_open;
       assert_equal ~printer:string_of_int 1 info.tickets_total;
@@ -153,7 +153,7 @@ PRAGMA user_version = 1;
       match Db_backup.check ~path:p () with
       | Error (_, j) -> assert_failure ("check failed: " ^ Yojson.Safe.to_string j)
       | Ok ck ->
-          assert_equal ~printer:string_of_int 6 ck.ck_schema_version;
+          assert_equal ~printer:string_of_int 7 ck.ck_schema_version;
           assert_equal ~printer:Fun.id "ok" ck.ck_integrity;
           assert_equal ~printer:Fun.id "ok" ck.ck_foreign_keys)
 
@@ -287,7 +287,7 @@ let case_cli_info_check_config_and_usage_errors _ =
       assert_equal ~printer:string_of_int 0 rc;
       let j = Yojson.Safe.from_string out in
       assert_bool "ok true" Yojson.Safe.Util.(j |> member "ok" |> to_bool);
-      assert_equal ~printer:string_of_int 6 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
+      assert_equal ~printer:string_of_int 7 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
       assert_equal ~printer:Fun.id "wal" Yojson.Safe.Util.(j |> member "journal_mode" |> to_string);
       let rc_t, out_t = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "info"; "--format"; "table" ]) in
       assert_equal ~printer:string_of_int 0 rc_t;
@@ -412,7 +412,7 @@ let case_v2_to_v3_migration_preserves_data_and_adds_v3_tables _ =
              VALUES (?, 'q-keep', NULL, 'default', 'active', '[]', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z');"
             [ Sqlite3.Data.INT (Int64.of_int rid) ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 6 info.schema_version;
+      assert_equal ~printer:string_of_int 7 info.schema_version;
       assert_equal ~printer:string_of_int 1 info.repos_count;
       assert_equal ~printer:string_of_int 1 info.counts.quests;
       Db.with_db ~path:p (fun db ->
@@ -452,7 +452,7 @@ let case_v3_to_v4_migration_preserves_data_and_adds_red_ink_events _ =
              VALUES (?, 'keep-map', 'active', 'map/keep-map', 1, '2026-12-06T00:00:00Z');"
             [ Sqlite3.Data.INT (Int64.of_int rid) ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 6 info.schema_version;
+      assert_equal ~printer:string_of_int 7 info.schema_version;
       assert_equal ~printer:string_of_int 1 info.repos_count;
       Db.with_db ~path:p (fun db ->
           assert_equal ~printer:string_of_int 1
@@ -497,7 +497,7 @@ let case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks _ =
              VALUES (?, 'quest', 'q-keep', 1, 'start', 'shape', '2026-12-12T00:00:00Z');"
             [ Sqlite3.Data.INT (Int64.of_int rid) ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 6 info.schema_version;
+      assert_equal ~printer:string_of_int 7 info.schema_version;
       assert_equal ~printer:string_of_int 1 info.repos_count;
       Db.with_db ~path:p (fun db ->
           assert_equal ~printer:string_of_int 1
@@ -551,7 +551,7 @@ let case_v5_to_v6_migration_and_release_acks_claim_rollback _ =
               Sqlite3.Data.TEXT "2026-12-18T00:00:00Z";
             ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 6 info.schema_version;
+      assert_equal ~printer:string_of_int 7 info.schema_version;
       Db.with_db ~path:p (fun db ->
           let rid = Db.query_int db "SELECT repo_id FROM repos WHERE name = 'bp3';" [] in
           let rec1 = {
@@ -599,6 +599,30 @@ let case_v5_to_v6_migration_and_release_acks_claim_rollback _ =
               [ Sqlite3.Data.INT (Int64.of_int row_id2) ] in
           assert_equal ~printer:Fun.id "human" approver;
           assert_equal ~printer:Fun.id "agent" exec_dec))
+
+let case_v6_to_v7_migration_adds_tickets_auto_land_default_zero _ =
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "legacy-v6.sqlite" in
+      let raw = Sqlite3.db_open p in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close raw))
+        (fun () ->
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_base_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v3_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v4_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v5_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v6_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw "PRAGMA user_version = 6;");
+          Db.exec_params raw
+            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, created_at) \
+             VALUES ('bp3', 'bp3', 'bug', 'legacy ticket', '', 'open', '2026-12-28T00:00:00Z');"
+            []);
+      let info = Db.info ~path:p () in
+      assert_equal ~printer:string_of_int 7 info.schema_version;
+      Db.with_db ~path:p (fun db ->
+          let al = Db.query_int db "SELECT auto_land FROM tickets WHERE title = 'legacy ticket';" [] in
+          assert_equal ~printer:string_of_int 0 al))
 
 let case_self_mode_schema_migration_guard _ =
   let shared = "/Users/example/.local/share/bp3/bp3.sqlite" in
@@ -698,7 +722,7 @@ let case_self_mode_schema_migration_guard _ =
           Db.migrate_with ~db_path:p ~default_path:p ~bp3_db_env:None
             ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
             ~allow_migrate:true ~ephemeral_check:(fun _ -> false) raw;
-          assert_equal ~printer:string_of_int 6 (Db.query_int raw "PRAGMA user_version;" [])))
+          assert_equal ~printer:string_of_int 7 (Db.query_int raw "PRAGMA user_version;" [])))
 
 let case_with_db_readonly_absent_and_existing _ =
   with_temp_dir (fun d ->
@@ -718,7 +742,7 @@ let case_with_db_readonly_absent_and_existing _ =
           let got_ver =
             Db.with_db_readonly ~path:existing (fun db ->
                 Db.query_int db "PRAGMA user_version;" []) in
-          assert_equal (Some 6) got_ver))
+          assert_equal (Some 7) got_ver))
 
 let case_format_utc_iso_and_epoch_int_of_iso_or_date _ =
   let expected_utc = 1797073200 in (* 2026-12-12T11:00:00Z *)
@@ -865,6 +889,8 @@ let () =
             >:: case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks;
             "case_v5_to_v6_migration_and_release_acks_claim_rollback"
             >:: case_v5_to_v6_migration_and_release_acks_claim_rollback;
+            "case_v6_to_v7_migration_adds_tickets_auto_land_default_zero"
+            >:: case_v6_to_v7_migration_adds_tickets_auto_land_default_zero;
             "case_self_mode_schema_migration_guard" >:: case_self_mode_schema_migration_guard;
             "case_forward_schema_version_refuses_with_db_error"
             >:: case_forward_schema_version_refuses_with_db_error;

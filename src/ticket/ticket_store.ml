@@ -15,6 +15,7 @@ type ticket = {
   resolved_at : string option;
   resolution_reason : string option;
   created_at : string;
+  auto_land : bool;
 }
 
 let valid_kind = function
@@ -54,6 +55,7 @@ let ticket_json (t : ticket) =
       ("resolved_at", opt_json t.resolved_at);
       ("resolution_reason", opt_json t.resolution_reason);
       ("created_at", Db.json_str t.created_at);
+      ("auto_land", `Bool t.auto_land);
     ]
 
 let ticket_not_found id =
@@ -76,7 +78,7 @@ let illegal_edge ~id ~status ~verb =
     1
 
 let select_cols =
-  "id, from_repo, to_repo, kind, title, body, status, claimed_by, claimed_at, resolved_at, resolution_reason, created_at"
+  "id, from_repo, to_repo, kind, title, body, status, claimed_by, claimed_at, resolved_at, resolution_reason, created_at, auto_land"
 
 let row_to_ticket row =
   {
@@ -92,6 +94,7 @@ let row_to_ticket row =
     resolved_at = Db.data_to_str_opt row.(9);
     resolution_reason = Db.data_to_str_opt row.(10);
     created_at = Db.data_to_str row.(11);
+    auto_land = Db.data_to_int row.(12) <> 0;
   }
 
 let get_in db id =
@@ -108,7 +111,7 @@ let get_exn_in db id =
   | Some t -> t
   | None -> ticket_not_found id
 
-let add ?db_path ~to_repo ?from_repo ?(kind = "note") ~title ?(body = "") () =
+let add ?db_path ~to_repo ?from_repo ?(kind = "note") ~title ?(body = "") ?(auto_land = false) () =
   if String.trim to_repo = "" then Db.usage "--to is required and cannot be empty";
   if not (valid_kind kind) then
     Db.usage ("--kind must be bug, feature, or note: " ^ kind);
@@ -148,8 +151,8 @@ let add ?db_path ~to_repo ?from_repo ?(kind = "note") ~title ?(body = "") () =
                         | Error _ -> "unknown")))
           in
           Db.exec_params db
-            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, created_at) \
-             VALUES (?, ?, ?, ?, ?, 'open', ?);"
+            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, created_at, auto_land) \
+             VALUES (?, ?, ?, ?, ?, 'open', ?, ?);"
             [
               Sqlite3.Data.TEXT from_val;
               Sqlite3.Data.TEXT to_repo;
@@ -157,6 +160,7 @@ let add ?db_path ~to_repo ?from_repo ?(kind = "note") ~title ?(body = "") () =
               Sqlite3.Data.TEXT title;
               Sqlite3.Data.TEXT body;
               Sqlite3.Data.TEXT ts;
+              Sqlite3.Data.INT (if auto_land then 1L else 0L);
             ];
           let tid = Int64.to_int (Sqlite3.last_insert_rowid db) in
           get_exn_in db tid))
@@ -262,6 +266,23 @@ let mark_done ?db_path ~id ~reason () =
 
 let dismiss ?db_path ~id ~reason () =
   resolve ~new_status:"dismissed" ~verb:"dismiss" ?db_path ~id ~reason ()
+
+let set_auto_land ?db_path ~id ~enabled () =
+  if id < 1 then Db.usage ("ticket id must be a positive integer: " ^ string_of_int id);
+  Db.with_db ?path:db_path (fun db ->
+      Db.with_tx_immediate db (fun db ->
+          let t = get_exn_in db id in
+          if t.status = "done" || t.status = "dismissed" then
+            illegal_edge ~id ~status:t.status ~verb:"auto-land";
+          Db.exec_params db
+            "UPDATE tickets SET auto_land = ? WHERE id = ?;"
+            [
+              Sqlite3.Data.INT (if enabled then 1L else 0L);
+              Sqlite3.Data.INT (Int64.of_int id);
+            ];
+          if Sqlite3.changes db <> 1 then
+            Db.db_error (Printf.sprintf "auto-land did not update ticket %d" id);
+          get_exn_in db id))
 
 type auto_close_result = {
   ac_closed : int list;
