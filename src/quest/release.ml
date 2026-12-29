@@ -480,7 +480,22 @@ type ack_proof = {
   ap_turn_ts : string;
 }
 
-type release_auth = Manual_human | Chat_ack of ack_proof
+type auto_land_mode = Quest_mode | Commit_mode | Map_mode
+
+type auto_land_check = {
+  al_eligible : bool;
+  al_reasons : string list;
+}
+
+type auto_land_proof = {
+  al_policy_commit : string;
+  al_ticket_id : int option;
+}
+
+type release_auth =
+  | Manual_human
+  | Chat_ack of ack_proof
+  | Auto_land of auto_land_proof
 
 let preview_scope_to_json (s : preview_scope) =
   `Assoc ([
@@ -721,18 +736,6 @@ let verify_release_consent_turn ~target_id ~tag ~preview_digest
             else Error "missing_release_consent"
 
 (* ---------- Up-front auto-land eligibility & tag trailers (#174) ---------- *)
-
-type auto_land_mode = Quest_mode | Commit_mode | Map_mode
-
-type auto_land_check = {
-  al_eligible : bool;
-  al_reasons : string list;
-}
-
-type auto_land_proof = {
-  al_policy_commit : string;
-  al_ticket_id : int option;
-}
 
 let parse_quest_auto_land raw =
   try

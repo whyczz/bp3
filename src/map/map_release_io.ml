@@ -456,9 +456,13 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
           ~computed_digest:preview_digest ~source_commit_ts in
 
     let* (strategy, drift, base_tree, parents, verified_merged) =
+      let verify_mode =
+        if reviewed <> None then Release_io.Drift_gate
+        else if opts.skip_verify then Release_io.Skip
+        else Release_io.Drift_gate in
       Release_io.prepare_merge_and_verify ~quest:None ~target ~source_label:map_branch
         ~source_tip ~target_tip ~ff_only:(opts.ff_only || reviewed <> None) ~dry_run:opts.dry_run
-        ~skip_verify:(if reviewed <> None then false else opts.skip_verify) ~attempt ~progress in
+        ~verify_mode ~attempt ~progress in
 
     let commits = Release_io.commits_since prev_tag source_tip in
     let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
