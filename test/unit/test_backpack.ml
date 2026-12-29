@@ -600,10 +600,11 @@ let gen_cfg =
   let* execution_graders = gen_execution_graders in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
+  let* release_auto_land = option bool in
   return { Backpack.version = 1; repo; lifecycle; lifecycle_note;
            domains; tool; uses_tools; provides; requires; deployment;
            planning_passes; execution_gate; execution_graders;
-           warden_grade_wall_s; release_target }
+           warden_grade_wall_s; release_target; release_auto_land }
 
 let law_render_parse_roundtrip_and_line_cap =
   QCheck2.Test.make ~count:300 ~name:"law_render_parse_roundtrip_and_line_cap"
@@ -642,9 +643,35 @@ let case_alpha_move_fast_posture_and_unchanged_beta_prod _ =
     "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
     (Backpack.lifecycle_posture Backpack.Prod)
 
+let case_release_auto_land_parse_render_and_refusals _ =
+  let cfg_off =
+    expect_ok
+      (Backpack.parse
+         {|{"version":1,"repo":"bp3","lifecycle":"alpha","release":{"target":"master","auto_land":false}}|}) in
+  assert_equal (Some "master") cfg_off.release_target;
+  assert_equal (Some false) cfg_off.release_auto_land;
+  assert_equal (`Bool false) Yojson.Safe.Util.(Backpack.to_json cfg_off |> member "release" |> member "auto_land");
+  let rt = expect_ok (Backpack.parse (Backpack.render cfg_off)) in
+  assert_equal (Some false) rt.release_auto_land;
+  let cfg_only_flag =
+    expect_ok
+      (Backpack.parse
+         {|{"version":1,"repo":"bp3","lifecycle":"beta","release":{"auto_land":true}}|}) in
+  assert_equal None cfg_only_flag.release_target;
+  assert_equal (Some true) cfg_only_flag.release_auto_land;
+  assert_equal (Some true) (expect_ok (Backpack.parse (Backpack.render cfg_only_flag))).release_auto_land;
+  let cfg_default =
+    expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha"}|}) in
+  assert_equal None cfg_default.release_auto_land;
+  assert_equal `Null Yojson.Safe.Util.(Backpack.to_json cfg_default |> member "release" |> member "auto_land");
+  (match Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","release":{"auto_land":"yes"}}|} with
+   | Error msg -> assert_bool ("expected boolean error: " ^ msg) (Util.contains_sub msg "release.auto_land must be a boolean")
+   | Ok _ -> assert_failure "non-boolean release.auto_land should fail")
+
 let () =
   run_test_tt_main
     ("backpack" >::: [
+       "case_release_auto_land_parse_render_and_refusals" >:: case_release_auto_land_parse_render_and_refusals;
        "case_minimal_manifest" >:: case_minimal_manifest;
        "case_alpha_move_fast_posture_and_unchanged_beta_prod" >:: case_alpha_move_fast_posture_and_unchanged_beta_prod;
        "case_execution_graders_overrides_and_refusals" >:: case_execution_graders_overrides_and_refusals;

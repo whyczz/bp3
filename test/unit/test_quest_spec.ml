@@ -624,6 +624,27 @@ let case_closes_tickets_validation_and_diff_guard _ =
   assert_invalid "duplicate ticket" (mk "[69, 70, 69]") "duplicate";
   assert_invalid "non-array closes_tickets" (mk "69") "must be an array"
 
+let case_auto_land_validation_and_diff_guard _ =
+  let base = Result.get_ok (Quest_spec.parse_string sample_valid) in
+  assert_equal false base.auto_land;
+  let with_al = {|{
+    "version": 1, "quest": "q-al", "title": "AL", "tldr": "t", "bump": "minor",
+    "auto_land": true,
+    "chapters": {"nodes": [{"id": "n1", "title": "N1", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}]}
+  }|} in
+  let spec = Result.get_ok (Quest_spec.parse_string with_al) in
+  assert_equal true spec.auto_land;
+  let landed = Result.get_ok (Quest_spec.rewrite_quest_status_json ~new_status:"landed" with_al) in
+  assert_equal true (Result.get_ok (Quest_spec.parse_string landed)).auto_land;
+  let flipped = Str.global_replace (Str.regexp_string "true") "false" with_al in
+  let st _ = Some "todo" in
+  assert_equal (Error [ "docs/quests/q-al/quest.json" ])
+    (Quest_spec.json_diff_violations ~quest:"q-al" ~self_node:"n2" ~node_state_of:st
+       ~before_json:(Some with_al) ~after_json:(Some flipped));
+  assert_invalid "non-bool auto_land"
+    {|{"version":1,"quest":"q-bad","title":"X","tldr":"t","bump":"patch","auto_land":"yes","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    "auto_land must be a boolean"
+
 let case_sha256 _ =
   (* Fixed hashlib vectors, including the one- and two-block padding boundary. *)
   [ "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -831,6 +852,7 @@ let () =
        "case_sha256" >:: case_sha256;
        "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
        "case_closes_tickets_validation_and_diff_guard" >:: case_closes_tickets_validation_and_diff_guard;
+       "case_auto_land_validation_and_diff_guard" >:: case_auto_land_validation_and_diff_guard;
        "case_parse_valid_spec_and_render_acceptance" >:: case_parse_valid_spec_and_render_acceptance;
        "case_parse_rejects_malformed_and_invalid_specs" >:: case_parse_rejects_malformed_and_invalid_specs;
        "case_topo_sort_handles_exp_prefixed_ids" >:: case_topo_sort_handles_exp_prefixed_ids;
