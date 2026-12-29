@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "quest": "2026-12-29-suite-jobs-and-receipt-alias",
+  "date": "2026-12-29",
+  "human_feedback": "Owner paused 2026-12-29-bring-yap-home to fix Ticket #175 first (restoring BP3_SUITE_JOBS and aliasing 'opam exec -- <gate>' in Grade_evidence) so busy-host grading does not flake or run make check-full twice per node.",
+  "warden_summary": {
+    "counts": {
+      "by_layer": {
+        "git": 3,
+        "session": 1
+      },
+      "by_rule": {
+        "context_bloat": 1,
+        "coverage_gap": 2,
+        "multi_active_quest": 1
+      },
+      "total": 4
+    },
+    "grade_rule_ids": {
+      "broken-gate": 1,
+      "gate.check-full": 1
+    },
+    "audited_findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "FP",
+        "note": "Intentional pause of 2026-12-29-bring-yap-home at owner request to land Ticket #175 first."
+      },
+      {
+        "rule_id": "coverage_gap",
+        "classification": "TP",
+        "note": "metrics scrape reported 0/2 grades measured on AGY subagent transcripts despite complete verified evidence[] records in bp3.sqlite."
+      },
+      {
+        "rule_id": "context_bloat",
+        "classification": "TP",
+        "note": "Author session reached 476k tokens (> 400k limit) across bring-yap-home + #175 in one session; recommend /compact before resuming bring-yap-home."
+      }
+    ]
+  },
+  "human_involvement": {
+    "interactions": 0,
+    "summary": "Zero unplanned mid-quest steering after owner requested framing and inducting Ticket #175; Cycle 1 needs_fix on both nodes came solely from transient host load spikes (load avg 27-55) causing pi-ext/pi-e2e Neovim timeouts."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Mark pi-ext and pi-e2e serial=1 in test/suites.tsv so headless Neovim fixtures never overlap under BP3_SUITE_JOBS=2",
+      "evidence_ref": "ledger:node-jobs-1-honor-suite-jobs-env:c1:grade",
+      "target": "test/suites.tsv",
+      "rationale": "pi-ext and pi-e2e both spawn headless Neovim in extensions/bp3/test/review.test.ts:497 with a ~3.3s timeout and currently run simultaneously at the tail of run-suites even under BP3_SUITE_JOBS=2.",
+      "disposition": "deferred_owner"
+    },
+    {
+      "rank": 2,
+      "title": "Fix AGY subagent transcript join in bp3 q metrics scrape to close coverage_gap false negatives when verified evidence[] exists",
+      "evidence_ref": "warden:coverage_gap",
+      "target": "src/quest/metrics.ml",
+      "rationale": "Both nodes had verified correctness + craft evidence[] packets with child_ids, yet metrics scrape recorded 0/2 grades measured.",
+      "disposition": "deferred_owner"
+    },
+    {
+      "rank": 3,
+      "title": "Compact session before resuming 2026-12-29-bring-yap-home",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/89dc3869-afb4-4925-ae7c-6209340e7ff8/.system_generated/logs/transcript.jsonl#step:387",
+      "target": "workflow",
+      "rationale": "Session crossed 476k tokens during receipt.1 c2.",
+      "disposition": "deferred_owner"
+    }
+  ]
+}
