@@ -15,6 +15,21 @@ let fail fmt = Printf.ksprintf (fun s -> raise (Table_error s)) fmt
 
 let all_digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s
 
+let positive_int s =
+  match int_of_string_opt s with
+  | Some n when all_digits s && n > 0 -> Some n
+  | _ -> None
+
+let resolve_jobs ~flag ~env ~default =
+  let parse source raw =
+    match positive_int raw with
+    | Some n -> Ok n
+    | None -> Error (source ^ " must be a positive integer") in
+  match flag, env with
+  | Some v, _ -> parse "--jobs" v
+  | None, Some v -> parse "BP3_SUITE_JOBS" v
+  | None, None -> Ok (max 1 default)
+
 (* The tiers, fastest first: unit runs in `make check`, fixture and slow
    join it in `make check-full` (test-pyramid tier.2). *)
 let tiers = [ "unit"; "fixture"; "slow" ]
@@ -34,9 +49,9 @@ let parse_row ~where line =
           || c = '-' || c = '_' || c = '.') name in
       if not name_ok then fail "%s: suite name must be letters, digits, '-', '_' or '.', not starting with '.': %s" where name;
       if not (List.mem tier tiers) then fail "%s: tier must be unit, fixture or slow: %s" where tier;
-      let budget_s = match int_of_string_opt budget with
-        | Some b when all_digits budget && b > 0 -> b
-        | _ -> fail "%s: budget_s must be a positive integer: %s" where budget in
+      let budget_s = match positive_int budget with
+        | Some b -> b
+        | None -> fail "%s: budget_s must be a positive integer: %s" where budget in
       let serial = match serial with
         | "0" -> false | "1" -> true
         | s -> fail "%s: serial must be 0 or 1: %s" where s in

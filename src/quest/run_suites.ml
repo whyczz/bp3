@@ -30,7 +30,7 @@ Usage:
   scripts/run-suites [--tier unit,fixture,slow] [--only a,b] [--table f]
                      [--jobs n] [--list] [--report]
 --jobs n sets the maximum concurrent suites (positive decimal integer;
-defaults to the host's recommended parallelism).
+defaults to BP3_SUITE_JOBS when set, else the host's recommended parallelism).
 --list prints the selected names in table order and runs nothing.
 --report adds an actual-vs-budget table after the run.
 Exit 0 when every selected suite passed, 1 when any failed, 2 on a
@@ -92,12 +92,11 @@ let () =
   List.iter (fun t -> if not (Suites.valid_tier t) then usage ("unknown tier: " ^ t ^ " (unit, fixture or slow)")) tier_list;
   if !only = Some "" then usage "--only needs a value";
   if not (Sys.file_exists !table) then usage ("no suite table: " ^ !table);
-  let parse_jobs v = match int_of_string_opt v with
-    | Some n when n > 0 && Suites.all_digits v -> n
-    | _ -> usage "--jobs must be a positive integer" in
-  let jobs = match !jobs with
-    | Some v -> parse_jobs v
-    | None -> max 1 (Domain.recommended_domain_count ()) in
+  let jobs =
+    match Suites.resolve_jobs ~flag:!jobs ~env:(Sys.getenv_opt "BP3_SUITE_JOBS")
+            ~default:(Domain.recommended_domain_count ()) with
+    | Ok n -> n
+    | Error msg -> usage msg in
   let sel =
     try
       let rows = Suites.parse_table ~file:!table (read_file !table) in
