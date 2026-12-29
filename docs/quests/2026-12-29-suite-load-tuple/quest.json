@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "quest": "2026-12-29-suite-load-tuple",
+  "status": "proposed",
+  "date": "2026-12-29",
+  "title": "Return (time, cpu_load) tuple from run-suites and scale hang-guard budgets under contention",
+  "tldr": "Pair every run-suites duration with host CPU load as a (time, load) tuple, scale hang-guard budgets monotonically under CPU contention, and keep Quest_map_io gate verification compatible.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "On a contended laptop (host load 40-220 across 10 logical cores), scripts/run-suites reports wall-clock durations without host CPU load context and unconditionally kills suites crossing static suites.tsv budgets (e.g. map at 58.7s/60s under load 59), causing false-negative gate failures during ./scripts/receipt.",
+      "goal": "Return (time, cpu_load) as an explicit tuple across run-suites outputs (per-suite, --report, summary_ok/summary_fail, and ./scripts/receipt), scale hang-guard budgets monotonically when host load exceeds logical CPU count (capped at 10x so true hangs still die), right-size map's 60s budget to 120s (matching the 120s fixture tier), and keep Quest_map_io.gate_output compatible with both legacy and tuple summaries.",
+      "demo": [
+        "Run ./scripts/run-suites --only leak,envprobe --report on a fixture table and observe (Xs, load L/Cc) tuples on every suite line, --report row, and summary_ok line.",
+        "Run opam exec -- dune exec test/unit/test_suites.exe to prove strict decimal parse_loadavg (macOS sysctl + Linux /proc/loadavg + malformed/negative/hex/underscore rejection), monotonic contention-scaled effective_budget_s (quiet 1x, contended ceil(load/cpus), capped 10x, cpus clamped >= 1), and tuple formatting.",
+        "Run opam exec -- dune exec test/unit/test_map.exe to prove Quest_map_io.gate_output accepts both legacy wall Xs (serial sum Ys) and new wall (Xs, load L/Cc) (serial sum Ys) summaries while rejecting forged/malformed lines.",
+        "Run bash test/run-suites.sh to prove --strict-budget keeps the synthetic 2s/3s hang-guard kill probes deterministic under host contention and all black-box assertions pass."
+      ],
+      "success_picture": [
+        "Every run-suites per-suite line, --report row, and summary line (and therefore ./scripts/receipt line 2) returns a (time, load) tuple showing duration paired with host 1-minute load and logical CPU count without duplicating duration on --report rows.",
+        "Under CPU contention (load1 > cpus), hang-guard budgets scale monotonically via per-suite latched peak_load1 by min(10, ceil(load1 / cpus)) and display (budget Bs -> Es) when scaled, while quiet hosts (load1 <= cpus) keep exact static budgets.",
+        "Quest_map_io.gate_output accepts both legacy and tuple summary_ok lines using its existing decimal validator (with unit tests in test/unit/test_map.ml), and map's base budget in test/suites.tsv is right-sized from 60s to 120s.",
+        "Zero new languages, opam libraries, or C stubs; test/run-suites.sh passes deterministically even on a busy laptop via --strict-budget on its synthetic 2s/3s kill-speed probes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Exit Pass (red-chair, simplifier) inspected src/quest/suites.ml, src/quest/run_suites.ml, src/map/quest_map_io.ml, test/suites.tsv, test/run-suites.sh, test/unit/test_suites.ml, test/unit/test_map.ml, scripts/receipt, and context.json. Key catches: (1) Quest_map_io.gate_output at src/map/quest_map_io.ml:1787 splits summary_ok on spaces and matches exact 8-word legacy shape, so gate_output compatibility must land before summary_ok changes; (2) test/run-suites.sh Probe 2 (:53-55) and Probe 2a' (:67-72) test 2s/3s synthetic hang kills, so both need --strict-budget on busy hosts; (3) test/run-suites.sh:98-100 anchors rc=130$ at EOL; (4) macOS sysctl lives at /usr/sbin/sysctl and must be reaped via Unix.close_process_in inside Fun.protect; (5) float_of_string_opt alone accepts -0.0, +1.0, hex floats, and underscores, so parse_loadavg and gate_output must validate strict non-negative decimals; (6) do not overload serial=1 on pi-ext/pi-e2e.",
+        "files_read": [
+          "src/quest/suites.ml",
+          "src/quest/run_suites.ml",
+          "src/map/quest_map_io.ml",
+          "src/quest/grade_evidence.ml",
+          "scripts/receipt",
+          "test/suites.tsv",
+          "test/run-suites.sh",
+          "test/unit/test_suites.ml",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://mesonbuild.com",
+            "takeaway": "Separate nominal per-test base budgets from contention scaling multipliers so busy hosts stretch deadlines uniformly without breaking quiet-host hang detection."
+          },
+          {
+            "source": "https://www.brendangregg.com",
+            "takeaway": "Normalize load average by logical core count (load1 / cpus) because raw load averages are meaningless without core count context."
+          },
+          {
+            "source": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification",
+            "takeaway": "Flaky hang-guard false failures erode agentic verification signal; deterministic contention tolerance protects gate trust."
+          }
+        ],
+        "constraints_challenged": [
+          "Static 6x quiet-host budgets in test/suites.tsv:11-15 fail on shared laptops when external load hits 50-220 (map measured 58.7s/60s at load 59); pairing (time, load/cpus) tuples with capped monotonic contention scaling preserves hang guards while ending false contention kills.",
+          "Do not overload serial=1 on pi-ext/pi-e2e for CPU throttling since test/suites.tsv:16 reserves serial=1 for real-repo-tree writers."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Update Quest_map_io.gate_output to accept both legacy and (time, load/cpus) tuple run-suites summary_ok lines using its existing decimal validator, with unit tests in test/unit/test_map.ml.",
+        "Right-size map's budget_s from 60 to 120 in test/suites.tsv (matching the 120s fixture tier, which measured 62.1s alongside map's 58.7s under the same load).",
+        "Add pure strict-decimal loadavg parsing, (time, load/cpus) tuple formatting, and capped monotonic contention budget scaling in src/quest/suites.ml.",
+        "Sample host 1-minute load average in src/quest/run_suites.ml (Linux /proc/loadavg or macOS /usr/sbin/sysctl -n vm.loadavg with Unix.close_process_in in Fun.protect, rate-limited >= 1s, explicit exception matching, fallback to None), latch monotonic peak load per running suite and run-wide run_peak_load1 for summary lines, add --strict-budget flag, and emit (time, load/cpus) tuples in result_line, report_lines, summary_ok, and summary_fail.",
+        "Update test/unit/test_suites.ml and test/run-suites.sh with positive, negative, boundary, and property tests."
+      ],
+      "out": [
+        "No new languages, opam packages, or C FFI stubs (context.json#chapters.rules unchanged).",
+        "No changes to pi-ext/pi-e2e serial flags, test/pi-e2e.sh, or Quest_map_io.help_map (which already states 'timing suffix allowed').",
+        "No changes to scripts/receipt or Grade_evidence (Observations.receipt_result already accepts any non-empty summary after check-full: rc=0)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "scripts/run-suites [--tier ...] [--only ...] [--table f] [--jobs n] [--strict-budget] [--list] [--report]",
+        "--strict-budget disables CPU-contention budget scaling and enforces raw suites.tsv budget_s (used by synthetic fast-kill probes).",
+        "Host 1-minute load average read from /proc/loadavg (Linux) or /usr/sbin/sysctl -n vm.loadavg (macOS), paired with Domain.recommended_domain_count () (>= 1)."
+      ],
+      "outputs": [
+        "Tuple format: (<secs>s, load <load1>/<cpus>c) when load1 is readable (1 decimal place, e.g. (58.7s, load 59.1/10c)), or (<secs>s, load -/<cpus>c) when unreadable.",
+        "result_line: '  ok   <name>  (<secs>s, load <l>/<c>c)  (budget <B>s)' (or '(budget <B>s -> <E>s)' when scaled, followed by '  rc=<n>' or '  budget exceeded, group killed' so rc=<n>$ stays EOL-anchored).",
+        "report_lines: '  <pct>%  <name>  (<secs>s, load <l>/<c>c)  budget <B>s' (duration appears once, no duplication).",
+        "summary_ok: 'run-suites: ok <N>/<N>  wall (<secs>s, load <l>/<c>c)  (serial sum <secs>s)' using monotonic run_peak_load1.",
+        "summary_fail: 'run-suites: FAIL <F>/<N>: <names>  wall (<secs>s, load <l>/<c>c)' using monotonic run_peak_load1."
+      ],
+      "error_codes": [
+        "Unchanged run-suites exit codes: 0 all passed, 1 any failed/over budget, 2 usage/table error, 128+N signal.",
+        "Unreadable host load never fails the runner; degrades explicitly to load1 = None (scale 1x, rendered as load -/<c>c)."
+      ]
+    },
+    "design": {
+      "summary": "Pure strict-decimal load parsing, tuple formatting, and capped monotonic contention scaling in Suites (src/quest/suites.ml); thin rate-limited load sampling with monotonic per-suite and run-wide peak-load latching in src/quest/run_suites.ml; backward-compatible summary_ok validation in src/map/quest_map_io.ml.",
+      "data_models": [
+        "Suites.load_sample = { load1 : float option; cpus : int } (cpus clamped via max 1 inside pure functions).",
+        "Suites.max_budget_scale = 10 (caps contention multiplier so infinite loops still get killed).",
+        "run_suites.ml tracks run_peak_load1 : float option (monotonic max across the whole run for summary_ok/summary_fail) and per-suite peak_load1 : float option on each running record."
+      ],
+      "state_machine": [
+        "Runner initializes cpus = max 1 (Domain.recommended_domain_count ()), initial cur_load1 = sample_load1 (), run_peak_load1 = cur_load1, and last_load_ms.",
+        "max_load prev next retains Some p when next is None, and returns Some (Float.max p n) when both are Some, guaranteeing monotonic non-decreasing peak load.",
+        "On each poll tick, if now - last_load_ms >= 1000, refresh cur_load1 via sample_load1 (); update run_peak_load1 and each running suite's peak_load1 via max_load.",
+        "Effective budget for a running suite: if strict_budget then r.budget_s else Suites.effective_budget_s ~budget_s:r.budget_s { load1 = x.peak_load1; cpus }.",
+        "Suites.over_budget ~now_ms ~start_ms ~budget_s:eff stays strictly monotonic because peak_load1 only increases and eff is bounded by 10 * r.budget_s.",
+        "On suite finish, emit Suites.result_line ~strict_budget r ~took_ms ~load:{ load1 = x.peak_load1; cpus } outcome (deriving eff inside Suites so displayed budget never contradicts load_sample); at run end emit summary_ok/summary_fail with { load1 = !run_peak_load1; cpus }."
+      ],
+      "functions": [
+        "Suites.parse_loadavg : string -> float option — pure strict non-negative decimal parser handling Linux '1.23 0.45 ...' and macOS '{ 109.77 60.14 57.70 }'; rejects negative ('-0.0'), signed ('+1.0'), hex ('0x1.0p2'), underscores ('1_0.0'), NaN, inf, empty, non-numeric.",
+        "Suites.max_load : float option -> float option -> float option — retains Some peak when new sample is None.",
+        "Suites.effective_budget_s : budget_s:int -> load_sample -> int — clamps cpus >= 1; returns budget_s when load1 is None or <= float cpus; else budget_s * min 10 (ceil (load1 / float cpus)).",
+        "Suites.format_tuple : took_ms:int -> load_sample -> string — clamps cpus >= 1; formats '(<secs>s, load <1dec>/<cpus>c)' or '(<secs>s, load -/<cpus>c)'.",
+        "Suites.result_line : ?strict_budget:bool -> row -> took_ms:int -> load:load_sample -> outcome -> string — derives eff via effective_budget_s when not strict_budget.",
+        "Suites.report_lines : (row * int * load_sample) list -> string list — prints '<pct>%  <name>  (<secs>s, load <l>/<c>c)  budget <B>s'.",
+        "Suites.summary_ok / summary_fail — accept ~load:load_sample (run_peak_load1).",
+        "Quest_map_io.gate_output : string -> string -> bool — validates legacy 'wall Xs (serial sum Ys)' and new 'wall (Xs, load L/Cc) (serial sum Ys)' using its existing decimal helper (L = <digits>.<digit> or '-', C = positive decimal integer)."
+      ],
+      "layout": [
+        "src/map/quest_map_io.ml + test/unit/test_map.ml + test/suites.tsv (Node 1: gate.1).",
+        "src/quest/suites.ml + src/quest/run_suites.ml + test/unit/test_suites.ml + test/run-suites.sh (Node 2: load.1)."
+      ],
+      "names": [
+        "load_sample, parse_loadavg, max_load, effective_budget_s, format_tuple, --strict-budget."
+      ],
+      "concepts": [
+        "Tuple (time, cpu_load) makes every suite duration interpretable without external context.",
+        "Monotonic peak-load latching ensures effective_budget_s never drops mid-run, preserving over_budget monotonicity.",
+        "Capped 10x contention scaling separates slowness under CPU contention from true infinite hangs."
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Quest_map_io.gate_output rejects new summary_ok format during bp3 map wave-pass.",
+          "mitigation": "Land gate.1 first updating gate_output for both legacy and tuple formats, with unit tests in test/unit/test_map.ml."
+        },
+        {
+          "scenario": "test/run-suites.sh synthetic 2s/3s budget-kill probes (Probe 2 and Probe 2a') exceed time assertions when run on a busy laptop.",
+          "mitigation": "Pass --strict-budget on Probe 2 and Probe 2a' in test/run-suites.sh so hang-guard enforcement stays deterministic at any host load, while keeping Probe 2b scaled."
+        },
+        {
+          "scenario": "Sampling sysctl on every 100ms tick spawns 10 forks/sec or leaks zombie processes or fails when /usr/sbin is absent from PATH.",
+          "mitigation": "Rate-limit load sampling to >= 1000ms intervals; read /proc/loadavg directly on Linux; on macOS prefer /usr/sbin/sysctl (fallback sysctl) and close via Unix.close_process_in inside Fun.protect with explicit Sys_error | Unix.Unix_error | End_of_file matching."
+        },
+        {
+          "scenario": "Load average drops mid-suite or transient sample returns None, shrinking effective_budget_s.",
+          "mitigation": "Latch monotonic peak_load1 via max_load (retaining Some peak on None) per running suite and run-wide."
+        }
+      ],
+      "diagrams": [
+        {
+          "title": "Load-tuple sampling and monotonic contention budget",
+          "format": "ascii",
+          "lines": [
+            "/proc/loadavg | /usr/sbin/sysctl -n vm.loadavg (>=1s) -> Suites.parse_loadavg -> cur_load1",
+            "per running suite & run-wide: peak = Suites.max_load peak cur_load1",
+            "eff_budget = strict ? budget_s : Suites.effective_budget_s(budget_s, peak, cpus)",
+            "finish -> Suites.result_line ~strict_budget (derives eff internally) -> (took_ms, load/cpus) tuple",
+            "summary_ok (run_peak_load1) -> scripts/receipt + Quest_map_io.gate_output (legacy & tuple accepted)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Disable budgets entirely (--no-budget) or remove hang guards.",
+          "why_rejected": "True infinite loops/deadlocks would hang CI and graders forever; capped contention scaling (max 10x) tolerates heavy load while preserving hang protection."
+        },
+        {
+          "option": "Add a C FFI stub for getloadavg(3).",
+          "why_rejected": "C is not in context.json#chapters.rules.languages; /proc/loadavg + rate-limited /usr/sbin/sysctl -n vm.loadavg keeps zero C dependencies."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Return (time, cpu_load) tuple across run-suites outputs",
+        "before": "run-suites printed wall duration alone without host CPU load context and failed map at 60s under load 59-219.",
+        "after": "Emit (<secs>s, load <load1>/<cpus>c) tuple in result_line, --report (without duplicating duration), summary_ok, and summary_fail (using run_peak_load1), paired with capped monotonic contention budget scaling.",
+        "date": "2026-12-29"
+      },
+      {
+        "topic": "Gate compatibility ordering and map base budget",
+        "before": "Quest_map_io.gate_output strictly matched only the 8-word legacy summary_ok format, and map was budgeted at 60s despite matching the 120s fixture tier (58.7s vs 62.1s under the same load).",
+        "after": "Land gate.1 before load.1 so Quest_map_io.gate_output accepts both legacy and tuple summary_ok lines on every commit (using its existing decimal helper), and right-size map from 60s to 120s in gate.1 so gate.1's own make check-full gate passes under contention before load.1 lands.",
+        "date": "2026-12-29"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry.gate-compat",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Quest_map_io.gate_output splits summary_ok on spaces and rejects any token change.",
+          "evidence": "src/map/quest_map_io.ml:1787",
+          "disposition": "settled",
+          "resolution": "Land gate.1 first updating gate_output for both legacy and tuple formats using its existing decimal helper, with unit tests in test/unit/test_map.ml."
+        },
+        {
+          "id": "entry.strict-budget-probe",
+          "rule_id": "codebase-spirit.self-hosting-probe",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "test/run-suites.sh Probe 2 (:53-55) and Probe 2a' (:67-72) assert synthetic 2s/3s hang kills, which fail/stall under contention if scaled.",
+          "evidence": "test/run-suites.sh:53-55,67-72",
+          "disposition": "settled",
+          "resolution": "Add --strict-budget and pass it on Probe 2 and Probe 2a' in test/run-suites.sh while keeping Probe 2b scaled."
+        },
+        {
+          "id": "entry.serial-semantics",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Do not overload serial=1 on pi-ext/pi-e2e because test/suites.tsv:16 reserves serial=1 for real-repo-tree writers.",
+          "evidence": "test/suites.tsv:16,63-64",
+          "disposition": "settled",
+          "resolution": "Keep pi-ext/pi-e2e serial=0 untouched; solve contention via map 120s base budget + contention-scaled hang guards."
+        },
+        {
+          "id": "exit.report-dedup-and-result-line",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Duplicating <secs> in report_lines and passing independent ~effective_budget_s to result_line creates redundant/contradictory APIs.",
+          "evidence": "src/quest/suites.ml:101-114",
+          "disposition": "settled",
+          "resolution": "Format report_lines as '<pct>%  <name>  (<secs>s, load <l>/<c>c)  budget <B>s' and derive eff inside Suites.result_line via ?(strict_budget = false)."
+        },
+        {
+          "id": "exit.sysctl-path-and-reap",
+          "rule_id": "red-chair.sysctl-path-and-reap",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "macOS sysctl lives at /usr/sbin/sysctl and must be reaped via Unix.close_process_in to avoid zombie leaks.",
+          "evidence": "src/quest/run_suites.ml",
+          "disposition": "settled",
+          "resolution": "Prefer /usr/sbin/sysctl when present (fallback sysctl) and close via Unix.close_process_in in Fun.protect with explicit Sys_error | Unix.Unix_error | End_of_file."
+        },
+        {
+          "id": "exit.load-latch-and-parse-guards",
+          "rule_id": "red-chair.load-latch-and-parse-guards",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "float_of_string_opt accepts -0.0, +1.0, hex floats, and underscores; cpus <= 0 risks div-by-zero; None must not overwrite peak.",
+          "evidence": "src/quest/suites.ml",
+          "disposition": "settled",
+          "resolution": "Validate strict non-negative decimal in parse_loadavg, clamp cpus >= 1 in effective_budget_s/format_tuple, and retain Some peak on None in max_load."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-gate-1-compat-and-map-budget",
+        "node": "gate.1",
+        "title": "compat-and-map-budget",
+        "tldr": "Accept (time, load) summary_ok in Quest_map_io.gate_output and right-size map budget_s to 120s.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Make Quest_map_io.gate_output accept both legacy and (time, load/cpus) tuple run-suites summary_ok lines with unit tests using its existing decimal helper, and right-size map's tight 60s budget in test/suites.tsv to 120s.",
+        "output": "src/map/quest_map_io.ml, test/unit/test_map.ml, test/suites.tsv",
+        "acceptance": {
+          "objective": "Quest_map_io.gate_output accepts legacy and (time, load/cpus) summary_ok lines and rejects malformed lines; map budget_s is 120s in test/suites.tsv.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_map.exe",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Unit tests in test/unit/test_map.ml verify Quest_map_io.gate_output accepts legacy 'run-suites: ok 46/46  wall 25.0s  (serial sum 40.1s)', minimal 'run-suites: ok 46/46', tuple 'run-suites: ok 46/46  wall (25.0s, load 59.1/10c)  (serial sum 40.1s)', and unreadable-load 'run-suites: ok 46/46  wall (25.0s, load -/10c)  (serial sum 40.1s)', while rejecting negative/NaN/malformed load, bad cpus (0c), mismatched counts, and command echo. test/suites.tsv sets map budget_s to 120.",
+          "trace": [
+            "src/map/quest_map_io.ml",
+            "test/unit/test_map.ml",
+            "test/suites.tsv"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "gate_output command output strings from run-suites legacy and tuple formats."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Update Quest_map_io.gate_output using its existing decimal validator to accept legacy 8-word, minimal 3-word, tuple (Xs, load L/Cc), and tuple (Xs, load -/Cc) lines; add unit tests in test/unit/test_map.ml.",
+              "Update map row in test/suites.tsv from budget_s 60 to 120."
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-load-1-suite-load-tuple-and-scale",
+        "node": "load.1",
+        "title": "suite-load-tuple-and-scale",
+        "tldr": "Emit (time, cpu_load) tuples in run-suites and scale hang-guard budgets monotonically under CPU contention.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-gate-1-compat-and-map-budget"
+        ],
+        "intent": "Add pure strict-decimal loadavg parsing, monotonic peak latching, (time, load/cpus) tuple formatting, and capped contention budget scaling in Suites; sample host load at >=1s intervals in run_suites.ml with --strict-budget opt-out; prove via unit tests and black-box test/run-suites.sh.",
+        "output": "src/quest/suites.ml, src/quest/run_suites.ml, test/unit/test_suites.ml, test/run-suites.sh",
+        "acceptance": {
+          "objective": "run-suites emits (time, load/cpus) tuples on every suite, report, and summary line and scales hang-guard budgets monotonically under CPU contention.",
+          "prove_by": [
+            "opam exec -- dune exec test/unit/test_suites.exe",
+            "bash test/run-suites.sh",
+            "opam exec -- make check",
+            "opam exec -- make check-full"
+          ],
+          "done_when": "Suites.parse_loadavg parses Linux /proc/loadavg and macOS '{ 109.77 60.14 57.70 }' and rejects negative (-0.0), signed (+1.0), hex (0x1.0p2), underscore (1_0.0), NaN, inf, and non-numeric strings; Suites.max_load retains Some peak on None; Suites.effective_budget_s clamps cpus >= 1, returns budget_s when quiet or load=None, and scales by min(10, ceil(load1/cpus)) monotonically when contended; result_line derives eff internally via ?(strict_budget = false), report_lines formats '<pct>%  <name>  (<secs>s, load <l>/<c>c)  budget <B>s', and summary_ok/summary_fail use run_peak_load1; run_suites.ml samples /proc/loadavg or /usr/sbin/sysctl -n vm.loadavg with Unix.close_process_in in Fun.protect at >=1s intervals and honors --strict-budget; test/unit/test_suites.ml and test/run-suites.sh pass cleanly.",
+          "trace": [
+            "src/quest/suites.ml",
+            "src/quest/run_suites.ml",
+            "test/unit/test_suites.ml",
+            "test/run-suites.sh"
+          ]
+        },
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "CLI flags including --strict-budget, host 1-minute load average, and Domain.recommended_domain_count ()."
+            ]
+          },
+          "design": {
+            "functions": [
+              "Pure Suites.parse_loadavg, Suites.max_load, Suites.effective_budget_s, Suites.format_tuple, and tuple-aware result_line/report_lines/summary_ok/summary_fail with QCheck monotonicity laws.",
+              "Thin I/O sample_load1 in run_suites.ml using /proc/loadavg then /usr/sbin/sysctl -n vm.loadavg (fallback sysctl) with Unix.close_process_in in Fun.protect + explicit Sys_error|Unix.Unix_error|End_of_file, cached >=1000ms, monotonic per-suite peak_load1 and run_peak_load1, and --strict-budget flag."
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "blast_radius": {
+    "surfaces": [
+      "scripts/run-suites CLI and output format",
+      "Quest_map_io.gate_output summary parser",
+      "test/suites.tsv map budget"
+    ],
+    "backwards_compat": "Quest_map_io.gate_output preserves all legacy run-suites: ok N/N formats alongside the new (time, load/cpus) tuple format; run-suites keeps all existing exit codes, banner, and rc=N$ EOL anchoring.",
+    "rollback": "Revert the two commits on master (or re-tag patch) cleanly; zero schema or persistent state changes."
+  }
+}
