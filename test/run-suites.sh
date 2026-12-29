@@ -7,6 +7,7 @@
 # --report. Planted suites live in test/run-suites/. TMPDIR points
 # inside $work for the whole test, so nothing leaks.
 set -euo pipefail
+unset BP3_SUITE_JOBS
 root=$(cd "$(dirname "$0")/.." && pwd)
 rs="$root/scripts/run-suites"
 p="$root/test/run-suites"
@@ -195,15 +196,29 @@ rc=0
 TMPDIR="$work/kept" "$rs" --table "$work/t.tsv" --only free-a,free-b --jobs 4 > "$work/free.out" 2>&1 || rc=$?
 if [ "$rc" != 1 ] || ! grep -q 'lock held: overlap' "$work/free.out"; then fail "explicit --jobs did not restore overlap"; fi; ok
 
-# 3a. --jobs must be a positive decimal integer, validated before any suite starts.
+# 3a. --jobs and BP3_SUITE_JOBS precedence & validation (exhaustive matrix in test_suites.ml).
 "$rs" --help | grep -q -- '--jobs n' || fail "missing jobs help"; ok
+"$rs" --help | grep -q -- 'BP3_SUITE_JOBS' || fail "missing BP3_SUITE_JOBS help"; ok
 rm -f "$work/env.out"
-for bad in '' 0 -1 +2 ' 2' 1_0 0x2 999999999999999999999999; do
+for bad in '' 0 bad; do
   rc=0
   "$rs" --jobs "$bad" --table "$work/t.tsv" --only envprobe > "$work/bad-jobs.out" 2>&1 || rc=$?
   if [ "$rc" != 2 ] || ! grep -q -- '--jobs must be a positive integer' "$work/bad-jobs.out"; then fail "bad --jobs '$bad' (rc=$rc)"; fi
+  rc=0
+  BP3_SUITE_JOBS="$bad" "$rs" --table "$work/t.tsv" --only envprobe > "$work/bad-env.out" 2>&1 || rc=$?
+  if [ "$rc" != 2 ] || ! grep -q -- 'BP3_SUITE_JOBS must be a positive integer' "$work/bad-env.out"; then fail "bad BP3_SUITE_JOBS '$bad' (rc=$rc)"; fi
 done; ok
-[ ! -e "$work/env.out" ] || fail "invalid --jobs started a suite"; ok
+[ ! -e "$work/env.out" ] || fail "invalid --jobs/BP3_SUITE_JOBS started a suite"; ok
+rc=0
+BP3_SUITE_JOBS=0 "$rs" --table "$work/t.tsv" --list > "$work/bad-list.out" 2>&1 || rc=$?
+if [ "$rc" != 2 ] || ! grep -q -- 'BP3_SUITE_JOBS must be a positive integer' "$work/bad-list.out"; then fail "invalid BP3_SUITE_JOBS must fail before --list (rc=$rc)"; fi; ok
+BP3_SUITE_JOBS=2 "$rs" --table "$work/t.tsv" --only leak,envprobe > "$work/env-jobs.out" 2>&1 || fail "BP3_SUITE_JOBS=2 failed: $(cat "$work/env-jobs.out")"
+grep -q '^run-suites: 2 suites, 2 jobs, HOME isolated$' "$work/env-jobs.out" || fail "BP3_SUITE_JOBS=2 banner: $(cat "$work/env-jobs.out")"; ok
+! grep -q '^BP3_SUITE_JOBS=' "$work/env.out" || fail "BP3_SUITE_JOBS leaked into a suite"; ok
+BP3_SUITE_JOBS=bad "$rs" --jobs 2 --table "$work/t.tsv" --only leak,envprobe > "$work/flag-wins.out" 2>&1 || fail "--jobs did not override invalid BP3_SUITE_JOBS: $(cat "$work/flag-wins.out")"
+grep -q '^run-suites: 2 suites, 2 jobs, HOME isolated$' "$work/flag-wins.out" || fail "--jobs override banner: $(cat "$work/flag-wins.out")"; ok
+BP3_SUITE_JOBS=1 "$rs" --table "$work/t.tsv" --only free-a,free-b > "$work/env-one.out" 2>&1 || fail "BP3_SUITE_JOBS=1 allowed overlap: $(cat "$work/env-one.out")"
+grep -q '^run-suites: ok 2/2' "$work/env-one.out" || fail "BP3_SUITE_JOBS=1 did not run both rows"; ok
 
 # 4. table validation and selection
 printf '%s\n' "slowpoke${T}slow${T}true${T}5${T}0${T}-${T}-" > "$work/bad.tsv"

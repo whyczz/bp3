@@ -124,13 +124,29 @@ let case_signal_exits_are_128_plus_the_posix_number _ =
   assert_equal ~printer:string_of_int 143 (Suites.signal_exit Sys.sigterm)
 
 let case_suite_env_drops_home_git_and_bp3_and_keeps_the_allowlist _ =
-  let caller = [ "HOME=/Users/me"; "PATH=/bin"; "GIT_DIR=/x"; "BP3_DECIDER=human"; "LC_ALL=C"; "LANG=en";
+  let caller = [ "HOME=/Users/me"; "PATH=/bin"; "GIT_DIR=/x"; "BP3_DECIDER=human";
+                 "BP3_SUITE_JOBS=2"; "LC_ALL=C"; "LANG=en";
                  "SECRET=1"; "LC_=odd"; "NOEQUALS" ] in
   let env = Suites.suite_env ~caller ~home:"/tmp/r/a/home" ~name:"a" in
   assert_equal ~printer:(String.concat " ")
     [ "PATH=/bin"; "LC_ALL=C"; "LANG=en";
       "HOME=/tmp/r/a/home"; "TMPDIR=/tmp/r/a/home/t"; "BP3_DB=/tmp/r/a/home/bp3.sqlite";
       "BP3_SUITE=a"; "GIT_CONFIG_NOSYSTEM=1" ] env
+
+let case_resolve_jobs_precedence_and_validation _ =
+  assert_equal (Ok 3) (Suites.resolve_jobs ~flag:(Some "3") ~env:(Some "2") ~default:10);
+  assert_equal (Ok 4) (Suites.resolve_jobs ~flag:(Some "4") ~env:(Some "bad") ~default:10);
+  assert_equal (Ok 2) (Suites.resolve_jobs ~flag:None ~env:(Some "2") ~default:10);
+  assert_equal (Ok 10) (Suites.resolve_jobs ~flag:None ~env:None ~default:10);
+  assert_equal (Ok 1) (Suites.resolve_jobs ~flag:None ~env:None ~default:0);
+  assert_equal (Ok 1) (Suites.resolve_jobs ~flag:None ~env:None ~default:(-3));
+  let invalid = [ ""; "0"; "-1"; "+2"; " 2"; "2 "; "2\n"; "\t2"; "1_0"; "0x2"; "abc"; "999999999999999999999999" ] in
+  List.iter (fun bad ->
+      assert_equal ~msg:("flag " ^ bad) (Error "--jobs must be a positive integer")
+        (Suites.resolve_jobs ~flag:(Some bad) ~env:(Some "2") ~default:10);
+      assert_equal ~msg:("env " ^ bad) (Error "BP3_SUITE_JOBS must be a positive integer")
+        (Suites.resolve_jobs ~flag:None ~env:(Some bad) ~default:10))
+    invalid
 
 (* --- laws --- *)
 
@@ -187,6 +203,7 @@ let () =
        "char_summaries_and_the_report_sorted_by_share_then_name" >:: char_summaries_and_the_report_sorted_by_share_then_name;
        "case_signal_exits_are_128_plus_the_posix_number" >:: case_signal_exits_are_128_plus_the_posix_number;
        "case_suite_env_drops_home_git_and_bp3_and_keeps_the_allowlist" >:: case_suite_env_drops_home_git_and_bp3_and_keeps_the_allowlist;
+       "case_resolve_jobs_precedence_and_validation" >:: case_resolve_jobs_precedence_and_validation;
        QCheck_ounit.to_ounit2_test law_launch_order_is_a_permutation_sorted_by_budget_and_stable;
        QCheck_ounit.to_ounit2_test law_a_printed_row_parses_back_to_itself;
        QCheck_ounit.to_ounit2_test law_over_budget_never_reverts_as_time_grows;

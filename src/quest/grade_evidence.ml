@@ -436,10 +436,13 @@ module Observations = struct
       d.specialist = Backpack.Correctness && child = d.child) launches) then Error ["capture attribution"]
     else Ok ({binding_id=binding;results},runs)
 
+  let covers_gate ~gate check =
+    check = gate || check = "opam exec -- " ^ gate
+
   let mandatory ~gate ~command ~acceptance runs =
     let applicable (c:capture) =
       List.filter (fun check -> check = c.command ||
-        (c.command = command && check = gate)) acceptance in
+        (c.command = command && covers_gate ~gate check)) acceptance in
     let valid (c:capture) =
       c.exit >= 0 && c.exit <= 255 && List.sort compare c.checks = List.sort compare (applicable c) in
     let executions = List.filter (fun (c:capture) -> applicable c <> []) runs in
@@ -472,7 +475,7 @@ module Observations = struct
     | gate::others ->
         let* passed = gate_result ~command ~receipt gate in
         let* checks = mandatory ~gate:review.gate ~command ~acceptance:review.acceptance runs in
-        if List.exists (fun (c:capture) -> c.command = command || c.command = review.gate) others ||
+        if List.exists (fun (c:capture) -> c.command = command || covers_gate ~gate:review.gate c.command) others ||
            not (List.exists (fun (c:capture) -> c.probe) others)
         then Error ["invalid acceptance or missing probe"] else
         Ok (answers,passed,checks)

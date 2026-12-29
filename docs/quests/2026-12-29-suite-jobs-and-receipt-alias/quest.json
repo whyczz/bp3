@@ -1,15 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-29-suite-jobs-and-receipt-alias",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-29",
   "title": "Honor BP3_SUITE_JOBS and match opam exec gate alias",
   "tldr": "Honor BP3_SUITE_JOBS in run-suites with strict --jobs precedence and let Grade_evidence recognize exact 'opam exec -- <gate>' as covered by the approved gate runner.",
   "bump": "patch",
   "lifecycle": "alpha",
-  "closes_tickets": [
-    175
-  ],
+  "closes_tickets": [ 175 ],
   "chapters": {
     "shape": {
       "problem": "On a busy host (load avg ~18-23), make check-full always spawns 10 parallel suites because src/quest/run_suites.ml ignores BP3_SUITE_JOBS (even though skills/induct-quest/SKILL.md instructs BP3_SUITE_JOBS=2 ./scripts/receipt), causing contention timeouts in pi-ext, scratchpad, and metrics. Meanwhile, Grade_evidence.Observations.mandatory only maps literal 'make check-full' to ./scripts/receipt, forcing every Quest Book whose prove_by says 'opam exec -- make check-full' (such as 2026-12-29-bring-yap-home) to run a redundant second full 46-suite make check-full.",
@@ -29,17 +27,11 @@
         "mode": "full",
         "summary": "Alpha bp3 at 868a4423 (v0.75.1). Entry passes (codebase-spirit, external-sota, simplifier) confirmed: commit 7f196862 originally added BP3_SUITE_JOBS before ef3a5af0 (#160) retired it, leaving skills/induct-quest/SKILL.md:287 out of sync with src/quest/run_suites.ml:95-100; Suites.suite_env already strips non-allowlisted vars so BP3_SUITE_JOBS stays isolated; Grade_evidence.Observations.mandatory (src/quest/grade_evidence.ml:439-448) and inspect (:475) are the single pure enforcement point for gate-alias coverage, tested in-process by test/unit/test_store.ml:1363-1395.",
         "files_read": [
-          "src/quest/run_suites.ml",
-          "src/quest/suites.ml",
-          "src/quest/grade_evidence.ml",
-          "src/cli/bp3_cli.ml",
-          "scripts/run-suites",
-          "scripts/receipt",
-          "Makefile",
-          "test/unit/test_suites.ml",
-          "test/unit/test_store.ml",
-          "test/run-suites.sh",
-          "skills/induct-quest/SKILL.md",
+          "src/quest/run_suites.ml", "src/quest/suites.ml",
+          "src/quest/grade_evidence.ml", "src/cli/bp3_cli.ml",
+          "scripts/run-suites", "scripts/receipt", "Makefile",
+          "test/unit/test_suites.ml", "test/unit/test_store.ml",
+          "test/run-suites.sh", "skills/induct-quest/SKILL.md",
           "context.json"
         ],
         "sota_refs": [
@@ -141,8 +133,7 @@
             "--jobs N  --(Some)--> validate positive decimal -> jobs=N (or exit 2)",
             "   |--(None)--> BP3_SUITE_JOBS --(Some)--> validate positive decimal -> jobs=N (or exit 2)",
             "                      |--(None)--> max 1 (Domain.recommended_domain_count ())",
-            "",
-            "Grade_evidence.Observations:",
+            "", "Grade_evidence.Observations:",
             "  gate capture (c.command = command) --covers_gate--> matches gate OR 'opam exec -- ' ^ gate",
             "  other captures                     --covers_gate--> rejected if c.command matches gate or alias"
           ]
@@ -252,10 +243,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.terms",
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
+        "context.json#chapters.terms", "context.json#chapters.rules",
+        "context.json#chapters.grading", "context.json#chapters.craft",
         "context.json#chapters.claims"
       ]
     },
@@ -273,16 +262,13 @@
         "acceptance": {
           "objective": "Honor BP3_SUITE_JOBS when --jobs is omitted with strict validation and zero child-env leakage.",
           "prove_by": [
-            "dune exec test/unit/test_suites.exe",
-            "bash test/run-suites.sh",
+            "dune exec test/unit/test_suites.exe", "bash test/run-suites.sh",
             "make check-full"
           ],
           "done_when": "Suites.resolve_jobs unit tests pass covering --jobs > BP3_SUITE_JOBS > default precedence, explicit --jobs overriding invalid BP3_SUITE_JOBS, and rejection of empty/zero/negative/whitespace/non-decimal/overflow values; test/run-suites.sh unsets BP3_SUITE_JOBS at startup and proves BP3_SUITE_JOBS=2 sets '2 jobs' in banner, --jobs overrides BP3_SUITE_JOBS, invalid/empty BP3_SUITE_JOBS exits 2 before launching suites, --help mentions BP3_SUITE_JOBS, and BP3_SUITE_JOBS does not leak into suite env.",
           "trace": [
-            "src/quest/suites.ml",
-            "src/quest/run_suites.ml",
-            "test/unit/test_suites.ml",
-            "test/run-suites.sh"
+            "src/quest/suites.ml", "src/quest/run_suites.ml",
+            "test/unit/test_suites.ml", "test/run-suites.sh"
           ]
         },
         "chapters": {
@@ -319,13 +305,11 @@
         "acceptance": {
           "objective": "Eliminate redundant make check-full runs when prove_by writes 'opam exec -- make check-full' without weakening wrapper or duplicate-gate validation.",
           "prove_by": [
-            "dune exec test/unit/test_store.exe",
-            "make check-full"
+            "dune exec test/unit/test_store.exe", "make check-full"
           ],
           "done_when": "In test/unit/test_store.ml, Observations.mandatory maps ./scripts/receipt (with gate='make check-full') to acceptance=['opam exec -- make check-full'] with checks=['opam exec -- make check-full'] returning Ok [('opam exec -- make check-full', true)]; rejects switch-altering 'opam exec --switch=other -- make check-full' and non-gate 'opam exec -- make check'; and Observations.inspect rejects 'opam exec -- make check-full' appearing in others alongside the gate capture.",
           "trace": [
-            "src/quest/grade_evidence.ml",
-            "test/unit/test_store.ml"
+            "src/quest/grade_evidence.ml", "test/unit/test_store.ml"
           ]
         },
         "chapters": {
