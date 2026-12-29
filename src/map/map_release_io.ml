@@ -443,6 +443,7 @@ let release ?on_release_deploy (opts : Release_io.opts) id ~slug ~events ~inspec
       ps_no_deploy = opts.no_install;
       ps_remote = opts.remote;
       ps_skip_verify = opts.skip_verify;
+      ps_ticket_id = None;
     } in
     let preview_digest = Release.preview_digest_of_scope scope in
     let* () =
