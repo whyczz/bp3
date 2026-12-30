@@ -580,9 +580,12 @@ let case_prepared_challenges _ =
     assert_bool "reject append" (not (Brief.is_verbatim ~prepared (stub ^ "more") i));
     assert_bool "bound obligations" (not (Brief.is_verbatim ~prepared:{prepared with mandatory=[]} stub i));
     List.iter (fun part -> assert_bool part (has rendered part))
-      ["bp3 code list"; "bp3 code show ID"; "acceptance-1"; "load-2"; "assumption"; "uncertainty"; "\"proof\"" ];
+      ["bp3 code list"; "bp3 code show ID"; "acceptance-1"; "load-2"; "assumption"; "uncertainty"; "\"proof\"";
+       "declared severity exactly"];
     assert_bool "one shape" (not (has rendered "FOLLOW-UPS" || has rendered "## Gate" || has rendered "VERDICT:" || has rendered "re-verify only"));
     assert_equal (role = Backpack.Correctness) (has rendered "run ./scripts/receipt");
+    assert_equal (role = Backpack.Correctness) (has rendered "covers make check-full");
+    assert_equal (role = Backpack.Correctness) (has rendered "receipt is sha256(output)");
     assert_bool "legacy" (Brief.is_verbatim (Brief.render ~role ~desk i) i))
     Backpack.[Correctness; Craft; Red_chair]
 let case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none _ =

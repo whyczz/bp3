@@ -202,10 +202,10 @@ let challenge ~role policy i =
   let investigation = match role with
     | Backpack.Correctness ->
         let gate = if policy.gate_command = "./scripts/receipt" then
-            "Unset BP3_RECEIPT_GATE; run ./scripts/receipt once (no separate make or red-first)."
+            "Unset BP3_RECEIPT_GATE; run ./scripts/receipt once (covers make check-full; do not re-run make check-full or red-first separately)."
           else "Run the approved gate once: " ^ policy.gate_command in
         "Verify clean detached HEAD first. " ^ gate ^
-        " Then prove every uncovered acceptance and workload obligation and run your own falsification probe. Capture each command, full HEAD, exit and raw output in fresh external scratch; link obligations to captures. Execution proof: {kind:run,command,exit,output,receipt}."
+        " Then run every other exact mandatory check command not covered by the gate (e.g. make check if listed), prove any workload obligation, and run your own falsification probe. Capture each command, full HEAD, exit and raw output in fresh external scratch; link obligations to captures. Execution proof: {kind:run,command,exit,output,receipt} where command and raw output (including trailing newline) match a captured run and receipt is sha256(output) (64 lowercase hex chars, never the 4-line receipt text)."
     | Backpack.Craft -> "Trace an actual caller against a craft rule. Static source proof only; no execution."
     | Backpack.Red_chair -> "Construct a counterexample and trace whether it survives. Static source proof only; no execution." in
   String.concat "\n" [
@@ -216,7 +216,7 @@ let challenge ~role policy i =
     "Delta narrows inspection only. All mandatory checks remain: " ^ Yojson.Safe.to_string (`List (List.map (fun s -> `String s) policy.mandatory));
     "What riskiest assumption could falsify your verdict? Choose your own probe, not the writer's conclusion.";
     investigation;
-    "Return one strict JSON object only. Use the exact desk path as binding. Source proof uses a committed path, inclusive 1-based lines and exact excerpt. Findings may be empty; each has severity (critical, major or minor), rule, mechanical (boolean), owner_class (boolean) and detail. needs_fix iff any critical or major, otherwise ship.";
+    "Return one strict JSON object only. Use the exact desk path as binding. Source proof uses a committed path, inclusive 1-based lines and exact excerpt. Findings may be empty; each has severity (critical, major or minor), rule, mechanical (boolean), owner_class (boolean) and detail. For any rule ID declared in context.json, severity must match its declared severity exactly (never downgrade a major rule to minor; omit non-blocking nits or use a non-declared minor rule ID). needs_fix iff any critical or major, otherwise ship.";
     Printf.sprintf {|{"role":"%s","binding":"<desk>","verdict":"ship","findings":[],"assumption":"...","probe":"...","observation":"...","proof":{"kind":"source","path":"...","first":1,"last":1,"excerpt":"..."},"uncertainty":"..."}|} (Backpack.grade_role_to_string role)
   ]
 
