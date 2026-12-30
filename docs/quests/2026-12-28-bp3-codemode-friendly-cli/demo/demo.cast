@@ -1,0 +1,11 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1798613431,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.080, "o", "=== 1. Happy path: bp3 -C <dir> overrides ambient BP3_ROOT (and sequential -C) ===\r\n"]
+[0.017, "o", "\u001b[1;39m{\u001b[0m\r\n  \u001b[1;34m\"ok\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"repo\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"repo-b\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"mode\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"host\"\u001b[0m\r\n\u001b[1;39m}\u001b[0m\r\n"]
+[0.012, "o", "\r\n=== 2. Refusal path: bp3 -C /no/such/dir -> exit 2 JSON E_NOT_FOUND ===\r\n"]
+[0.009, "o", "exit_code=2 payload={\"ok\":false,\"error\":{\"code\":\"E_NOT_FOUND\",\"facts\":{\"dir\":\"/var/folders/sh/r22bzrss2pv_qh335d1tf04h0000gn/T//bp3-demo-codemode.W4Bh7j/no-such-dir\"},\"guidance\":\"dir not found: /var/folders/sh/r22bzrss2pv_qh335d1tf04h0000gn/T//bp3-demo-codemode.W4Bh7j/no-such-dir\"}}\r\n"]
+[0.010, "o", "\r\n=== 3. Pi codemode bridge: tools.bp3.run, tools.bp3.read_json, and store auto-pruning ===\r\n"]
+[1.350, "o", "tools.bp3.run (ok): {\"isError\":false,\"ok\":true,\"repo\":\"repo-b\"}\r\n"]
+[0.032, "o", "tools.bp3.run (non-zero): {\"isError\":true,\"exit_code\":2,\"code\":\"E_NOT_FOUND\"}\r\ntools.bp3.read_json (ok): {\"bytes\":50,\"repo\":\"repo-b\"}\r\n"]
+[0.002, "o", "pruneCodemodeStore: {\"totalBefore\":770011,\"totalAfter\":350009,\"evicted\":[\"oldBook\"]}\r\n"]
+[0.004, "o", "\r\ndemo 2026-12-28-bp3-codemode-friendly-cli: ok\r\n"]
+[0.013, "x", "0"]
