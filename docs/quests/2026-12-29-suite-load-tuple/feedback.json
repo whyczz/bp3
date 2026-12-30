@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "quest": "2026-12-29-suite-load-tuple",
+  "date": "2026-12-29",
+  "human_feedback": "Owner resumed cycle 2 after host reboot wiped /tmp/bp3-desks, requested immediate brief.ml fix (59150c95) and install when flash graders tripped Grade_evidence proof/acceptance/severity checks on c2-a1..c2-a3, and flagged that other active quests were waiting on this contention-scaling fix.",
+  "warden_summary": {
+    "sessions_scanned": 2,
+    "counts": {
+      "by_layer": {
+        "git": 9,
+        "session": 4
+      },
+      "by_rule": {
+        "compact_advisory": 1,
+        "coverage_gap": 2,
+        "cycle_outlier": 1,
+        "desk_leak": 3,
+        "full_gate_in_author": 1,
+        "human_steer": 4,
+        "multi_active_quest": 1
+      },
+      "total": 13
+    },
+    "grade_rule_ids": {
+      "correctness.float-to-int-clamp-order": 1
+    },
+    "audited_findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "FP",
+        "note": "Intentional parallel quests in flight on this host; owner explicitly prioritized landing suite-load-tuple to unblock them."
+      },
+      {
+        "rule_id": "human_steer",
+        "classification": "TP",
+        "note": "Cycle 1 blocked when host reboot wiped /tmp/bp3-desks c1-a1 dispatch.json; cycle 2 blocked after owner requested fixing and installing brief.ml (59150c95) so c3-a1 could pass Grade_evidence cleanly."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "note": "load.1 took 3 cycles due to reboot-wiped /tmp dispatch history (c1) and brief.ml proof-contract ambiguity on flash graders (c2); c3-a1 passed unanimously on first attempt after 59150c95."
+      },
+      {
+        "rule_id": "desk_leak",
+        "classification": "FP",
+        "note": "Superseded c2-a1..c2-a3 grade desks retained for dispatch history audit; bp3 release auto-releases all 4 quest desks."
+      },
+      {
+        "rule_id": "coverage_gap",
+        "classification": "TP",
+        "note": "metrics scrape reported digest_mismatch on AGY prepared briefs because metrics_io.ml recomputes legacy non-prepared briefs instead of prepared challenge briefs."
+      },
+      {
+        "rule_id": "compact_advisory",
+        "classification": "TP",
+        "note": "Prior session 89dc3869 reached 358k tokens (>= 80% of 400k limit) before reboot."
+      },
+      {
+        "rule_id": "full_gate_in_author",
+        "classification": "TP",
+        "note": "Author ran make check-full twice on f8a80f99 (10-job flake under load 55.99, then BP3_SUITE_JOBS=2 46/46 green under load 101.5/10c)."
+      }
+    ]
+  },
+  "human_involvement": {
+    "interactions": 8,
+    "summary": "Owner drove 2 human resumes (post-reboot /tmp wipe and post-brief.ml fix), approved committing and installing brief.ml (59150c95), and asked why test_cli_control.ml took 205s during make check under host load."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Clarify proof.receipt=sha256(output), non-gate mandatory acceptance checks, and context.json rule severities in src/quest/brief.ml",
+      "evidence_ref": "scratchpad:sp-1",
+      "target": "src/quest/brief.ml",
+      "rationale": "Flash graders failed Grade_evidence on c2-a1 (severity mismatch), c2-a2, and c2-a3 (proof.receipt text instead of sha256, skipped separate make check); fixing brief.ml made c3-a1 pass unanimously on attempt 1.",
+      "disposition": "applied 59150c95"
+    },
+    {
+      "rank": 2,
+      "title": "Fix metrics_io.ml brief digest recomputation for prepared challenge briefs to eliminate false-positive coverage_gap/digest_mismatch",
+      "evidence_ref": "metrics:node-load-1-suite-load-tuple-and-scale",
+      "target": "src/quest/metrics_io.ml",
+      "rationale": "Both landed nodes have verified evidence[] packets yet metrics scrape reported 0/2 grades measured due to recomputing legacy non-prepared brief digests.",
+      "disposition": "deferred_owner"
+    },
+    {
+      "rank": 3,
+      "title": "Fix 16-way fresh-DB SQLite WAL-init race in test/scratchpad.sh:29 and 3s Neovim fixture timeout in extensions/bp3/test/review.test.ts:44 under high host load",
+      "evidence_ref": "ledger:node-load-1-suite-load-tuple-and-scale:c2",
+      "target": "test/scratchpad.sh, extensions/bp3/test/review.test.ts",
+      "rationale": "Pre-existing contention flakes caused scratchpad (1/5 sequential repro) and pi-ext/pi-e2e (3s Neovim timeout under load 54+) to fail 10-job make check-full runs.",
+      "disposition": "deferred_owner"
+    },
+    {
+      "rank": 4,
+      "title": "Clamp ratio against float max_budget_scale before int_of_float in Suites.effective_budget_s and drop redundant max_load in run_suites.ml finish",
+      "evidence_ref": "ledger:node-load-1-suite-load-tuple-and-scale:c3:grade",
+      "target": "src/quest/suites.ml, src/quest/run_suites.ml",
+      "rationale": "Minor grader observations: load1=1e20 wraps 63-bit int_of_float before max 1; finish recomputes max_load already maintained by launch/refresh_load.",
+      "disposition": "deferred_owner"
+    }
+  ]
+}

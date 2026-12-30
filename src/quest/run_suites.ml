@@ -28,9 +28,10 @@ A slow row must carry a why. Budgets are hand-set integers (hang
 guards). A relative --table is read from the caller's directory.
 Usage:
   scripts/run-suites [--tier unit,fixture,slow] [--only a,b] [--table f]
-                     [--jobs n] [--list] [--report]
+                     [--jobs n] [--strict-budget] [--list] [--report]
 --jobs n sets the maximum concurrent suites (positive decimal integer;
 defaults to BP3_SUITE_JOBS when set, else the host's recommended parallelism).
+--strict-budget disables CPU-contention budget scaling (enforces raw budget_s).
 --list prints the selected names in table order and runs nothing.
 --report adds an actual-vs-budget table after the run.
 Exit 0 when every selected suite passed, 1 when any failed, 2 on a
@@ -56,6 +57,26 @@ let last_lines n text =
 
 let now_ms () = int_of_float (Clock.now () *. 1000.)
 
+let rec close_process_in_reap ic =
+  try ignore (Unix.close_process_in ic) with
+  | Unix.Unix_error (Unix.EINTR, _, _) -> close_process_in_reap ic
+  | Unix.Unix_error _ | Sys_error _ -> ()
+
+let sample_load1 () =
+  if Sys.file_exists "/proc/loadavg" then
+    try
+      let ic = open_in_bin "/proc/loadavg" in
+      let line = Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () -> input_line ic) in
+      Suites.parse_loadavg line
+    with Sys_error _ | End_of_file -> None
+  else
+    let prog = if Sys.file_exists "/usr/sbin/sysctl" then "/usr/sbin/sysctl" else "sysctl" in
+    try
+      let ic = Unix.open_process_args_in prog [| prog; "-n"; "vm.loadavg" |] in
+      let line = Fun.protect ~finally:(fun () -> close_process_in_reap ic) (fun () -> input_line ic) in
+      Suites.parse_loadavg line
+    with Sys_error _ | Unix.Unix_error _ | End_of_file -> None
+
 (* The exit status as bash's `wait` reports it: 128 + N for signal N. *)
 let posix_signal s =
   List.assoc_opt s [ (Sys.sighup, 1); (Sys.sigint, 2); (Sys.sigquit, 3); (Sys.sigabrt, 6);
@@ -66,14 +87,14 @@ let rc_of = function
 
 let watched = [ Sys.sigint; Sys.sigterm; Sys.sighup; Sys.sigquit ]
 
-type running = { row : Suites.row; pid : int; start : int }
+type running = { row : Suites.row; pid : int; start : int; peak_load1 : float option }
 
 let () =
   let caller_cwd = Sys.getcwd () in
   let root = match Sys.getenv_opt "RUN_SUITES_ROOT" with Some r when r <> "" -> r | _ -> caller_cwd in
   let table = ref (Filename.concat root "test/suites.tsv") in
   let tiers = ref (String.concat "," Suites.tiers) and only = ref None and jobs = ref None in
-  let list = ref false and report = ref false in
+  let strict_budget = ref false and list = ref false and report = ref false in
   let rec args = function
     | [] -> ()
     | "--tier" :: v :: rest -> tiers := v; args rest
@@ -81,6 +102,7 @@ let () =
     | "--table" :: v :: rest ->
         table := (if Filename.is_relative v then Filename.concat caller_cwd v else v); args rest
     | "--jobs" :: v :: rest -> jobs := Some v; args rest
+    | "--strict-budget" :: rest -> strict_budget := true; args rest
     | "--list" :: rest -> list := true; args rest
     | "--report" :: rest -> report := true; args rest
     | ("-h" | "--help") :: _ -> print_endline help; exit 0
@@ -142,6 +164,19 @@ let () =
     (try prerr_endline "run-suites: interrupted" with _ -> ());   (* the terminal may be gone *)
     exit (Suites.signal_exit s) in
 
+  let cpus = max 1 (Domain.recommended_domain_count ()) in
+  let cur_load1 = ref (sample_load1 ()) in
+  let run_peak_load1 = ref !cur_load1 in
+  let last_load_ms = ref (now_ms ()) in
+  let refresh_load ~now =
+    if now - !last_load_ms >= 1000 then begin
+      last_load_ms := now;
+      cur_load1 := sample_load1 ();
+      run_peak_load1 := Suites.max_load !run_peak_load1 !cur_load1;
+      running := List.map (fun x ->
+          { x with peak_load1 = Suites.max_load x.peak_load1 !cur_load1 }) !running
+    end in
+
   let launch (r : Suites.row) =
     let dir = Filename.concat tmpbase r.name in
     let home = Filename.concat dir "home" in
@@ -166,13 +201,14 @@ let () =
         (match Sys.getenv_opt "RUN_SUITES_SIGNAL_AFTER_FORK" with
          | Some "INT" -> Unix.kill (Unix.getpid ()) Sys.sigint
          | _ -> ());
-        running := { row = r; pid; start = now_ms () } :: !running in
+        running := { row = r; pid; start = now_ms (); peak_load1 = !cur_load1 } :: !running in
 
   let finish (x : running) outcome ~now =
     let took = now - x.start in
-    done_ := (x.row, took, outcome) :: !done_;
+    let load = { Suites.load1 = Suites.max_load x.peak_load1 !cur_load1; cpus } in
+    done_ := (x.row, took, load, outcome) :: !done_;
     kill_stragglers x.pid;   (* background children the suite left *)
-    print_endline (Suites.result_line x.row ~took_ms:took outcome) in
+    print_endline (Suites.result_line ~strict_budget:!strict_budget x.row ~took_ms:took ~load outcome) in
 
   let t0 = now_ms () in
   let run () =
@@ -181,10 +217,13 @@ let () =
      while !continue do
        (match !caught with Some s -> interrupt s | None -> ());
        let now = now_ms () in
+       refresh_load ~now;
        List.iter (fun x ->
            match Unix.waitpid [ Unix.WNOHANG ] x.pid with
            | (0, _) ->
-               if Suites.over_budget ~now_ms:now ~start_ms:x.start ~budget_s:x.row.budget_s then begin
+               let load = { Suites.load1 = x.peak_load1; cpus } in
+               let eff = if !strict_budget then x.row.budget_s else Suites.effective_budget_s ~budget_s:x.row.budget_s load in
+               if Suites.over_budget ~now_ms:now ~start_ms:x.start ~budget_s:eff then begin
                  kill_group x.pid; Unix.sleepf 0.3; kill_group_hard x.pid;
                  (try ignore (Unix.waitpid [] x.pid) with _ -> ());
                  running := List.filter (fun y -> y.pid <> x.pid) !running;
@@ -209,27 +248,28 @@ let () =
        else (try Unix.sleepf 0.1 with Unix.Unix_error (Unix.EINTR, _, _) -> ())
      done;
   let wall = now_ms () - t0 in
+  let run_load = { Suites.load1 = !run_peak_load1; cpus } in
   let results = List.rev !done_ in
-  let failed = List.filter (fun (_, _, o) -> o <> Suites.Passed) results in
+  let failed = List.filter (fun (_, _, _, o) -> o <> Suites.Passed) results in
   (* clean up before printing: passed suites go, failed ones lose their
      HOME and keep their log. A closed reader after this point ends the
      run in the handler below, which removes the whole temp dir *)
-  List.iter (fun ((r : Suites.row), _, o) ->
+  List.iter (fun ((r : Suites.row), _, _, o) ->
       let dir = Filename.concat tmpbase r.name in
       if o = Suites.Passed then rm_rf dir else rm_rf (Filename.concat dir "home")) results;
   if failed = [] then (try Unix.rmdir tmpbase with _ -> ());
-  if !report then List.iter print_endline (Suites.report_lines (List.map (fun (r, t, _) -> (r, t)) results));
-  List.iter (fun ((r : Suites.row), _, _) ->
+  if !report then List.iter print_endline (Suites.report_lines (List.map (fun (r, t, l, _) -> (r, t, l)) results));
+  List.iter (fun ((r : Suites.row), _, _, _) ->
       let log = Filename.concat (Filename.concat tmpbase r.name) "log" in
       Printf.printf "--- %s (log: %s, last 20 lines)\n" r.name log;
       List.iter print_endline (last_lines 20 (try read_file log with _ -> ""))) failed;
   if failed = [] then begin
-    let sum = List.fold_left (fun a (_, t, _) -> a + t) 0 results in
-    print_endline (Suites.summary_ok ~count:(List.length sel) ~wall_ms:wall ~sum_ms:sum);
+    let sum = List.fold_left (fun a (_, t, _, _) -> a + t) 0 results in
+    print_endline (Suites.summary_ok ~count:(List.length sel) ~wall_ms:wall ~sum_ms:sum ~load:run_load);
     exit 0
   end;
-  print_endline (Suites.summary_fail ~failed:(List.map (fun ((r : Suites.row), _, _) -> r.name) failed)
-                   ~count:(List.length sel) ~wall_ms:wall);
+  print_endline (Suites.summary_fail ~failed:(List.map (fun ((r : Suites.row), _, _, _) -> r.name) failed)
+                   ~count:(List.length sel) ~wall_ms:wall ~load:run_load);
   exit 1 in
   (* every write, during the run or after it, can meet a closed reader *)
   try run () with

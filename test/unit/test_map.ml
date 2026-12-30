@@ -2177,8 +2177,32 @@ let case_bp3_cli_skip_verify_waiver_matrix _ =
       assert_bool "release preview never inherits skipped verification"
         (Yojson.Safe.Util.(j_rel |> member "verified_merged" |> to_string) <> "skipped"))
 
+let case_gate_output_accepts_legacy_and_load_tuple_summaries _ =
+  let ok cmd out = assert_bool ("expected accept: " ^ out) (Quest_map_io.gate_output cmd out) in
+  let bad cmd out = assert_bool ("expected reject: " ^ out) (not (Quest_map_io.gate_output cmd out)) in
+  ok "make check-full" "run-suites: ok 46/46";
+  ok "make check-full" "run-suites: ok 46/46  wall 25.0s  (serial sum 40.1s)";
+  ok "make check-full" "run-suites: ok 46/46  wall (25.0s, load 59.1/10c)  (serial sum 40.1s)";
+  ok "make check-full" "run-suites: ok 46/46  wall (0.0s, load 0.0/1c)  (serial sum 0.0s)";
+  ok "make check-full" "run-suites: ok 46/46  wall (25.0s, load -/10c)  (serial sum 40.1s)";
+  ok "make check-full" "line 1\nrun-suites: ok 2/2  wall (1.2s, load 3.4/8c)  (serial sum 2.0s)\n";
+  ok "./fixture-gate" "checks: ok 1/1";
+  bad "make check-full" "checks: ok 1/1";
+  bad "make check-full" "make check-full";
+  bad "make check-full" "run-suites: ok 45/46  wall (25.0s, load 59.1/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 0/0  wall (25.0s, load 59.1/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load -1.0/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load +1.0/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load NaN/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load 59.12/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load 59.1/0c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load 59.1/10)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall 25.0s, load 59.1/10c)  (serial sum 40.1s)";
+  bad "make check-full" "run-suites: ok 46/46  wall (25.0s, load 59.1/10c)  (serial sum 40.1s) extra"
+
 let suite =
   "quest_map" >::: [
+    "case_gate_output_accepts_legacy_and_load_tuple_summaries" >:: case_gate_output_accepts_legacy_and_load_tuple_summaries;
     "case_landing" >:: case_landing;
     "case_graded_tip" >:: case_graded_tip;
     "case_assembled" >:: case_assembled;

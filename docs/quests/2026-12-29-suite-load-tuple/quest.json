@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-29-suite-load-tuple",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-29",
   "title": "Return (time, cpu_load) tuple from run-suites and scale hang-guard budgets under contention",
   "tldr": "Pair every run-suites duration with host CPU load as a (time, load) tuple, scale hang-guard budgets monotonically under CPU contention, and keep Quest_map_io gate verification compatible.",
@@ -27,15 +27,10 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Exit Pass (red-chair, simplifier) inspected src/quest/suites.ml, src/quest/run_suites.ml, src/map/quest_map_io.ml, test/suites.tsv, test/run-suites.sh, test/unit/test_suites.ml, test/unit/test_map.ml, scripts/receipt, and context.json. Key catches: (1) Quest_map_io.gate_output at src/map/quest_map_io.ml:1787 splits summary_ok on spaces and matches exact 8-word legacy shape, so gate_output compatibility must land before summary_ok changes; (2) test/run-suites.sh Probe 2 (:53-55) and Probe 2a' (:67-72) test 2s/3s synthetic hang kills, so both need --strict-budget on busy hosts; (3) test/run-suites.sh:98-100 anchors rc=130$ at EOL; (4) macOS sysctl lives at /usr/sbin/sysctl and must be reaped via Unix.close_process_in inside Fun.protect; (5) float_of_string_opt alone accepts -0.0, +1.0, hex floats, and underscores, so parse_loadavg and gate_output must validate strict non-negative decimals; (6) do not overload serial=1 on pi-ext/pi-e2e.",
         "files_read": [
-          "src/quest/suites.ml",
-          "src/quest/run_suites.ml",
-          "src/map/quest_map_io.ml",
-          "src/quest/grade_evidence.ml",
-          "scripts/receipt",
-          "test/suites.tsv",
-          "test/run-suites.sh",
-          "test/unit/test_suites.ml",
-          "context.json"
+          "src/quest/suites.ml", "src/quest/run_suites.ml",
+          "src/map/quest_map_io.ml", "src/quest/grade_evidence.ml",
+          "scripts/receipt", "test/suites.tsv", "test/run-suites.sh",
+          "test/unit/test_suites.ml", "context.json"
         ],
         "sota_refs": [
           {
@@ -247,10 +242,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims"
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "context.json#chapters.craft", "context.json#chapters.claims"
       ]
     },
     "nodes": [
@@ -268,13 +261,11 @@
           "objective": "Quest_map_io.gate_output accepts legacy and (time, load/cpus) summary_ok lines and rejects malformed lines; map budget_s is 120s in test/suites.tsv.",
           "prove_by": [
             "opam exec -- dune exec test/unit/test_map.exe",
-            "opam exec -- make check",
-            "opam exec -- make check-full"
+            "opam exec -- make check", "opam exec -- make check-full"
           ],
           "done_when": "Unit tests in test/unit/test_map.ml verify Quest_map_io.gate_output accepts legacy 'run-suites: ok 46/46  wall 25.0s  (serial sum 40.1s)', minimal 'run-suites: ok 46/46', tuple 'run-suites: ok 46/46  wall (25.0s, load 59.1/10c)  (serial sum 40.1s)', and unreadable-load 'run-suites: ok 46/46  wall (25.0s, load -/10c)  (serial sum 40.1s)', while rejecting negative/NaN/malformed load, bad cpus (0c), mismatched counts, and command echo. test/suites.tsv sets map budget_s to 120.",
           "trace": [
-            "src/map/quest_map_io.ml",
-            "test/unit/test_map.ml",
+            "src/map/quest_map_io.ml", "test/unit/test_map.ml",
             "test/suites.tsv"
           ]
         },
@@ -299,25 +290,20 @@
         "tldr": "Emit (time, cpu_load) tuples in run-suites and scale hang-guard budgets monotonically under CPU contention.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-gate-1-compat-and-map-budget"
-        ],
+        "depends_on": [ "node-gate-1-compat-and-map-budget" ],
         "intent": "Add pure strict-decimal loadavg parsing, monotonic peak latching, (time, load/cpus) tuple formatting, and capped contention budget scaling in Suites; sample host load at >=1s intervals in run_suites.ml with --strict-budget opt-out; prove via unit tests and black-box test/run-suites.sh.",
         "output": "src/quest/suites.ml, src/quest/run_suites.ml, test/unit/test_suites.ml, test/run-suites.sh",
         "acceptance": {
           "objective": "run-suites emits (time, load/cpus) tuples on every suite, report, and summary line and scales hang-guard budgets monotonically under CPU contention.",
           "prove_by": [
             "opam exec -- dune exec test/unit/test_suites.exe",
-            "bash test/run-suites.sh",
-            "opam exec -- make check",
+            "bash test/run-suites.sh", "opam exec -- make check",
             "opam exec -- make check-full"
           ],
           "done_when": "Suites.parse_loadavg parses Linux /proc/loadavg and macOS '{ 109.77 60.14 57.70 }' and rejects negative (-0.0), signed (+1.0), hex (0x1.0p2), underscore (1_0.0), NaN, inf, and non-numeric strings; Suites.max_load retains Some peak on None; Suites.effective_budget_s clamps cpus >= 1, returns budget_s when quiet or load=None, and scales by min(10, ceil(load1/cpus)) monotonically when contended; result_line derives eff internally via ?(strict_budget = false), report_lines formats '<pct>%  <name>  (<secs>s, load <l>/<c>c)  budget <B>s', and summary_ok/summary_fail use run_peak_load1; run_suites.ml samples /proc/loadavg or /usr/sbin/sysctl -n vm.loadavg with Unix.close_process_in in Fun.protect at >=1s intervals and honors --strict-budget; test/unit/test_suites.ml and test/run-suites.sh pass cleanly.",
           "trace": [
-            "src/quest/suites.ml",
-            "src/quest/run_suites.ml",
-            "test/unit/test_suites.ml",
-            "test/run-suites.sh"
+            "src/quest/suites.ml", "src/quest/run_suites.ml",
+            "test/unit/test_suites.ml", "test/run-suites.sh"
           ]
         },
         "chapters": {
@@ -339,8 +325,7 @@
   "blast_radius": {
     "surfaces": [
       "scripts/run-suites CLI and output format",
-      "Quest_map_io.gate_output summary parser",
-      "test/suites.tsv map budget"
+      "Quest_map_io.gate_output summary parser", "test/suites.tsv map budget"
     ],
     "backwards_compat": "Quest_map_io.gate_output preserves all legacy run-suites: ok N/N formats alongside the new (time, load/cpus) tuple format; run-suites keeps all existing exit codes, banner, and rc=N$ EOL anchoring.",
     "rollback": "Revert the two commits on master (or re-tag patch) cleanly; zero schema or persistent state changes."

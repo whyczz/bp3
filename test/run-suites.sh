@@ -50,8 +50,9 @@ home=$(sed -n 's/^HOME=//p' "$work/env.out")
 grep -q "^TMPDIR=$home/t$" "$work/env.out" || fail "suite TMPDIR not under its HOME"; ok
 
 # 2. budget: an overrun fails by name, fast, and the whole group dies
+# (--strict-budget keeps this 2s hang-guard probe deterministic under host contention)
 start=$(date +%s)
-if TMPDIR="$work/kept" "$rs" --table "$work/t.tsv" --only sleeper > "$work/budget.out" 2>&1; then fail "budget overrun passed"; fi
+if TMPDIR="$work/kept" "$rs" --strict-budget --table "$work/t.tsv" --only sleeper > "$work/budget.out" 2>&1; then fail "budget overrun passed"; fi
 [ $(( $(date +%s) - start )) -le 4 ] || fail "budget kill took over 4s"; ok
 grep -q 'FAIL.*sleeper.*budget exceeded' "$work/budget.out" || fail "overrun not named: $(cat "$work/budget.out")"; ok
 child=$(cat "$work/sleeper.pid")
@@ -67,7 +68,7 @@ find "$work/kept" -path '*/sleeper/log' | grep -q . || fail "a failed suite lost
 printf '%s\n' "hang1${T}fixture${T}sleep 999${T}3${T}0${T}-${T}-" "hang2${T}fixture${T}sleep 999${T}3${T}0${T}-${T}-" \
   "honest${T}fixture${T}sleep 1.6${T}2${T}0${T}-${T}-" > "$work/honest.tsv"
 for n in 1 2; do
-  TMPDIR="$work/kept" "$rs" --table "$work/honest.tsv" --jobs 2 > "$work/honest.out" 2>&1 || true
+  TMPDIR="$work/kept" "$rs" --strict-budget --table "$work/honest.tsv" --jobs 2 > "$work/honest.out" 2>&1 || true
   grep -q '^  ok   honest' "$work/honest.out" || fail "a 1.6s suite failed its 2s budget after same-tick kills (run $n): $(cat "$work/honest.out")"
 done; ok
 
@@ -199,6 +200,7 @@ if [ "$rc" != 1 ] || ! grep -q 'lock held: overlap' "$work/free.out"; then fail 
 # 3a. --jobs and BP3_SUITE_JOBS precedence & validation (exhaustive matrix in test_suites.ml).
 "$rs" --help | grep -q -- '--jobs n' || fail "missing jobs help"; ok
 "$rs" --help | grep -q -- 'BP3_SUITE_JOBS' || fail "missing BP3_SUITE_JOBS help"; ok
+"$rs" --help | grep -q -- '--strict-budget' || fail "missing --strict-budget help"; ok
 rm -f "$work/env.out"
 for bad in '' 0 bad; do
   rc=0
@@ -236,9 +238,12 @@ set +e; "$rs" --table "$work/t.tsv" --only nope > /dev/null 2>&1; rc=$?; set -e
 [ "$("$rs" --table "$work/t.tsv" --only leak,envprobe --list | tr '\n' ' ')" = "leak envprobe " ] || fail "--list"; ok
 [ "$(cd "$work" && "$rs" --table t.tsv --only leak --list)" = "leak" ] || fail "relative --table not read from the caller's directory"; ok
 
-# 5. --report prints actual vs budget for every selected row
+# 5. --report and suite/summary lines emit (time, load/cpus) tuples
 "$rs" --table "$work/t.tsv" --only leak,envprobe --report > "$work/report.out" 2>&1 || fail "report run"
-if ! grep -E -q '%  leak +[0-9.]+/5s' "$work/report.out" || ! grep -E -q '%  envprobe +[0-9.]+/5s' "$work/report.out"; then fail "report rows: $(cat "$work/report.out")"; fi; ok
+grep -Eq '^  ok   leak +\([0-9]+\.[0-9]s, load ([0-9]+\.[0-9]|-)/[0-9]+c\)  \(budget 5s' "$work/report.out" || fail "per-suite tuple: $(cat "$work/report.out")"; ok
+grep -Eq '%  leak +\([0-9]+\.[0-9]s, load ([0-9]+\.[0-9]|-)/[0-9]+c\)  budget 5s$' "$work/report.out" || fail "report leak tuple: $(cat "$work/report.out")"; ok
+grep -Eq '%  envprobe +\([0-9]+\.[0-9]s, load ([0-9]+\.[0-9]|-)/[0-9]+c\)  budget 5s$' "$work/report.out" || fail "report envprobe tuple: $(cat "$work/report.out")"; ok
+grep -Eq '^run-suites: ok 2/2  wall \([0-9]+\.[0-9]s, load ([0-9]+\.[0-9]|-)/[0-9]+c\)  \(serial sum [0-9]+\.[0-9]s\)$' "$work/report.out" || fail "summary tuple: $(cat "$work/report.out")"; ok
 
 # 6. the real table parses and every slow row carries a why
 "$rs" --list > /dev/null || fail "test/suites.tsv does not parse"; ok

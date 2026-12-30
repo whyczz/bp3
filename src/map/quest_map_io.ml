@@ -1771,13 +1771,25 @@ let retained_gate ~slug ~directory ~binding ~checks name =
    of the command. Hosts report their own count; bp3 also reports timings. *)
 let gate_output command output =
   let decimal s = s<>"" && String.for_all (function '0'..'9' -> true | _ -> false) s in
+  let positive s = decimal s && s.[0]<>'0' in
   let completed counts = match String.split_on_char '/' counts with
-    | [passed;total] -> passed=total && decimal total && total.[0]<>'0'
+    | [passed;total] -> passed=total && positive total
     | _ -> false in
   let duration s = match String.split_on_char '.' s with
     | [seconds;fraction] -> decimal seconds && String.length fraction=2 &&
         decimal (String.sub fraction 0 1) && fraction.[1]='s'
     | _ -> false in
+  let load_value s = s="-" || match String.split_on_char '.' s with
+    | [whole;fraction] -> decimal whole && String.length fraction=1 && decimal fraction
+    | _ -> false in
+  let load_cpus s = match String.split_on_char '/' s with
+    | [load;cpus] when String.ends_with ~suffix:"c" cpus ->
+        load_value load && positive (String.sub cpus 0 (String.length cpus - 1))
+    | _ -> false in
+  let strip_wrap ~prefix ~suffix s =
+    let plen = String.length prefix and slen = String.length suffix and n = String.length s in
+    if n >= plen + slen && String.starts_with ~prefix s && String.ends_with ~suffix s
+    then Some (String.sub s plen (n - plen - slen)) else None in
   let summary = String.trim output |> String.split_on_char '\n' |> List.rev |> List.hd in
   let words = String.split_on_char ' ' summary |> List.filter ((<>) "") in
   summary<>String.trim command &&
@@ -1785,8 +1797,13 @@ let gate_output command output =
   | ["checks:";"ok";counts] -> command<>"make check-full" && completed counts
   | ["run-suites:";"ok";counts] -> completed counts
   | ["run-suites:";"ok";counts;"wall";wall;"(serial";"sum";sum] ->
-      completed counts && duration wall && String.ends_with ~suffix:")" sum &&
-      duration (String.sub sum 0 (String.length sum-1))
+      completed counts && duration wall &&
+      Option.fold ~none:false ~some:duration (strip_wrap ~prefix:"" ~suffix:")" sum)
+  | ["run-suites:";"ok";counts;"wall";wall;"load";load;"(serial";"sum";sum] ->
+      completed counts &&
+      Option.fold ~none:false ~some:duration (strip_wrap ~prefix:"(" ~suffix:"," wall) &&
+      Option.fold ~none:false ~some:load_cpus (strip_wrap ~prefix:"" ~suffix:")" load) &&
+      Option.fold ~none:false ~some:duration (strip_wrap ~prefix:"" ~suffix:")" sum)
   | _ -> false
 
 let validate_gate ~slug ~directory ~attempt ~subject ~source ~checks name =

@@ -48,7 +48,7 @@ release-sync	fixture	./test/release-sync.sh	60	0	-	src/*,bin/bp3,scripts/install
 repo	fixture	./test/repo.sh	60	0	-	src/repo/*,src/db/*,bin/bp3,test/repo.sh
 db-backup	fixture	./test/db-backup.sh	60	0	-	src/db/*,bin/bp3,test/db-backup.sh
 ticket	fixture	./test/ticket.sh	60	0	-	src/ticket/*,src/repo/*,src/db/*,bin/bp3,test/ticket.sh
-map	fixture	./test/map.sh	60	0	-	src/map/*,src/cli/bp3_cli.ml,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
+map	fixture	./test/map.sh	120	0	-	src/map/*,src/cli/bp3_cli.ml,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
 engineering-flow	fixture	./test/engineering-flow.sh	240	0	-	src/*,src/cli/bp3_cli.ml,skills/induct-map/*,skills/induct-human-in-loop/*,test/engineering-flow.sh,test/grade-evidence.sh,test/suites.tsv
 scratchpad	fixture	./test/scratchpad.sh	60	0	-	src/*,bin/bp3,test/scratchpad.sh
 migrate-md	fixture	./test/migrate-md.sh	60	0	-	src/quest/migrate_md.ml,src/quest/migrate_md_cli.ml,scripts/migrate-md-to-json,test/migrate-md.sh
