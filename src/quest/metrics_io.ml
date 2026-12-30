@@ -490,8 +490,8 @@ let claimants_by_role ?quest graders ~node (sp : Metrics.grade_span) =
   group_by_role ~node ~cycle:sp.g_cycle matched
   |> List.map (fun (r, gs) -> (r, narrow_role gs))
 
-let brief_check_inputs brief_i prompt (t : Metrics.tally) =
-  if Brief.is_verbatim prompt brief_i then { t with brief_verbatim = t.brief_verbatim + 1 }
+let brief_check_inputs ?(prepared_match = false) brief_i prompt (t : Metrics.tally) =
+  if prepared_match || Brief.is_verbatim prompt brief_i then { t with brief_verbatim = t.brief_verbatim + 1 }
   else { t with brief_edited = t.brief_edited + 1 }
 
 type verified_role = {
@@ -562,32 +562,106 @@ type digest_detail = {
   dd_observed_source : string;
 }
 
-let check_stub_digest ~role ~brief_i prompt =
-  match brief_i with
-  | None -> Ok ()
-  | Some bi ->
-      let _, digest_opt = extract_attempt_and_digest prompt in
-      (match digest_opt, Backpack.grade_role_of_string role with
-       | Some hex, Some gr ->
-           let brief_file_opt, desk = extract_stub_meta prompt in
-           let expected = Brief.digest_of (Brief.render ~role:gr ?desk bi) in
-           if hex = expected then Ok ()
+type prepared_evidence = {
+  pe_digests : ((int * int * string) * string) list; (* (cycle, attempt, role) -> brief_digest *)
+  pe_consumed : ((int * string) * string list) list; (* (cycle, role) -> consumed child_ids *)
+}
+
+let empty_prepared_evidence = { pe_digests = []; pe_consumed = [] }
+
+let prepared_evidence_of_text text =
+  let digests = Hashtbl.create 8 in
+  let consumed = Hashtbl.create 8 in
+  let add_binding b =
+    let cyc = Util.get_int b "cycle" 0 and att = Util.get_int b "attempt" 0 in
+    if cyc > 0 && att > 0 then
+      match Util.member "roles" b with
+      | `List rs ->
+          List.iter (fun r ->
+            let role = Util.get_str r "role" "" and dg = Util.get_str r "brief_digest" "" in
+            if role <> "" && dg <> "" then Hashtbl.replace digests (cyc, att, role) dg) rs
+      | _ -> () in
+  let add_consumed cyc results =
+    if cyc > 0 then
+      List.iter (fun r ->
+        let cid = Util.get_str r "child_id" "" in
+        let role = Util.get_str (Util.member "answer" r) "role" "" in
+        if cid <> "" && role <> "" then
+          let prev = Option.value (Hashtbl.find_opt consumed (cyc, role)) ~default:[] in
+          if not (List.mem cid prev) then Hashtbl.replace consumed (cyc, role) (cid :: prev)) results in
+  String.split_on_char '\n' text
+  |> List.iter (fun line ->
+      let line = String.trim line in
+      if line <> "" then
+        match try Some (Yojson.Safe.from_string line) with Yojson.Json_error _ -> None with
+        | None -> ()
+        | Some j ->
+            let edge = Util.get_str j "edge" "" in
+            if edge = "prepare_grade" then
+              add_binding (Util.member "binding" j)
+            else if edge = "grade" then begin
+              let ev = Util.member "evidence" j in
+              if ev <> `Null then begin
+                let b = Util.member "binding" ev in
+                add_binding b;
+                let cyc = Util.get_int b "cycle" 0 in
+                match Util.member "results" ev with
+                | `List rs -> add_consumed cyc rs
+                | _ -> ()
+              end
+            end);
+  { pe_digests = Hashtbl.fold (fun k v acc -> (k, v) :: acc) digests [];
+    pe_consumed = Hashtbl.fold (fun k v acc -> (k, v) :: acc) consumed [] }
+
+let lookup_prepared_digest ~prepared_digests ~cycle ~attempt ~role =
+  match attempt with
+  | Some att -> List.assoc_opt (cycle, att, role) prepared_digests
+  | None ->
+      (* Single-attempt fallback if prompt omitted cN-aM filename *)
+      match List.filter (fun ((c, _, r), _) -> c = cycle && r = role) prepared_digests with
+      | [ (_, dg) ] -> Some dg
+      | _ -> None
+
+let check_stub_digest ?(prepared_digests = []) ?(cycle = 0) ~role ~brief_i prompt =
+  let attempt_opt, digest_opt = extract_attempt_and_digest prompt in
+  match digest_opt with
+  | None -> Ok false
+  | Some hex ->
+      let brief_file_opt, desk = extract_stub_meta prompt in
+      let observed_source =
+        match brief_file_opt with
+        | Some p -> "prompt_stub:" ^ Filename.basename p
+        | None -> "prompt_stub" in
+      (match lookup_prepared_digest ~prepared_digests ~cycle ~attempt:attempt_opt ~role with
+       | Some expected ->
+           if hex = expected then Ok true
            else
-             let observed_source =
-               match brief_file_opt with
-               | Some p -> "prompt_stub:" ^ Filename.basename p
-               | None -> "prompt_stub" in
              let expected_source =
-               Printf.sprintf "recomputed_brief(commit=%s,role=%s,desk=%s)"
-                 (Brief.short bi.Brief.commit) role
-                 (match desk with Some d -> d | None -> "none") in
+               Printf.sprintf "recorded_prepared_brief(cycle=%d,attempt=%s,role=%s)"
+                 cycle (match attempt_opt with Some a -> string_of_int a | None -> "?") role in
              Error {
                dd_expected = expected;
                dd_expected_source = expected_source;
                dd_observed = hex;
                dd_observed_source = observed_source;
              }
-       | _ -> Ok ())
+       | None ->
+           (match brief_i, Backpack.grade_role_of_string role with
+            | Some bi, Some gr ->
+                let expected = Brief.digest_of (Brief.render ~role:gr ?desk bi) in
+                if hex = expected then Ok false
+                else
+                  let expected_source =
+                    Printf.sprintf "recomputed_brief(commit=%s,role=%s,desk=%s)"
+                      (Brief.short bi.Brief.commit) role
+                      (match desk with Some d -> d | None -> "none") in
+                  Error {
+                    dd_expected = expected;
+                    dd_expected_source = expected_source;
+                    dd_observed = hex;
+                    dd_observed_source = observed_source;
+                  }
+            | _ -> Ok false))
 
 let grader_timestamps = function
   | Claude (_, tx) -> (tx.first_ts, tx.last_ts)
@@ -622,14 +696,14 @@ type verify_err = {
   ve_digest_detail : digest_detail option;
 }
 
-let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
+let verify_one_grader ?(prepared_digests = []) ~role ?brief_i node (sp : Metrics.grade_span) g =
   let err ?step ?tool_call_id ?digest_detail skipped reason =
     Error { ve_skipped = skipped; ve_reason = reason;
             ve_step = step; ve_tool_call_id = tool_call_id;
             ve_digest_detail = digest_detail } in
   let verify_digest skipped_lines prompt v =
-    match check_stub_digest ~role ~brief_i prompt with
-    | Ok () -> Ok v
+    match check_stub_digest ~prepared_digests ~cycle:sp.g_cycle ~role ~brief_i prompt with
+    | Ok prepared_match -> Ok (v, prepared_match)
     | Error dd -> err ~digest_detail:dd skipped_lines "digest_mismatch" in
   match g with
   | Claude (path, tx) ->
@@ -785,7 +859,8 @@ let diagnose_near_miss ~node ~role ~expected_roles (sp : Metrics.grade_span) all
             | Some g -> mk ~reason:"role_mismatch" ~g ()
             | None -> mk ~reason:"missing_transcript" ()))
 
-let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_inputs q node edges graders =
+let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span
+    ?(prepared = empty_prepared_evidence) ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
   List.fold_left (fun (batch, traces, (t : Metrics.tally)) (sp : Metrics.grade_span) ->
       let t = { t with grades = t.grades + 1 } in
@@ -844,7 +919,7 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
             let inspect_claimant brief_i g : Metrics.role_claimant =
               let (rc_attempt, rc_digest) = extract_attempt_and_digest (grader_prompt g) in
               let rc_session = grader_session_id g in
-              match verify_one_grader ~role ~brief_i node sp g with
+              match verify_one_grader ~prepared_digests:prepared.pe_digests ~role ~brief_i node sp g with
               | Ok _ ->
                   { Metrics.rc_session; rc_attempt; rc_status = "verified";
                     rc_reason = None; rc_digest;
@@ -859,6 +934,18 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
                     rc_observed_digest = Option.map (fun d -> d.dd_observed) ve.ve_digest_detail;
                     rc_observed_digest_source = Option.map (fun d -> d.dd_observed_source) ve.ve_digest_detail;
                     rc_step = ve.ve_step; rc_tool_call_id = ve.ve_tool_call_id } in
+            let remaining =
+              match remaining with
+              | _ :: _ :: _ ->
+                  (match List.assoc_opt (sp.g_cycle, role) prepared.pe_consumed with
+                   | Some cids when cids <> [] ->
+                       let hit = List.filter (fun g ->
+                           match grader_session_id g with
+                           | Some sid -> List.mem sid cids
+                           | None -> false) remaining in
+                       if hit <> [] then hit else remaining
+                   | _ -> remaining)
+              | _ -> remaining in
             match remaining with
             | [] ->
                 if transport_failed <> [] then
@@ -879,8 +966,8 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
                   List.fold_left (fun acc item -> mk_tf_rj ~status:"transport_failed" item :: acc)
                     i_acc transport_failed in
                 let brief_i = Lazy.force brief_i_lazy in
-                match verify_one_grader ~role ~brief_i node sp g with
-                | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
+                match verify_one_grader ~prepared_digests:prepared.pe_digests ~role ~brief_i node sp g with
+                | Ok (v, pm) -> ((v, pm) :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
                 | Error ve ->
                     (v_acc, mk_mismatched_rj g ve :: i_acc, sl_acc + ve.ve_skipped, true, amb_acc))
             | gs ->
@@ -895,7 +982,8 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
                     ~claimant_details:details () in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
           ([], [], 0, false, false) roles_to_check in
-      let vrs = List.rev vrs_rev in
+      let vrs_pairs = List.rev vrs_rev in
+      let vrs = List.map fst vrs_pairs in
       let issues = List.rev issues_rev in
       let t = { t with skipped_lines = t.skipped_lines + skipped_delta;
                        role_joins = t.role_joins @ issues } in
@@ -908,7 +996,7 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
             else { t with self_checked = t.self_checked + 1 } in
           let brief_i = Lazy.force brief_i_lazy in
           let t =
-            List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
+            List.fold_left (fun acc (v, pm) -> brief_check_inputs ~prepared_match:pm brief_i v.vr_prompt acc) t vrs_pairs in
           let new_traces = List.map (fun v -> v.vr_trace) vrs in
           let role_names = List.map (fun v -> v.vr_role) vrs in
           (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) ~role_names cost,
@@ -923,13 +1011,14 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
 
 let grade_pass q node edges graders =
   let graders_cfg = repo_execution_graders () in
+  let prepared = prepared_evidence_of_text (node_text q node) in
   let expected_roles_for_span (sp : Metrics.grade_span) =
     let commit = if sp.g_commit = "" then None else Some sp.g_commit in
     expected_roles_for_cycle_at ~graders:graders_cfg ~quest:q ~node ~edges
       ~cycle:sp.g_cycle ~commit in
   let brief_inputs (sp : Metrics.grade_span) =
     Brief.inputs ~quest:q ~node ~cycle:sp.g_cycle ~commit:sp.g_commit ~upto:(Some sp.handed_at) in
-  grade_pass_with ~expected_roles_for_span ~brief_inputs q node edges graders
+  grade_pass_with ~expected_roles_for_span ~prepared ~brief_inputs q node edges graders
 
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 

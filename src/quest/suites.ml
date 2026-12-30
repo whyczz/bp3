@@ -133,7 +133,10 @@ let effective_budget_s ~budget_s sample =
   let cpus = max 1 sample.cpus in
   match sample.load1 with
   | Some l when Float.is_finite l && l > float_of_int cpus ->
-      let scale = min max_budget_scale (max 1 (int_of_float (Float.ceil (l /. float_of_int cpus)))) in
+      let ratio = Float.ceil (l /. float_of_int cpus) in
+      let scale =
+        if ratio >= float_of_int max_budget_scale then max_budget_scale
+        else max 1 (int_of_float ratio) in
       budget_s * scale
   | _ -> budget_s
 

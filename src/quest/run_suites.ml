@@ -205,7 +205,7 @@ let () =
 
   let finish (x : running) outcome ~now =
     let took = now - x.start in
-    let load = { Suites.load1 = Suites.max_load x.peak_load1 !cur_load1; cpus } in
+    let load = { Suites.load1 = x.peak_load1; cpus } in
     done_ := (x.row, took, load, outcome) :: !done_;
     kill_stragglers x.pid;   (* background children the suite left *)
     print_endline (Suites.result_line ~strict_budget:!strict_budget x.row ~took_ms:took ~load outcome) in

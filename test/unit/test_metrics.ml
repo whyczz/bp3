@@ -2343,6 +2343,72 @@ let case_cli_metrics_pi_agy_roles_stalls_and_partial _ =
     assert_equal `Null (v11 |> member "nodes" |> member "np" |> member "cycles" |> member "1" |> member "grade" |> member "role.correctness");
     assert_equal (`Bool false) (v11 |> member "nodes" |> member "n0" |> member "cycles" |> member "1" |> member "coverage" |> member "complete"))
 
+let case_prepared_brief_digest_and_consumed_child_narrowing _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let edge ts e c =
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "";
+      e_decider = ""; e_mechanical = false; e_session_id = None; e_skip_verify = None } in
+  let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:10:00" "grade" None ] in
+  let bi : Brief.inputs = {
+    quest = "q1"; node = "n1"; cycle = 1; commit = sha;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; resume_baseline = None; others = []; skip_verify = None;
+    gate = Some "make check-full"; has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let prep_d1 = "11111111111111111111111111111111" in
+  let prep_d2 = "22222222222222222222222222222222" in
+  let craft_d2 = "33333333333333333333333333333333" in
+  let ledger_text =
+    String.concat "\n" [
+      Printf.sprintf
+        {|{"edge":"prepare_grade","cycle":1,"binding":{"cycle":1,"attempt":1,"roles":[{"role":"correctness","brief_digest":%S}]}}|}
+        prep_d1;
+      Printf.sprintf
+        {|{"edge":"grade","cycle":1,"evidence":{"binding":{"cycle":1,"attempt":2,"roles":[{"role":"correctness","brief_digest":%S},{"role":"craft","brief_digest":%S}]},"results":[{"child_id":"child-corr-a2","answer":{"role":"correctness"}},{"child_id":"child-craft-a2","answer":{"role":"craft"}}]}}|}
+        prep_d2 craft_d2;
+    ] in
+  let prepared = Metrics_io.prepared_evidence_of_text ledger_text in
+  let mk_stub ~role ~attempt ~digest =
+    Printf.sprintf
+      "Grade n1 [%s] at abcdef1 (full SHA %s) in quest q1, cycle 1.\nBrief file: /tmp/briefs/q1/n1/c1-a%d-%s.md | Desk: /tmp/d%d | Digest: %s\nRead the brief file verbatim.\n"
+      role sha attempt role attempt digest in
+  let u_ok = `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                      ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ] in
+  let mk_pi ~sid ~prompt ~ts0 ~ts1 =
+    let hdr = jline [ ("type", `String "session"); ("version", `Int 3); ("id", `String sid);
+                      ("timestamp", `String (at ts0)); ("cwd", `String "/tmp/d") ] in
+    let usr = jline [ ("type", `String "message"); ("id", `String "u1"); ("timestamp", `String (at ts0));
+                      ("message", `Assoc [ ("role", `String "user"); ("content", `String prompt) ]) ] in
+    let ast = jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at ts1));
+                      ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gemini-4-flash");
+                                           ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "VERDICT: ship") ] ]);
+                                           ("stopReason", `String "stop"); ("usage", u_ok) ]) ] in
+    Metrics_io.Pi ("/tmp/" ^ sid ^ ".jsonl", Pi_tx.parse (Gen.text [ hdr; usr; ast ])) in
+  (* Superseded a1 + consumed a2 -> narrows to consumed child_id and verifies against recorded prepared digests *)
+  let g_corr_a1 = mk_pi ~sid:"child-corr-a1" ~prompt:(mk_stub ~role:"correctness" ~attempt:1 ~digest:prep_d1) ~ts0:"10:00:10" ~ts1:"10:00:30" in
+  let g_corr_a2 = mk_pi ~sid:"child-corr-a2" ~prompt:(mk_stub ~role:"correctness" ~attempt:2 ~digest:prep_d2) ~ts0:"10:01:00" ~ts1:"10:01:30" in
+  let g_craft_a2 = mk_pi ~sid:"child-craft-a2" ~prompt:(mk_stub ~role:"craft" ~attempt:2 ~digest:craft_d2) ~ts0:"10:01:00" ~ts1:"10:01:20" in
+  let samples, _, tally =
+    Metrics_io.grade_pass_with ~expected_roles:[ "correctness"; "craft" ] ~prepared
+      ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr_a1; g_corr_a2; g_craft_a2 ]) in
+  assert_equal ~printer:string_of_int 1 tally.self_checked;
+  assert_equal ~printer:string_of_int 0 tally.ambiguous;
+  assert_equal ~printer:string_of_int 0 tally.mismatched;
+  assert_equal ~printer:string_of_int 2 tally.brief_verbatim;
+  assert_equal ~printer:string_of_int 0 tally.brief_edited;
+  assert_bool "writes grade samples" (List.length samples > 0);
+  (* Tampered digest on prepared attempt still fails with recorded_prepared_brief source *)
+  let g_bad = mk_pi ~sid:"child-corr-a2" ~prompt:(mk_stub ~role:"correctness" ~attempt:2 ~digest:"deadbeefdeadbeefdeadbeefdeadbeef") ~ts0:"10:01:00" ~ts1:"10:01:30" in
+  let _, _, tally_bad =
+    Metrics_io.grade_pass_with ~expected_roles:[ "correctness" ] ~prepared
+      ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_bad ]) in
+  assert_equal ~printer:string_of_int 1 tally_bad.mismatched;
+  let rj = List.hd tally_bad.role_joins in
+  assert_equal (Some "digest_mismatch") rj.rj_reason;
+  assert_equal (Some prep_d2) rj.rj_expected_digest;
+  assert_equal (Some "recorded_prepared_brief(cycle=1,attempt=2,role=correctness)") rj.rj_expected_digest_source
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
@@ -2350,6 +2416,7 @@ let () =
        "case_cli_metrics_pi_agy_roles_stalls_and_partial" >:: case_cli_metrics_pi_agy_roles_stalls_and_partial;
        "case_mismatch_reasons_delayed_wait_and_empty_verdict_retry" >:: case_mismatch_reasons_delayed_wait_and_empty_verdict_retry;
        "case_ticket_163_transport_retry_claimants_and_digest_sources" >:: case_ticket_163_transport_retry_claimants_and_digest_sources;
+       "case_prepared_brief_digest_and_consumed_child_narrowing" >:: case_prepared_brief_digest_and_consumed_child_narrowing;
        "case_grade_pass_cycle_roster_and_node_view_coverage" >:: case_grade_pass_cycle_roster_and_node_view_coverage;
        "case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill" >:: case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill;
        "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;

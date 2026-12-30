@@ -155,6 +155,9 @@ let case_effective_budget_scales_under_contention_and_clamps _ =
   assert_equal ~printer:string_of_int 120 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 10.1; cpus = 10 });
   assert_equal ~printer:string_of_int 360 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 59.1; cpus = 10 });
   assert_equal ~printer:string_of_int 600 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 220.0; cpus = 10 });
+  (* huge finite loads clamp to max_budget_scale in float space without int_of_float overflow *)
+  assert_equal ~printer:string_of_int 600 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 1e20; cpus = 1 });
+  assert_equal ~printer:string_of_int 600 (Suites.effective_budget_s ~budget_s:60 { load1 = Some max_float; cpus = 1 });
   (* cpus <= 0 is clamped to 1 rather than dividing by zero *)
   assert_equal ~printer:string_of_int 180 (Suites.effective_budget_s ~budget_s:60 { load1 = Some 2.5; cpus = 0 });
   assert_equal ~printer:Fun.id "(1.0s, load 2.5/1c)" (Suites.format_tuple ~took_ms:1000 { load1 = Some 2.5; cpus = 0 })

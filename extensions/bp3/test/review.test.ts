@@ -37,7 +37,7 @@ describe("bounded Neovim MessagePack stream", () => {
 });
 
 async function until(ready: () => boolean) {
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 500; i++) {
     if (ready()) return;
     await delay(20);
   }

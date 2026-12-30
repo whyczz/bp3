@@ -806,12 +806,17 @@ let case_geometric_cycle_cap_cli_matrix _ =
       ignore (qj [ quest; "u"; node; "handoff"; "--commit"; sha cycle; "--reason"; "work" ]);
       let mflags = if mechanical then [ "--mechanical" ] else [] in
       qj ([ quest; "u"; node; "grade"; "--verdict"; "needs_fix"; "--reason"; reason ] @ mflags) in
+    let handoff_and_seed_fail ~quest ~node ~cycle ~max_cycles reason =
+      ignore (qj [ quest; "u"; node; "handoff"; "--commit"; sha cycle; "--reason"; "work" ]);
+      Grade_fixture.seed_grade ~db ~repo_root:repo ~quest ~node
+        ~verdict:"needs_fix" ~reason ~max_cycles ();
+      qj [ quest; "n"; node; "r" ] in
     (* 1. Base 10 -> 20 -> 40 with independent sibling, restart replay, rejected/duplicate resumes, ship landing *)
     ignore (qj [ "c"; "q10" ]);
     ignore (qj [ "q10"; "c"; "na" ]);
     ignore (qj [ "q10"; "c"; "nb" ]);
     for c = 1 to 9 do
-      let g = handoff_and_fail ~quest:"q10" ~node:"na" ~cycle:c (Printf.sprintf "fix %d" c) in
+      let g = handoff_and_seed_fail ~quest:"q10" ~node:"na" ~cycle:c ~max_cycles:10 (Printf.sprintf "fix %d" c) in
       assert_equal "todo" (g |> member "state" |> to_string);
       assert_equal (c + 1) (g |> member "cycle" |> to_int);
       assert_equal 10 (g |> member "cycle_cap" |> to_int);
@@ -866,7 +871,7 @@ let case_geometric_cycle_cap_cli_matrix _ =
     assert_equal 10 (rnb |> member "next_escalation_cycle" |> to_int);
     (* Cycles 11..19 needs_fix do NOT block; cycle 20 escalates to cap 20 -> next 40 *)
     for c = 11 to 19 do
-      let g = handoff_and_fail ~quest:"q10" ~node:"na" ~cycle:c (Printf.sprintf "fix %d" c) in
+      let g = handoff_and_seed_fail ~quest:"q10" ~node:"na" ~cycle:c ~max_cycles:20 (Printf.sprintf "fix %d" c) in
       assert_equal "todo" (g |> member "state" |> to_string);
       assert_equal (c + 1) (g |> member "cycle" |> to_int);
       assert_equal 20 (g |> member "cycle_cap" |> to_int)
@@ -901,8 +906,8 @@ let case_geometric_cycle_cap_cli_matrix _ =
     assert_equal 3 (mr |> member "cycle_cap" |> to_int);
     assert_equal 3 (mr |> member "next_escalation_cycle" |> to_int);
     (* Cycles 1, 2 fail -> todo; cycle 3 mechanical -> todo cycle 4 (no cap block/no double); cycle 4 fail -> cap block (3 -> next 6) *)
-    assert_equal "todo" (handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:1 "f1" |> member "state" |> to_string);
-    assert_equal "todo" (handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:2 "f2" |> member "state" |> to_string);
+    assert_equal "todo" (handoff_and_seed_fail ~quest:"q3" ~node:"n3" ~cycle:1 ~max_cycles:3 "f1" |> member "state" |> to_string);
+    assert_equal "todo" (handoff_and_seed_fail ~quest:"q3" ~node:"n3" ~cycle:2 ~max_cycles:3 "f2" |> member "state" |> to_string);
     let gm = handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:3 ~mechanical:true "typo" in
     assert_equal "todo" (gm |> member "state" |> to_string);
     assert_equal 4 (gm |> member "cycle" |> to_int);
@@ -914,7 +919,7 @@ let case_geometric_cycle_cap_cli_matrix _ =
     let r3_1 = qj ~e:human_env [ "q3"; "u"; "n3"; "resume"; "--reason"; "go to 6" ] in
     assert_equal 5 (r3_1 |> member "cycle" |> to_int);
     assert_equal 6 (r3_1 |> member "cycle_cap" |> to_int);
-    assert_equal "todo" (handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:5 "f5" |> member "state" |> to_string);
+    assert_equal "todo" (handoff_and_seed_fail ~quest:"q3" ~node:"n3" ~cycle:5 ~max_cycles:6 "f5" |> member "state" |> to_string);
     let g6 = handoff_and_fail ~quest:"q3" ~node:"n3" ~cycle:6 "f6" in
     assert_equal "blocked" (g6 |> member "state" |> to_string);
     assert_equal 6 (g6 |> member "cycle_cap" |> to_int);

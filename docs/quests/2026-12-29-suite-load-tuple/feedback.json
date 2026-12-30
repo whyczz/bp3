@@ -81,7 +81,7 @@
       "evidence_ref": "metrics:node-load-1-suite-load-tuple-and-scale",
       "target": "src/quest/metrics_io.ml",
       "rationale": "Both landed nodes have verified evidence[] packets yet metrics scrape reported 0/2 grades measured due to recomputing legacy non-prepared brief digests.",
-      "disposition": "deferred_owner"
+      "disposition": "applied (v0.75.4 followup)"
     },
     {
       "rank": 3,
@@ -89,7 +89,7 @@
       "evidence_ref": "ledger:node-load-1-suite-load-tuple-and-scale:c2",
       "target": "test/scratchpad.sh, extensions/bp3/test/review.test.ts",
       "rationale": "Pre-existing contention flakes caused scratchpad (1/5 sequential repro) and pi-ext/pi-e2e (3s Neovim timeout under load 54+) to fail 10-job make check-full runs.",
-      "disposition": "deferred_owner"
+      "disposition": "applied (v0.75.4 followup)"
     },
     {
       "rank": 4,
@@ -97,7 +97,7 @@
       "evidence_ref": "ledger:node-load-1-suite-load-tuple-and-scale:c3:grade",
       "target": "src/quest/suites.ml, src/quest/run_suites.ml",
       "rationale": "Minor grader observations: load1=1e20 wraps 63-bit int_of_float before max 1; finish recomputes max_load already maintained by launch/refresh_load.",
-      "disposition": "deferred_owner"
+      "disposition": "applied (v0.75.4 followup)"
     }
   ]
 }
