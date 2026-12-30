@@ -1,0 +1,516 @@
+{
+  "version": 1,
+  "id": "2026-12-30-fast-test-pyramid",
+  "title": "Fast Test Pyramid: make lint (<4s), make test (<3s), make test-e2e (<40s) & Node vs Quest Gate Split",
+  "tldr": "Cut unit tests to <3s, static lints to <4s (native OCaml repo_lint_cli.exe ~0.02s + parallel shellcheck -x), and e2e suites from 123s to <40s (>60% serial CPU cut) across Waves 1-2 (zero conflict with active desks or Ticket #176), then in Waves 3-5 split execution.gate (make lint test, <6s node land) vs release.gate (make lint test test-e2e, <45s quest land), retire make check/check-fast/check-full/check-changed/ocaml/release/publish and all aliases, and update docs/skills.",
+  "context": "Invariants: keep signed stack strictly in OCaml + Bash + Node/TS (extensions/bp3 only, zero Python/new opam libs per context.json#chapters.rules); replace scripts/check-{bump,constraints,concepts} bash+jq (~562L) with pure Repo_lint (bp3_quest, zero circular bp3_map dep) + thin repo_lint_cli.exe behind 6-line exec shims; scope Gitx.with_forbid_subprocesses (run_capture + run_argv_select) strictly to pure/pure-FS unit tests while keeping real-git CLI e grade boundary tests (which require Worktree.grade_identity .git S_REG) in a dedicated non-guarded fixture or test/grade-evidence.sh; keep Waves 1-2 zero-overlap with active desks and Ticket #176, while Waves 3-5 supersede Ticket #176 by splitting execution.gate vs release.gate, teaching Review.producer_paths multi-target make commands, migrating scripts/red-first off make ocaml/check-changed.sh, retiring make check*/release/publish and all aliases (4 Makefile targets: lint, test, test-e2e, install), and syncing context.json#chapters.grading + docs + skills (never editing context.json#chapters.rules).",
+  "refs": [
+    "docs/quests/2026-12-29-tail-node-two-tier-gate/quest.json",
+    "docs/quests/2026-12-29-suite-load-tuple/feedback.json",
+    "docs/icebox/2026-11-19-retire-slow-suites.json",
+    "context.json"
+  ],
+  "shared_context": {
+    "prose": "Lifecycle: alpha (fast-moving internal developer ergonomics; zero external breaking surface). Wave 1 runs 4 small parallel quests (1.1 fast-lint, 1.2 pi-e2e-dedup, 1.3 metrics-unit-migration, 1.4 zero-git-unit-tests) delivering immediate speedups to lint, dune test, pi-e2e, and metrics.sh with zero overlap against active desks or Ticket #176. Wave 2 runs 2 parallel quests shrinking the 4 monster shell suites (release-door.sh 1,372L, worktree.sh 1,287L, map.sh 1,062L, engineering-flow.sh 429L = 4,150 lines / ~44% of check-full CPU / 123s critical path) by moving pure CLI/SQLite/validator matrices into zero-fork OCaml unit tests and reusing APFS cp -a seed repos while keeping thin real-git/hook/PTY/kill -9 boundary smokes. Waves 3-5 cleanly sequence the gate split and Makefile cleanup into 3 orthogonal quests: 3.1 adds optional backpack.json#release.gate + multi-target Review.producer_paths + receipt_result decoupling (all provable while make check-full still exists), 4.1 retires make check*/ocaml/release/publish + scripts/check-changed.sh + make release middleman and flips bp3's backpack.json, and 5.1 syncs context.json#chapters.grading, docs, skills, and test_skills.ml.",
+    "diagrams": [
+      {
+        "title": "Five-Wave Fast Test Pyramid & Node/Quest Gate Split (zero overlap_files)",
+        "format": "ascii",
+        "lines": [
+          "Wave 1 (4 parallel quests, 0 prereqs, 0 conflict with active desks / #176):",
+          "  [1.1 fast-lint]                Repo_lint + repo_lint_cli.exe (~0.02s) + parallel shellcheck -x (<4s)",
+          "  [1.2 pi-e2e-dedup]             inline ESM import check (~1.5s) + delete dead BP3_PI_EXT_VERIFY_DIR",
+          "  [1.3 metrics-unit-migration]   metrics.sh 12 worktrees (88.5s -> <5s) -> test_metrics.ml",
+          "  [1.4 zero-git-unit-tests]      Gitx guard (pure-FS) + cut test_cli_doors/test_map worktree churn + split test/unit/dune (<3s)",
+          "             |",
+          "             v",
+          "Wave 2 (2 parallel quests, depends on 1.4, 0 conflict with #176):",
+          "  [2.1 shrink-release-and-worktree-suites]  release-door.sh (1372L) + worktree.sh (1287L) pure matrices -> OCaml (APFS seed reuse)",
+          "  [2.2 shrink-map-and-flow-suites]          map.sh (1062L) pure checks -> OCaml + collapse engineering-flow.sh (107s -> <25s)",
+          "             |",
+          "             v",
+          "Wave 3 (depends on Waves 1-2 — provable while make check-full still exists; supersedes #176):",
+          "  [3.1 add-release-gate-split]   Backpack.release_gate + Release_io/Quest_map_io/Warden + multi-target producer_paths + receipt_result",
+          "             |",
+          "             v",
+          "Wave 4 (depends on 3.1 — atomic Makefile & caller cutover):",
+          "  [4.1 retire-make-check-and-release]  Makefile -> 4 targets (lint, test, test-e2e, install); fix red-first/hooks/install; flip backpack.json",
+          "             |",
+          "             v",
+          "Wave 5 (depends on 4.1 — docs, grading chapter, skills sync):",
+          "  [5.1 update-gate-docs-and-skills]    context.json#chapters.grading (rules untouched), AGENTS/CLAUDE/readme/RELEASING, skills, test_skills.ml"
+        ]
+      }
+    ],
+    "metadata": {
+      "baseline_measurements": {
+        "shellcheck_sequential_wall_s": 22.24,
+        "dune_test_serial_s": 37.6,
+        "test_cli_doors_s": 14.08,
+        "test_map_s": 9.65,
+        "other_38_unit_binaries_serial_s": 13.87,
+        "check_bump_s": 3.14,
+        "check_constraints_s": 2.18,
+        "metrics_sh_s": 88.53,
+        "engineering_flow_sh_s": 107.15,
+        "check_full_wall_s": 123.0,
+        "check_full_serial_s": 965.5
+      }
+    }
+  },
+  "chapters": {
+    "shape": {
+      "problem": "make check burns ~28-30s quiet (~50s+ under load) in sequential shellcheck over 71 files (22.24s wall), per-file bash/jq loops (check-bump 3.14s across 145 quests, check-constraints 2.18s), plus 23.7s of real git init/worktree churn inside dune test (test_cli_doors 14.08s + test_map 9.65s = 63% of all 40 unit binaries) and global test/unit/dune deps that invalidate all 40 binaries on doc/skill edits. Meanwhile make check-full burns 965s serial CPU (123s critical-path wall) because pi-e2e re-runs all 93 pi-ext Node tests, metrics.sh spawns 12 fixture_grade worktrees (88.5s), and 4 monster shell suites (release-door 1,372L, worktree 1,287L, map 1,062L, engineering-flow 429L = 4,150L) spawn 600+ sequential git/worktree/bp3 forks — and Makefile's 10 overlapping check*/release targets force 123s e2e suites on every single node handoff/grade.",
+      "goal": "Drive quiet-host OCaml unit tests under 3s (make test), static lints under 4s (make lint via native OCaml repo_lint_cli.exe ~0.02s + parallel shellcheck -x), and e2e suites from 123s to <40s (>60% serial CPU cut, make test-e2e), then split node lands (execution.gate = make lint test, <6s) from quest lands (release.gate = make lint test test-e2e, <45s) and retire check/check-fast/check-full/check-changed/ocaml/release/publish and all Makefile aliases across clean sequential Waves 3-5.",
+      "success_picture": [
+        "src/quest/repo_lint.ml (pure core in bp3_quest, zero circular bp3_map dep, explicit status/bump/lifecycle checks) + src/quest/repo_lint_cli.exe (~0.02s, built in make lint/ocaml/test/test-e2e and invoked via 6-line exec shims in scripts/check-{bump,constraints,concepts}) replaces ~562L of bash+jq with zero diagnostic regressions, and Makefile parallelizes shellcheck -x via xargs -n 4 -P 4 (<4s quiet make lint).",
+        "test/pi-e2e.sh verifies installed entrypoint ESM imports directly (~1.5s, deleting dead BP3_PI_EXT_VERIFY_DIR in test/pi-ext.sh:22-39), and test/metrics.sh drops from 12 fixture_grade worktrees (88.5s) to a thin real-git smoke (<5s) with va..vh + #134 matrices covered in test/unit/test_metrics.ml.",
+        "dune test drops from 37.6s serial to <3s parallel wall on a quiet host: non-grade test_cli_doors.ml matrices and test_map.ml:1517-1666 run pure-FS under scoped Gitx.with_forbid_subprocesses (run_capture + run_argv_select), real-git CLI e grade boundary checks (requiring Worktree.grade_identity .git S_REG) are isolated in one minimal shared real-git fixture or test/grade-evidence.sh, and test/unit/dune splits test_helpers lib + pure vs static-file stanzas so doc/skill edits stop invalidating pure unit targets.",
+        "Wave 2 shrinks test/release-door.sh (1,372L), test/worktree.sh (1,287L), test/map.sh (1,062L), and test/engineering-flow.sh (107.15s -> <25s) via pure Bp3_cli.run_captured unit matrices + APFS cp -a seed repo reuse (relocating test_map.ml:1758-2179 git-merge tests to test/map.sh and marking 2026-11-19-retire-slow-suites.json superseded), cutting make test-e2e wall time to <40s and serial CPU by >60%.",
+        "Waves 3-5 cleanly deliver Backpack.t.release_gate + multi-target Review.producer_paths + receipt_result decoupling (3.1), retire make check*/ocaml/release/publish + scripts/check-changed.sh (updating scripts/red-first, Release_io, release.conf, install-bp3.sh, Hooks, migrate_md, pass, and flipping backpack.json to execution.gate='make lint test' + release.gate='make lint test test-e2e') (4.1), and sync context.json#chapters.grading (leaving chapters.rules untouched), AGENTS.md, CLAUDE.md, readme.md, RELEASING.md, skills, and test_skills.ml (5.1)."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "3-agent Entry Pass (codebase-spirit, external-sota, simplifier), 2-agent Map Exit Pass, full 10-slice interactive /red-ink walk, and 2-agent Red-Ink Cold Exit Pass (red-chair, simplifier) audited every affected file and profiled shellcheck (22.24s wall sequential over 71 files / 12,488 lines), all 40 compiled unit binaries (37.60s serial: test_cli_doors 14.08s + test_map 9.65s = 63.1%; other 38 = 13.87s), check-bump (3.14s), check-constraints (2.18s), test/metrics.sh (88.53s), test/engineering-flow.sh (107.15s), test/pi-e2e.sh, test/unit/dune, Worktree.grade_identity, Bp3_cli.Review.producer_paths, Grade_evidence.Observations.receipt_result, scripts/red-first, Release_io, Quest_map_io, Warden, Hooks, and test_skills.ml. Confirmed Waves 1-2 have zero overlap with external Ticket #176 while Waves 3-5 cleanly supersede #176 via execution.gate vs release.gate.",
+        "files_read": [
+          "Makefile",
+          "backpack.json",
+          "release.conf",
+          "scripts/check-gates",
+          "scripts/check-bump",
+          "scripts/check-constraints",
+          "scripts/check-concepts",
+          "scripts/receipt",
+          "scripts/red-first",
+          "scripts/run-suites",
+          "scripts/install-bp3.sh",
+          "src/quest/dune",
+          "src/quest/backpack.ml",
+          "src/quest/gitx.ml",
+          "src/quest/grade_evidence.ml",
+          "src/quest/worktree.ml",
+          "src/quest/release_io.ml",
+          "src/cli/bp3_cli.ml",
+          "src/map/quest_map_io.ml",
+          "src/warden/warden.ml",
+          "test/check-tiers.sh",
+          "test/suites.tsv",
+          "test/unit/dune",
+          "test/unit/grade_fixture.ml",
+          "test/unit/test_cli_doors.ml",
+          "test/unit/test_cli_control.ml",
+          "test/unit/test_map.ml",
+          "test/unit/test_metrics.ml",
+          "test/unit/test_release.ml",
+          "test/unit/test_skills.ml",
+          "test/pi-e2e.sh",
+          "test/pi-ext.sh",
+          "test/metrics.sh",
+          "test/grade-evidence.sh",
+          "test/engineering-flow.sh",
+          "test/release-door.sh",
+          "test/worktree.sh",
+          "test/map.sh",
+          "docs/quests/2026-12-29-tail-node-two-tier-gate/quest.json",
+          "docs/icebox/2026-11-19-retire-slow-suites.json",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://abseil.io/resources/swe-book",
+            "takeaway": "Small tests must be single-process, zero-worktree, and hermetic (~80% of suite) for sub-second feedback; reserve multi-process/git-merge tests for Medium/Large fixture tiers."
+          },
+          {
+            "source": "https://googletesting.blogspot.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
+            "takeaway": "Push state/CLI matrices into in-process unit tests and keep only thin real-boundary end-to-end smokes to cut CPU churn and flake rates."
+          },
+          {
+            "source": "https://dune.readthedocs.io/",
+            "takeaway": "Extract a shared test_helpers library and split Dune (tests ...) stanzas with explicit (modules ...) so doc/skill/source_tree edits stop invalidating pure OCaml unit binaries."
+          },
+          {
+            "source": "https://martinfowler.com/bliki/DeploymentPipeline.html",
+            "takeaway": "Separate fast commit/node verification (make lint test, <6s) from slower full acceptance verification at quest/map land (make lint test test-e2e, <45s)."
+          }
+        ],
+        "constraints_challenged": [
+          "Makefile's 10 overlapping targets (check/check-fast/check-full/check-changed/ocaml/release/publish) complected lint, unit, e2e, and release packaging into opaque globs; replacing them with 4 explicit targets (lint, test, test-e2e, install) and splitting execution.gate vs release.gate removes all globs and aliases.",
+          "scripts/check-{bump,constraints,concepts} duplicated 562L of bash+jq JSON validation even though make lint already runs dune build; compiling pure Repo_lint + repo_lint_cli.exe cuts all 3 to ~0.02s.",
+          "Makefile:39 sequential shellcheck (22.24s wall) parallelizes cleanly with xargs -n 4 -P 4 shellcheck -x (-x preserves SC1091 across shards such as test/worktree.sh:717).",
+          "test/unit/dune:7-26 binds skills/, AGENTS.md, and src/quest/*.ml globs to all 40 unit binaries, invalidating pure tests on unrelated doc edits.",
+          "test/pi-e2e.sh:53 re-runs all 93 test/pi-ext.sh Node tests already executed by pi-ext in test/suites.tsv."
+        ]
+      }
+    },
+    "contract": {
+      "inputs": [
+        "Final zero-alias Makefile (after Wave 4 cutover) has literally 4 .PHONY targets: make lint (static checks only), make test (OCaml build including main.exe/run_suites.exe/repo_lint_cli.exe + dune test only), make test-e2e (ensure binaries built + ./scripts/run-suites only), and make install (build main.exe + install ~/.local/bin/bp3 directly). Delete check, check-fast, check-full, check-changed, ocaml, release, publish, scripts/check-changed.sh, and all aliases.",
+        "backpack.json gate split: execution.gate ('make lint test') governs per-node lands (author + cold graders skip test-e2e; scripts/receipt reads .execution.gate with zero new flags), while optional release.gate ('make lint test test-e2e', blank rejected with E_INVALID_CONFIG, omitted falls back to execution.gate) governs quest lands (/warden diligence gate, Map Stage B wave gate, and bp3 release).",
+        "Existing scripts/check-bump [--root <dir>], scripts/check-concepts [--root <dir>], and scripts/check-constraints entrypoints preserved as thin 6-line exec shims into _build/default/src/quest/repo_lint_cli.exe <bump|constraints|concepts> [--root <dir>] (mirroring scripts/run-suites -> src/quest/run_suites.exe); zero new env vars (bounded xargs -n 4 -P 4 shellcheck -x).",
+        "Review.producer_paths (src/cli/bp3_cli.ml:807) accepts multi-target 'make' :: targets (targets <> [] && List.for_all valid_slug targets) so 'make lint test' and 'make lint test test-e2e' resolve cleanly without E_HUMAN_REQUIRED."
+      ],
+      "outputs": [
+        "Zero new top-level bp3 CLI verbs, flags, or SQLite schemas (repo_lint_cli.exe is an internal repo-dev binary like run_suites.exe; release.gate is an optional field on backpack.json#release); existing stdout/stderr verdict formats and exit codes (0 ok, 1 violation, 2 usage/missing) remain identical across check-bump, check-constraints, check-concepts, and check-gates.",
+        "src/quest/repo_lint.ml parses every docs/quests/*/quest.json independently via Yojson with explicit status/bump/lifecycle validation matching check-bump's exact 'FAIL <rel>: ...' stderr diagnostics (never skipping missing status).",
+        "scripts/receipt + Grade_evidence.Observations.receipt_result + Bp3_cli.Review.gate_command + Brief.render_body agree on the configured execution.gate receipt line format (decoupled from hardcoded literal 'make check-full' / 'check-full:'), and Quest_map_io.gate_output requires 'run-suites: ok' whenever the wave gate command includes 'test-e2e' (or legacy 'make check-full').",
+        "Quiet-host acceptance targets (verified at handoff/grade, never hardcoded as flaky wall-clock assertions inside tests): <3s make test, <4s make lint (~0.02s repo_lint_cli.exe + parallel shellcheck -x), <6s node land (make lint test), ~1.5s pi-e2e.sh, <5s metrics.sh, <25s engineering-flow.sh, and <45s quest land (make lint test test-e2e, >60% serial CPU cut from 965.5s)."
+      ],
+      "error_codes": [
+        "E_INVALID_CONFIG — blank backpack.json#release.gate string.",
+        "Zero regressions in existing CLI error codes or scripts/check-{bump,constraints,concepts,gates} 0/1/2 exits."
+      ]
+    },
+    "design": {
+      "summary": "Enforce Google Small/Medium test-pyramid separation across bp3 in 5 clean waves: collapse bash+jq repo policy lints into pure Repo_lint + repo_lint_cli.exe, parallelize shellcheck -x, dedup pi-e2e and metrics.sh, strip git-worktree churn from pure unit tests and split test/unit/dune deps (Wave 1); migrate pure CLI/SQLite/validator matrices out of the 4 monster shell suites with APFS seed repo reuse (Wave 2); add optional Backpack.release_gate + multi-target Review.producer_paths + receipt_result decoupling (Wave 3); retire make check*/ocaml/release/publish + scripts/check-changed.sh and flip backpack.json (Wave 4); and sync context.json#chapters.grading, docs, skills, and test_skills.ml (Wave 5).",
+      "data_models": [
+        "Zero SQLite schema changes, zero new SQLite tables, zero new JSON book chapters.",
+        "Backpack.t (src/quest/backpack.ml) adds one optional field: release_gate : string option (decoded via applicative Json_decode from backpack.json#release.gate; blank rejected with E_INVALID_CONFIG; None falls back to execution.gate; update test_backpack.ml gen_cfg and rendered line budget).",
+        "src/quest/repo_lint.ml (inside bp3_quest) defines mode = Bump | Constraints | Concepts and violation = { file : string; detail : string }, reusing Context_spec, Backpack, and Json_decode with a minimal local {status, lifecycle, quests[].slug} map decoder (zero circular bp3_map dep) and explicit status/bump validation matching scripts/check-bump.",
+        "Unit-tier boundary invariant: pure/pure-FS unit tests in test/unit/ run with zero subprocess forks and zero git/worktree invocations (in-process OCaml + in-process sqlite3 C bindings only); real-git boundary tests (test_map.ml:1758-2179 git merge conflicts, and CLI e grade tests requiring Worktree.grade_identity .git S_REG) live in make test-e2e (test/map.sh, test/grade-evidence.sh) or one minimal isolated real-git fixture."
+      ],
+      "state_machine": [
+        "Zero new persistent SQLite state; Backpack.effective_release_gate is a pure derivation (release_gate |> Option.value ~default:execution_gate) with zero cached duplication.",
+        "Gitx.with_forbid_subprocesses (scoped via Fun.protect in src/quest/gitx.ml on Gitx.run_capture + Gitx.run_argv_select, zero ambient env reads per craft.explicit-over-implicit) mechanically guards pure/pure-FS unit tests in make test; Wave 2 make test-e2e shell suites reuse a single seed git repo via APFS cp -a.",
+        "Wave 1 (1.1 || 1.2 || 1.3 || 1.4): 4 disjoint parallel quests speeding up lint, pi-e2e, metrics.sh, and dune test with zero conflict against active desks or Ticket #176.",
+        "Wave 2 (2.1 || 2.2, depends on 1.4): 2 parallel quests shrinking the 4 monster shell suites (<40s e2e, >60% CPU cut).",
+        "Wave 3 (3.1, depends on Waves 1-2): adds Backpack.release_gate, Release_io/Quest_map_io/Warden wiring, multi-target Review.producer_paths, and receipt_result decoupling — 100% green while make check-full still exists.",
+        "Wave 4 (4.1, depends on 3.1): atomically retires make check*/ocaml/release/publish + scripts/check-changed.sh, updates scripts/red-first, Release_io direct install, release.conf, install-bp3.sh, Hooks, migrate_md, pass, and flips backpack.json.",
+        "Wave 5 (5.1, depends on 4.1): syncs context.json#chapters.grading (chapters.rules untouched), AGENTS.md, CLAUDE.md, readme.md, RELEASING.md, skills/**, .{agents,claude,pi}/skills/using-bp3/SKILL.md, and test/unit/test_skills.ml."
+      ],
+      "functions": [
+        "src/quest/repo_lint.ml (pure core in bp3_quest, zero bp3_map dep, explicit status/bump/lifecycle checks) + src/quest/repo_lint_cli.ml (thin exe excluded from bp3_quest, built in make lint/ocaml/test/test-e2e): replaces ~562L of scripts/check-{bump,constraints,concepts} bash+jq in ~0.02s behind 6-line exec shims.",
+        "src/quest/gitx.ml: Gitx.with_forbid_subprocesses : (unit -> 'a) -> 'a scoped via Fun.protect guarding Gitx.run_capture and Gitx.run_argv_select on pure/pure-FS unit tests.",
+        "test/unit/grade_fixture.ml + test/unit/dune: extract internal test_helpers library (gen, grade_fixture) and split pure vs static-repo-file (tests ...) stanzas; convert non-grade test_cli_doors.ml matrices and test_map.ml:1517-1666 to init_fake_repo + seed_grade under Gitx.with_forbid_subprocesses while moving/isolating real-git e grade boundary tests (which call Worktree.grade_identity requiring .git S_REG) into test/grade-evidence.sh or one shared minimal real-git fixture.",
+        "Wave 3 Backpack.effective_release_gate wired into Release_io (Drift_gate + --auto), Quest_map_io (approved_gate + gate_output requiring run-suites: ok whenever command runs test-e2e), Warden (warden.ml:1908-1925 + warden_io.ml); Bp3_cli.Review.producer_paths accepts 'make' :: targets; Bp3_cli.Review.gate_command + scripts/receipt + Grade_evidence.Observations.receipt_result + Brief.render_body decoupled from hardcoded 'make check-full' / 'check-full:'.",
+        "Wave 4 Makefile (4 targets: lint, test, test-e2e, install building required binaries), scripts/red-first + bp3_cli.ml:898 (make test + direct test/suites.tsv selection without check-changed.sh), Release_io.default_self_install + release.conf + scripts/install-bp3.sh (direct dune build main.exe -> install without make release), Hooks.lint_check_of (+ make test / make test-e2e), backpack.ml:949 + context_spec.ml:1004,1010 + migrate_md.ml + pass.ml.",
+        "Wave 5 context.json#chapters.grading (chapters.rules untouched), AGENTS.md, CLAUDE.md, readme.md, RELEASING.md, skills/**, .{agents,claude,pi}/skills/using-bp3/SKILL.md, and test/unit/test_skills.ml."
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Waves 1-2 stay zero-overlap with Ticket #176 while Waves 3-5 supersede #176 via execution.gate vs release.gate",
+        "before": "Blocking all test speedups behind external proposed quest 2026-12-29-tail-node-two-tier-gate (which waits on 2026-12-29-structured-prove-by).",
+        "after": "Waves 1-2 own zero files overlapping #176 so speedups land immediately; Waves 3-5 cleanly supersede #176's intermediate-vs-tail DAG fast_gate by running make lint test (<6s) on all node lands and make lint test test-e2e (<45s) on quest lands.",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Replace check-bump, check-concepts, and check-constraints bash+jq with native OCaml Repo_lint + repo_lint_cli.exe",
+        "before": "562 lines of bash+jq across scripts/check-bump (3.14s, ~290 jq forks), scripts/check-constraints (2.18s), and scripts/check-concepts (124L) duplicating OCaml JSON decoders.",
+        "after": "Compile pure Repo_lint (bp3_quest, zero bp3_map dep, explicit status/bump checks) + thin repo_lint_cli.exe (mirroring migrate_md/migrate_md_cli; built in make lint/ocaml/test/test-e2e) behind 6-line exec shims in scripts/check-{bump,constraints,concepts}, deleting ~540L of bash+jq in ~0.02s.",
+        "owner_words": "Path B: Replace check-bump + check-concepts + check-constraints with native OCaml right inside Quest 1.1 (~0.02s, deletes ~560L of bash+jq, single decoder source of truth)",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Delete check*, ocaml, release, publish, and all aliases so Makefile has literally 4 targets (lint, test, test-e2e, install); split execution.gate vs release.gate",
+        "before": "10 overlapping Makefile .PHONY targets with opaque check globs and aliases, plus a single execution.gate forcing 123s e2e suites on every node handoff/grade.",
+        "after": "Waves 3-5 cleanly add Backpack.release_gate + multi-target Review.producer_paths (3.1), delete check/check-fast/check-full/check-changed/ocaml/release/publish + scripts/check-changed.sh + make release middleman leaving only lint, test, test-e2e, install and flipping backpack.json to execution.gate='make lint test' + release.gate='make lint test test-e2e' (4.1), and update context.json#chapters.grading + docs + skills (5.1). Also track a separate follow-up walkthrough of all repo .sh scripts and .json files.",
+        "owner_words": "no check; no aliases; can we skip smoke tests, e.g. make test-e2e for node lands? and handle them during the quest land?; lgtm, get rid of make release imo, not much ev; Delete publish, ocaml, AND check-changed too — Makefile has literally only 4 targets: lint, test, test-e2e, install",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Move real-git/process bombs out of make test into make test-e2e while keeping in-process sqlite3 and scoped Gitx guard",
+        "before": "test_cli_doors.ml (14.08s) and test_map.ml (9.65s) spawned real git worktrees and git merge subprocesses inside dune test.",
+        "after": "Keep pure/pure-FS OCaml + in-process sqlite3 tests in make test guarded by scoped Gitx.with_forbid_subprocesses (run_capture + run_argv_select); relocate real-git merge tests (test_map.ml:1758-2179) to test/map.sh and isolate/relocate real-git CLI e grade boundary tests (which require Worktree.grade_identity .git S_REG) to test/grade-evidence.sh or one shared minimal real-git fixture.",
+        "owner_words": "okok lgtm, we move all of the process bombs into make test-e2e, and can we limit the gitx calls?  or reuse it?",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Skip retire-slow-suites COVERAGE.md/MUTATIONS.md ceremony in alpha",
+        "before": "Frozen icebox 2026-11-19-retire-slow-suites.json (trigger >60s fired at 123s) required manual COVERAGE.md and 10-mutant MUTATIONS.md tables before deleting any slow shell test.",
+        "after": "In alpha, skip COVERAGE.md/MUTATIONS.md ceremony (rely on unit test assertion parity, full e2e gate, and cold graders) and mark 2026-11-19-retire-slow-suites.json superseded in Quest 2.2.",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry.lint-subprocess-storm",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "scripts/check-bump (3.14s, ~290 jq forks), scripts/check-constraints (2.18s), and sequential shellcheck over 71 files (22.24s wall) dominate make lint.",
+          "evidence": "scripts/check-bump:109-158, scripts/check-constraints:250-270, Makefile:34-40",
+          "disposition": "settled",
+          "resolution": "Replaced check-{bump,constraints,concepts} with pure Repo_lint + repo_lint_cli.exe (~0.02s) behind 6L exec shims and parallelized shellcheck -x via xargs -n 4 -P 4 in Quest 1.1."
+        },
+        {
+          "id": "entry.hidden-git-in-dune-test",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "test_cli_doors.ml (14.08s) and test_map.ml (9.65s) spawn real git init/worktree subprocesses inside dune test (63% of unit CPU), and test/unit/dune binds skills/ + AGENTS.md to all 40 binaries.",
+          "evidence": "test/unit/test_cli_doors.ml:58-64, test/unit/test_map.ml:1394-2163, test/unit/dune:5-27",
+          "disposition": "settled",
+          "resolution": "Converted pure matrices to init_fake_repo + seed_grade under scoped Gitx.with_forbid_subprocesses, isolated/relocated real-git tests to test-e2e, and split test/unit/dune with test_helpers lib in Quest 1.4."
+        },
+        {
+          "id": "exit.red-chair.producer-paths-multi-target",
+          "rule_id": "red-chair.producer-paths-multi-target",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Review.producer_paths (bp3_cli.ml:807) only matches single-target ['make'; target] so 'make lint test' would park every handoff with E_HUMAN_REQUIRED; Review.gate_command (649-652) only routes 'make check-full' through ./scripts/receipt and Grade_evidence.Observations.receipt_result (375) hardcodes 'check-full:'.",
+          "evidence": "src/cli/bp3_cli.ml:649-652,806-816, src/quest/grade_evidence.ml:374-376, scripts/receipt:80-81,110, src/quest/brief.ml:204-205, test/unit/test_brief.ml:587",
+          "disposition": "settled",
+          "resolution": "Added src/quest/grade_evidence.ml and test/unit/test_brief.ml to Quest 3.1 owns[], updated Review.producer_paths to accept 'make' :: targets (all valid slugs), and decoupled Review.gate_command, scripts/receipt, receipt_result, and Brief.render_body from hardcoded 'make check-full' / 'check-full:'."
+        },
+        {
+          "id": "exit.red-chair.red-first-orphaned",
+          "rule_id": "red-chair.red-first-orphaned",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Deleting make ocaml and scripts/check-changed.sh without owning scripts/red-first and test/red-first.sh breaks scripts/red-first:115,123-131 and bp3_cli.ml:898-903.",
+          "evidence": "scripts/red-first:115,123-131, src/cli/bp3_cli.ml:898-903",
+          "disposition": "settled",
+          "resolution": "Added scripts/red-first and test/red-first.sh to Quest 4.1 owns[], switching scripts/red-first to 'make -C \"$wt\" test' + direct test/suites.tsv matching and updating bp3_cli.ml:898-903."
+        },
+        {
+          "id": "exit.red-chair.worktree-free-grade-impossible",
+          "rule_id": "red-chair.worktree-free-grade-impossible",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Bp3_cli.grade_result unconditionally calls Worktree.grade_identity (requires real .git S_REG worktree + git status/rev-parse), making worktree-free CLI e grade under Gitx.with_forbid_subprocesses impossible without changing worktree.ml.",
+          "evidence": "src/cli/bp3_cli.ml:1008-1031, src/quest/worktree.ml:826-843, test/unit/grade_fixture.ml:78,228-253",
+          "disposition": "settled",
+          "resolution": "Scoped Gitx.with_forbid_subprocesses (targeting real Gitx.run_capture + Gitx.run_argv_select) strictly to pure/pure-FS unit tests; converted non-grade test_cli_doors.ml matrices to init_fake_repo + seed_grade; added test/grade-evidence.sh to Quest 1.4 owns[] so real-git CLI e grade boundary checks relocate cleanly to test/grade-evidence.sh (or one shared minimal non-guarded fixture)."
+        },
+        {
+          "id": "exit.red-chair.missing-repo-lint-prebuild-and-map-dep",
+          "rule_id": "red-chair.missing-repo-lint-prebuild-and-map-dep",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "bp3_quest cannot depend on bp3_map (Quest_map); Quest_spec.parse_string treats status as optional whereas check-bump requires status; Makefile ocaml/test-e2e must prebuild repo_lint_cli.exe/run_suites.exe for scripts/red-first and clean checkouts.",
+          "evidence": "src/map/dune:7, src/quest/dune:3-7, src/quest/quest_spec.ml:767, scripts/check-bump:135-145, Makefile:28-30",
+          "disposition": "settled",
+          "resolution": "Specified minimal local {status, lifecycle, quests[].slug} Json_decode in repo_lint.ml (zero Quest_map dep), explicit status/bump checks matching check-bump diagnostics, and building repo_lint_cli.exe in make lint/ocaml (Wave 1) and make test/test-e2e (Wave 4)."
+        },
+        {
+          "id": "exit.simplifier.split-wave1-and-wave3",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Original Quest 3.1 bundled 3 independent changes across 29 files while omitting 7+ callers (red-first, grade_evidence.ml, warden.ml, migrate_md.ml, pass.ml, release.conf, CLAUDE.md, readme.md, test_skills.ml, test_hooks.ml); Quest 1.1 packed 3 disjoint Wave 1 concerns into 14 files.",
+          "evidence": "src/warden/warden.ml:1908-1925, src/quest/release_io.ml:927-930,1318,1801, src/map/quest_map_io.ml:534,1081,1797, release.conf:3, test/unit/test_skills.ml:405-715, CLAUDE.md:108-145",
+          "disposition": "settled",
+          "resolution": "Split Wave 1 into 4 disjoint parallel quests (1.1 fast-lint, 1.2 pi-e2e-dedup, 1.3 metrics-unit-migration, 1.4 zero-git-unit-tests) and split old 3.1 into 3 sequential orthogonal waves (3.1 add-release-gate-split -> 4.1 retire-make-check-and-release -> 5.1 update-gate-docs-and-skills) owning every missing caller and fixing stale line counts (1,372L/4,150L), narrowed skill mirror globs, and Ticket #176 overlap wording."
+        },
+        {
+          "id": "exit.simplifier.optional-wave2-split",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Wave 2 Quests 2.1 and 2.2 each bundle two shell suites (release-door + worktree in 2.1; map + engineering-flow in 2.2).",
+          "evidence": "test/release-door.sh, test/worktree.sh, test/map.sh, test/engineering-flow.sh",
+          "disposition": "settled",
+          "resolution": "Deliberately kept as 2 parallel Wave 2 quests (each already small and self-contained); can split into 4 quests when framing Wave 2 if desired."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    }
+  },
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "overlap_files": [],
+  "tracks": [
+    {
+      "id": "fast-loop",
+      "title": "Track 1: Fast Lint (<4s), Fast Unit (<3s) & Instant Dedup",
+      "context": "Replace bash+jq policy lints with native OCaml Repo_lint + repo_lint_cli.exe, parallelize shellcheck -x, kill double-executed pi-e2e/metrics worktrees, and remove git-worktree churn from pure unit tests."
+    },
+    {
+      "id": "thin-fixtures",
+      "title": "Track 2: Shrink Monster Shell Suites (<40s make test-e2e)",
+      "context": "Migrate pure CLI/SQLite/validator matrices from release-door.sh, worktree.sh, map.sh, and engineering-flow.sh into zero-fork OCaml unit tests and reuse APFS cp -a seed repos while keeping real git/hook/PTY/kill -9 smokes."
+    },
+    {
+      "id": "retire-check-glob",
+      "title": "Track 3: Node/Quest Gate Split & Retire make check/release",
+      "context": "Sequenced Waves 3-5: add optional release.gate + multi-target producer_paths (3.1), retire make check*/ocaml/release/publish + check-changed.sh and flip backpack.json (4.1), and sync context.json#chapters.grading + docs + skills (5.1)."
+    }
+  ],
+  "quests": [
+    {
+      "slug": "2026-12-30-fast-lint",
+      "label": "1.1",
+      "track": "fast-loop",
+      "summary": "Replace ~562L of bash+jq in scripts/check-{bump,constraints,concepts} with pure Repo_lint (bp3_quest, zero bp3_map dep, explicit status/bump checks) + repo_lint_cli.exe (~0.02s, built in make lint/ocaml, tiny 6-line exec shims), unit-test Repo_lint in test/unit/test_context_spec.ml, and parallelize shellcheck -x via xargs -n 4 -P 4 (updating Makefile, scripts/check-gates, test/check-tiers.sh atomically).",
+      "depends_on": [],
+      "owns": [
+        "Makefile",
+        "scripts/check-gates",
+        "test/check-tiers.sh",
+        "scripts/check-bump",
+        "scripts/check-constraints",
+        "scripts/check-concepts",
+        "src/quest/dune",
+        "src/quest/repo_lint.ml",
+        "src/quest/repo_lint_cli.ml",
+        "test/unit/test_context_spec.ml"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-pi-e2e-dedup",
+      "label": "1.2",
+      "track": "fast-loop",
+      "summary": "Stop test/pi-e2e.sh from re-running all 93 test/pi-ext.sh Node tests by inlining the installed-entrypoint ESM import check (~1.5s vs 25-47s) and deleting the dead BP3_PI_EXT_VERIFY_DIR block in test/pi-ext.sh:22-39.",
+      "depends_on": [],
+      "owns": [
+        "test/pi-e2e.sh",
+        "test/pi-ext.sh"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-metrics-unit-migration",
+      "label": "1.3",
+      "track": "fast-loop",
+      "summary": "Migrate test/metrics.sh's 12 fixture_grade worktree cycles (va..vh + #134 brief-verbatim matrix, 88.53s) into in-process test/unit/test_metrics.ml using Grade_fixture.seed_grade and shrink test/metrics.sh to a thin real-git smoke (<5s).",
+      "depends_on": [],
+      "owns": [
+        "test/metrics.sh",
+        "test/unit/test_metrics.ml"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-zero-git-unit-tests",
+      "label": "1.4",
+      "track": "fast-loop",
+      "summary": "Add scoped Gitx.with_forbid_subprocesses guard (run_capture + run_argv_select) in src/quest/gitx.ml for pure/pure-FS unit tests; convert non-grade test_cli_doors.ml matrices and test_map.ml:1517-1666 to init_fake_repo + seed_grade while relocating/isolating real-git CLI e grade boundary tests (requiring Worktree.grade_identity .git S_REG) to test/grade-evidence.sh or one shared minimal real-git fixture; extract test_helpers lib (gen, grade_fixture) and split test/unit/dune pure vs static-file stanzas (<3s quiet dune test).",
+      "depends_on": [],
+      "owns": [
+        "src/quest/gitx.ml",
+        "test/unit/dune",
+        "test/unit/test_cli_doors.ml",
+        "test/unit/test_map.ml",
+        "test/unit/grade_fixture.ml",
+        "test/grade-evidence.sh"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-shrink-release-and-worktree-suites",
+      "label": "2.1",
+      "track": "thin-fixtures",
+      "summary": "Migrate pure CLI/SQLite/ack/ticket/derive/prune matrices from test/release-door.sh (1,372L) into test/unit/test_release.ml and test/worktree.sh (1,287L) into test/unit/test_worktree.ml (under Gitx.with_forbid_subprocesses), keeping real git-hook/CAS/PTY/kill -9 smokes with APFS cp -a seed repo reuse.",
+      "depends_on": [
+        "2026-12-30-zero-git-unit-tests"
+      ],
+      "owns": [
+        "test/release-door.sh",
+        "test/worktree.sh",
+        "test/unit/test_release.ml",
+        "test/unit/test_worktree.ml",
+        "test/unit/dune"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-shrink-map-and-flow-suites",
+      "label": "2.2",
+      "track": "thin-fixtures",
+      "summary": "Relocate real git-merge conflict checks (test_map.ml:1758-2179) into test/map.sh so test_map.ml is 100% zero-subprocess, migrate map.sh pure gate.json/CLI checks into test_map.ml, deduplicate wave-pass fault injection, collapse engineering-flow.sh:301-413 repeated worktree/grade cycles (107.15s -> <25s), and mark docs/icebox/2026-11-19-retire-slow-suites.json superseded.",
+      "depends_on": [
+        "2026-12-30-zero-git-unit-tests"
+      ],
+      "owns": [
+        "test/map.sh",
+        "test/engineering-flow.sh",
+        "test/unit/test_map.ml",
+        "docs/icebox/2026-11-19-retire-slow-suites.json"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-add-release-gate-split",
+      "label": "3.1",
+      "track": "retire-check-glob",
+      "summary": "Add optional backpack.json#release.gate (Backpack.t.release_gate + effective_release_gate, blank -> E_INVALID_CONFIG, None -> execution.gate), wire Release_io (Drift_gate + --auto), Quest_map_io (approved_gate + gate_output requiring run-suites: ok when command runs test-e2e), and Warden (warden.ml:1908-1925 + warden_io.ml); teach Bp3_cli.Review.producer_paths multi-target 'make' :: targets; decouple Review.gate_command, scripts/receipt, Grade_evidence.Observations.receipt_result, and Brief.render_body from hardcoded 'make check-full' / 'check-full:' (all provable while make check-full still exists).",
+      "depends_on": [
+        "2026-12-30-fast-lint",
+        "2026-12-30-pi-e2e-dedup",
+        "2026-12-30-metrics-unit-migration",
+        "2026-12-30-shrink-release-and-worktree-suites",
+        "2026-12-30-shrink-map-and-flow-suites"
+      ],
+      "owns": [
+        "src/quest/backpack.ml",
+        "src/quest/release_io.ml",
+        "src/quest/grade_evidence.ml",
+        "src/quest/brief.ml",
+        "src/map/quest_map_io.ml",
+        "src/cli/bp3_cli.ml",
+        "src/warden/warden.ml",
+        "src/warden/warden_io.ml",
+        "scripts/receipt",
+        "test/receipt.sh",
+        "test/unit/test_backpack.ml",
+        "test/unit/test_store.ml",
+        "test/unit/test_suites.ml",
+        "test/unit/test_brief.ml",
+        "test/unit/test_warden.ml"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-retire-make-check-and-release",
+      "label": "4.1",
+      "track": "retire-check-glob",
+      "summary": "Retire check, check-fast, check-full, check-changed, ocaml, release, publish, scripts/check-changed.sh, and all aliases so Makefile exposes literally 4 targets (lint, test, test-e2e, install building required binaries); switch scripts/red-first, test/red-first.sh, and bp3_cli.ml:898 to make test + direct test/suites.tsv matching; remove make release from Release_io.default_self_install, release.conf, and scripts/install-bp3.sh; update Hooks.lint_check_of + test_hooks.ml + backpack.ml:949 + context_spec.ml:1004,1010 + migrate_md.ml + pass.ml + test/{suites.tsv,check-tiers.sh,release.sh,install.sh}; flip backpack.json to execution.gate='make lint test' and release.gate='make lint test test-e2e'.",
+      "depends_on": [
+        "2026-12-30-add-release-gate-split"
+      ],
+      "owns": [
+        "Makefile",
+        "backpack.json",
+        "release.conf",
+        "scripts/check-gates",
+        "scripts/check-changed.sh",
+        "scripts/red-first",
+        "scripts/install-bp3.sh",
+        "src/cli/bp3_cli.ml",
+        "src/quest/backpack.ml",
+        "src/quest/context_spec.ml",
+        "src/quest/hooks.ml",
+        "src/quest/migrate_md.ml",
+        "src/quest/pass.ml",
+        "src/quest/release_io.ml",
+        "test/suites.tsv",
+        "test/check-tiers.sh",
+        "test/red-first.sh",
+        "test/release.sh",
+        "test/install.sh",
+        "test/unit/test_hooks.ml"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-update-gate-docs-and-skills",
+      "label": "5.1",
+      "track": "retire-check-glob",
+      "summary": "Sync context.json#chapters.grading (leaving owner-signed chapters.rules untouched), AGENTS.md, CLAUDE.md, readme.md, RELEASING.md, skills/**, .{agents,claude,pi}/skills/using-bp3/SKILL.md, and test/unit/test_skills.ml to the 4-target Makefile and execution.gate vs release.gate split.",
+      "depends_on": [
+        "2026-12-30-retire-make-check-and-release"
+      ],
+      "owns": [
+        "context.json",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "readme.md",
+        "RELEASING.md",
+        "skills/**",
+        ".agents/skills/using-bp3/SKILL.md",
+        ".claude/skills/using-bp3/SKILL.md",
+        ".pi/skills/using-bp3/SKILL.md",
+        "test/unit/test_skills.ml"
+      ],
+      "manual": false
+    }
+  ]
+}
