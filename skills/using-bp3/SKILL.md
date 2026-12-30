@@ -32,7 +32,8 @@ General coding in this repo does not need this skill.
    pipeline over `quest.json#chapters.<id>` + Repo Book `context.json`,
    including `chapters.shape.preflight_research`, all 10 `/red-ink`
    dimensions, required single-line node `tldr`, concrete descriptive node
-   names, and advisory `Minor` `chapter.embedded_owner_signoff` lint for
+   names, Major `chapter.intermediate_pins_full_gate` lint when `execution.fast_gate`
+   is set, and advisory `Minor` `chapter.embedded_owner_signoff` lint for
    un-gated pre-code owner signoffs; `bp3 q r <quest>` surfaces node `tldr`
    in JSON/table/tree output). Never query or edit `bp3.sqlite` by hand to
    decide anything.
@@ -56,7 +57,10 @@ General coding in this repo does not need this skill.
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
    non-self `todo` node entries inside `chapters.nodes[]`). `backpack.json#execution.graders` (exposed via
    `bp3 config` `.repo_config.execution.graders`) configures parallel specialist
-   grader roles (`correctness`, `craft`, `red-chair`) per lane. The
+   grader roles (`correctness`, `craft`, `red-chair`) per lane, and optional
+   `backpack.json#execution.fast_gate` runs the fast inner-loop gate on
+   intermediate `code` nodes while reserving full `execution.gate`
+   (`./scripts/receipt`) for tail `code` nodes (sinks of the `code` subgraph). The
    engine derives rule IDs from checked evidence, not caller assertions. Legacy
    `--rule-ids` only asserts the derived union. Live quest/node state is
    written transactionally to `~/.local/share/bp3/bp3.sqlite` (`BP3_DB`
@@ -188,9 +192,11 @@ General coding in this repo does not need this skill.
    session, `bp3 q r <quest>` rebuilds state from `bp3.sqlite`
    `ledger_events`. Transcripts and tapes are evidence, never
    state, and tape is never parsed into facts.
-7. Verify with `make check` while working and with
-   `make check-full` before handoff, grade or land (the
-   gate); report exactly what ran.
+7. Verify with `make check` while working and on intermediate `code`-node
+   handoffs/grades when `execution.fast_gate` is configured, and with full
+   `execution.gate` (`make check-full` / `./scripts/receipt`) on tail `code`
+   nodes, single-tier repos, and release (the full gate); report exactly what
+   ran.
 8. Measure with `./bin/bp3 q <quest> metrics r`: what each grade
    and author cycle cost (wall, tool calls, tokens), each
    cycle's time in todo and handed_off, per-cycle specialist

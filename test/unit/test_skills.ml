@@ -404,6 +404,7 @@ let check_paste_safe_blocks ~label ~min_blocks text =
 let gate_grep_lines text =
   let plain_check_re = Str.regexp "make check\\([^-]\\|$\\)" in
   let gate_word_re = Str.regexp_case_fold "grade\\|land\\|handoff\\|gate" in
+  let two_tier_re = Str.regexp_case_fold "fast_gate\\|intermediate" in
   List.filter (fun line ->
       let has_plain =
         try ignore (Str.search_forward plain_check_re line 0); true
@@ -411,7 +412,10 @@ let gate_grep_lines text =
       let has_gate =
         try ignore (Str.search_forward gate_word_re line 0); true
         with Not_found -> false in
-      has_plain && has_gate) (lines_of text)
+      let has_two_tier =
+        try ignore (Str.search_forward two_tier_re line 0); true
+        with Not_found -> false in
+      has_plain && has_gate && not has_two_tier) (lines_of text)
 
 (* ---------- Migrated test/skills.sh suites (0 forks) ---------- *)
 
@@ -557,6 +561,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     all_ids;
   (* Positive + negative checks for gate_grep and paste-safe lint *)
   assert_equal [] (gate_grep_lines "// author cycles run make check\n");
+  assert_equal [] (gate_grep_lines "// intermediate code nodes use fast_gate (make check) before tail make check-full\n");
   assert_bool "gate_grep catches grade make check" (gate_grep_lines "// grade with make check\n" <> []);
   assert_bool "bad trailing space rejected"
     (Result.is_error (check_paste_safe_blocks ~label:"bad-trail" ~min_blocks:1
@@ -599,6 +604,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     "mobile-first"; "expert-ui"; "craft.explicit-over-implicit";
     "MOVE FAST"; "simplest breaking change"; "## Breaking changes";
     "destructive data/config"; "human-lgtm-from-llm-session";
+    "execution.fast_gate"; "chapter.intermediate_pins_full_gate";
   ];
   assert_lacks ~label:"quest" q "log.json";
   let ri = skill_text "red-ink" in
@@ -648,6 +654,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
     "PI_SESSION_ID"; "bp3 q approve --show"; "--expect-seq"; "preview_digest";
     "worktree_blockers[]"; "--ack-session"; "temp-desk owner smoke tests";
     "human-lgtm-from-llm-session";
+    "backpack.json#execution.fast_gate"; "serialize concurrent full-suite `correctness` gate runs";
   ];
   assert_lacks ~label:"induct-quest" iq "/swarm";
   assert_lacks ~label:"induct-quest" iq "flash_lite";
@@ -713,6 +720,7 @@ let case_skill_source_invariants_and_paste_safe_lint _ =
   let ub = skill_text "using-bp3" in
   List.iter (assert_has ~label:"using-bp3" ub) [
     "make check-full"; "Measure with `./bin/bp3 q <quest> metrics r`";
+    "backpack.json#execution.fast_gate"; "chapter.intermediate_pins_full_gate";
     "`block` from any of the three"; "bp3 release"; "W_LOCAL_SKILLS_LEGACY";
     "bp3 ticket"; "bp3 repo"; "bp3 db info"; "desk prune [--dry-run]";
     "E_MISSING_ANCESTOR"; "land: auto"; "E_PROTECTED_FILE"; "planned_gates";
