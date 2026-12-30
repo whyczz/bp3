@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "quest": "2026-12-29-structured-prove-by",
+  "date": "2026-12-30",
+  "human_feedback": "Owner ran two human resumes on spec.1 (after reboot wiped /tmp/bp3-desks c1-a2 dispatch.json, and after v0.75.4 landed suite load-tuple scaling and brief severity clarifications on master) and invited rebasing quest/2026-12-29-structured-prove-by onto master.",
+  "warden_summary": {
+    "sessions_scanned": 16,
+    "counts": {
+      "by_layer": {
+        "git": 7,
+        "session": 4
+      },
+      "by_rule": {
+        "compact_advisory": 1,
+        "context_bloat": 1,
+        "cycle_outlier": 1,
+        "grade_inversion": 3,
+        "human_steer": 4,
+        "multi_active_quest": 1
+      },
+      "total": 11
+    },
+    "grade_rule_ids": {
+      "acceptance.make-check-full": 1,
+      "craft.small-cohesive-units": 1
+    },
+    "audited_findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "FP",
+        "note": "4 concurrent quests are intentionally active across this workspace."
+      },
+      {
+        "rule_id": "human_steer",
+        "classification": "TP",
+        "note": "spec.1 c1 blocked when reboot wiped /tmp/bp3-desks c1-a2 dispatch.json; spec.1 c3 blocked on pre-v0.75.4 10-job run-suites contention and craft severity mismatch before rebasing onto v0.75.4 master."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "note": "spec.1 took 4 cycles due to /tmp/bp3-desks wipe (c1) and pre-v0.75.4 contention/brief mismatch (c2-c3); c4 passed unanimously with 0 findings on first attempt after rebasing onto v0.75.4."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "note": "spec.1 (6.68x), grade.1 (2.09x), and check.1 (2.16x) exceeded 1.5x author active time because overlapping Wave 2 full-suite correctness graders triggered concurrent load flakes (load 54.7/10c) requiring solo cycle-2 re-grades; solo grades passed 46/46 in 90-107s."
+      },
+      {
+        "rule_id": "context_bloat",
+        "classification": "TP",
+        "note": "spec.1 c2 correctness grader spent 62 turns investigating 6/46 pre-v0.75.4 parallel timeout failures individually."
+      },
+      {
+        "rule_id": "compact_advisory",
+        "classification": "TP",
+        "note": "Author coordinator reached 387k tokens during final skills.1 node across the full 5-node session."
+      }
+    ]
+  },
+  "human_involvement": {
+    "interactions": 3,
+    "summary": "Owner initiated /induct, ran human e resume on spec.1 after /tmp/bp3-desks wipe, and resumed spec.1 again after landing v0.75.4 suite-load-tuple + brief fixes on master."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Persist grade dispatch history under ~/.local/share/bp3 (or SQLite) instead of volatile /tmp/bp3-desks",
+      "evidence_ref": "ledger:node-spec-1-structured-prove-by:c1",
+      "target": "src/quest/layout.ml, src/cli/bp3_cli.ml",
+      "rationale": "macOS reboot wipes /tmp/bp3-desks while bp3.sqlite survives, causing Review.previous to refuse prepare-grades with E_HUMAN_REQUIRED (missing dispatch.json) on any in-flight handed_off node until manual human e resume.",
+      "disposition": "pending_owner"
+    },
+    {
+      "rank": 2,
+      "title": "Serialize full-suite correctness gate execution across concurrent grade desks (and land Ticket #176 two-tier gate)",
+      "evidence_ref": "metrics:node-grade-1-prove-by-diagnostics",
+      "target": "skills/induct-quest/SKILL.md, src/quest/run_suites.ml",
+      "rationale": "Running grade.1 and check.1 correctness graders concurrently spiked host load to 54.7/10c and flaked both initial ./scripts/receipt runs (grade_inversion 2.09x-2.16x), whereas running each solo passed 46/46 in 90-107s with zero findings.",
+      "disposition": "pending_owner"
+    },
+    {
+      "rank": 3,
+      "title": "Share Json_decode.string_list ?(trim=true) and Util.duplicate_strings to remove two small helper duplications",
+      "evidence_ref": "ledger:node-spec-1-structured-prove-by:c2:grade",
+      "target": "src/quest/json_decode.ml, src/quest/quest_spec.ml, src/quest/util.ml, src/quest/chapter.ml, src/quest/grade_evidence.ml",
+      "rationale": "Craft graders noted minor non-blocking duplication of Quest_spec.decode_raw_string_list vs Json_decode.string_list and Chapter.duplicate_strings vs Grade_evidence.duplicates_of; clean small follow-up when touching those modules next.",
+      "disposition": "pending_owner"
+    }
+  ]
+}
