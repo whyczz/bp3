@@ -194,7 +194,7 @@ git -C "$agy_host" add -A && git -C "$agy_host" commit -qm init
       nodes:[{id:"node-frame-1-report-rename", node:"frame.1",title:"report-rename",
         tldr:"Report frame renames by ID.",kind:"code",lane:"micro",depends_on:[],
         intent:"Identify changed frame names.",output:"test/frames.sh",
-        acceptance:{objective:"Detect renamed frames.",prove_by:["Match the same ID, not the name."],
+        acceptance:{objective:"Detect renamed frames.",prove_by:{checks:["Match the same ID, not the name."]},
           done_when:"Both scenes are unchanged and rename is reported.",trace:["FRAME-1"]}}]}}' > "$candidate"
   stage_pair() { pitch_pair "$1" "$text" "$candidate" "$live" "$hash"; }
   rejects stage_pair ../escape
@@ -220,7 +220,7 @@ git -C "$agy_host" add -A && git -C "$agy_host" commit -qm init
   rejects "$repo/bin/bp3" q check "$slug"
   assert grep -Fq 'acceptance.objective' "$work/out"
   jq '.chapters.contract.outputs=["Match captions","Publish a gallery"] |
-      .chapters.nodes[0].acceptance.prove_by=["Similar labels suffice"]' "$candidate" > "$plan"
+      .chapters.nodes[0].acceptance.prove_by={checks:["Similar labels suffice"]}' "$candidate" > "$plan"
   assert "$repo/bin/bp3" q check "$slug" >/dev/null
   rejects grep -qF 'same ID' "$plan"
   cp "$candidate" "$plan"
@@ -234,7 +234,7 @@ git -C "$agy_host" add -A && git -C "$agy_host" commit -qm init
   assert test ! -e "docs/quests/$next/quest.json"
   assert cmp "$text" "$archive"
   assert jq -e '(.chapters.contract.outputs[0] | contains("same ID")) and
-    (.chapters.nodes[0].acceptance.prove_by[0] | contains("same ID"))' "$plan"
+    (.chapters.nodes[0].acceptance.prove_by.checks[0] | contains("same ID"))' "$plan"
   assert test -z "$(git diff --name-only HEAD)"
   rejects "$repo/bin/bp3" q r "$slug"
   assert grep -qF E_NOT_FOUND "$work/out"

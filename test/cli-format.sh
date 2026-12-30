@@ -28,7 +28,7 @@ cp "$root/plans/default.yaml" "$root/plans/direct.yaml" "$repo/plans/"
 printf '{"version":1,"repo":"fx-repo","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"fxtool"},"provides":["demo:cap"],"release":{"target":"master"}}\n' > "$repo/backpack.json"
 printf '0.1.0\n' > "$repo/VERSION"
 cat > "$repo/docs/quests/demo-q/quest.json" <<'JSON'
-{"version":1,"quest":"demo-q","status":"proposed","date":"2026-12-18","title":"Demo Quest","tldr":"Fixture quest for cli-format.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"fixture"}},"nodes":[{"id":"node-format-1-fixture","node":"format.1","title":"format-fixture","tldr":"Verify standardized CLI output defaults on TTY and pipe.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+{"version":1,"quest":"demo-q","status":"proposed","date":"2026-12-18","title":"Demo Quest","tldr":"Fixture quest for cli-format.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"fixture"}},"nodes":[{"id":"node-format-1-fixture","node":"format.1","title":"format-fixture","tldr":"Verify standardized CLI output defaults on TTY and pipe.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":{"cmds":["true"]},"done_when":"d"}}]}}
 JSON
 cat > "$repo/docs/maps/demo-map/map.json" <<'JSON'
 {"version":1,"id":"demo-map","title":"Demo Map","tldr":"Fixture map.","context":"ctx","status":"proposed","tracks":[{"id":"t1","title":"T1"}],"quests":[{"slug":"demo-q","track":"t1","summary":"Demo","owns":["a.txt"]}]}

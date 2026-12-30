@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-29-structured-prove-by",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-29",
   "title": "Structured prove_by.{cmds, checks} and actionable Grade_evidence diagnostics",
   "tldr": "Split node.acceptance.prove_by into {cmds, checks}, lint legacy arrays and cmds in bp3 q check, name unmatched commands in Grade_evidence, and update skills.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [173],
+  "closes_tickets": [ 173 ],
   "chapters": {
     "shape": {
       "problem": "v0.75.0 wired Quest_spec node.acceptance.prove_by[] directly into Grade_evidence as literal shell commands matched byte-for-byte against captures.json#runs[].command, while bp3 q check and /quest / /red-ink still allow freeform verification prose in prove_by[]. Every prose entry passes bp3 q check 0/0/0 and then fails e grade --evidence with an opaque E_INVALID_SPEC [\"acceptance\"].",
@@ -29,14 +29,10 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Exit Pass (red-chair, simplifier) audited Quest_spec, Grade_evidence, Chapter, Brief, Code_lookup, subagent.ts, skills, and all unit/shell suites. Confirmed exact-match failure site in grade_evidence.ml:153,281-282,439-451, subagent.ts:99 bindWriter equality coupling, Json_decode.string_list trimming at json_decode.ml:166, test/map.sh:735 render grep, test_migrate_md.ml:52 compile coupling, 6 forward-only q check/red-ink test suites, Review.invalid sentinel prefixes, and skills line budgets (quest <= 180L, red-ink <= 200L).",
         "files_read": [
-          "src/quest/quest_spec.ml",
-          "src/quest/grade_evidence.ml",
-          "src/quest/chapter.ml",
-          "src/quest/brief.ml",
-          "src/quest/code_lookup.ml",
-          "src/cli/bp3_cli.ml",
-          "extensions/bp3/subagent.ts",
-          "skills/quest/SKILL.md",
+          "src/quest/quest_spec.ml", "src/quest/grade_evidence.ml",
+          "src/quest/chapter.ml", "src/quest/brief.ml",
+          "src/quest/code_lookup.ml", "src/cli/bp3_cli.ml",
+          "extensions/bp3/subagent.ts", "skills/quest/SKILL.md",
           "skills/red-ink/SKILL.md"
         ],
         "sota_refs": [
@@ -299,9 +295,7 @@
         },
         "acceptance": {
           "objective": "Quest_spec decodes canonical prove_by.{cmds, checks} and legacy arrays without silently trimming, rejects invalid shapes, renders cmds/checks cleanly, feeds only pb_cmds to Grade_evidence, and keeps all OCaml callers and test/map.sh green.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": [ "make check-full" ],
           "done_when": "In-process unit tests in test_quest_spec.ml, test_brief.ml, test_chapter.ml, and test_migrate_md.ml prove structured {cmds, checks}, gate-only {cmds: [], checks: [...]}, legacy array read-only decoding, raw-string preservation, unknown-key/empty rejection, and make check-full passes.",
           "trace": [
             "Before: prove_by: {\"cmds\": [\"dune test\"], \"checks\": [\"verify edge\"]} fails Quest_spec.parse_string with 'prove_by must be a list'.",
@@ -316,9 +310,7 @@
         "tldr": "Support structured prove_by.{cmds, checks} and legacy arrays in extensions/bp3/subagent.ts bindWriter via normalized isDeepStrictEqual.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-spec-1-structured-prove-by"
-        ],
+        "depends_on": [ "node-spec-1-structured-prove-by" ],
         "intent": "Widen extensions/bp3/subagent.ts Review['acceptance']['prove_by'] to string[] | { cmds?: string[]; checks?: string[] } and replace JSON.stringify equality at bindWriter with a pure normalizeProveBy helper + isDeepStrictEqual so both legacy arrays and structured objects (regardless of key order or omitted empty cmds/checks) verify identically between bp3 code list and quest.json. Add unit tests in extensions/bp3/test/subagent.test.ts.",
         "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
         "chapters": {
@@ -343,9 +335,7 @@
         },
         "acceptance": {
           "objective": "extensions/bp3/subagent.ts bindWriter accepts both legacy array and structured {cmds, checks} prove_by (independent of key order or omitted empty fields) and rejects real mismatches.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": [ "make check-full" ],
           "done_when": "extensions/bp3/test/subagent.test.ts covers legacy array, structured {cmds, checks}, reordered keys, omitted empty cmds/checks, and mismatch refusal, and make check-full passes.",
           "trace": [
             "Before: bindWriter compares JSON.stringify(a.prove_by) === JSON.stringify(review.acceptance.prove_by), breaking when key order or optional cmds/checks differs.",
@@ -360,9 +350,7 @@
         "tldr": "Report exact missing, unexpected, or duplicate prove_by.cmds strings in Grade_evidence refusal details and cover empty-cmds gate-only grading.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-spec-1-structured-prove-by"
-        ],
+        "depends_on": [ "node-spec-1-structured-prove-by" ],
         "intent": "Upgrade Grade_evidence.aggregate and Observations.mandatory to report exact sorted missing, unexpected, or duplicate command strings in E_INVALID_SPEC details using descriptive prefixes ('missing acceptance: ...', 'unexpected acceptance: ...', 'duplicate acceptance: ...') that never collide with Review.invalid sentinel reasons (bp3_cli.ml:914-916). Add unit + e2e tests in test/unit/test_store.ml and test/grade-evidence.sh covering structured prove_by.{cmds, checks}, gate-only cmds: [] nodes, and actionable failure diagnostics.",
         "output": "src/quest/grade_evidence.ml, test/unit/test_store.ml, test/grade-evidence.sh",
         "chapters": {
@@ -388,9 +376,7 @@
         },
         "acceptance": {
           "objective": "Grade_evidence reports exact missing/unexpected/duplicate acceptance commands with reason='invalid_proof' on failure and accepts gate-only code nodes with prove_by.cmds: [] when execution.gate and probe pass.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": [ "make check-full" ],
           "done_when": "Unit tests in test_store.ml and e2e checks in test/grade-evidence.sh verify descriptive missing/duplicate/unexpected command diagnostics, reason='invalid_proof', gate-only cmds: [] ship verdict with prose checks ignored by OCaml matching, and make check-full passes.",
           "trace": [
             "Before: missing prove_by cmd returns details: [\"acceptance\"]; duplicate cmd returns [\"ambiguous acceptance\"].",
@@ -405,16 +391,12 @@
         "tldr": "Lint legacy string-array prove_by and malformed prove_by.cmds on forward-only quests in Chapter.check_nodes and migrate forward-only test fixtures.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-spec-1-structured-prove-by"
-        ],
+        "depends_on": [ "node-spec-1-structured-prove-by" ],
         "intent": "Add pure forward-only check_prove_by in src/quest/chapter.ml: emit Major chapter.legacy_prove_by when a non-landed/non-canceled quest uses legacy array prove_by, and emit Major chapter.invalid_prove_by_cmd on forward-only code nodes when any prove_by.cmds entry is blank, contains newlines (\\n/\\r), has leading/trailing whitespace, or is duplicated. Exempt landed/canceled quests and non-code nodes' command syntax. Migrate the forward-only proposed quest fixtures in test/unit/test_cli_doors.ml, test/unit/test_main.ml, test/unit/test_warden.ml, test/cli-format.sh, test/g.sh, test/pitch.sh, and test/red-ink.sh to structured prove_by.{cmds, checks}, and add unit tests in test/unit/test_chapter.ml.",
         "output": "src/quest/chapter.ml, test/unit/test_chapter.ml, test/unit/test_cli_doors.ml, test/unit/test_main.ml, test/unit/test_warden.ml, test/cli-format.sh, test/g.sh, test/pitch.sh, test/red-ink.sh",
         "chapters": {
           "contract": {
-            "inputs": [
-              "Chapter.repo_ctx with Quest_spec.t"
-            ],
+            "inputs": [ "Chapter.repo_ctx with Quest_spec.t" ],
             "outputs": [
               "Major findings chapter.legacy_prove_by and chapter.invalid_prove_by_cmd on forward-only quests"
             ],
@@ -430,9 +412,7 @@
         },
         "acceptance": {
           "objective": "bp3 q check rejects legacy array prove_by and blank/multi-line/outer-whitespace/duplicate prove_by.cmds on forward-only quests while keeping landed quests, non-code nodes, and all valid shell commands green.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": [ "make check-full" ],
           "done_when": "Unit tests in test_chapter.ml cover legacy array on proposed vs landed quests, blank/newline/outer-whitespace/duplicate rejection on code nodes, valid shell commands with parens/quotes/periods, non-code node exemption, all 7 migrated forward-only suites stay green, and make check-full passes.",
           "trace": [
             "Before: bp3 q check passes 0/0/0 on proposed quest with legacy prove_by: [\"Verify -C flag works\"] or duplicate/multiline cmds.",
@@ -470,9 +450,7 @@
         },
         "acceptance": {
           "objective": "All referencing planning and map skills teach canonical prove_by.{cmds, checks} cleanly within test_skills.ml line limits and gate_grep_lines.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": [ "make check-full" ],
           "done_when": "skills/{quest,red-ink,induct-map,pitch}/SKILL.md document prove_by.{cmds, checks} cleanly, test_skills.ml line budgets and bp3 skills check --frontmatter pass, and make check-full passes.",
           "trace": [
             "Before: skills/quest/SKILL.md shows prove_by: [\"...\"] with no distinction between literal commands and LLM checks.",

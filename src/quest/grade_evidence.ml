@@ -77,6 +77,31 @@ let valid_rule role f =
 
 let duplicate xs = List.length (List.sort_uniq compare xs) <> List.length xs
 
+let duplicates_of xs =
+  let rec go prev acc = function
+    | [] -> List.rev acc
+    | x :: rest ->
+        let acc = if prev = Some x && not (List.mem x acc) then x :: acc else acc in
+        go (Some x) acc rest in
+  go None [] (List.sort String.compare xs)
+
+let acceptance_diagnostics ~expected ~observed =
+  if List.sort String.compare expected = List.sort String.compare observed then []
+  else
+    let missing =
+      List.filter (fun c -> not (List.mem c observed)) expected
+      |> List.sort_uniq String.compare
+      |> List.map (fun c -> "missing acceptance: " ^ c) in
+    let unexpected =
+      List.filter (fun c -> not (List.mem c expected)) observed
+      |> List.sort_uniq String.compare
+      |> List.map (fun c -> "unexpected acceptance: " ^ c) in
+    let dupes =
+      duplicates_of expected @ duplicates_of observed
+      |> List.sort_uniq String.compare
+      |> List.map (fun c -> "duplicate acceptance: " ^ c) in
+    missing @ unexpected @ dupes
+
 let verify ~binding ~desk ~dispatch ~previous ~blob ~captured packet =
   let roles = List.map (fun r -> r.answer.role) packet.results in
   let expected = List.map (fun d -> d.specialist) dispatch in
@@ -150,7 +175,7 @@ module Basis = struct
                 let path = Layout.quest_dir r.quest ^ "/" ^ pin.path in
                 let+ blob = read path in blob, [path,blob] in
           let* approved = Quest_spec.resolve_blueprint ~quest:r.quest ~revision:r.revision ~blob spec in
-          Ok (n.acceptance.prove_by, approved, pins)
+          Ok (n.acceptance.prove_by.pb_cmds, approved, pins)
 
   let required_for_node ~quest ~node approved =
     let* all = Workload.required ~approved:[quest,approved] in
@@ -274,14 +299,14 @@ let aggregate ~support_errors ~(policy:Basis.rule_policy) ~roles ~acceptance ~ch
   let blockers = List.filter blocking findings in
   let consistent a = a.verdict = (if List.exists blocking a.findings then "needs_fix" else "ship") in
   let roster = List.map (fun a -> a.role) answers in
+  let acceptance_errors =
+    acceptance_diagnostics ~expected:acceptance ~observed:(List.map fst checks) in
   let errors = List.filter_map Fun.id [
     (if List.mem Backpack.Correctness roles && not (duplicate roles) &&
         List.sort compare roles = List.sort compare roster then None else Some "roster");
     (if List.for_all consistent answers then None else Some "inconsistent verdict");
-    (if List.sort compare acceptance = List.sort compare (List.map fst checks)
-      then None else Some "acceptance");
     (if required = [] && workload <> None then Some "unexpected workload" else None)
-  ] @ classification_errors @ workload_errors report @ support_errors in
+  ] @ acceptance_errors @ classification_errors @ workload_errors report @ support_errors in
   if owner || errors <> [] then
     let breaches = List.filter_map (fun (c:Workload_evidence.check_result) ->
       let q,k,id = c.key in
@@ -443,11 +468,18 @@ module Observations = struct
     let applicable (c:capture) =
       List.filter (fun check -> check = c.command ||
         (c.command = command && covers_gate ~gate check)) acceptance in
-    let valid (c:capture) =
-      c.exit >= 0 && c.exit <= 255 && List.sort compare c.checks = List.sort compare (applicable c) in
+    let run_errors (c:capture) =
+      let exit_err =
+        if c.exit >= 0 && c.exit <= 255 then []
+        else ["invalid acceptance exit: " ^ c.command] in
+      exit_err @ acceptance_diagnostics ~expected:(applicable c) ~observed:c.checks in
     let executions = List.filter (fun (c:capture) -> applicable c <> []) runs in
-    if not (List.for_all valid runs) ||
-       duplicate (List.map (fun (c:capture) -> c.command) executions) then Error ["ambiguous acceptance"]
+    let dup_cmds =
+      duplicates_of (List.map (fun (c:capture) -> c.command) executions)
+      |> List.map (fun cmd -> "duplicate acceptance: " ^ cmd) in
+    let errors =
+      List.concat_map run_errors runs @ dup_cmds |> List.sort_uniq String.compare in
+    if errors <> [] then Error errors
     else Ok (List.concat_map (fun (c:capture) -> List.map (fun k -> k,c.exit = 0) c.checks) runs)
 
   (* check-changed uses shell globs: '*' crosses directory separators. *)

@@ -749,10 +749,11 @@ let is_skill_wiring_path p =
   base = "skills.ml" || base = "dune"
 
 let mentions_skills_install (n : Quest_spec.node_spec) =
+  let pb = n.acceptance.prove_by in
   contains_substr_ci ~haystack:n.acceptance.done_when ~needle:"skills install"
   || List.exists
        (fun s -> contains_substr_ci ~haystack:s ~needle:"skills install")
-       n.acceptance.prove_by
+       (pb.pb_cmds @ pb.pb_checks)
 
 let ancestors_of (ns : Quest_spec.node_spec list) (start_id : string) : (string, bool) Hashtbl.t =
   let deps_tbl = Hashtbl.create (List.length ns) in
@@ -946,11 +947,68 @@ let check_split_skill_wiring (ctx : repo_ctx) =
         else None)
       ns
 
+let duplicate_strings xs =
+  let rec go prev acc = function
+    | [] -> List.rev acc
+    | x :: rest ->
+        let acc = if prev = Some x && not (List.mem x acc) then x :: acc else acc in
+        go (Some x) acc rest in
+  go None [] (List.sort String.compare xs)
+
+let check_prove_by (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    List.concat_map
+      (fun (n : Quest_spec.node_spec) ->
+        let pb = n.acceptance.prove_by in
+        let legacy_fs =
+          if pb.pb_legacy then
+            [ mk ~evidence:n.id Nodes "chapter.legacy_prove_by" Major
+                (Printf.sprintf
+                   "Node %s uses legacy string-array acceptance.prove_by; migrate to structured {\"cmds\": [...], \"checks\": [...]} so shell commands and LLM/human checks stay separate."
+                   n.id) ]
+          else [] in
+        let cmd_fs =
+          if n.kind <> Store.Code then []
+          else
+            let bad_syntax =
+              List.filter_map
+                (fun cmd ->
+                  let trimmed = String.trim cmd in
+                  let bad =
+                    trimmed = ""
+                    || String.contains cmd '\n'
+                    || String.contains cmd '\r'
+                    || cmd <> trimmed in
+                  if bad then
+                    Some
+                      (mk ~evidence:(Printf.sprintf "%s:%s" n.id cmd) Nodes
+                         "chapter.invalid_prove_by_cmd" Major
+                         (Printf.sprintf
+                            "Code node %s has malformed prove_by.cmds entry %S (must be a non-blank single-line command with no leading/trailing whitespace)."
+                            n.id cmd))
+                  else None)
+                pb.pb_cmds in
+            let dup_fs =
+              List.map
+                (fun cmd ->
+                  mk ~evidence:(Printf.sprintf "%s:%s" n.id cmd) Nodes
+                    "chapter.invalid_prove_by_cmd" Major
+                    (Printf.sprintf
+                       "Code node %s duplicates prove_by.cmds entry %S."
+                       n.id cmd))
+                (duplicate_strings pb.pb_cmds) in
+            bad_syntax @ dup_fs in
+        legacy_fs @ cmd_fs)
+      (Quest_spec.nodes q)
+
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let ns = Quest_spec.nodes q in
   let tldr_fs = check_node_tldr ctx in
   let name_fs = check_node_name ctx in
+  let prove_by_fs = check_prove_by ctx in
   let split_wiring_fs = check_split_skill_wiring ctx in
   let signoff_fs = check_embedded_owner_signoff ctx in
   let mix_fs =
@@ -991,7 +1049,7 @@ let check_nodes (ctx : repo_ctx) =
            let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
            [ n.title; n.intent ] @ Option.to_list n.tldr @ n.notes @ ch_ts)
          ns) in
-  tldr_fs @ name_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ signoff_fs @ alias_fs
+  tldr_fs @ name_fs @ prove_by_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ signoff_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)
 

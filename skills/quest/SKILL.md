@@ -89,7 +89,7 @@ When framing from `docs/icebox/<date>-<slug>.json`: verify the stated trigger fi
 
 ## Nodes & kinds
 
-Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<slug>`, `"node": "<milestone>.<number>"`, concrete descriptive slug + single-line `"tldr"`). Full output, structured `acceptance: {objective, prove_by, done_when, trace}`, and optional depth-2 `node.chapters: {contract, design, decisions}` live in `quest.json#chapters.nodes[]`.
+Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<slug>`, `"node": "<milestone>.<number>"`, concrete descriptive slug + single-line `"tldr"`). Full output, structured `acceptance: {objective, prove_by: {cmds, checks}, done_when, trace}` (literal single-line shell commands in `cmds` — optional on gate-only code nodes when `execution.gate` suffices — and behavioral/probe criteria in `checks`), and optional depth-2 `node.chapters: {contract, design, decisions}` live in `quest.json#chapters.nodes[]`.
 
 | Kind | Lifecycle & contract | When to use |
 |---|---|---|
@@ -146,7 +146,7 @@ Never probe the unbuilt feature or arbitrary commands; planning runs static `bp3
       "tldr": "<single-line 20..160 char node summary>", "kind": "code", "lane": "standard", "depends_on": [],
       "intent": "...", "output": "...",
       "chapters": { "contract": { "inputs": [], "outputs": [], "error_codes": [] }, "design": { "summary": "...", "pseudocode": [] }, "decisions": [] },
-      "acceptance": { "objective": "...", "prove_by": ["..."], "done_when": "...", "trace": ["..."] }
+      "acceptance": { "objective": "...", "prove_by": { "cmds": ["..."], "checks": ["..."] }, "done_when": "...", "trace": ["..."] }
     }]
   }
 }
@@ -165,3 +165,4 @@ At `landed`, run `warden` to record `feedback.json` and the Landing IIUC.
 | vague node names (`sub.1`, `node.1`) or missing `tldr` | rename concretely and add a crisp 1-line `tldr` (`bp3 q check` rejects vague/missing) |
 | framing session edits a skill inline | stop; put it in a dedicated `skills.1` node (step 6.6) |
 | human asked to run scriptable checks | script it; keep human touchpoints irreducible (step 6.7) |
+| legacy `prove_by: [...]` array or prose in `prove_by.cmds` | use `{"cmds": [...], "checks": [...]}` (omit `cmds` when `execution.gate` suffices; `bp3 q check` rejects legacy arrays and malformed `cmds`) |

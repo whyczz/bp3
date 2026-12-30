@@ -732,7 +732,7 @@ HOOK
   refused replace --supersedes "$prior"
   prep=$(proof_cmd q q2 n repair prepare-grades --attempt 1)
   brief=$(jq -er '.grade_prep.roles[]|select(.role=="correctness").brief_path' <<<"$prep")
-  grep -Fq '**prove by:** true' "$brief"
+  grep -Fq '**prove by (cmds):** true' "$brief"
   if grep -q 'not found in quest.json' "$brief"; then fail "lost correction scope"; fi
   fixture_grade proof_q q2 n repair e grade --verdict ship --reason fixture \
     --release-desk "$(jq -er .grade_prep.run_id <<<"$prep")" >/dev/null

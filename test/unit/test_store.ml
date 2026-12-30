@@ -1239,6 +1239,17 @@ let grade_basis _ =
     | Ok (Skip _) -> assert_failure "candidate bypassed grading" in
   let p = review (resolve_case r) in
   assert_equal ["test -f x"] p.acceptance;
+  (* Structured prove_by.{cmds, checks}: Basis.scope passes only pb_cmds, including empty [] for gate-only nodes *)
+  let struct_book = {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary",
+    "bump":"minor","chapters":{"nodes":[
+      {"id":"nd","node":"x.1","title":"Nd","intent":"build","output":"src/x.ml",
+       "acceptance":{"objective":"check","prove_by":{"cmds":["dune test"],"checks":["verify edge"]},"done_when":"checked"}},
+      {"id":"go","node":"x.2","title":"Go","intent":"build","output":"src/y.ml",
+       "acceptance":{"objective":"gate only","prove_by":{"cmds":[],"checks":["verify behavior"]},"done_when":"checked"}}
+    ]}}|} in
+  let r_struct = {r with declaration_digest=Some (Blueprint.sha256 struct_book)} in
+  assert_equal ["dune test"] (review (resolve_case ~spec:(Some struct_book) r_struct)).acceptance;
+  assert_equal [] (review (resolve_case ~spec:(Some struct_book) {r_struct with node="go"})).acceptance;
   assert_equal ["plans/default.yaml";"context.json";"docs/quests/q1/quest.json"] p.differences;
   assert_bool "candidate cannot remove the approved owner rule"
     (List.mem "constraints-signoff" p.policy.owners);
@@ -1301,7 +1312,18 @@ let grade_decision _ =
     ~workload:None [fix;craft]) in
   assert_equal ("needs_fix",false) (mixed.outcome,mixed.all_mechanical);
   assert_bool "inconsistent" (Result.is_error (decide (answer "ship" [major])));
-  assert_bool "missing" (Result.is_error (decide ~checks:[] fix));
+  assert_equal (Error (Invalid_proof ["missing acceptance: a"])) (decide ~checks:[] fix);
+  assert_equal
+    (Error (Invalid_proof ["missing acceptance: a"; "unexpected acceptance: b"]))
+    (decide ~checks:["b", true] ship);
+  assert_equal
+    (Error (Invalid_proof ["duplicate acceptance: a"]))
+    (decide ~checks:["a", true; "a", true] ship);
+  (* Gate-only code node: acceptance=[] ships when gate passes *)
+  let gate_only_ok = Result.get_ok
+    (aggregate ~support_errors:[] ~policy ~roles:[Backpack.Correctness]
+       ~acceptance:[] ~checks:[] ~gate_passed:true ~required:[] ~expected ~workload:None [ship]) in
+  assert_equal ("ship", "pass") (gate_only_ok.outcome, gate_only_ok.verification);
   let failed = Result.get_ok (decide ~gate_passed:false fix) in
   assert_equal ("fail",false) (failed.verification,failed.all_mechanical);
   let required = Result.get_ok (Basis.required_for_node ~quest:"q1" ~node:"second" (shared_binding ())) in
@@ -1375,7 +1397,15 @@ let grade_observations _ =
   let failed = {ok with checks=[];exit=1} in
   let verify_runs = mandatory ~gate:command ~command ~acceptance:["./check"] in
   assert_equal (Ok ["./check",true]) (verify_runs [gate;ok]);
-  assert_bool "hidden mandatory failure" (Result.is_error (verify_runs [gate;failed;ok]));
+  assert_equal (Error ["duplicate acceptance: ./check"; "missing acceptance: ./check"])
+    (verify_runs [gate;failed;ok]);
+  assert_equal (Error ["duplicate acceptance: ./check"])
+    (verify_runs [gate;ok;ok]);
+  assert_equal (Error ["unexpected acceptance: ./other"])
+    (mandatory ~gate:command ~command ~acceptance:["./check"]
+       [gate; {gate with command="./other"; checks=["./other"]}]);
+  assert_equal (Ok [])
+    (mandatory ~gate:"make check-full" ~command ~acceptance:[] [gate]);
   let run exit rc red = {gate with exit; output=String.concat "\n"
     [header;"check-full: rc="^rc^" result";"red-first: "^red;delta;""]} in
   let verify = receipt_result expected in
