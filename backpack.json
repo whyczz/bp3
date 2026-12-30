@@ -18,6 +18,7 @@
   },
   "execution": {
     "gate": "make check-full",
+    "fast_gate": "make check",
     "graders": {
       "micro": { "correctness": "flash" },
       "standard": { "correctness": "flash", "craft": "flash" },
