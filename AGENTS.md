@@ -65,6 +65,7 @@ folder; a quest's path survives its whole life.
 ## Commands
 
 ```sh
+./bin/bp3 -C <dir> <cmd> ...   # global repeatable -C <dir> / -C=<dir> flag (like git -C; overrides ambient BP3_ROOT for desk targeting without cd)
 ./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.json & plans/
 ./bin/bp3 init-repo --lifecycle alpha|beta|prod [--domain llm-tool] [--domain web-automation] [--domain rich-web-ui]   # scaffold backpack.json (explicit lifecycle, zero default), optional composable domain context.json & plans/ in current repo
 ./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), context.json, and global paths
