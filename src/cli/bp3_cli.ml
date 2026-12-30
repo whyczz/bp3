@@ -1473,6 +1473,7 @@ let do_update quest node edge fl id =
                               rc_file_exists = None;
                               rc_map_has_preflight = None;
                               rc_resolve_dep = None;
+                              rc_execution_gates = None;
                             } in
                             let pre_findings =
                               Chapter.check_pre_grade ~changed_files:touched ~node_spec ~ctx in

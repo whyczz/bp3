@@ -66,6 +66,7 @@ type repo_ctx = {
   rc_file_exists : (string -> bool) option;
   rc_map_has_preflight : (string -> bool) option;
   rc_resolve_dep : (string -> Dep_ref.target_status Dep_ref.resolution) option;
+  rc_execution_gates : (string * string option) option;
 }
 
 type chapter_spec = {
@@ -995,12 +996,47 @@ let check_prove_by (ctx : repo_ctx) =
         legacy_fs @ cmd_fs)
       (Quest_spec.nodes q)
 
+let check_intermediate_gate_pin (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    match ctx.rc_execution_gates with
+    | Some (full_gate, Some fast_gate) ->
+        let full_trimmed = String.trim full_gate in
+        let fast_trimmed = String.trim fast_gate in
+        if full_trimmed = "" || fast_trimmed = "" then []
+        else
+          let pins_full cmd =
+            let c = String.trim cmd in
+            (full_trimmed <> fast_trimmed
+             && Grade_evidence.Observations.covers_gate ~gate:full_trimmed c)
+            || Grade_evidence.Observations.covers_gate ~gate:"./scripts/receipt" c
+            || c = "scripts/receipt" in
+          List.concat_map
+            (fun (n : Quest_spec.node_spec) ->
+              if n.kind <> Store.Code || Quest_spec.is_tail_code_node q n.id then []
+              else
+                List.filter_map
+                  (fun cmd ->
+                    if pins_full cmd then
+                      Some
+                        (mk ~evidence:(Printf.sprintf "%s:%s" n.id cmd) Nodes
+                           "chapter.intermediate_pins_full_gate" Major
+                           (Printf.sprintf
+                              "Intermediate code node %s pins full gate %S in prove_by.cmds even though execution.fast_gate (%S) is configured; remove the full-gate command from prove_by.cmds so intermediate grading uses fast_gate."
+                              n.id cmd fast_trimmed))
+                    else None)
+                  n.acceptance.prove_by.pb_cmds)
+            (Quest_spec.nodes q)
+    | _ -> []
+
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let ns = Quest_spec.nodes q in
   let tldr_fs = check_node_tldr ctx in
   let name_fs = check_node_name ctx in
   let prove_by_fs = check_prove_by ctx in
+  let gate_pin_fs = check_intermediate_gate_pin ctx in
   let split_wiring_fs = check_split_skill_wiring ctx in
   let signoff_fs = check_embedded_owner_signoff ctx in
   let mix_fs =
@@ -1041,7 +1077,7 @@ let check_nodes (ctx : repo_ctx) =
            let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
            [ n.title; n.intent ] @ Option.to_list n.tldr @ n.notes @ ch_ts)
          ns) in
-  tldr_fs @ name_fs @ prove_by_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ signoff_fs @ alias_fs
+  tldr_fs @ name_fs @ prove_by_fs @ gate_pin_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ signoff_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)
 
