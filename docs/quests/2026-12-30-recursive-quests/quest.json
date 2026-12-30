@@ -1,0 +1,1069 @@
+{
+  "version": 1,
+  "quest": "2026-12-30-recursive-quests",
+  "status": "proposed",
+  "date": "2026-12-30",
+  "title": "Consolidate Maps into Recursive Quests",
+  "tldr": "Allow inline recursive chapters.nodes[] up to depth_cap=3 with derived tree rollup, stub sync, explicit close kind, and subdesks, and hard-cut src/map/ and bp3 map.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "auto_land": false,
+  "blast_radius": {
+    "surfaces": [
+      "bp3 map CLI door (removed; requires owner sign-off in context.json#chapters.rules.signoffs[])",
+      "bp3 q check / bp3 q r / bp3 q <quest> sync / bp3 q <q> c --kind close / bp3 harness desk --node",
+      "bp3 red-ink / bp3 release / bp3 pass / bp3 warden / bp3 log (map targets removed)",
+      "extensions/bp3/ Pi extension and global skills ({map,induct-map} retired)"
+    ],
+    "backwards_compat": "Alpha hard cut (breaking changes ride minor): flat historical docs/quests/*/quest.json (including 7 landed quests carrying preflight_research.from_map) remain 100% parse-compatible, legacy SQLite v3/v4 map tables remain dormant on unchanged schema v7 (zero destructive DROP TABLE), and historical docs/maps/* stay read-only archived (preserving docs/maps/bp3-taste/map.json for test/taste_router.sh). bp3 map, --map flags, --skip-verify-map, and skills/{map,induct-map} are retired cleanly.",
+    "rollback": "Revert the release merge commit or check out the prior v0.78.x tag and run bp3 skills install; bp3.sqlite remains on schema v7 with zero dropped tables and docs/maps/ is untouched."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "bp3 maintains two parallel DAG engines: flat Quests (`src/quest/`, `quest.json`, `bp3 q`, `quest/<slug>`, `induct-quest`) and Maps (`src/map/` — 5,928 LOC — `map.json`, `maps`/`map_events` SQLite tables, `bp3 map`, `map/<slug>`, `induct-map`, `release --map`, `red_ink` map dual-path, `pass render map`, and `extensions/bp3` map branches), plus an implicit post-`goal_fin` `/warden` close-out ritual buried in skill prose. Carrying a separate outer DAG engine doubles CLI doors, state projections, Warden rules, skills, and release plumbing even though every real Map capability (hierarchy, derived progress, parallel sub-desks, progressive elaboration, single atomic release) is just a Quest whose nodes can nest recursively.",
+      "goal": "Collapse Maps into a single recursive Quest engine in one atomic alpha release: lift the flat-DAG fence on `node.chapters.nodes[]` up to `Config.thresholds.depth_cap` (default 3, validated at check/create/sync), split `Quest_spec.node_body` into compiler-enforced `Leaf | Tree` with pure `Quest_tree` algebra, keep `bp3.sqlite` on schema v7 storing only root quests + flat leaf rows/events, represent unframed stub trees as `chapters.nodes: []` materialized via zero-flag `bp3 q <quest> sync`, add explicit 7th leaf `Store.node_kind` `Close` (`\"close\"`) for construction-time close-out, support optional parallel sub-desks on disjoint ref `subdesk/<quest>/<node>` (`run_id = \"subdesk-<q>-<n>\"`) landed via SHA-preserving FF-or-`merge-tree` CAS onto `quest/<quest>` (zero `owns[]`/`overlap_files[]`/`Path_glob`; Git detects real conflicts and `/induct-quest` resolves autonomously), retire both superseded icebox sketches, and alpha hard-cut `src/map/`, `bp3 map`, `release --map`, `red_ink` map dual-path, `pass map`, `extensions/bp3` map branches, and `skills/{map,induct-map}`.",
+      "demo": [
+        "$ bp3 q check <recursive-quest-fixture> --format json -> ok: true (0/0/0) for depth-3 nested Leaf|Tree chapters.nodes[], stub trees (nodes: []), and kind: close tail leaf",
+        "$ bp3 q check <depth-4-fixture> --format json -> ok: false naming depth_cap violation",
+        "$ bp3 q c --file <recursive-quest>/quest.json --prepare-desk && bp3 q r <q> --format tree -> shows flat nodes[] + recursive DFS tree[] (needs_framing, todo, active, blocked, deleted, landed) and fin: null while any stub exists",
+        "$ bp3 q <q> sync -> zero-flag JSON write verdict inserting newly elaborated stub leaves from committed HEAD quest.json with per-leaf review_revision and returning ready[]",
+        "$ bp3 harness desk prepare --quest <q> --node <id> && bp3 harness desk land --quest <q> --node <id> -> runs isolated subdesk/<q>/<id> and SHA-preserving FF-or-merge-tree CAS-lands onto quest/<q>",
+        "$ bp3 map --help -> exits 2 (E_USAGE, surface removed) and src/map/ no longer exists while make check-full passes"
+      ],
+      "success_picture": [
+        "`Quest_spec` uses `chapters_meta` + compiler-enforced `Leaf of leaf_body | Tree of tree_body` (`tree_body = { output : string option; children : node_spec list }`, rejecting all leaf-only fields `kind`/`lane`/`target`/`max_iterations`/`acceptance` on `Tree` nodes); `Quest_tree.{validate, leaves, find, ancestors, effective_deps, rollup}` owns pure recursive tree algebra with `validate ~depth_cap` enforced at `bp3 q c --file`, `bp3 q check`, and `bp3 q sync`.",
+        "SQLite stays strictly on schema v7 with zero new tables: only executable leaves live in `nodes` and `ledger_events`; `bp3 q r <quest>` keeps flat `nodes[]`, adds recursive DFS `tree[]` and `needs_framing[]`, and keeps `fin` as `\"goal_fin\" | null` (`null` while any stub tree exists); `Release_io` refuses `E_NOT_READY` when stubs exist and scans `Quest_tree.leaves` for nested `high-blast-radius` leaves under `--auto`.",
+        "Explicit 7th leaf kind `Close` (`\"close\"`) lets quests and tree milestones declare mechanical close-out (`bp3 warden`, demo, `feedback.json`, release preview) inside the uniform `/induct` loop with zero SQLite schema bump.",
+        "Dynamic `Quest_tree.effective_deps` resolves parent-inherited and tree-node dependencies from `quest.json` at `q c`, `render`, `sched_waves`, `handoff`, and `approve` time (never baking expanded deps into SQLite `nodes.depends_on_json`).",
+        "Recursive `Quest_spec.json_diff_violations` permits expanding stub trees (`Tree { children = [] }` -> `Tree { children = _ :: _ }`), and zero-flag `bp3 q <quest> sync` idempotently inserts unseen leaves with per-leaf `review_revision = head_sha` (reusing `Review.approved_revision` without breaking parallel sub-desks) plus one quest-level `sync` baseline event (skipping duplicate writes when unchanged).",
+        "Optional parallel sub-desks run on disjoint ref `subdesk/<q>/<n>` (`run_id = \"subdesk-<q>-<n>\"`, `Layout.run_desk_dir`, zero `owns[]`/`overlap_files[]`/`Path_glob`), serialize `land_subdesk` under `with_desk_lock` + `with_promotion_lock` using SHA-preserving FF CAS or `git merge-tree --write-tree` + `commit-tree` + CAS `update-ref` (returning `E_MERGE_CONFLICT` structured facts for unattended `/induct-quest` resolution), handle already-merged sub-desks cleanly, and sweep `subdesk/<q>/*` in `cleanup_quest` and `do_prune`.",
+        "Dune-top-down alpha hard cut keeps `dune build` and `make check-full` green on EVERY single commit: `extract.1` -> `spec.1`/`brief.1`/`close.1`/`rollup.1`/`sync.1`/`subdesk.1` + `gate.1` -> pre-cutover detach nodes (`detach-redink.1`, `detach-warden.1`, `detach-log.1`, `detach-pass.1`, `detach-hooks-status.1`, `detach-release-desk.1`, `piext.1`) -> `cutover.1` -> `prune-quest.1` -> `skills.1`."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and both Exit Passes (red-chair, simplifier) audited src/map/ (5,928 LOC), src/quest/*, src/red_ink/, src/warden/, src/log/, src/db/db.ml, src/cli/bp3_cli.ml, extensions/bp3/, scripts/{check-gates,check-bump}, skills/, test/suites.tsv, and docs/icebox/. Verified Config.thresholds.depth_cap = 3 at src/quest/config.ml:16, quest_spec.ml:480 flat-DAG fence, worktree.ml:94 Git files ref backend (disjoint subdesk/<q>/<n>), bp3_cli.ml:532-578 per-leaf Review.approved_revision, store.ml:492-496 protected_files_for, release_io.ml:1284,1580 stub/blast checks, 7 landed quests with preflight_research.from_map, scripts/check-gates:85,100 src/map hardcodes, test/unit/dune:21 & test_skills.ml:469,522 pins, and 0 active maps/quests in bp3.sqlite. Retired superseded icebox sketches 2026-12-04-parallel-coder-subworkers.json and 2026-11-30-dynamic-map-relaxing.json, and filed docs/icebox/2026-12-30-json-tree-table-formatter.json.",
+        "files_read": [
+          "src/quest/quest_spec.ml",
+          "src/quest/store.ml",
+          "src/quest/store_db.ml",
+          "src/quest/render.ml",
+          "src/quest/chapter.ml",
+          "src/quest/config.ml",
+          "src/quest/worktree.ml",
+          "src/quest/release_io.ml",
+          "src/quest/grade_evidence.ml",
+          "src/cli/bp3_cli.ml",
+          "src/db/db.ml",
+          "src/map/quest_map.ml",
+          "src/map/map_store.ml",
+          "src/red_ink/red_ink.ml",
+          "docs/icebox/2026-11-30-dynamic-map-relaxing.json",
+          "docs/icebox/2026-12-04-parallel-coder-subworkers.json",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html#taskgroups",
+            "takeaway": "Airflow deprecated and removed SubDAGs in favor of TaskGroups because dual DAG engines cause deadlocks, split state, and duplicated queries; nested groups inside one scheduler derive container state from leaves."
+          },
+          {
+            "source": "https://docs.temporal.io/encyclopedia/child-workflows",
+            "takeaway": "Keep nesting shallow (hard ceiling depth_cap=3) inside one workflow unless truly independent lifecycles are required, because deeper recursion multiplies failure-tracking and cancellation complexity."
+          },
+          {
+            "source": "https://arxiv.org/abs/2311.05772",
+            "takeaway": "ADaPT (NAACL 2024): upfront deep decomposition rots as early steps change context; lazy as-needed decomposition keeps future macro-nodes as unframed stubs until execution reaches them."
+          },
+          {
+            "source": "https://buck2.build/docs/rule_authors/dynamic_dependencies",
+            "takeaway": "Dynamic subgraph expansion must occur at explicit verified boundaries with incremental static checks (depth_cap, cycles) re-run upon elaboration."
+          },
+          {
+            "source": "orchestration.several-writers-on-one",
+            "takeaway": "One writer per node; parallel sub-desks run only across independent nodes with clean CAS integration."
+          }
+        ],
+        "constraints_challenged": [
+          "Dual-book / dual-FSM split (map.json + src/map/ + map_events vs quest.json + ledger_events): alpha lifecycle + Simple Made Easy justify deleting bp3 map and src/map/ completely after owner sign-off in context.json#chapters.rules.signoffs[].",
+          "Flat-DAG fence at src/quest/quest_spec.ml:480: replace with Leaf|Tree Quest_spec + Quest_tree.validate ~depth_cap (default 3).",
+          "Implicit post-goal_fin /warden prose ritual: replaced with explicit construction-time 7th leaf Store.node_kind Close ('close') tracked in ledger_events & metrics.",
+          "Separate SQLite composite rows / schema v8 bump: deriving Tree rollups and Quest_tree.effective_deps purely from quest.json + flat leaf rows keeps bp3.sqlite strictly on schema v7.",
+          "owns[] / overlap_files[] / DP Path_glob engine: cut completely; reuse existing output for scope hints and let Git + unattended /induct-quest handle real conflicts.",
+          "Sub-desk branch quest/<q>/<n> & rebase landing: Git files ref backend forbids quest/<q>/<n> alongside quest/<q> and rebase rewrites graded SHAs; use subdesk/<q>/<n> + SHA-preserving FF-or-merge-tree CAS."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Extraction of 3 shared non-map utilities out of `src/map/` into `bp3_quest` first: `Dep_ref_io.resolve_target` (`src/quest/dep_ref_io.ml`, mapping `Store`/`Store_db` directly without `Quest_map`/`Map_store`), `Worktree.with_promotion_lock` (`src/quest/worktree.ml`), and `Suites.matches_gate_output` (`src/quest/suites.ml`).",
+        "Recursive `Quest_spec` (`chapters_meta` + `Leaf | Tree` where `tree_body = { output : string option; children : node_spec list }`, rejecting all leaf-only fields on `Tree` nodes, tolerant read-only `from_map` for 7 landed historical quests), pure `src/quest/quest_tree.ml` (`Quest_tree`), leaf-scoped `Chapter` checks, updating all compile-time `Quest_spec` callers (`Code_lookup`, `Grade_evidence`, `Release_io`, `Migrate_md`, `Metrics_io`, `Warden`, `bp3_cli`, `Quest_map*`), and split `brief.1` for ancestor `Tree` chapter inheritance in `Brief`.",
+        "Explicit 7th leaf kind `Store.Close` (`\"close\"`) in `close.1` (1-step verified `handoff`, zero SQLite schema bump).",
+        "Split `rollup.1` (DFS `tree[]` + `needs_framing[]` + `fin = \"goal_fin\" | null`, QCheck monotonicity law, `do_quest_create_from_file` leaf seeding + dynamic `Quest_tree.effective_deps`, `Release_io` stub/nested-blast guards, `Warden` `followup_node` tree lookup) and `sync.1` (recursive `json_diff_violations`, `Store_db.sync_leaves_in` with per-leaf `review_revision = head_sha` + no-op idempotency, `\"sync\"` in `Names.all_verbs` + `Hooks.reserved_q_verbs`, zero-flag `bp3 q <quest> sync`).",
+        "Optional parallel sub-desks in `subdesk.1`: `Worktree.prepare_subdesk` / `land_subdesk` on disjoint `subdesk/<q>/<n>` (`run_id = \"subdesk-<q>-<n>\"`, `Layout.run_desk_dir`, zero `owns[]`), serialized under `with_desk_lock` + `with_promotion_lock`, SHA-preserving FF CAS or `git merge-tree --write-tree` + `commit-tree` + CAS `update-ref` (`E_MERGE_CONFLICT` structured facts + already-merged cleanup), and `subdesk/<q>/*` sweep in `cleanup_quest` and `do_prune`.",
+        "Explicit `human-gate` node (`gate.1`) for owner sign-off removing `bp3 map` from `context.json#chapters.rules.surfaces.bp3_cli`.",
+        "Dune-top-down alpha hard cut in one atomic release: pre-cutover detach nodes (`detach-redink.1`, `detach-warden.1`, `detach-log.1`, `detach-pass.1`, `detach-hooks-status.1`, `detach-release-desk.1`, `piext.1`) -> `cutover.1` (delete `src/map/`, `bp3 map` CLI, `--skip-verify-map`, `scripts/check-{gates,bump}` map entries, completions, `test/map.sh`, `test/unit/test_map.ml`, retired icebox entries + `test/unit/dune:21` & `test_skills.ml:469,522`, `context.json` `bp3 map` surface + `bp3_map` namespace + `signoffs[]`, `AGENTS.md`/`CLAUDE.md`) -> `prune-quest.1` (dead `bp3_quest` map internals) -> `skills.1` (retire `skills/{map,induct-map}`, update remaining skills + `test_skills.ml` + `test/skills.sh` + `test/pi-e2e.sh`)."
+      ],
+      "out": [
+        "Static `owns[]`, `overlap_files[]`, and DP path-glob intersection (`Path_glob` / `E_OWNS_OVERLAP`) — cut completely in Slices 1 and 4; reuse `output` for scope hints and let Git + unattended `/induct-quest` handle real conflicts.",
+        "Standalone generic JSON-to-table/tree formatter — filed as `docs/icebox/2026-12-30-json-tree-table-formatter.json` in Slice 2.",
+        "Destructive SQLite DROP TABLE migration on `maps` / `map_events` / `quests.map_slug` or yeeting the v7 `nodes` table (stay on schema v7 with zero reads/writes to legacy map tables).",
+        "External file-split child specs (`$ref` / `nodes/<id>.json`) — inline `chapters.nodes[]` covers recursive quests cleanly.",
+        "Rewriting or deleting historical archived `docs/maps/*` JSON records (`docs/` stays read-only historical archive, keeping `docs/maps/bp3-taste/map.json` intact for `test/taste_router.sh`).",
+        "Automated multi-agent swarm orchestration inside OCaml (`bp3` remains a pure deterministic CLI state engine; `/induct` drives subagents)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`quest.json#chapters.nodes[]`: recursive node specs up to `depth_cap` (root=0, top-level=1, nested up to `depth_cap=3`). `Leaf` nodes omit `chapters.nodes` and require `output` + `acceptance` (supporting 7 kinds including `\"close\"`); `Tree` nodes include `chapters.nodes` (empty `[]` = stub tree, non-empty = framed tree), forbid ALL leaf-only fields (`kind`, `lane`, `target`, `max_iterations`, `acceptance`), may omit `output`, and reuse `tldr`/`intent`/`notes[]`/recursive `chapters` for context (zero `details` or `owns[]` fields).",
+        "`bp3 q <quest> sync`: zero-flag idempotent JSON-only write command (targeted via `-C <desk>`, `\"sync\"` reserved in `Names.all_verbs` & `Hooks.reserved_q_verbs`) reading committed `docs/quests/<quest>/quest.json` at `HEAD` on a clean tree.",
+        "`bp3 q <quest> c <node> --kind close` (or `\"kind\": \"close\"` in `quest.json`): explicit tail close-out leaf node.",
+        "`bp3 harness desk prepare --quest <q> --node <id>` (slug-valid node `id`, no `--base`; always branches off `quest/<q>`) and `bp3 harness desk land --quest <q> --node <id>`: optional parallel sub-desk lifecycle on disjoint ref `subdesk/<q>/<id>`."
+      ],
+      "outputs": [
+        "`bp3 q r <quest> [--format json|table|tree]`: keeps flat executable leaves in `nodes[]` (unchanged for existing callers) and adds recursive multi-nested `tree[]` (up to `depth_cap=3`, where each tree node's `state` and `progress {landed, total}` are derived by DFS over all descendant nodes) plus `needs_framing[]`; `fin` stays `\"goal_fin\" | null` (`null` while any stub tree remains unframed or any leaf is unlanded).",
+        "`bp3 q check <quest> [--file <path>] [--chapter <id>]`: validates recursive `depth <= depth_cap`, global unique node IDs, DAG acyclicity (including parent-child prohibition), `Leaf` vs `Tree` fields, and forward-only `from_map` rejection.",
+        "`bp3 q <quest> sync`: JSON-only write verdict returning `{ok, quest, commit, spec_sha256, added_nodes[], existing_nodes, needs_framing[], ready[]}`.",
+        "`bp3 harness desk prepare/land --quest <q> --node <id>`: returns `{ok, run_id: \"subdesk-<q>-<id>\", quest, node, path, ref: \"subdesk/<q>/<id>\", target_branch?, tip?, landed?}` and SHA-preserving CAS-lands onto `quest/<q>` while auto-releasing the sub-desk.",
+        "`bp3 map <anything>`: exits 2 (`E_USAGE`, unknown command) after cutover."
+      ],
+      "error_codes": [
+        "`E_INVALID_SPEC` — `depth > depth_cap` (in `Quest_tree.validate`), duplicate node ID anywhere in tree, cycle across tree deps, node depending on its own ancestor/descendant, leaf missing `output`/`acceptance`, tree node carrying any leaf-only field (`kind`/`lane`/`target`/`max_iterations`/`acceptance`), `spec.quest <> quest`, or `bp3 q sync` attempting to delete/mutate an existing seeded leaf or add children to an already-framed non-stub tree.",
+        "`E_NOT_FOUND` — `bp3 q <quest> sync` called on an unknown quest or missing committed `docs/quests/<q>/quest.json`, or `desk prepare --quest <q> --node <id>` when `quest/<q>` does not exist.",
+        "`E_NOT_READY` — `bp3 release <quest>` refused while `Quest_tree.stubs spec <> []` (unframed stub trees remain).",
+        "`E_ILLEGAL_EDGE` — `bp3 q <quest> sync` called on a `landed` or `canceled` quest.",
+        "`E_DIRTY_TREE` — `bp3 q <quest> sync` or `desk land` invoked with uncommitted changes.",
+        "`E_MERGE_CONFLICT` — `desk land` detects real overlapping-line Git conflict and returns `facts: {conflicting_files[], quest_tip, subdesk_tip}` for autonomous `/induct-quest` resolution via `git merge --no-ff`.",
+        "`E_DEPENDENCY` / `E_MISSING_ANCESTOR` — `handoff` or `approve` refused because a dynamically resolved dependency (`Quest_tree.effective_deps`) is blocked (including stub `needs_framing`) or missing a landed descendant commit.",
+        "`E_PROTECTED_FILE` — `research`/`explore`/`red-ink` edit attempted to mutate a non-stub tree, non-todo leaf, or quest metadata outside allowed stub elaboration.",
+        "`E_USAGE` — retired `bp3 map` verb, `--map` / `--map-only` / `--skip-verify-map` flags, or non-slug `--node` desk ID."
+      ]
+    },
+    "design": {
+      "correctness_radius": "high",
+      "perf_radius": "low",
+      "summary": "Extract 3 shared helpers out of `src/map/` first, unify `Quest_spec` around `chapters_meta` + compiler-enforced `Leaf | Tree` with a dedicated pure `Quest_tree` module (`src/quest/quest_tree.ml`), add explicit 7th leaf kind `Store.Close`, derive `tree[]` rollups and `Quest_tree.effective_deps` purely from `quest.json` + flat leaf SQLite rows on schema v7, materialize stub expansions via zero-flag `bp3 q <quest> sync` (per-leaf `review_revision = head_sha`), run parallel sub-desks on disjoint `subdesk/<q>/<id>` with locked SHA-preserving FF-or-`merge-tree` CAS landing, and execute a Dune-top-down alpha hard cut deleting `src/map/`, `bp3 map`, retired icebox files, and map skills with every intermediate commit passing `make check-full`.",
+      "data_models": [
+        "`Quest_spec.chapters_meta = { ch_shape : shape_chapter option; ch_scope : scope_chapter option; ch_contract : contract_chapter option; ch_design : design_chapter option; ch_decisions : decision_entry list; ch_red_chair : red_chair_chapter option }` (shared metadata chapters on both quest root and nested nodes)",
+        "`Quest_spec.leaf_body = { kind : Store.node_kind; lane : string; lane_explicit : bool; output : string; acceptance : acceptance; target : string option; max_iterations : int option }` (adding explicit 7th leaf `Store.Close` = `\"close\"`; SQLite `nodes.kind` is unconstrained `TEXT` so schema stays v7) and `tree_body = { output : string option; children : node_spec list }` (`[]` = stub tree, `_ :: _` = framed tree; zero `acceptance`/`kind`/`lane` fields on `Tree`)",
+        "`Quest_spec.node_body = Leaf of leaf_body | Tree of tree_body` on `node_spec` (makes illegal leaf/tree states unrepresentable at compile time while JSON on disk uses `chapters.nodes[]`; zero `owns[]` field; `decode_preflight_research` tolerates ignored optional `\"from_map\"` read-only for 7 landed historical quests while `Chapter` rejects it on forward-only quests)",
+        "`Quest_tree.node_rollup`: recursive view record `{ id; node; title; tldr; is_tree; is_stub; state; progress; children : node_rollup list }` derived purely from `Quest_spec` tree + flat leaf `Store.node_state` map",
+        "SQLite `bp3.sqlite` stays strictly on schema v7: `quests`, flat leaf `nodes`, and flat append-only `ledger_events` hold zero tree/composite rows; `desks` table reuses `kind = \"run\"` with `run_id = \"subdesk-\" ^ q ^ \"-\" ^ id`, path `Layout.run_desk_dir ... q id (\"subdesk-\" ^ q ^ \"-\" ^ id)`, `r_detached = false`, and branch `subdesk/<q>/<id>`"
+      ],
+      "state_machine": [
+        "Leaf nodes keep the existing `Store` FSM (`todo -> handed_off -> approved -> landed | blocked | deleted`) and add explicit 7th leaf kind `Close` (`\"close\"`, same verified 1-step `todo -> landed` commit lifecycle as `Direct` with no cold AI grader, reusing `protected_files_for` which already allows `docs/quests/<q>/feedback.json` and `demo/*`). Constructed explicitly as a tail node on a quest or tree milestone, `close` declares what \"done\" means inside the uniform `/induct` loop with full `ledger_events` and `metrics` tracking.",
+        "Tree nodes have ZERO stored ledger state; state is purely derived by DFS: stub (`children = []`) -> `needs_framing`; else if any descendant is `blocked` -> `blocked`; else if all descendants are `deleted` -> `deleted`; else if all descendants are `landed`/`deleted` -> `landed`; else if any descendant is `active`/`handed_off`/`approved`/`landed` -> `active`; else if any descendant is `needs_framing` -> `needs_framing`; else `todo`. A 0-leaf stub-only quest rolls up as `\"active\"` with `fin = null` and `needs_framing = [stubs...]`.",
+        "Dynamic effective dependencies: never store expanded tree/inherited deps in SQLite `nodes.depends_on_json`. Compute `Quest_tree.effective_deps` purely from `quest.json` at `q c`, `render`, `sched_waves`, `ready_todo_human_nodes`, `handoff`, and `approve` time (falling back to SQLite `deps_of_text` only for bookless legacy quests).",
+        "Stub elaboration & per-synced-leaf review-basis: `quest.json` stub (`before.children = []`) populated with concrete children (`_ :: _`) in a clean commit -> recursive `Quest_spec.json_diff_violations` verifies only stub-expansion or todo-leaf refinement against the latest quest-level `create|sync` commit -> zero-flag `bp3 q <quest> sync` validates `Quest_tree.validate ~depth_cap` + clean tree; if `added_nodes = []` and `spec_sha256` matches latest `create|sync`, returns idempotent no-op without appending a redundant ledger row; otherwise atomically inserts unseen leaves with `review_revision = head_sha` on each new leaf's initial `create` event (reusing existing `Review.approved_revision` at `bp3_cli.ml:532-578` with zero changes to `grade_evidence.ml` or parallel sub-desks) and appends one quest-level `sync` event `(commit_sha = head_sha, spec_sha256, added_nodes[])`.",
+        "Parallel sub-desk lifecycle (locked, SHA-preserving, zero-human mechanical conflict resolution): `Worktree.prepare_subdesk` creates `subdesk/<q>/<id>` off `quest/<q>` (`kind=\"run\"`, `run_id=\"subdesk-<q>-<id>\"`) -> author & grade leaves -> `Worktree.land_subdesk` (serialized under `with_desk_lock` + `with_promotion_lock`) checks clean trees; if `subdesk/<q>/<id>` is already an ancestor of `quest/<q>` (e.g. after manual `git merge --no-ff`), cleans up and auto-releases; if `quest/<q>` is linear, fast-forwards CAS `update-ref`; else builds a 2-parent merge commit via `git merge-tree --write-tree` + `git commit-tree` + CAS `update-ref` (preserving every graded SHA), refreshes any clean open quest desk, and auto-releases. On real overlapping-line conflicts, `land_subdesk` returns `E_MERGE_CONFLICT` with `facts: {conflicting_files[], quest_tip, subdesk_tip}` and `/induct-quest` resolves autonomously via `git merge --no-ff subdesk/<q>/<id>` + tests + `land_subdesk` / `desk release` (zero human LGTM unless contracts genuinely contradict); `cleanup_quest` and `do_prune` sweep all `subdesk/<q>/*` branches."
+      ],
+      "functions": [
+        "`Quest_spec.decode_chapters : Yojson.Safe.t -> (chapters_meta * node_spec list option, string list) result` and recursive `Quest_spec.json_diff_violations` — pure Applicative structural recursive JSON codec (zero `kv_config` reads) and recursive stub-expansion diff guard (`Tree { children = [] }` -> `Tree { children = _ :: _ }`)",
+        "`Quest_tree.{validate, leaves, stubs, find, ancestors, effective_deps, rollup}` (`src/quest/quest_tree.ml`) — single canonical pure recursive tree algebra over `Leaf` / `Tree` (zero duplicate forwarding aliases in `Quest_spec`)",
+        "`Store.legal_edges_for Close` — pure FSM table wiring `Close` (`\"close\"`) with 1-step verified `handoff` (`todo -> landed`, no cold AI grader)",
+        "`Store_db.sync_leaves_in` — single `BEGIN IMMEDIATE` railway tx inserting unseen leaves (each carrying `review_revision = head_sha` on its initial `create` event) + 1 quest-level `sync` event (pure no-op when `added_nodes = []` and `spec_sha256` matches)",
+        "`Dep_ref_io.resolve_target` (mapping `Store`/`Store_db` directly without `Quest_map`/`Map_store`), `Worktree.with_promotion_lock`, `Suites.matches_gate_output` — relocated shared utilities out of `src/map/`",
+        "`Worktree.prepare_subdesk` / `Worktree.land_subdesk` — locked (`with_desk_lock` + `with_promotion_lock`) zero-shell Git railway: `subdesk/<q>/<id>` off `quest/<q>`, already-merged cleanup / FF CAS / `git merge-tree --write-tree` + `git commit-tree` + CAS `update-ref` + checked-out `quest/<q>` refresh + auto-release (`E_MERGE_CONFLICT` structured facts on real conflicts)"
+      ],
+      "layout": [
+        "`src/quest/dep_ref_io.ml`, `src/quest/worktree.ml`, `src/quest/suites.ml` — `extract.1` relocates 3 shared helpers (`Dep_ref_io.resolve_target`, `Worktree.with_promotion_lock`, `Suites.matches_gate_output`) out of `src/map/`",
+        "`src/quest/quest_spec.ml`, `src/quest/quest_tree.ml`, `src/quest/chapter.ml` (+ compile-time `Leaf|Tree` callers) — `spec.1`; `src/quest/brief.ml` — `brief.1`",
+        "`src/quest/store.ml`, `src/quest/chapter.ml`, `src/cli/bp3_cli.ml`, `src/map/quest_map_io.ml` — `close.1` explicit `Close` (`\"close\"`) leaf kind",
+        "`src/quest/quest_tree.ml`, `src/quest/render.ml`, `src/quest/release_io.ml`, `src/warden/warden.ml`, `src/cli/bp3_cli.ml` — `rollup.1`; `src/quest/store_db.ml`, `src/quest/quest_spec.ml`, `src/quest/names.ml`, `src/quest/hooks.ml`, `src/cli/bp3_cli.ml` — `sync.1`",
+        "`src/quest/worktree.ml`, `src/quest/layout.ml`, `src/cli/bp3_cli.ml`, `test/worktree.sh` — `subdesk.1` `Worktree.prepare_subdesk`/`land_subdesk` on `subdesk/<q>/<id>`",
+        "`src/red_ink/`, `src/warden/`, `src/log/`, `src/quest/{pass*,hooks,statusline*,release*,worktree}.ml`, `extensions/bp3/` — pre-cutover detach nodes (`detach-redink.1`, `detach-warden.1`, `detach-log.1`, `detach-pass.1`, `detach-hooks-status.1`, `detach-release-desk.1`, `piext.1`)",
+        "`src/map/` (DELETED), `src/cli/{dune,bp3_cli.ml}`, `src/quest/cli.ml`, `scripts/{check-gates,check-bump}`, `completions/*`, `context.json`, `AGENTS.md`, `CLAUDE.md`, `docs/icebox/{2026-12-04-parallel-coder-subworkers,2026-11-30-dynamic-map-relaxing}.json` (DELETED), `test/{suites.tsv,map.sh,unit/dune,unit/test_map.ml,unit/test_skills.ml}` — `cutover.1`",
+        "`src/quest/{brief,quest_spec,chapter,store,metrics,names,layout}.ml` — `prune-quest.1` post-cutover dead map internals removal",
+        "`skills/{map,induct-map}/` (DELETED), `src/skills/skills.ml` (`retired_skills`), remaining `skills/*/SKILL.md`, `test/unit/test_skills.ml`, `test/skills.sh`, `test/pi-e2e.sh` — `skills.1`"
+      ],
+      "names": [
+        "tree node (`Quest_spec.Tree`) — a node in `quest.json` with `chapters.nodes` present (`tree_body = { output; children }`, derived DFS rollup state, zero SQLite row, `is_tree: true` in `bp3 q r`)",
+        "stub tree — a tree node with `chapters.nodes: []` (unframed; derived state `needs_framing` until elaborated and synced)",
+        "leaf node (`Quest_spec.Leaf`) — an executable node in `quest.json` omitting `chapters.nodes` (tracked in SQLite `nodes` + `ledger_events`)",
+        "`close` (`Store.Close`) — explicit 7th leaf `node_kind` declared at construction time as a tail node on a quest or tree milestone (verified 1-step `todo -> landed` handoff for warden/demo/feedback/release-preview)",
+        "`bp3 q <quest> sync` — zero-flag JSON-only CLI verb (reserved in `Names.all_verbs` & `Hooks.reserved_q_verbs`) reading committed `HEAD` `quest.json`, inserting unseen leaves via `Store_db.sync_leaves_in`, and binding `review_revision` per synced leaf",
+        "`subdesk` — one spelling across branch (`subdesk/<q>/<id>`), `run_id` (`subdesk-<q>-<id>`), and OCaml (`Worktree.prepare_subdesk` / `Worktree.land_subdesk`, `Layout.subdesk_branch`)",
+        "`Quest_tree` — dedicated pure OCaml module (`src/quest/quest_tree.ml`) owning `validate`, `leaves`, `stubs`, `find`, `ancestors`, `effective_deps`, and `rollup`",
+        "`Dep_ref_io.resolve_target` & `Suites.matches_gate_output` — explicit names for helpers relocated out of `src/map/`"
+      ],
+      "concepts": [
+        "One recursive Quest tree replaces two parallel DAG engines (Map + Quest) — Airflow TaskGroup model over deprecated SubDAGs; retires `map` term and `bp3_map` namespace from `context.json#chapters.terms`",
+        "Derived-only `Tree` nodes & flat SQLite `Leaf` truth: `bp3.sqlite` stays on schema v7 storing only root quests + flat leaf `nodes`/`ledger_events`; `Quest_tree.rollup` and `Quest_tree.effective_deps` are pure projections of `quest.json` + flat leaf truth",
+        "Null-vs-empty distinction: omitted `chapters.nodes` = executable `Leaf`; `chapters.nodes: []` = unframed `stub tree` (`needs_framing`); `chapters.nodes: [...]` = framed `Tree` node",
+        "Explicit construction-time close-out: `kind: \"close\"` (`Store.Close`) replaces shamanistic post-`goal_fin` `/warden` folklore with an explicit tail leaf node declaring done criteria inside the uniform `/induct` loop",
+        "Verified boundary sync: elaborating a stub tree commits updated `quest.json`, binds `review_revision = head_sha` on each newly inserted leaf's `create` event via zero-flag `bp3 q <quest> sync`, and records a quest-level `sync` baseline",
+        "Disjoint `subdesk/<q>/<id>` & unattended conflict resolution: `Worktree.land_subdesk` uses locked SHA-preserving FF CAS or `git merge-tree` + `commit-tree` + CAS `update-ref`, returning structured `E_MERGE_CONFLICT` facts so `/induct-quest` resolves real overlapping edits autonomously without paging the owner"
+      ],
+      "pseudocode": [
+        "type LeafKind = Literal['code','direct','research','explore','human-gate','human-actor','close']",
+        "@dataclass(frozen=True)",
+        "class LeafBody: kind: LeafKind; lane: str; output: str; acceptance: Acceptance; target: str | None; max_iterations: int | None",
+        "@dataclass(frozen=True)",
+        "class TreeBody: output: str | None; children: list['NodeSpec']   # []=stub tree, [...]=framed tree",
+        "def rollup_node(node: NodeSpec, leaf_states: dict[str, str]) -> Rollup:",
+        "    if isinstance(node.body, LeafBody): return Rollup(state=leaf_states[node.id], is_tree=False)",
+        "    if not node.body.children:          return Rollup(state='needs_framing', is_tree=True, is_stub=True)",
+        "    kids = [rollup_node(c, leaf_states) for c in node.body.children]",
+        "    if any(k.state == 'blocked' for k in kids): st = 'blocked'",
+        "    elif all(k.state == 'deleted' for k in kids): st = 'deleted'",
+        "    elif all(k.state in ('landed','deleted') for k in kids): st = 'landed'",
+        "    elif any(k.state in ('active','handed_off','approved','landed') for k in kids): st = 'active'",
+        "    elif any(k.state == 'needs_framing' for k in kids): st = 'needs_framing'",
+        "    else: st = 'todo'",
+        "    return Rollup(state=st, is_tree=True, children=kids)"
+      ],
+      "diagrams": [
+        {
+          "title": "Before vs After: Two DAG Engines Collapsed into Recursive Quests",
+          "format": "ascii",
+          "lines": [
+            "BEFORE (dual engines)                         AFTER (one recursive Quest engine)",
+            "─────────────────────                         ──────────────────────────────────",
+            "docs/maps/<slug>/map.json                     docs/quests/<slug>/quest.json",
+            "  ├─ src/map/ (5,928 LOC)                       └─ chapters.nodes[] (depth 1)",
+            "  ├─ SQLite maps + map_events                        ├─ Leaf (omitted -> SQLite v7 flat row; incl. kind: close)",
+            "  ├─ bp3 map / induct-map / release --map            ├─ stub Tree (chapters.nodes: [] -> needs_framing)",
+            "  └─ docs/quests/<q>/quest.json (flat)               └─ Tree (chapters.nodes: [...] -> derived DFS rollup)",
+            "                                                          └─ depth 2..depth_cap (default 3)",
+            "                                                          └─ optional subdesk/<q>/<id> (FF/merge-tree CAS)"
+          ]
+        },
+        {
+          "title": "Implementation DAG (18 Dune-top-down green-at-every-commit nodes)",
+          "format": "ascii",
+          "lines": [
+            "extract.1 (Dep_ref_io.resolve_target, Worktree.with_promotion_lock, Suites.matches_gate_output)",
+            "  └── spec.1 (Leaf|Tree Quest_spec + Quest_tree + leaf-scoped Chapter + compile callers)",
+            "        ├── brief.1  (ancestor Tree chapter inheritance in Brief)",
+            "        └── close.1  (explicit 7th Store.node_kind Close/'close')",
+            "              └── rollup.1 (DFS tree[], QCheck, effective_deps, Release_io stub/blast, Warden followup)",
+            "                    ├── sync.1    (Store_db.sync_leaves_in, recursive json_diff_violations, bp3 q sync)",
+            "                    └── subdesk.1 (locked prepare_subdesk/land_subdesk on subdesk/<q>/<id>)",
+            "",
+            "gate.1 (human-gate: owner sign-off removing bp3 map surface)",
+            "  ├── detach-redink.1       (after extract.1 + gate.1)",
+            "  ├── detach-warden.1       (after rollup.1  + gate.1)",
+            "  ├── detach-log.1          (after extract.1 + gate.1)",
+            "  ├── detach-pass.1         (after extract.1 + gate.1)",
+            "  ├── detach-hooks-status.1 (after sync.1    + gate.1)",
+            "  ├── detach-release-desk.1 (after subdesk.1 + gate.1: drop release/desk --map + 4 shell suites)",
+            "  └── piext.1               (after subdesk.1 + gate.1: drop map paths from extensions/bp3/)",
+            "        │",
+            "        ▼",
+            "      cutover.1 (delete src/map/, bp3 map CLI, --skip-verify-map, check-gates/bump, 2 icebox, context.json)",
+            "        │",
+            "        ▼",
+            "      prune-quest.1 (remove dead Map_src, enclosing_maps_*, rc_map_*, map_status_in_db, names/layout)",
+            "        │",
+            "        ▼",
+            "      skills.1 (retire skills/{map,induct-map}, update remaining skills + test_skills + pi-e2e)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Port `owns[]`, `overlap_files[]`, and the 135-line DP path-glob intersection engine (`Path_glob` / `E_OWNS_OVERLAP`) from `Quest_map`",
+          "why_rejected": "Cut in `/red-ink` Slices 1 and 4: static globs still require real Git conflict detection at `land_subdesk` time and unenforced `owns[]` adds dead schema surface. Reuse `output` for scope hints and let Git + unattended `/induct-quest` handle real conflicts."
+        },
+        {
+          "option": "Split recursive quests and the `src/map/` hard cut across two sequential quests",
+          "why_rejected": "Owner chose one atomic quest in `/red-ink` Slice 1 so zero deprecated limbo ships between releases."
+        },
+        {
+          "option": "Sub-desk branch named `quest/<q>/<n>` landed via rebase",
+          "why_rejected": "Git `files` ref backend (`worktree.ml:94`) forbids `quest/<q>/<n>` alongside `quest/<q>`, and rebasing rewrites graded commit SHAs breaking `E_MISSING_ANCESTOR`. Disjoint `subdesk/<q>/<id>` + locked FF-or-`merge-tree` CAS solves both."
+        },
+        {
+          "option": "Implicit engine-injected close-out sentinel or keeping post-`goal_fin` `/warden` prose",
+          "why_rejected": "Owner chose an explicit construction-time 7th leaf `Store.node_kind` `Close` (`\"close\"`) in Slice 5 so quests and tree milestones mechanically declare what done means."
+        },
+        {
+          "option": "Store `Tree` rows in SQLite with a `parent_node` column (schema v8) or yeet the v7 `nodes` table",
+          "why_rejected": "Keeping SQLite on schema v7 (root quest + flat leaf `nodes` + append-only `ledger_events`) avoids schema-migration lockouts and 30+ query rewrites while keeping `Tree` nodes purely derived."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Elaborated stub leaves synced via `bp3 q <quest> sync` fail `Review.resolve_review` because `creation` `quest.json` predated them, or invalidate parallel sub-desks branched off `creation`",
+          "mitigation": "`bp3 q <quest> sync` binds `review_revision = head_sha` on each newly inserted leaf's initial `create` event (reusing existing `Review.approved_revision` at `bp3_cli.ml:532-578` with zero changes to `grade_evidence.ml` and zero interference with pre-existing sub-desks)."
+        },
+        {
+          "scenario": "`bp3 release <quest>` releases a recursive quest with unframed stub trees (`needs_framing[]`) or misses nested `high-blast-radius` leaves under `--auto`",
+          "mitigation": "`rollup.1` updates `Release_io` to refuse `E_NOT_READY` when `Quest_tree.stubs spec <> []` and scans `Quest_tree.leaves spec` (plus recursive JSON fallback) in `quest_raw_has_high_blast_node`."
+        },
+        {
+          "scenario": "Concurrent `desk land --quest <q> --node <id>` calls race on `quest/<q>` checkout reset or leak `subdesk/<q>/*` branches after conflict resolution",
+          "mitigation": "`subdesk.1` serializes `land_subdesk` under `with_desk_lock` + `with_promotion_lock`, handles already-merged sub-desks cleanly, places desks under `Layout.run_desk_dir`, and sweeps `subdesk/<q>/*` in both `cleanup_quest` and `do_prune`."
+        },
+        {
+          "scenario": "Intermediate cutover commit fails `dune build` or `make check-full` (`test/pi-ext.sh`, `test/pi-e2e.sh`, `test_skills.ml:469,522`, `scripts/check-gates`)",
+          "mitigation": "Dune-top-down 18-node DAG detaches all consumers (`red_ink`, `warden`, `log`, `pass`, `hooks/statusline`, `release/desk --map`, `extensions/bp3`) BEFORE `cutover.1` deletes `src/map/` and updates `test/unit/dune:21` & `test_skills.ml:469,522` atomically in `cutover.1`."
+        },
+        {
+          "scenario": "Historical landed quests carrying `preflight_research.from_map` fail `Quest_spec.parse_string`",
+          "mitigation": "Keep `\"from_map\"` tolerated as an ignored optional key in `decode_preflight_research`, rejecting `from_map` waivers only in `Chapter.check_preflight_research` on forward-only quests."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Inline recursive chapters.nodes[] bounded by depth_cap=3",
+        "before": "quest_spec.ml:480 forbade nested chapters.nodes inside nodes; maps lived in separate docs/maps/<slug>/map.json files.",
+        "after": "Allow inline recursive chapters.nodes[] in quest.json bounded by Config.thresholds.depth_cap (default 3, enforced in Quest_tree.validate ~depth_cap) with zero external file splits.",
+        "owner_words": "A1: (Recommended) Inline chapters.nodes[] in quest.json (lift quest_spec.ml:480 fence, enforce depth_cap=3)",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Pure derived tree rollup with optional parallel sub-desks",
+        "before": "Maps tracked state in separate maps/map_events SQLite tables with map/<slug> branches and Stage A/B dual-warden wave-pass edges.",
+        "after": "Tree state and Quest_tree.effective_deps are purely derived from quest.json + flat leaf SQLite rows (staying on schema v7); optional parallel sibling subtrees run on disjoint branch subdesk/<q>/<id>.",
+        "owner_words": "A2: (Recommended) Pure derived rollup state + optional parallel sub-desks",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Cut overlap_files[], DP Path_glob, and owns[] completely (red-ink Slices 1 & 4)",
+        "before": "Draft ported ~100 LOC Path_glob DP glob intersection, quest overlap_files[], E_OWNS_OVERLAP, and advisory owns[].",
+        "after": "Delete Path_glob, overlap_files[], E_OWNS_OVERLAP, and owns[] completely; reuse existing output for scope hints and let Git detect real conflicts at land_subdesk time.",
+        "owner_words": "A1: (Recommended) Cut overlap_files[] + DP Path_glob ... A2: (Recommended) Delete owns[] from Quest_spec completely",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Stub tree nodes for progressive elaboration",
+        "before": "Maps used needs_framing + manual locks + unlock edges to defer framing future quests.",
+        "after": "Tree nodes can start unframed as stub trees (chapters.nodes: []) and expand in-place later via /red-ink or a research node, synced into SQLite via zero-flag bp3 q <quest> sync.",
+        "owner_words": "A3: (Recommended) Stub composite nodes: a composite node can start unframed (stub: true, empty children) and expand in-place later via /red-ink or a research node",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "One atomic alpha hard-cut quest and icebox retirement (red-ink Slice 1)",
+        "before": "Open whether to split recursive quests vs src/map/ deletion into two quests and whether to keep ancestor icebox sketches.",
+        "after": "Keep as one atomic quest (build recursive quests -> owner sign-off -> hard-cut src/map/ & bp3 map in one release) and retire both superseded icebox entries (docs/icebox/2026-12-04-parallel-coder-subworkers.json and docs/icebox/2026-11-30-dynamic-map-relaxing.json).",
+        "owner_words": "A2: (Recommended) Keep as one atomic 12-node quest ...; A3: Retire both icebox entries in this quest",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "No freeform details field; optional output on trees/stubs (red-ink Slice 1)",
+        "before": "Considered adding a freeform details field alongside tldr/intent/notes/chapters, and required output on all nodes.",
+        "after": "Skip details (reuse tldr + intent + notes[] + recursive chapters inherited into Brief) and make output optional on tree/stub nodes (still required on leaves).",
+        "owner_words": "chapters is great, lgtm",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Additive DFS tree[] + JSON-only q sync + standalone formatter icebox (red-ink Slice 2)",
+        "before": "bp3 q sync had --format json|table and bp3 q r had flat nodes[] only.",
+        "after": "Keep bp3 q r nodes[] flat executable leaves + add recursive DFS-derived tree[] (up to depth_cap=3) and needs_framing[] (fin stays 'goal_fin' | null); cut --format from bp3 q sync (JSON-only returning ready[] + needs_framing[]); file docs/icebox/2026-12-30-json-tree-table-formatter.json for a standalone JSON->table/tree formatter.",
+        "owner_words": "also for formatting, file an icebox, for this use case, imo no, in general i would a separate formatter that takes a json shape and table/trees it",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Zero-flag q sync on HEAD, reserved verb sync, and no --base on --node sub-desks (red-ink Slice 3)",
+        "before": "bp3 q <quest> sync took optional --file <path> and desk prepare --quest --node took optional --base <ref>.",
+        "after": "Cut --file from bp3 q <quest> sync (zero flags; always reads committed HEAD docs/quests/<q>/quest.json on a clean tree, targeted via -C <desk>, reserving 'sync' in Names.all_verbs & Hooks.reserved_q_verbs) and cut --base from --node sub-desks (subdesk/<q>/<id> always branches off quest/<q>).",
+        "owner_words": "A1: (Recommended) Cut --file from bp3 q <quest> sync ...; A2: (Recommended) Cut --base on --node sub-desks ...",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Leaf|Tree OCaml sum type and unified subdesk run_id (red-ink Slices 4 & 8)",
+        "before": "Single flat node_spec with optional acceptance/output/ch_nodes, Composite naming, and run_id 'node-<q>-<n>'.",
+        "after": "Split node_spec.body into Leaf of leaf_body | Tree of tree_body (tree_body = { output; children }, rejecting all leaf-only fields including acceptance on Tree nodes), unify sub-desk run_id to 'subdesk-<q>-<id>', and use 'tree node' / 'stub tree' everywhere.",
+        "owner_words": "A1: (Recommended) Split NodeSpec.body ...; lets change leaf, composite to leaf, tree",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "SHA-preserving FF-or-merge-tree sub-desk land, per-synced-leaf review_revision, and unattended LLM conflict resolution (red-ink Slice 5)",
+        "before": "subdesk.1 rebased subdesk/<q>/<id> onto quest/<q> (rewriting graded commit SHAs and breaking E_MISSING_ANCESTOR); all-deleted trees rolled up as landed.",
+        "after": "land_subdesk uses locked FF CAS when linear else 2-parent merge via git merge-tree --write-tree + commit-tree + CAS update-ref (preserving graded SHAs; on E_MERGE_CONFLICT returns conflicting_files[]/quest_tip/subdesk_tip so /induct-quest resolves autonomously via git merge --no-ff without paging owner); sync binds review_revision=head_sha on each newly inserted leaf's create event; all-deleted trees roll up as 'deleted'; SQLite remains root-quest + flat leaf ledger on v7.",
+        "owner_words": "let's take a step back, can the sqlite talk in terms of the root node/quest only? and leave nodes as a flat like append ledger? and also i dont want to come back to a rebase neede and give a lgtm, i want the llm to \"do all the automatable\" work like rebase, merge conflict resolve, etc",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Explicit tail close-out node kind 'close' (red-ink Slice 5)",
+        "before": "Post-DAG close-out (warden + demo + feedback.json + release preview) was an implicit post-goal_fin skill ritual outside ledger_events.",
+        "after": "Add explicit 7th leaf Store.node_kind Close ('close') constructed as an explicit tail leaf node on quests or tree milestones (verified 1-step todo -> landed handoff like Direct, tracked in ledger_events & metrics, zero SQLite schema change).",
+        "owner_words": "Right now, we're kind of hard coded to Gulf Fin and then Warden. So I don't like that. I would want something more flexible, something more mechanical at construction time. ... Fold an explicit tail close-out node kind (e.g. kind: \"close\" / warden node) into THIS quest right now",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Dedicated Quest_tree module and explicit function namespaces (red-ink Slice 6)",
+        "before": "Tree operations were piled into 1,090-line Quest_spec + Render with clunky legacy names (resolve_dep_for_chapter, do_prepare_node_desk, sync_leaf_nodes_in, gate_output).",
+        "after": "Extract pure recursive tree algebra into src/quest/quest_tree.ml (Quest_tree.{validate, leaves, stubs, find, ancestors, effective_deps, rollup}) and adopt explicit names: Dep_ref_io.resolve_target, Worktree.{prepare_subdesk, land_subdesk, with_promotion_lock}, Store_db.sync_leaves_in, Suites.matches_gate_output.",
+        "owner_words": "A1: (Recommended) Adopt Quest_tree module + all 5 explicit renames",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "layer": "llm",
+          "rule_id": "simplifier.simplify",
+          "severity": "critical",
+          "claim": "Keep Tree nodes derived purely from flat leaf SQLite rows on schema v7 and resolve effective_deps dynamically from quest.json instead of storing expanded deps in nodes.depends_on_json.",
+          "evidence": "src/db/db.ml:7,547-557; src/cli/bp3_cli.ml:1372-1391.",
+          "disposition": "settled",
+          "resolution": "SQLite stores only executable leaves on v7; Quest_tree.rollup and Quest_tree.effective_deps project purely from quest.json + flat leaf rows."
+        },
+        {
+          "id": "rc-2",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "critical",
+          "claim": "Cut owns[], overlap_files[], DP Path_glob, E_OWNS_OVERLAP, and tree_body.acceptance (uniformly rejecting all leaf-only fields on Tree nodes).",
+          "evidence": "src/map/quest_map.ml:575-710; Tree nodes have zero SQLite rows and never execute handoff/grade.",
+          "disposition": "settled",
+          "resolution": "Deleted Path_glob/overlap_files[]/owns[] in Slices 1 & 4 and cut tree_body.acceptance in Exit Pass; Git + unattended /induct-quest handle real conflicts."
+        },
+        {
+          "id": "rc-3",
+          "layer": "llm",
+          "rule_id": "red-chair.subdesk-branch-ref-collision",
+          "severity": "critical",
+          "claim": "quest/<q>/<n> collides with refs/heads/quest/<q> in Git files backend, rebase rewrites graded SHAs, and land_subdesk needs desk/promotion locking + do_prune/already-merged handling.",
+          "evidence": "src/quest/worktree.ml:94,1265,1522,1881,2065; src/quest/layout.ml:45.",
+          "disposition": "settled",
+          "resolution": "Use subdesk/<q>/<id> + run_id='subdesk-<q>-<id>' under Layout.run_desk_dir, serialize land_subdesk under with_desk_lock + with_promotion_lock, use FF CAS or git merge-tree + commit-tree + CAS update-ref, handle already-merged sub-desks, and sweep subdesk/<q>/* in cleanup_quest and do_prune."
+        },
+        {
+          "id": "rc-4",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Cut unnecessary grade_evidence.ml and Review.resolve_review sync edits from sync.1 because Review.approved_revision already reads per-leaf review_revision.",
+          "evidence": "src/cli/bp3_cli.ml:532-578; src/quest/grade_evidence.ml:197-248.",
+          "disposition": "settled",
+          "resolution": "sync.1 writes review_revision=head_sha on each newly synced leaf's create event + 1 quest-level sync baseline event (no-op when unchanged); zero grade_evidence.ml edits needed."
+        },
+        {
+          "id": "rc-5",
+          "layer": "llm",
+          "rule_id": "red-chair.release-bypasses-stubs-and-nested-blast",
+          "severity": "critical",
+          "claim": "Release_io allowed releasing recursive quests with unframed stub trees and scanned only top-level nodes in quest_raw_has_high_blast_node.",
+          "evidence": "src/quest/release_io.ml:1284-1296,1580-1590.",
+          "disposition": "settled",
+          "resolution": "rollup.1 updates Release_io to refuse E_NOT_READY when Quest_tree.stubs spec <> [] and scans Quest_tree.leaves spec (plus recursive JSON fallback) for high-blast-radius leaves."
+        },
+        {
+          "id": "rc-6",
+          "layer": "llm",
+          "rule_id": "red-chair.spec-split-missing-compile-consumers",
+          "severity": "critical",
+          "claim": "Splitting node_spec into Leaf|Tree and adding Store.Close requires updating compile-time callers (code_lookup, grade_evidence, release_io, migrate_md, metrics_io, warden, bp3_cli, quest_map*, test_migrate_md) and splitting brief.1.",
+          "evidence": "src/quest/code_lookup.ml:43; src/quest/grade_evidence.ml:178; src/map/quest_map_io.ml:829,858; src/cli/bp3_cli.ml:1428,1648.",
+          "disposition": "settled",
+          "resolution": "Added all compile-time callers to spec.1 and close.1 (cutting dead render.ml/warden.ml from close.1), split brief.1 cleanly, and kept Quest_tree as single canonical home."
+        },
+        {
+          "id": "rc-7",
+          "layer": "llm",
+          "rule_id": "red-chair.cutover-breaks-make-check-full",
+          "severity": "critical",
+          "claim": "cutover.1 deleted src/map/, bp3 map, AGENTS.md bp3 map refs, and 2026-12-04-parallel-coder-subworkers.json while deferring release/desk --map suites, test/unit/dune:21, and test_skills.ml:469,522.",
+          "evidence": "test/unit/dune:21; test/unit/test_skills.ml:469,522; test/suites.tsv:54,57; test/{release-door,registry,sqlite-engine-e2e,worktree}.sh.",
+          "disposition": "settled",
+          "resolution": "Added pre-cutover detach-release-desk.1, split detach-log-pass.1 into detach-log.1 / detach-pass.1 / detach-hooks-status.1 (dropping migrate_md.ml), split rollup.1 + sync.1, and included test/unit/dune:21, test_skills.ml:469,522, and test/suites.tsv:54,57 in cutover.1."
+        },
+        {
+          "id": "rc-8",
+          "layer": "llm",
+          "rule_id": "red-chair.historical-quest-parse-break",
+          "severity": "critical",
+          "claim": "Removing from_map from decode_preflight_research allowed keys breaks parsing of 7 historical landed docs/quests/*/quest.json files.",
+          "evidence": "src/quest/quest_spec.ml:300; docs/quests/2026-12-11-*/quest.json and 2026-12-12-*/quest.json.",
+          "disposition": "settled",
+          "resolution": "Keep from_map tolerated as an ignored optional key in Quest_spec.decode_preflight_research while rejecting from_map waivers in Chapter.check_preflight_research for forward-only quests."
+        },
+        {
+          "id": "rc-9",
+          "layer": "llm",
+          "rule_id": "red-chair.internal-spec-contradictions",
+          "severity": "major",
+          "claim": "Stale owns[], node-<q>-<n>, fin=false, Composite, and 12-node wording lingered from earlier red-ink slices.",
+          "evidence": "quest.red-ink.json shape/scope/decisions/rollup.1.",
+          "disposition": "settled",
+          "resolution": "Scrubbed entire Quest Book to 100% consistency (Leaf|Tree, zero owns[], subdesk-<q>-<id>, fin = 'goal_fin' | null, 18 nodes) before bp3 red-ink finish."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "orchestration.several-writers-on-one",
+        "scaling.a-git-worktree-per",
+        "scaling.merging-is-its-own",
+        "storage.databases-show-up-with",
+        "engineering-canon.hickey-simple-made-easy",
+        "engineering-canon.gall-s-law-amplifies",
+        "craft.applicative-json-decode",
+        "craft.railway-result-pipelines",
+        "craft.simple-made-easy-density",
+        "craft.explicit-over-implicit",
+        "craft.in-process-unit-tests"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-extract-1-shared-helpers-from-map",
+        "node": "extract.1",
+        "title": "extract-shared-helpers-out-of-src-map",
+        "tldr": "Move Dep_ref_io.resolve_target, Worktree.with_promotion_lock, and Suites.matches_gate_output out of src/map/ into bp3_quest.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Untangle all three reusable non-map utilities from `src/map/` into `bp3_quest` up front with clean explicit names so downstream nodes never depend on `bp3_map`: implement `Dep_ref_io.resolve_target` (`src/quest/dep_ref_io.ml`, mapping `Store.fold_quest`/`Store_db` directly to `Dep_ref.target_status` without `Quest_map`/`Map_store`), move `Map_store.with_promotion_lock` into `Worktree.with_promotion_lock` (`src/quest/worktree.ml`), and move `Quest_map_io.gate_output` into `Suites.matches_gate_output` (`src/quest/suites.ml`).",
+        "output": "`src/quest/dep_ref_io.ml`, `src/quest/worktree.ml`, `src/quest/suites.ml`, `src/cli/bp3_cli.ml`, `src/red_ink/red_ink_io.ml`, `test/unit/test_suites.ml`",
+        "acceptance": {
+          "objective": "All three shared helpers live cleanly in `bp3_quest` with zero `bp3_map` imports in `test_suites.ml`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_suites.exe"
+            ],
+            "checks": [
+              "`Dep_ref_io.resolve_target`, `Worktree.with_promotion_lock`, and `Suites.matches_gate_output` work cleanly inside `bp3_quest` with zero `Quest_map`/`Map_store` coupling."
+            ]
+          },
+          "done_when": "`dune test` and `make check-full` pass.",
+          "trace": [
+            "src/quest/dep_ref_io.ml",
+            "src/quest/worktree.ml",
+            "src/quest/suites.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-gate-1-retire-bp3-map-signoff",
+        "node": "gate.1",
+        "title": "owner-signoff-retire-bp3-map-surface",
+        "tldr": "Owner sign-off gate authorizing removal of bp3 map from context.json#chapters.rules.surfaces.bp3_cli and src/map/ deletion.",
+        "kind": "human-gate",
+        "lane": "micro",
+        "depends_on": [],
+        "intent": "Confirm owner sign-off words to remove top-level CLI surface `bp3 map` from `context.json#chapters.rules.surfaces.bp3_cli` (recording a new dated entry in `context.json#chapters.rules.signoffs[]` per `constraints-signoff`) and delete `src/map/` while leaving legacy SQLite v3/v4 map tables dormant on schema v7 and historical `docs/maps/` read-only.",
+        "output": "Ledger approval event recording owner authorization words for `cutover.1` `signoffs[]` entry",
+        "acceptance": {
+          "objective": "Explicit owner approval recorded before detaching and deleting the signed `bp3 map` CLI surface.",
+          "prove_by": {
+            "checks": [
+              "Owner confirms exact words for `context.json#chapters.rules.signoffs[]` authorizing removal of `bp3 map` surface."
+            ]
+          },
+          "done_when": "`gate.1` is approved in ledger.",
+          "trace": [
+            "context.json"
+          ]
+        }
+      },
+      {
+        "id": "node-spec-1-recursive-chapters",
+        "node": "spec.1",
+        "title": "recursive-leaf-tree-spec-and-chapter-checks",
+        "tldr": "Unify Quest_spec Leaf|Tree codec, add pure Quest_tree algebra, leaf-scoped Chapter checks, and update compile-time callers.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-extract-1-shared-helpers-from-map" ],
+        "intent": "Collapse `node_chapters` into `chapters_meta` + recursive `node_body = Leaf of leaf_body | Tree of tree_body` (`tree_body = { output : string option; children : node_spec list }`, rejecting ALL leaf-only fields `kind`/`lane`/`target`/`max_iterations`/`acceptance` on `Tree` nodes; zero `owns[]` field), put pure tree algebra in `src/quest/quest_tree.ml` (`Quest_tree.{validate, leaves, stubs, find, ancestors, effective_deps}` — single canonical home, no duplicate aliases in `Quest_spec`), keep `decode_chapters` structural-only and enforce `depth <= depth_cap` solely in `Quest_tree.validate ~depth_cap`, keep `from_map` tolerated read-only for 7 landed historical quests while rejecting it in `Chapter` on forward-only quests, scope `Chapter` `prove_by`/`skills`/`fanout` checks to `Leaf` nodes with `ancestors_of` over `Quest_tree.effective_deps`, and update all compile-time `node_spec` callers (`code_lookup.ml` rendering `is_tree`/`is_stub`/`children` on `Tree` nodes, `grade_evidence.ml`, `release_io.ml`, `migrate_md.ml`, `metrics_io.ml`, `warden.ml`, `bp3_cli.ml`, `quest_map.ml`, `quest_map_io.ml`, `test_migrate_md.ml`).",
+        "output": "`src/quest/quest_spec.ml`, `src/quest/quest_tree.ml`, `src/quest/chapter.ml`, `src/quest/code_lookup.ml`, `src/quest/grade_evidence.ml`, `src/quest/release_io.ml`, `src/quest/migrate_md.ml`, `src/quest/metrics_io.ml`, `test/unit/test_quest_spec.ml`",
+        "acceptance": {
+          "objective": "`Quest_spec`, `Quest_tree`, `Chapter`, and all compile-time callers handle `Leaf | Tree` quests up to `depth_cap=3` and historical `from_map` quests cleanly.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_quest_spec.exe",
+              "dune exec test/unit/test_chapter.exe",
+              "dune exec test/unit/test_migrate_md.exe"
+            ],
+            "checks": [
+              "Unit tests prove depth 1..3 validate cleanly, depth 4 fails `Quest_tree.validate ~depth_cap:3` while structural `parse_string` stays independent of `kv_config`.",
+              "Unit tests prove `chapters.nodes: []` parses as stub `Tree`, `Tree` rejects `kind`/`lane`/`target`/`max_iterations`/`acceptance`, `Chapter` lints leaves only, and all 7 historical `from_map` landed quests still parse while forward-only `from_map` fails `Chapter.check_quest`."
+            ]
+          },
+          "done_when": "All unit tests and `make check-full` pass.",
+          "trace": [
+            "src/quest/quest_spec.ml",
+            "src/quest/quest_tree.ml",
+            "src/quest/chapter.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-brief-1-ancestor-tree-inheritance",
+        "node": "brief.1",
+        "title": "ancestor-tree-chapter-inheritance-in-brief",
+        "tldr": "Render ancestor Tree node contract, design, and decisions chapters above nested Leaf sections in Brief.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-spec-1-recursive-chapters" ],
+        "intent": "Use `Quest_tree.ancestors` in `src/quest/brief.ml` so cold briefs for nested `Leaf` nodes render inherited ancestor `Tree` `chapters_meta` (`contract`, `design`, `decisions`) verbatim from the bound commit above the leaf's own sections, keeping flat quests byte-identical.",
+        "output": "`src/quest/brief.ml`, `test/unit/test_brief.ml`",
+        "acceptance": {
+          "objective": "Cold leaf briefs inherit parent `Tree` contract, design, and decisions chapters cleanly.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_brief.exe"
+            ],
+            "checks": [
+              "Unit tests prove a depth-2/3 leaf brief includes its parent `Tree` contract/design/decisions sections in root-to-parent order while flat quests render unchanged."
+            ]
+          },
+          "done_when": "`test_brief.exe` and `make check-full` pass.",
+          "trace": [
+            "src/quest/brief.ml",
+            "test/unit/test_brief.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-close-1-explicit-close-node-kind",
+        "node": "close.1",
+        "title": "explicit-tail-close-node-kind",
+        "tldr": "Add explicit 7th leaf Store.node_kind 'close' for DAG-declared close-out (warden, demo, feedback.json, release preview) on schema v7.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-spec-1-recursive-chapters" ],
+        "intent": "Add explicit 7th leaf `Store.node_kind` variant `Close` (`\"close\"`) so quests and tree milestones declare close-out (`bp3 warden`, demo, `feedback.json`, `bp3 release --dry-run`) mechanically as an explicit tail leaf at construction time rather than an implicit post-`goal_fin` ritual: wire `Close` in `src/quest/store.ml` (1-step verified `todo -> landed` `handoff` like `Direct`, reusing `protected_files_for` which already permits `feedback.json` and `demo/*`), `src/quest/chapter.ml:277`, `src/cli/bp3_cli.ml:1428,1648`, and exhaustive match arm in `src/map/quest_map_io.ml:829`, keeping SQLite strictly on schema v7 and legacy quests without `close` 100% compatible.",
+        "output": "`src/quest/store.ml`, `src/quest/chapter.ml`, `src/cli/bp3_cli.ml`, `src/map/quest_map_io.ml`, `test/unit/test_store.ml`, `test/unit/test_chapter.ml`",
+        "acceptance": {
+          "objective": "Quests and tree milestones can declare explicit `kind: \"close\"` tail leaves that execute uniformly inside `/induct` and auto-land on verified `handoff`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_store.exe",
+              "dune exec test/unit/test_chapter.exe"
+            ],
+            "checks": [
+              "Unit tests prove `Store.node_kind_of_string \"close\" = Some Close`, `handoff` auto-lands cleanly on a commit adding `feedback.json`/`demo/*`, and `E_PROTECTED_FILE` still guards `quest.json`/`scripts/receipt`.",
+              "Unit tests prove `Quest_spec`/`Chapter` accept `kind: \"close\"` on leaves, reject it on `Tree` nodes, and keep legacy quests without `close` valid."
+            ]
+          },
+          "done_when": "`test_store.exe`, `test_chapter.exe`, and `make check-full` pass.",
+          "trace": [
+            "src/quest/store.ml",
+            "src/quest/chapter.ml",
+            "src/cli/bp3_cli.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-rollup-1-derived-tree-and-deps",
+        "node": "rollup.1",
+        "title": "derived-dfs-tree-rollup-and-dynamic-deps",
+        "tldr": "Add Quest_tree.rollup (with QCheck), Render tree[]/needs_framing[], leaf-only seeding, dynamic effective_deps, and Release_io/Warden tree guards.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-close-1-explicit-close-node-kind" ],
+        "intent": "Keep SQLite schema v7 storing only executable leaves while adding `Quest_tree.rollup` (pure DFS state `needs_framing|todo|active|blocked|deleted|landed` + QCheck monotonicity & leaf-count parity law), updating `Render.quest_view` to keep flat `nodes[]` + emit recursive `tree[]` and `needs_framing[]` with `fin = \"goal_fin\" | null` (`null` on 0-leaf stub quests or whenever any stub remains), updating `do_quest_create_from_file` (`bp3_cli.ml:204-273`) to seed leaves only and compute `ready[]` from `Quest_tree.effective_deps`, resolving `Quest_tree.effective_deps` dynamically in `sched_waves`/`ready_todo_human_nodes`/`handoff`/`approve`, refusing `E_NOT_READY` in `Release_io` when `Quest_tree.stubs spec <> []` and scanning `Quest_tree.leaves spec` in `quest_raw_has_high_blast_node`, and resolving `Tree` `followup_node` targets via `Quest_tree.rollup` in `Warden`.",
+        "output": "`src/quest/quest_tree.ml`, `src/quest/render.ml`, `src/quest/release_io.ml`, `src/warden/warden.ml`, `src/cli/bp3_cli.ml`, `test/unit/test_store.ml`, `test/unit/test_release.ml`",
+        "acceptance": {
+          "objective": "Recursive quests seed leaves only on SQLite v7, project DFS `tree[]`/`needs_framing[]`/`fin`, resolve dynamic tree deps, and enforce stub/high-blast guards on release.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_store.exe",
+              "dune exec test/unit/test_release.exe"
+            ],
+            "checks": [
+              "QCheck property test proves for random valid trees (depth <= depth_cap) that `Quest_tree.leaves` count equals `progress.total` and `Quest_tree.rollup` is monotonic as leaves land.",
+              "Unit tests prove `bp3 q c --file` seeds leaves only, 0-leaf stub quests report `rollup=\"active\"`, `fin=null`, `needs_framing=[...]`, `handoff`/`approve` resolve dynamic `effective_deps`, and `Release_io` refuses `E_NOT_READY` on unframed stubs and catches depth-2/3 `high-blast-radius` leaves under `--auto`."
+            ]
+          },
+          "done_when": "Unit tests and `make check-full` pass with `PRAGMA user_version` equal to 7.",
+          "trace": [
+            "src/quest/quest_tree.ml",
+            "src/quest/render.ml",
+            "src/quest/release_io.ml",
+            "src/cli/bp3_cli.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-sync-1-stub-elaboration-and-q-sync",
+        "node": "sync.1",
+        "title": "stub-tree-elaboration-and-zero-flag-q-sync",
+        "tldr": "Add recursive stub-expansion json_diff_violations, Store_db.sync_leaves_in, reserved sync verb, and zero-flag bp3 q <quest> sync.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-rollup-1-derived-tree-and-deps" ],
+        "intent": "Rewrite `Quest_spec.json_diff_violations` as a recursive tree diff allowing stub expansion (`Tree { children = [] }` -> `Tree { children = _ :: _ }`) and downstream `todo`-leaf refinement while forbidding additions to framed `Tree` nodes or edits to non-todo leaves, add `\"sync\"` to `Names.all_verbs` (deriving `Hooks.reserved_q_verbs` from `Names.all_verbs`), add `Store_db.sync_leaves_in` (inserting unseen leaves with `review_revision = head_sha` on each new leaf's initial `create` event so existing `Review.approved_revision` trusts them without touching `grade_evidence.ml`, plus one quest-level `sync` baseline event; pure ledger no-op when `added_nodes = []` and `spec_sha256` matches), and wire zero-flag JSON-only `bp3 q <quest> sync` returning `{ok, quest, commit, spec_sha256, added_nodes[], existing_nodes, needs_framing[], ready[]}`.",
+        "output": "`src/quest/store_db.ml`, `src/quest/quest_spec.ml`, `src/quest/names.ml`, `src/quest/hooks.ml`, `src/cli/bp3_cli.ml`, `test/unit/test_cli_doors.ml`, `test/unit/test_quest_spec.ml`",
+        "acceptance": {
+          "objective": "Stub trees can be elaborated in committed `quest.json` and materialized idempotently via `bp3 q <quest> sync` with full cold-grader review-basis integrity.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_quest_spec.exe",
+              "dune exec test/unit/test_cli_doors.exe"
+            ],
+            "checks": [
+              "Unit tests prove recursive `json_diff_violations` permits expanding `Tree { children = [] }` while rejecting edits to framed trees or active/landed leaves.",
+              "Unit tests prove `bp3 q <quest> sync` inserts new leaves with `review_revision = head_sha`, is a pure ledger no-op on repeat invocation, unblocks dynamic dependents immediately, passes `Review.resolve_review`, and returns `E_NOT_FOUND`/`E_ILLEGAL_EDGE`/`E_DIRTY_TREE`/`E_INVALID_SPEC` on invalid calls."
+            ]
+          },
+          "done_when": "Unit tests and `make check-full` pass.",
+          "trace": [
+            "src/quest/store_db.ml",
+            "src/quest/quest_spec.ml",
+            "src/quest/names.ml",
+            "src/cli/bp3_cli.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-subdesk-1-parallel-node-desks",
+        "node": "subdesk.1",
+        "title": "locked-parallel-subdesks-ff-merge-tree-cas",
+        "tldr": "Add locked Worktree.prepare_subdesk and land_subdesk on disjoint subdesk/<q>/<id> with SHA-preserving FF/merge-tree CAS and cleanup.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-rollup-1-derived-tree-and-deps" ],
+        "intent": "Support optional parallel sub-desks via `Worktree.prepare_subdesk` (`bp3 harness desk prepare --quest <q> --node <id>`, slug-valid `id`, no `--base`, disjoint ref `subdesk/<q>/<id>` off `quest/<q>`, `kind=\"run\"`, `run_id=\"subdesk-<q>-<id>\"`, path under `Layout.run_desk_dir`) and `Worktree.land_subdesk` (`bp3 harness desk land --quest <q> --node <id>`, serialized under `with_desk_lock` + `with_promotion_lock`, clean-tree check, already-merged cleanup if `subdesk/<q>/<id>` is already an ancestor of `quest/<q>`, FF CAS `update-ref` when linear else 2-parent merge via `git merge-tree --write-tree` + `git commit-tree` + CAS `update-ref` preserving graded SHAs, returning `E_MERGE_CONFLICT` with `{conflicting_files[], quest_tip, subdesk_tip}` on real conflicts, refreshing any clean open quest desk, and auto-releasing), plus sweeping `subdesk/<q>/*` branches in both `Worktree.cleanup_quest` and `Worktree.do_prune`.",
+        "output": "`src/quest/worktree.ml`, `src/quest/layout.ml`, `src/cli/bp3_cli.ml`, `test/unit/test_cli_doors.ml`, `test/worktree.sh`",
+        "acceptance": {
+          "objective": "Parallel sub-desks run on `subdesk/<q>/<id>`, land cleanly under locks while preserving graded commit SHAs, report structured `E_MERGE_CONFLICT` facts, and leak zero branches.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_cli_doors.exe",
+              "./test/worktree.sh"
+            ],
+            "checks": [
+              "Tests prove disjoint `subdesk/<q>/<id1>` and `subdesk/<q>/<id2>` coexist with `quest/<q>` in Git's `files` ref backend, preserve both graded SHAs via FF / `merge-tree` CAS, handle already-merged sub-desks after manual `git merge --no-ff`, and sweep all `subdesk/<q>/*` branches in `cleanup_quest` and `do_prune`.",
+              "Tests prove overlapping-line conflicts return `E_MERGE_CONFLICT` with `conflicting_files[]`, `quest_tip`, and `subdesk_tip` without mutating `quest/<q>`."
+            ]
+          },
+          "done_when": "Desk unit and shell suites plus `make check-full` pass.",
+          "trace": [
+            "src/quest/worktree.ml",
+            "src/quest/layout.ml",
+            "src/cli/bp3_cli.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-detach-redink-1-quest-only-redink",
+        "node": "detach-redink.1",
+        "title": "detach-redink-from-bp3-map",
+        "tldr": "Collapse src/red_ink/ to Quest-only, drop bp3_map from src/red_ink/dune, and update red-ink, statusline, and cli_doors tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-extract-1-shared-helpers-from-map",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Detach `src/red_ink/` from `bp3_map` completely: drop `bp3_map` from `src/red_ink/dune`, remove `Red_ink.Map`, `--map`, `--map-only`, and `slices_for_map` (always writing `target_kind = 'quest'` into `red_ink_events`), and update `test/unit/test_red_ink.ml`, `test/red-ink.sh`, `test/unit/test_statusline.ml`, and `test/unit/test_cli_doors.ml:550-637`.",
+        "output": "`src/red_ink/dune`, `src/red_ink/red_ink.ml`, `src/red_ink/red_ink_io.ml`, `test/unit/test_red_ink.ml`, `test/red-ink.sh`, `test/unit/test_statusline.ml`, `test/unit/test_cli_doors.ml`",
+        "acceptance": {
+          "objective": "`bp3_red_ink` has zero `bp3_map` dependency and operates strictly on quests.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_red_ink.exe",
+              "dune exec test/unit/test_statusline.exe",
+              "dune exec test/unit/test_cli_doors.exe",
+              "./test/red-ink.sh"
+            ],
+            "checks": [
+              "`src/red_ink/dune` omits `bp3_map` and `bp3 red-ink start --map` exits 2 (`E_USAGE`)."
+            ]
+          },
+          "done_when": "`red_ink` suites and `make check-full` pass.",
+          "trace": [
+            "src/red_ink/dune",
+            "src/red_ink/red_ink.ml",
+            "src/red_ink/red_ink_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-detach-warden-1-drop-map-audits",
+        "node": "detach-warden.1",
+        "title": "detach-warden-from-bp3-map",
+        "tldr": "Drop bp3_map from src/warden/dune and remove map targets, map wave rules, and map_events queries from Warden.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-rollup-1-derived-tree-and-deps",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Detach `src/warden/` from `bp3_map`: remove `bp3_map` from `src/warden/dune`, remove `has_map_target`, `load_parallel_waves`, `load_non_canceled_maps`, `load_stacked_edges`, and `map` red-ink/session audit branches from `src/warden/warden.ml` and `src/warden/warden_io.ml`, and update `test/unit/test_warden.ml`.",
+        "output": "`src/warden/dune`, `src/warden/warden.ml`, `src/warden/warden_io.ml`, `test/unit/test_warden.ml`",
+        "acceptance": {
+          "objective": "`bp3_warden` has zero `bp3_map` dependency and audits quests cleanly without reading `maps`/`map_events`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_warden.exe"
+            ],
+            "checks": [
+              "`src/warden/dune` omits `bp3_map` and `bp3 warden` reads zero `maps` / `map_events` rows."
+            ]
+          },
+          "done_when": "`test_warden.exe` and `make check-full` pass.",
+          "trace": [
+            "src/warden/dune",
+            "src/warden/warden.ml",
+            "src/warden/warden_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-detach-log-1-drop-map-kind",
+        "node": "detach-log.1",
+        "title": "detach-bp3-log-from-map-events",
+        "tldr": "Remove Log.Map kind and SQLite map_events query from src/log/ with updated unit and shell tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-extract-1-shared-helpers-from-map",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Remove `Log.Map`, `normalize_map_event`, and `SELECT ... FROM map_events` from `src/log/log.ml` and `src/log/log_io.ml`, and update `test/unit/test_log.ml` and `test/log.sh`.",
+        "output": "`src/log/log.ml`, `src/log/log_io.ml`, `test/unit/test_log.ml`, `test/log.sh`",
+        "acceptance": {
+          "objective": "`bp3 log` runs zero queries against `map_events` and rejects `--kind map` with `E_USAGE`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_log.exe",
+              "./test/log.sh"
+            ],
+            "checks": [
+              "`bp3 log --kind map` exits 2 (`E_USAGE`) and `src/log/` contains zero `map_events` SQL."
+            ]
+          },
+          "done_when": "`test_log.exe`, `./test/log.sh`, and `make check-full` pass.",
+          "trace": [
+            "src/log/log.ml",
+            "src/log/log_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-detach-pass-1-drop-map-target",
+        "node": "detach-pass.1",
+        "title": "detach-bp3-pass-from-map-target",
+        "tldr": "Remove Pass.Map and --map target from src/quest/pass*.ml with updated unit and shell tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-extract-1-shared-helpers-from-map",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Remove `Pass.Map` and `--map` target rendering from `src/quest/pass.ml` and `src/quest/pass_io.ml`, and update `test/unit/test_cli_doors.ml` and `test/pass.sh`.",
+        "output": "`src/quest/pass.ml`, `src/quest/pass_io.ml`, `test/unit/test_cli_doors.ml`, `test/pass.sh`",
+        "acceptance": {
+          "objective": "`bp3 pass render map` exits 2 (`E_USAGE`) with zero `docs/maps/` reads in `pass_io.ml`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_cli_doors.exe",
+              "./test/pass.sh"
+            ],
+            "checks": [
+              "`bp3 pass render map` exits 2 (`E_USAGE`) and `pass_io.ml` stops calling `Brief.enclosing_maps_on_disk`."
+            ]
+          },
+          "done_when": "Pass tests and `make check-full` pass.",
+          "trace": [
+            "src/quest/pass.ml",
+            "src/quest/pass_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-detach-hooks-status-1-drop-map-state",
+        "node": "detach-hooks-status.1",
+        "title": "detach-hooks-and-statusline-from-map-queries",
+        "tldr": "Remove map session bindings and SQLite maps/map_events queries from hooks.ml and statusline*.ml.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-sync-1-stub-elaboration-and-q-sync",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Remove map session bindings, `bp3 map` / `release --map` matchers, and SQLite `maps`/`map_events` queries from `src/quest/hooks.ml`, `src/quest/statusline.ml`, and `src/quest/statusline_io.ml`, and update `test/unit/test_hooks.ml` (including `test_hooks.ml:575-578`) and `test/unit/test_statusline.ml`.",
+        "output": "`src/quest/hooks.ml`, `src/quest/statusline.ml`, `src/quest/statusline_io.ml`, `test/unit/test_hooks.ml`, `test/unit/test_statusline.ml`",
+        "acceptance": {
+          "objective": "`hooks` and `statusline` operate solely on quests with zero SQL queries against `maps` or `map_events`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_hooks.exe",
+              "dune exec test/unit/test_statusline.exe"
+            ],
+            "checks": [
+              "`hooks.ml` and `statusline_io.ml` contain zero `maps`/`map_events` queries."
+            ]
+          },
+          "done_when": "`test_hooks.exe`, `test_statusline.exe`, and `make check-full` pass.",
+          "trace": [
+            "src/quest/hooks.ml",
+            "src/quest/statusline.ml",
+            "src/quest/statusline_io.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-detach-release-desk-1-drop-map-flags",
+        "node": "detach-release-desk.1",
+        "title": "detach-release-and-desk-from-map-flags",
+        "tldr": "Remove bp3 release --map and bp3 harness desk --map plus migrate release-door, registry, sqlite-engine-e2e, and worktree suites before cutover.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-subdesk-1-parallel-node-desks",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Detach `bp3 release --map` (including `Map_release_io` wiring in `src/cli/bp3_cli.ml:3039-3042`) and `bp3 harness desk --map` (including `map_status_in_db` in `src/quest/worktree.ml`) before `cutover.1` deletes `src/map/`: drop `Release.Map_mode`/`--map` from `release.ml`/`release_io.ml`, drop `--map` desk handlers from `worktree.ml`, and migrate `test/unit/test_release.ml`, `test/release-door.sh`, `test/registry.sh`, `test/sqlite-engine-e2e.sh`, and `test/worktree.sh` off `bp3 map` / `release --map` / `desk --map` onto recursive quests so `make check-full` stays green on every commit.",
+        "output": "`src/quest/release.ml`, `src/quest/release_io.ml`, `src/quest/worktree.ml`, `src/cli/bp3_cli.ml`, `test/unit/test_release.ml`, `test/release-door.sh`, `test/registry.sh`, `test/sqlite-engine-e2e.sh`, `test/worktree.sh`",
+        "acceptance": {
+          "objective": "`bp3 release --map` and `bp3 harness desk prepare/release --map` exit 2 (`E_USAGE`) and all 4 shell suites pass without `bp3 map`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_release.exe",
+              "./test/release-door.sh",
+              "./test/registry.sh",
+              "./test/sqlite-engine-e2e.sh",
+              "./test/worktree.sh"
+            ],
+            "checks": [
+              "`bp3 release --map` and `bp3 harness desk prepare --map` exit 2 (`E_USAGE`), and `bp3_cli.ml` no longer calls `Map_release_io`."
+            ]
+          },
+          "done_when": "All 5 suites and `make check-full` pass.",
+          "trace": [
+            "src/quest/release_io.ml",
+            "src/quest/worktree.ml",
+            "src/cli/bp3_cli.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-piext-1-drop-map-extension-paths",
+        "node": "piext.1",
+        "title": "remove-map-paths-from-pi-extension",
+        "tldr": "Drop MapProjection, /induct-map, and bp3 map calls from extensions/bp3/ before cutover and support recursive quest tree rollup.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-subdesk-1-parallel-node-desks",
+          "node-gate-1-retire-bp3-map-signoff"
+        ],
+        "intent": "Detach the TypeScript Pi extension from `bp3 map` before `cutover.1` deletes the binary door (keeping `test/pi-ext.sh` green on every commit): remove `MapProjection`, `/induct-map`, `evaluateBp3MapWaveVerdict`, `bp3 map wave` fallback, `snap.map`, and `ScopeFacts.map` from `extensions/bp3/{goal,fsm,statusline,subagent,index}.ts`, wire recursive quest `tree[]` rollup cleanly, and update `extensions/bp3/test/{goal,fsm,subagent}.test.ts`.",
+        "output": "`extensions/bp3/goal.ts`, `extensions/bp3/fsm.ts`, `extensions/bp3/statusline.ts`, `extensions/bp3/subagent.ts`, `extensions/bp3/index.ts`, `extensions/bp3/test/goal.test.ts`, `extensions/bp3/test/fsm.test.ts`, `extensions/bp3/test/subagent.test.ts`",
+        "acceptance": {
+          "objective": "Pi extension operates cleanly against recursive quests with zero `bp3 map` or `desk prepare --map` invocations.",
+          "prove_by": {
+            "cmds": [
+              "./test/pi-ext.sh"
+            ],
+            "checks": [
+              "Zero references to `bp3 map`, `/induct-map`, `desk prepare --map`, or `MapProjection` remain in `extensions/bp3/`."
+            ]
+          },
+          "done_when": "`./test/pi-ext.sh` and `make check-full` pass.",
+          "trace": [
+            "extensions/bp3/goal.ts",
+            "extensions/bp3/fsm.ts",
+            "extensions/bp3/subagent.ts"
+          ]
+        }
+      },
+      {
+        "id": "node-cutover-1-delete-src-map-and-cli",
+        "node": "cutover.1",
+        "title": "delete-src-map-and-bp3-map-cli",
+        "tldr": "Delete src/map/, bp3 map CLI, --skip-verify-map, check-gates/bump entries, retired icebox files, and sign off context.json.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-detach-redink-1-quest-only-redink",
+          "node-detach-warden-1-drop-map-audits",
+          "node-detach-log-1-drop-map-kind",
+          "node-detach-pass-1-drop-map-target",
+          "node-detach-hooks-status-1-drop-map-state",
+          "node-detach-release-desk-1-drop-map-flags",
+          "node-piext-1-drop-map-extension-paths"
+        ],
+        "intent": "Execute the alpha hard cut now that all downstream consumers are detached: delete `src/map/` completely, remove `bp3_map` from `src/cli/dune` and `test/unit/dune` (and remove `test/unit/dune:21` dep on deleted icebox), remove the `bp3 map` door, `--skip-verify-map`, and map-only integration guards (`terminal_preflight`, `prepare_terminal`, `reserve_correction`, `check_member_cancellation`, `with_membership_lock`) from `src/cli/bp3_cli.ml` and `src/quest/cli.ml`, remove hardcoded `src/map/` entries from `scripts/check-gates` and map lifecycle lookup from `scripts/check-bump`, update `completions/_bp3` and `completions/bp3.bash`, delete `test/map.sh`, `test/unit/test_map.ml`, and retired icebox entries (`docs/icebox/2026-12-04-parallel-coder-subworkers.json`, `docs/icebox/2026-11-30-dynamic-map-relaxing.json`), update `test/suites.tsv` (removing `src/map/*` and `map` row), `test/cli-format.sh`, `test/completion.sh`, `test/unit/test_cli_doors.ml` (including line 253), `test/unit/test_skills.ml` (lines 469 & 522 for `AGENTS.md` and retired icebox), and migrate `test/engineering-flow.sh` to a recursive quest (preserving archived `docs/maps/bp3-taste/map.json`), remove `bp3 map` from `context.json#chapters.rules.surfaces.bp3_cli` with the dated owner-words entry from `gate.1` in `signoffs[]` and remove `map`/`bp3_map` from `chapters.terms`/`namespaces[]`, and update `AGENTS.md` and `CLAUDE.md`.",
+        "output": "`src/map/*`, `src/cli/dune`, `src/cli/bp3_cli.ml`, `src/quest/cli.ml`, `scripts/check-gates`, `scripts/check-bump`, `completions/*`, `context.json`, `test/suites.tsv`",
+        "acceptance": {
+          "objective": "`src/map/` and `bp3 map` are completely deleted, `make lint` / `check-constraints` / `check-gates` pass, and every active suite runs cleanly on recursive quests.",
+          "prove_by": {
+            "cmds": [
+              "make lint",
+              "dune test",
+              "./test/engineering-flow.sh"
+            ],
+            "checks": [
+              "`src/map/` directory does not exist and `dune build` succeeds with zero `bp3_map` library.",
+              "`./bin/bp3 map --help` exits 2 (`E_USAGE`) and `scripts/check-constraints` + `scripts/check-gates` exit 0.",
+              "`context.json#chapters.rules.surfaces.bp3_cli` omits `bp3 map`, `signoffs[]` carries the dated owner-words entry from `gate.1`, `chapters.terms` omits `map`/`bp3_map`, and both superseded icebox files are deleted."
+            ]
+          },
+          "done_when": "`make check-full` passes completely with zero `bp3_map` references.",
+          "trace": [
+            "src/cli/bp3_cli.ml",
+            "scripts/check-gates",
+            "context.json",
+            "test/suites.tsv"
+          ]
+        }
+      },
+      {
+        "id": "node-prune-quest-1-dead-map-symbols",
+        "node": "prune-quest.1",
+        "title": "prune-dead-map-internals-from-bp3-quest",
+        "tldr": "Delete dead Map_src, enclosing_maps_*, rc_map_*, --skip-verify-map remnants, and map names/layout constants from bp3_quest.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-cutover-1-delete-src-map-and-cli",
+          "node-brief-1-ancestor-tree-inheritance"
+        ],
+        "intent": "Now that `src/map/` and all `--map` doors are deleted, cleanly prune remaining dead internal map symbols inside `bp3_quest`: remove `enclosing_maps_*` and `--skip-verify-map` remnants from `brief.ml`/`store.ml`/`metrics.ml`, remove `Map_src` and `enclosing_map_entry_of_json` from `quest_spec.ml` (keeping ignored optional `from_map` for 7 landed historical quests), remove `rc_map_owns`/`rc_map_has_preflight` from `chapter.ml` (and callers in `red_ink_io.ml`/`bp3_cli.ml`), remove `door_map`/`verb_wave`/`e_ambiguous_map`/`e_map_incomplete` from `names.ml` and map paths from `layout.ml`, and update `test_quest_spec.ml`, `test_chapter.ml`, `test_store.ml`, and `test_layout.ml`.",
+        "output": "`src/quest/brief.ml`, `src/quest/quest_spec.ml`, `src/quest/chapter.ml`, `src/quest/store.ml`, `src/quest/metrics.ml`, `src/quest/names.ml`, `src/quest/layout.ml`, `test/unit/test_quest_spec.ml`, `test/unit/test_chapter.ml`",
+        "acceptance": {
+          "objective": "`bp3_quest` contains zero dead map symbols (`Map_src`, `enclosing_maps_*`, `rc_map_*`, `door_map`) and zero runtime SQL queries against `maps` or `map_events`.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_quest_spec.exe",
+              "dune exec test/unit/test_chapter.exe",
+              "dune exec test/unit/test_store.exe",
+              "dune exec test/unit/test_layout.exe"
+            ],
+            "checks": [
+              "`Quest_spec.resolve_lifecycle` resolves strictly `quest.json > backpack.json` with zero `Map_src`.",
+              "Zero runtime SQL queries touch `maps` or `map_events` while `PRAGMA user_version` stays 7."
+            ]
+          },
+          "done_when": "All unit tests and `make check-full` pass.",
+          "trace": [
+            "src/quest/brief.ml",
+            "src/quest/quest_spec.ml",
+            "src/quest/chapter.ml",
+            "src/quest/names.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-retire-map-skills",
+        "node": "skills.1",
+        "title": "retire-map-skills-and-document-recursive-quests",
+        "tldr": "Delete skills/{map,induct-map}, move them to retired_skills in src/skills/skills.ml, and document recursive quests across skills.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [ "node-prune-quest-1-dead-map-symbols" ],
+        "intent": "Delete `skills/map/SKILL.md` and `skills/induct-map/SKILL.md`, move `map` and `induct-map` into `retired_skills` in `src/skills/skills.ml` so `bp3 skills install` prunes them globally, update remaining `skills/*/SKILL.md` (`quest`, `induct`, `induct-quest`, `induct-human-in-loop`, `red-ink`, `warden`, `pitch`, `using-bp3`, `naming`) to document recursive `Leaf | Tree` `chapters.nodes[]` (`depth_cap=3`), stub trees + zero-flag `bp3 q <quest> sync`, explicit tail `kind: \"close\"` nodes (replacing implicit post-`goal_fin` warden lore), optional parallel `subdesk/<q>/<id>` sub-desks, and unattended LLM merge-conflict resolution on `E_MERGE_CONFLICT` (ported from `induct-map` so the owner is never paged for mechanical rebases or merge conflicts) within `test_skills.ml` line budgets, and update `test/unit/test_skills.ml`, `test/skills.sh`, and `test/pi-e2e.sh`.",
+        "output": "`skills/map/SKILL.md`, `skills/induct-map/SKILL.md`, `src/skills/skills.ml`, `skills/*/SKILL.md`, `test/unit/test_skills.ml`, `test/skills.sh`, `test/pi-e2e.sh`",
+        "acceptance": {
+          "objective": "Map skills are retired cleanly and remaining skills teach recursive quests within all skill lint budgets.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_skills.exe",
+              "./test/skills.sh",
+              "./test/pi-e2e.sh"
+            ],
+            "checks": [
+              "`skills/map` and `skills/induct-map` are deleted and listed in `retired_skills` in `src/skills/skills.ml`.",
+              "`test_skills.exe`, `./test/skills.sh`, `./test/pi-e2e.sh`, and `scripts/check-skills` pass with zero `bp3 map` / `induct-map` references and all line budgets intact."
+            ]
+          },
+          "done_when": "`test_skills.exe`, `./test/skills.sh`, `./test/pi-e2e.sh`, and `make check-full` pass.",
+          "trace": [
+            "src/skills/skills.ml",
+            "skills/quest/SKILL.md",
+            "skills/induct-quest/SKILL.md",
+            "skills/using-bp3/SKILL.md"
+          ]
+        }
+      }
+    ]
+  }
+}
