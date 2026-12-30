@@ -17,6 +17,14 @@ let strip_prefix ~prefix s =
     Some (String.sub s plen (slen - plen))
   else None
 
+let duplicate_strings xs =
+  let rec go prev acc = function
+    | [] -> List.rev acc
+    | x :: rest ->
+        let acc = if prev = Some x && not (List.mem x acc) then x :: acc else acc in
+        go (Some x) acc rest in
+  go None [] (List.sort String.compare xs)
+
 (* ---------- filesystem ---------- *)
 let rec mkdir_p dir =
   if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()

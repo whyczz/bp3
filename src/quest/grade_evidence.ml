@@ -77,14 +77,6 @@ let valid_rule role f =
 
 let duplicate xs = List.length (List.sort_uniq compare xs) <> List.length xs
 
-let duplicates_of xs =
-  let rec go prev acc = function
-    | [] -> List.rev acc
-    | x :: rest ->
-        let acc = if prev = Some x && not (List.mem x acc) then x :: acc else acc in
-        go (Some x) acc rest in
-  go None [] (List.sort String.compare xs)
-
 let acceptance_diagnostics ~expected ~observed =
   if List.sort String.compare expected = List.sort String.compare observed then []
   else
@@ -97,7 +89,7 @@ let acceptance_diagnostics ~expected ~observed =
       |> List.sort_uniq String.compare
       |> List.map (fun c -> "unexpected acceptance: " ^ c) in
     let dupes =
-      duplicates_of expected @ duplicates_of observed
+      Util.duplicate_strings expected @ Util.duplicate_strings observed
       |> List.sort_uniq String.compare
       |> List.map (fun c -> "duplicate acceptance: " ^ c) in
     missing @ unexpected @ dupes
@@ -475,7 +467,7 @@ module Observations = struct
       exit_err @ acceptance_diagnostics ~expected:(applicable c) ~observed:c.checks in
     let executions = List.filter (fun (c:capture) -> applicable c <> []) runs in
     let dup_cmds =
-      duplicates_of (List.map (fun (c:capture) -> c.command) executions)
+      Util.duplicate_strings (List.map (fun (c:capture) -> c.command) executions)
       |> List.map (fun cmd -> "duplicate acceptance: " ^ cmd) in
     let errors =
       List.concat_map run_errors runs @ dup_cmds |> List.sort_uniq String.compare in

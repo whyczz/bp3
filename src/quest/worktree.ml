@@ -50,6 +50,13 @@ let current_repo_key () =
 let repo_desks_dir () =
   Layout.repo_desks_dir (desks_base ()) (current_repo_key ())
 
+let repo_evidence_dir () =
+  let base =
+    Layout.evidence_base_of
+      ~env_desks:(Db.getenv_opt Layout.desks_env_var)
+      ~db_dir:(Filename.dirname (Db.resolve_path ())) in
+  Layout.repo_desks_dir base (current_repo_key ())
+
 let legacy_home_repo_desks_dir () =
   Layout.legacy_home_desks_dir (Db.getenv_opt "HOME") (current_repo_key ())
 

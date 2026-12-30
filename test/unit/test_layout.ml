@@ -39,6 +39,9 @@ let case_central_desks_base_and_repo_key _ =
   eq "/tmp/bp3-desks" (Layout.desks_base_of None);
   eq "/tmp/bp3-desks" (Layout.desks_base_of (Some ""));
   eq "/tmp/bp3-desks" (Layout.desks_base_of (Some "   "));
+  eq "/custom" (Layout.evidence_base_of ~env_desks:(Some "/custom/") ~db_dir:"/u/.local/share/bp3");
+  eq "/u/.local/share/bp3/evidence" (Layout.evidence_base_of ~env_desks:None ~db_dir:"/u/.local/share/bp3");
+  eq "/u/.local/share/bp3/evidence" (Layout.evidence_base_of ~env_desks:(Some "  ") ~db_dir:"/u/.local/share/bp3/");
   assert_equal (Some "/u/me/.bp3/desks/bp3-01234567")
     (Layout.legacy_home_desks_dir (Some "/u/me/") "bp3-01234567");
   assert_equal None (Layout.legacy_home_desks_dir None "bp3-01234567");

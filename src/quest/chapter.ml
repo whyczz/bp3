@@ -947,14 +947,6 @@ let check_split_skill_wiring (ctx : repo_ctx) =
         else None)
       ns
 
-let duplicate_strings xs =
-  let rec go prev acc = function
-    | [] -> List.rev acc
-    | x :: rest ->
-        let acc = if prev = Some x && not (List.mem x acc) then x :: acc else acc in
-        go (Some x) acc rest in
-  go None [] (List.sort String.compare xs)
-
 let check_prove_by (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   if not (is_forward_only_quest q) then []
@@ -998,7 +990,7 @@ let check_prove_by (ctx : repo_ctx) =
                     (Printf.sprintf
                        "Code node %s duplicates prove_by.cmds entry %S."
                        n.id cmd))
-                (duplicate_strings pb.pb_cmds) in
+                (Util.duplicate_strings pb.pb_cmds) in
             bad_syntax @ dup_fs in
         legacy_fs @ cmd_fs)
       (Quest_spec.nodes q)

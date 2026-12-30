@@ -158,12 +158,12 @@ let non_empty_list ~field item_dec j =
   | Ok [] -> Error [ field ^ " must be a non-empty array" ]
   | other -> other
 
-let string_list ~field ~allow_empty = function
+let string_list ?(trim = true) ~field ~allow_empty = function
   | `List xs ->
       let res =
         list_items ~field
           (fun idx -> function
-            | `String s when String.trim s <> "" -> Ok (String.trim s)
+            | `String s when String.trim s <> "" -> Ok (if trim then String.trim s else s)
             | _ -> Error [ Printf.sprintf "%s[%d] must be a non-empty string" field idx ])
           (`List xs) in
       (match res with

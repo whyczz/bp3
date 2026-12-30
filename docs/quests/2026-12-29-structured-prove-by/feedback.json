@@ -68,7 +68,7 @@
       "evidence_ref": "ledger:node-spec-1-structured-prove-by:c1",
       "target": "src/quest/layout.ml, src/cli/bp3_cli.ml",
       "rationale": "macOS reboot wipes /tmp/bp3-desks while bp3.sqlite survives, causing Review.previous to refuse prepare-grades with E_HUMAN_REQUIRED (missing dispatch.json) on any in-flight handed_off node until manual human e resume.",
-      "disposition": "pending_owner"
+      "disposition": "applied (draft proposals-and-176-fix)"
     },
     {
       "rank": 2,
@@ -76,7 +76,7 @@
       "evidence_ref": "metrics:node-grade-1-prove-by-diagnostics",
       "target": "skills/induct-quest/SKILL.md, src/quest/run_suites.ml",
       "rationale": "Running grade.1 and check.1 correctness graders concurrently spiked host load to 54.7/10c and flaked both initial ./scripts/receipt runs (grade_inversion 2.09x-2.16x), whereas running each solo passed 46/46 in 90-107s with zero findings.",
-      "disposition": "pending_owner"
+      "disposition": "quest docs/quests/2026-12-29-tail-node-two-tier-gate/quest.json"
     },
     {
       "rank": 3,
@@ -84,7 +84,7 @@
       "evidence_ref": "ledger:node-spec-1-structured-prove-by:c2:grade",
       "target": "src/quest/json_decode.ml, src/quest/quest_spec.ml, src/quest/util.ml, src/quest/chapter.ml, src/quest/grade_evidence.ml",
       "rationale": "Craft graders noted minor non-blocking duplication of Quest_spec.decode_raw_string_list vs Json_decode.string_list and Chapter.duplicate_strings vs Grade_evidence.duplicates_of; clean small follow-up when touching those modules next.",
-      "disposition": "pending_owner"
+      "disposition": "applied (draft proposals-and-176-fix)"
     }
   ]
 }

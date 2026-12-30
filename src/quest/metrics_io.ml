@@ -96,7 +96,7 @@ let main_root () =
   | _ -> current_root ()
 
 let repo_desk_roots () =
-  let active = [ Worktree.repo_desks_dir () ] in
+  let active = [ Worktree.repo_desks_dir (); Worktree.repo_evidence_dir () ] in
   let legacy_home =
     match Worktree.legacy_home_repo_desks_dir () with
     | Some d -> [ d ]

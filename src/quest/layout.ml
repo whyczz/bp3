@@ -90,6 +90,11 @@ let desks_base_of env_desks =
   | Some d when String.trim d <> "" -> strip_trailing_slashes d
   | _ -> default_desks_dir
 
+let evidence_base_of ~env_desks ~db_dir =
+  match env_desks with
+  | Some d when String.trim d <> "" -> strip_trailing_slashes d
+  | _ -> join_path db_dir "evidence"
+
 let repo_desks_dir base key =
   join_path base key
 

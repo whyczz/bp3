@@ -304,9 +304,12 @@
         },
         "acceptance": {
           "objective": "Backpack parses/renders/serializes optional execution.fast_gate cleanly within QCheck line limits and Quest_spec.is_tail_code_node identifies tail Code nodes accurately across linear, branching, parallel-tail, short-alias, and non-code-tail DAGs.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": {
+            "cmds": [],
+            "checks": [
+              "Unit + QCheck tests in test_backpack.ml and test_quest_spec.ml prove valid/invalid fast_gate, <=16-line render budget, short alias resolution, and tail detection with trailing human-actor/direct/research nodes."
+            ]
+          },
           "done_when": "Unit + QCheck tests in test_backpack.ml and test_quest_spec.ml verify valid/invalid fast_gate, <=16-line render budget, short alias resolution, and tail detection with trailing human-actor/direct/research nodes, and make check-full passes.",
           "trace": [
             "Before: Backpack.parse rejects execution.fast_gate with unknown key fast_gate.",
@@ -350,9 +353,12 @@
         },
         "acceptance": {
           "objective": "Intermediate Code nodes grade with fast_gate directly while tail Code nodes require ./scripts/receipt (make check-full), with verbatim Brief parity and tamper refusal for both execution.gate and tier downgrades.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": {
+            "cmds": [],
+            "checks": [
+              "Unit tests in test_store.ml and test_brief.ml plus test/grade-evidence.sh prove intermediate fast_gate grading, tail full-gate receipt grading, candidate execution.gate and tier-downgrade refusal, and mechanical_delta tail preservation."
+            ]
+          },
           "done_when": "Unit tests in test_store.ml and test_brief.ml plus test/grade-evidence.sh prove intermediate fast_gate grading, tail full-gate receipt grading, candidate execution.gate and tier-downgrade refusal, mechanical_delta tail preservation, and make check-full passes.",
           "trace": [
             "Before: every Code node binds make check-full and ./scripts/receipt; Review.producers parks if r.gate <> cfg.execution_gate.",
@@ -392,9 +398,12 @@
         },
         "acceptance": {
           "objective": "bp3 q check catches intermediate Code nodes pinning full execution.gate or ./scripts/receipt when fast_gate is configured while allowing tail Code nodes and single-tier repos.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": {
+            "cmds": [],
+            "checks": [
+              "Unit tests in test_chapter.ml prove intermediate pin refusal, tail node allowance, single-tier (fast_gate=None) exemption, and landed quest exemption."
+            ]
+          },
           "done_when": "Unit tests in test_chapter.ml cover intermediate pin refusal, tail node allowance, single-tier (fast_gate=None) exemption, landed quest exemption, and make check-full passes.",
           "trace": [
             "Before: intermediate Code node with prove_by.cmds: [\"make check-full\"] silently forces full suite despite fast_gate.",
@@ -431,9 +440,12 @@
         },
         "acceptance": {
           "objective": "Skills accurately teach intermediate fast_gate verification and full-gate tail verification while keeping test_skills.ml and bp3 skills check --frontmatter green.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": {
+            "cmds": [],
+            "checks": [
+              "Skills docs reflect fast_gate vs tail execution.gate cleanly within line budgets and test_skills.ml gate_grep_lines + bp3 skills check --frontmatter pass."
+            ]
+          },
           "done_when": "Skills docs reflect fast_gate vs tail execution.gate cleanly within line budgets, gate_grep_lines passes, and make check-full passes.",
           "trace": [
             "Before: skills/induct-quest and skills/using-bp3 tell authors to run make check-full before every single code node handoff.",
@@ -469,9 +481,14 @@
         },
         "acceptance": {
           "objective": "bp3's backpack.json declares execution.fast_gate: \"make check\" alongside execution.gate: \"make check-full\" and passes full verification.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": {
+            "cmds": [
+              "make check-full"
+            ],
+            "checks": [
+              "bp3 config --format json reports execution.fast_gate == \"make check\" and execution.gate == \"make check-full\"."
+            ]
+          },
           "done_when": "bp3 config --format json shows execution.fast_gate == \"make check\" and execution.gate == \"make check-full\", and make check-full passes.",
           "trace": [
             "Before: bp3's backpack.json declares only execution.gate: \"make check-full\".",

@@ -776,7 +776,7 @@ module Review = struct
       | Some node -> {inputs with node} in
     let role (role,tier) =
       let name = Backpack.grade_role_to_string role in
-      let brief_path = Layout.brief_file_path (Worktree.repo_desks_dir ()) q.quest q.node q.cycle attempt name in
+      let brief_path = Layout.brief_file_path (Worktree.repo_evidence_dir ()) q.quest q.node q.cycle attempt name in
       let rendered = Brief.render_body ~prepared ~role ~desk
           ~join_line:(Brief.join_line_for ~role inputs) scope in
       let digest,stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path ~rendered inputs in
@@ -1057,7 +1057,7 @@ module Review = struct
 
     let* rendered = render r ~desk ~attempt ~gate_command ~original
       |> trust in
-    let root = Filename.dirname (Layout.brief_file_path (Worktree.repo_desks_dir ())
+    let root = Filename.dirname (Layout.brief_file_path (Worktree.repo_evidence_dir ())
       q.quest q.node q.cycle attempt "correctness") in
     Util.mkdir_p root;
     let directory = Filename.concat (Unix.realpath root) run_id in
@@ -1122,7 +1122,7 @@ let cleanup_grade_briefs (r : Worktree.record) =
   match Util.strip_prefix ~prefix r.r_run with
   | Some tag when String.length tag >= 4 && tag.[0] = 'c' && Tx.contains tag "-a" ->
       let brief_dir =
-        Layout.join_path (Worktree.repo_desks_dir ())
+        Layout.join_path (Worktree.repo_evidence_dir ())
           (String.concat "/" [ Layout.briefs_desks_subdir; r.r_quest; r.r_node ]) in
       if Sys.file_exists brief_dir && Sys.is_directory brief_dir then begin
         let file_prefix = tag ^ "-" in
