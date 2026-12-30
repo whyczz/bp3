@@ -530,6 +530,7 @@ let sample_scope = {
   ps_no_deploy = false;
   ps_remote = "origin";
   ps_skip_verify = false;
+  ps_ticket_id = None;
 }
 
 let case_preview_digest_changes_on_any_scope_drift _ =
@@ -549,6 +550,7 @@ let case_preview_digest_changes_on_any_scope_drift _ =
     ("no_deploy", { sample_scope with ps_no_deploy = true });
     ("remote", { sample_scope with ps_remote = "upstream" });
     ("skip_verify", { sample_scope with ps_skip_verify = true });
+    ("ticket_id", { sample_scope with ps_ticket_id = Some 174 });
   ] in
   List.iter (fun (label, mutated) ->
     let d = Release.preview_digest_of_scope mutated in
@@ -869,6 +871,140 @@ let case_parse_batched_git_show_and_ident _ =
   assert_equal ("bp3", "bp3@local")
     (Release_io.parse_git_ident_regexp "")
 
+let case_auto_land_judge_paths_and_trailers _ =
+  assert_equal ~printer:Fun.id "E_AUTO_LAND_INELIGIBLE" Names.e_auto_land_ineligible;
+  (* parse_quest_auto_land *)
+  assert_equal (Some true) (Release.parse_quest_auto_land {|{"version":1,"auto_land":true}|});
+  assert_equal (Some false) (Release.parse_quest_auto_land {|{"version":1,"auto_land":false}|});
+  assert_equal None (Release.parse_quest_auto_land {|{"version":1}|});
+  assert_equal None (Release.parse_quest_auto_land {|{"auto_land":"yes"}|});
+  assert_equal None (Release.parse_quest_auto_land "{broken");
+  (* is_auto_land_blocked_path *)
+  let blocked_common = [
+    "backpack.json"; "Makefile"; "test/suites.tsv";
+    "scripts/receipt"; "scripts/red-first"; "scripts/run-suites";
+    "scripts/install-bp3.sh"; "scripts/shell-files";
+    "plans/default.yaml"; "scripts/check-gates"; "scripts/release-publish";
+    ".github/workflows/ci.yml"; "../escape"; ""; "/abs/path";
+  ] in
+  List.iter (fun p ->
+    assert_bool ("quest blocks " ^ p) (Release.is_auto_land_blocked_path ~mode:Release.Quest_mode p);
+    assert_bool ("commit blocks " ^ p) (Release.is_auto_land_blocked_path ~mode:Release.Commit_mode p))
+    blocked_common;
+  assert_bool "commit blocks docs/quests/*/quest.json"
+    (Release.is_auto_land_blocked_path ~mode:Release.Commit_mode "docs/quests/q1/quest.json");
+  assert_bool "quest allows docs/quests/*/quest.json"
+    (not (Release.is_auto_land_blocked_path ~mode:Release.Quest_mode "docs/quests/q1/quest.json"));
+  assert_bool "normal src file allowed"
+    (not (Release.is_auto_land_blocked_path ~mode:Release.Commit_mode "src/quest/release.ml"));
+  (* evaluate_auto_land *)
+  let eval ?(policy_auto_land = None) ?(lifecycle = Some Backpack.Alpha)
+      ?(mode = Release.Commit_mode) ?(declared_bump = Release.Patch)
+      ?(effective_bump = Release.Patch) ?(work_item_opted_in = true)
+      ?(changed_paths = [ "src/cli/bp3_cli.ml"; "test/unit/test_main.ml" ])
+      ?(context_protected_changed = false) ?(quest_header_changed = false)
+      ?(has_high_blast_node = false) ?(worktree_blockers = [])
+      ?(beta_deploy_requires_human = false) ?(gate_cmd_present = true) () =
+    Release.evaluate_auto_land ~policy_auto_land ~lifecycle ~mode
+      ~declared_bump ~effective_bump ~work_item_opted_in ~changed_paths
+      ~context_protected_changed ~quest_header_changed ~has_high_blast_node
+      ~worktree_blockers ~beta_deploy_requires_human ~gate_cmd_present in
+  let ok_commit = eval () in
+  assert_bool "eligible alpha commit" ok_commit.al_eligible;
+  assert_equal [] ok_commit.al_reasons;
+  let ok_quest =
+    eval ~lifecycle:(Some Backpack.Beta) ~mode:Release.Quest_mode
+      ~declared_bump:Release.Minor ~effective_bump:Release.Minor
+      ~gate_cmd_present:false () in
+  assert_bool "eligible beta minor quest" ok_quest.al_eligible;
+  assert_equal [] ok_quest.al_reasons;
+  let assert_ineligible label want r =
+    assert_bool (label ^ " must be ineligible") (not r.Release.al_eligible);
+    assert_bool (label ^ " missing reason " ^ want) (List.mem want r.al_reasons) in
+  assert_ineligible "prod" "lifecycle_prod_forbidden" (eval ~lifecycle:(Some Backpack.Prod) ());
+  assert_ineligible "missing lifecycle" "lifecycle_missing" (eval ~lifecycle:None ());
+  assert_ineligible "kill switch" "repo_policy_disabled" (eval ~policy_auto_land:(Some false) ());
+  assert_ineligible "not opted in" "work_item_not_opted_in" (eval ~work_item_opted_in:false ());
+  assert_ineligible "map mode" "map_mode_forbidden" (eval ~mode:Release.Map_mode ());
+  assert_ineligible "alpha clamped major" "major_bump_forbidden"
+    (eval ~mode:Release.Quest_mode ~declared_bump:Release.Major ~effective_bump:Release.Minor ());
+  assert_ineligible "effective major" "major_bump_forbidden"
+    (eval ~mode:Release.Quest_mode ~declared_bump:Release.Minor ~effective_bump:Release.Major ());
+  assert_ineligible "commit minor" "commit_mode_patch_only"
+    (eval ~declared_bump:Release.Minor ~effective_bump:Release.Minor ());
+  assert_ineligible "high blast node" "high_blast_radius_node"
+    (eval ~mode:Release.Quest_mode ~has_high_blast_node:true ());
+  assert_ineligible "context protected" "protected_context_chapters"
+    (eval ~context_protected_changed:true ());
+  assert_ineligible "quest header" "quest_header_modified"
+    (eval ~mode:Release.Quest_mode ~quest_header_changed:true ());
+  assert_ineligible "protected path" "protected_path:Makefile"
+    (eval ~changed_paths:[ "Makefile" ] ());
+  assert_ineligible "desk blockers" "worktree_blockers_present"
+    (eval ~worktree_blockers:[ "dirty desk" ] ());
+  assert_ineligible "beta deploy human" "beta_deploy_requires_human"
+    (eval ~lifecycle:(Some Backpack.Beta) ~beta_deploy_requires_human:true ());
+  assert_ineligible "missing gate" "missing_execution_gate"
+    (eval ~gate_cmd_present:false ());
+  (* preview_scope JSON omits ticket_id when None, includes when Some *)
+  let j_none = Release.preview_scope_to_json sample_scope in
+  let j_some = Release.preview_scope_to_json { sample_scope with ps_ticket_id = Some 174 } in
+  assert_bool "omits ticket_id key when None"
+    (match j_none with `Assoc fs -> not (List.mem_assoc "ticket_id" fs) | _ -> false);
+  assert_equal (`Int 174) (Yojson.Safe.Util.member "ticket_id" j_some);
+  (* append_approver_trailers & parse_approver_trailer *)
+  let base_notes = { Release.tag = "v0.75.2"; title = "v0.75.2"; body = "# v0.75.2\n\nSummary.\n" } in
+  let with_tr = Release.append_approver_trailers ~approver:"policy:auto_land" ~ticket_id:174 base_notes in
+  assert_bool "contains Ticket trailer" (contains_sub with_tr.body "Ticket: #174");
+  assert_equal (Some "policy:auto_land") (Release.parse_approver_trailer with_tr.body);
+  assert_equal None (Release.parse_approver_trailer base_notes.body);
+  assert_equal (Some "human")
+    (Release.parse_approver_trailer "line1\nApprover: old\n\nApprover: human\n")
+
+let case_auto_land_and_ticket_parse_args_matrix _ =
+  let assert_ok_args label argv check =
+    match Release_io.parse_args argv with
+    | Ok opts -> check opts
+    | Error e -> assert_failure (label ^ " failed unexpectedly: " ^ e.Gitx.ce_guidance) in
+  let assert_usage label argv =
+    match Release_io.parse_args argv with
+    | Error e ->
+        assert_equal ~msg:(label ^ " code") ~printer:Fun.id Names.e_usage e.Gitx.ce_code;
+        assert_equal ~msg:(label ^ " exit") ~printer:string_of_int 2 e.Gitx.ce_exit
+    | Ok _ -> assert_failure (label ^ " should have been rejected with E_USAGE") in
+  assert_ok_args "quest --auto" [ "q1"; "--auto" ] (fun o ->
+    assert_equal (Some "q1") o.quest;
+    assert_equal true o.auto;
+    assert_equal None o.ticket);
+  assert_ok_args "commit --ticket --auto" [ "--commit"; "abc1234"; "--ticket"; "174"; "--auto" ] (fun o ->
+    assert_equal (Some "abc1234") o.commit;
+    assert_equal (Some 174) o.ticket;
+    assert_equal true o.auto);
+  assert_ok_args "commit --ticket --dry-run" [ "--commit"; "abc1234"; "--ticket"; "174"; "--dry-run" ] (fun o ->
+    assert_equal (Some 174) o.ticket;
+    assert_equal true o.dry_run;
+    assert_equal false o.auto);
+  assert_ok_args "commit --ticket manual" [ "--commit"; "abc1234"; "--ticket"; "174" ] (fun o ->
+    assert_equal (Some 174) o.ticket;
+    assert_equal false o.auto);
+  (* Every illegal flag combination -> E_USAGE (exit 2) *)
+  assert_usage "--auto + --dry-run" [ "q1"; "--auto"; "--dry-run" ];
+  assert_usage "--auto + --map" [ "--map"; "m1"; "--auto" ];
+  assert_usage "--auto + --publish-only" [ "q1"; "--auto"; "--publish-only" ];
+  assert_usage "--auto + --skip-verify" [ "q1"; "--auto"; "--skip-verify"; "--reason"; "fast" ];
+  assert_usage "--auto + --bump major" [ "q1"; "--auto"; "--bump"; "major" ];
+  assert_usage "--auto + --ack-*"
+    [ "q1"; "--auto"; "--ack-session"; "s1"; "--ack-step"; "2"; "--preview-digest"; "deadbeef" ];
+  assert_usage "--commit --auto without --ticket" [ "--commit"; "abc1234"; "--auto" ];
+  assert_usage "--ticket with quest" [ "q1"; "--ticket"; "174" ];
+  assert_usage "--ticket with --map" [ "--map"; "m1"; "--ticket"; "174" ];
+  assert_usage "--ticket with --publish-only" [ "--tag"; "v0.1.0"; "--publish-only"; "--ticket"; "174" ];
+  assert_usage "--ticket without --commit" [ "--ticket"; "174" ];
+  assert_usage "--ticket 0" [ "--commit"; "abc1234"; "--ticket"; "0" ];
+  assert_usage "--ticket non-int" [ "--commit"; "abc1234"; "--ticket"; "abc" ];
+  assert_usage "duplicate --auto" [ "q1"; "--auto"; "--auto" ];
+  assert_usage "duplicate --ticket" [ "--commit"; "abc1234"; "--ticket"; "1"; "--ticket"; "2" ]
+
 let () =
   run_test_tt_main
     ("release" >::: [
@@ -876,6 +1012,8 @@ let () =
        "case_parse_batched_git_show_and_ident" >:: case_parse_batched_git_show_and_ident;
        "case_progress_flag_and_select_heartbeats" >:: case_progress_flag_and_select_heartbeats;
        "case_skip_verify_flag_and_notes" >:: case_skip_verify_flag_and_notes;
+       "case_auto_land_judge_paths_and_trailers" >:: case_auto_land_judge_paths_and_trailers;
+       "case_auto_land_and_ticket_parse_args_matrix" >:: case_auto_land_and_ticket_parse_args_matrix;
        "case_render_breaking_changes_section_quest_and_map" >:: case_render_breaking_changes_section_quest_and_map;
        "case_parse_semver_tag_is_strict" >:: case_parse_semver_tag_is_strict;
        "case_latest_semver_tag_uses_numeric_order_and_ignores_noise" >:: case_latest_semver_tag_uses_numeric_order_and_ignores_noise;

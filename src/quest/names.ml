@@ -177,6 +177,7 @@ let e_deploy_failed = "E_DEPLOY_FAILED"
 let e_promote_unmet = "E_PROMOTE_UNMET"
 let e_ack_invalid = "E_ACK_INVALID"
 let e_ack_replay = "E_ACK_REPLAY"
+let e_auto_land_ineligible = "E_AUTO_LAND_INELIGIBLE"
 
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"

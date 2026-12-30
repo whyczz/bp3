@@ -1,10 +1,10 @@
-(* db — machine-local SQLite WAL store (schema v6).
+(* db — machine-local SQLite WAL store (schema v7).
    Bottom-layer plumbing: DB path resolution, WAL/busy_timeout/foreign_keys
    pragmas, PRAGMA user_version migrations, transactional helpers, and
    shared CLI verdict/slug/clock/result primitives for bp3_db / bp3_repo /
    bp3_ticket / bp3_quest / bp3_map / bp3_red_ink / bp3_registry. Zero dependency on bp3_quest. *)
 
-let current_version = 6
+let current_version = 7
 
 exception Error of int * Yojson.Safe.t
 
@@ -544,8 +544,16 @@ CREATE INDEX IF NOT EXISTS idx_release_acks_repo
   ON release_acks(repo_id, created_at);
 |}
 
+let schema_v7_migration_sql =
+  {|ALTER TABLE tickets ADD COLUMN auto_land INTEGER NOT NULL DEFAULT 0;|}
+
 let migrate_v5_to_v6 db =
   exec_sql db schema_v6_new_tables_sql;
+  exec_sql db schema_v7_migration_sql;
+  exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
+
+let migrate_v6_to_v7 db =
+  exec_sql db schema_v7_migration_sql;
   exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
 
 let upgrade_v1_repos_to_v2 db =
@@ -639,6 +647,7 @@ let migrate_with
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
           exec_sql db schema_v6_new_tables_sql;
+          exec_sql db schema_v7_migration_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 1 then begin
           upgrade_v1_repos_to_v2 db;
@@ -647,24 +656,30 @@ let migrate_with
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
           exec_sql db schema_v6_new_tables_sql;
+          exec_sql db schema_v7_migration_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 2 then begin
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
           exec_sql db schema_v6_new_tables_sql;
+          exec_sql db schema_v7_migration_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 3 then begin
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
           exec_sql db schema_v6_new_tables_sql;
+          exec_sql db schema_v7_migration_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 4 then begin
           exec_sql db schema_v5_new_tables_sql;
           exec_sql db schema_v6_new_tables_sql;
+          exec_sql db schema_v7_migration_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 5 then begin
           migrate_v5_to_v6 db
+        end else if ver = 6 then begin
+          migrate_v6_to_v7 db
         end else if ver = current_version then ()
         else if ver > current_version then
           db_error

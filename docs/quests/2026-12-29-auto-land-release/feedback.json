@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "quest": "2026-12-29-auto-land-release",
+  "date": "2026-12-30",
+  "human_feedback": "Owner flagged that a 6-node CLI feature took 22h wall time: all 5 core OCaml nodes landed in ~6.5h, while the final 5-file markdown node (node-skills-1-auto-land-docs, commit 77df8408) burned ~15.5h on reboot-wiped /tmp dispatch history, host contention timeouts during full 46-suite make check-full, 3 independent cold ship grades rejected by Grade_evidence proof.command/receipt string matching (c3-a1, c3-a2, c4-a1), mid-flight executable_sha256 invalidation across v0.75.2 -> v0.75.3 -> v0.75.4, and an overnight hung coordinator grep. Owner deleted node-skills-1-auto-land-docs (keeping verified commit 77df8408 at branch tip) to reach goal_fin cleanly.",
+  "warden_summary": {
+    "sessions_scanned": 14,
+    "counts": {
+      "by_layer": {
+        "git": 16,
+        "session": 8
+      },
+      "by_rule": {
+        "context_bloat": 4,
+        "cycle_outlier": 2,
+        "desk_leak": 3,
+        "full_gate_in_author": 1,
+        "grade_inversion": 5,
+        "human_steer": 7,
+        "multi_active_quest": 1,
+        "post_land_bugfix": 1
+      },
+      "total": 24
+    },
+    "grade_rule_ids": {
+      "acceptance.protected-path-guard": 1,
+      "broken-gate": 1,
+      "craft.small-cohesive-units": 4,
+      "doc-consistency": 1,
+      "tag-objecttype-boundary": 1,
+      "test-assertion-precision": 1
+    },
+    "audited_findings": [
+      {
+        "rule_id": "human_steer",
+        "classification": "TP",
+        "note": "7 findings (4 git blocks + 3 mid-node session turns): policy.1 and policy.2 blocked when v0.75.2 changed executable_sha256; skills.1 blocked when reboot wiped /tmp/bp3-desks dispatch.json (c2) and when v0.75.3 changed executable_sha256 (c3)."
+      },
+      {
+        "rule_id": "grade_inversion",
+        "classification": "TP",
+        "note": "5/5 measured nodes spent 4.45x-6.58x more active time in grading than authoring due to running full 46-suite make check-full under heavy parallel-quest host contention."
+      },
+      {
+        "rule_id": "cycle_outlier",
+        "classification": "TP",
+        "note": "policy.2 grade cycle 2 took 971s active under host load; skills.1 reached 4 cycles due to reboot /tmp wipe, v0.75.2/v0.75.3 executable_sha256 churn, and proof.command string mismatch."
+      },
+      {
+        "rule_id": "full_gate_in_author",
+        "classification": "TP",
+        "note": "Author ran make check-full 7x in skills.1 cycle 3 retrying around 60s budget timeouts under 40-98 host load before BP3_SUITE_JOBS=1 cleared 46/46."
+      },
+      {
+        "rule_id": "context_bloat",
+        "classification": "TP",
+        "note": "4 minor occurrences (policy.2 grade 57 turns, ticket.1 grade 49 turns, skills.1 c2 429k tok, skills.1 c3 48 turns)."
+      },
+      {
+        "rule_id": "desk_leak",
+        "classification": "FP",
+        "note": "3 superseded skills.1 grade desks (c3-a1, c3-a2, c4-a1) retained for dispatch audit; bp3 release auto-releases all 4 quest desks."
+      },
+      {
+        "rule_id": "post_land_bugfix",
+        "classification": "FP",
+        "note": "92f9465 and 77df8408 are the intended skills/docs commits left on quest/2026-12-29-auto-land-release when the owner deleted node-skills-1-auto-land-docs after 4 independent 46/46 passes."
+      },
+      {
+        "rule_id": "multi_active_quest",
+        "classification": "FP",
+        "note": "4 parallel quests intentionally active on host."
+      }
+    ]
+  },
+  "human_involvement": {
+    "interactions": 6,
+    "summary": "Owner performed 4 human resumes (v0.75.2 rebind on policy.1/policy.2, post-reboot /tmp wipe on skills.1 c2, v0.75.3 rebind on skills.1 c3), asked why a CLI quest took 22h, and deleted node-skills-1-auto-land-docs after 3 cold ship verdicts were blocked by harness envelope checks."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Accept safe env-prefixed ./scripts/receipt commands in Grade_evidence.Observations.gate_result and clarify literal proof.command in brief.ml",
+      "evidence_ref": "ledger:node-skills-1-auto-land-docs:c3-a2,c4-a1",
+      "target": "src/quest/grade_evidence.ml, src/quest/brief.ml",
+      "rationale": "3 consecutive cold flash graders returned ship with 46/46 ok on 77df8408; c3-a2 and c4-a1 (even post-59150c95) failed literal gate.command == './scripts/receipt' because they recorded 'unset BP3_RECEIPT_GATE && BP3_SUITE_JOBS=2 ./scripts/receipt'.",
+      "disposition": "ticket #181"
+    },
+    {
+      "rank": 2,
+      "title": "Decouple review_basis.executable_sha256 from unrelated sibling bp3 patch releases",
+      "evidence_ref": "ledger:node-policy-1-book-schemas:c1,node-policy-2-auto-land-judge:c1,node-skills-1-auto-land-docs:c3",
+      "target": "src/cli/bp3_cli.ml",
+      "rationale": "Installing v0.75.2, v0.75.3, and v0.75.4 for sibling quests invalidated in-flight handed_off bindings across this quest 4 times (E_HUMAN_REQUIRED: changed basis), causing 4 of the 7 human_steer findings.",
+      "disposition": "ticket #182"
+    },
+    {
+      "rank": 3,
+      "title": "Move durable grade dispatch, proof, and brief state out of volatile /tmp/bp3-desks into bp3.sqlite",
+      "evidence_ref": "ledger:node-skills-1-auto-land-docs:c2",
+      "target": "src/cli/bp3_cli.ml, src/db/db.ml",
+      "rationale": "Host reboot wiped /tmp/bp3-desks c2-a1 dispatch.json and forced E_HUMAN_REQUIRED (missing dispatch.json) + manual human resume.",
+      "disposition": "tracked by ticket #177"
+    },
+    {
+      "rank": 4,
+      "title": "Use fast tier gate on intermediate and docs-only micro nodes instead of full 46-suite make check-full",
+      "evidence_ref": "metrics:2026-12-29-auto-land-release",
+      "target": "backpack.json, src/quest/grade_evidence.ml",
+      "rationale": "All 5 measured nodes hit 4.45x-6.58x grade_inversion and skills.1 ran full 46-suite make check-full 10+ times for a 5-file markdown diff.",
+      "disposition": "tracked by ticket #176"
+    },
+    {
+      "rank": 5,
+      "title": "Add per-skill auto-land string assertions in test/unit/test_skills.ml",
+      "evidence_ref": "tx:efc36048-ec43-4723-bbe7-8b6a295976ff",
+      "target": "test/unit/test_skills.ml",
+      "rationale": "Minor grader nit from c3-a1: test_skills.ml checks schema v7 and auto-land strings in AGENTS.md/RELEASING.md and skills/quest <= 180L, but does not assert auto-land tokens in each individual skills/*/SKILL.md.",
+      "disposition": "skipped"
+    }
+  ]
+}

@@ -112,6 +112,7 @@ type raw_tag = {
   rt_ts_s : int;
   rt_sha : string;
   rt_subject : string;
+  rt_approver : string option;
 }
 
 type raw_commit = {
@@ -290,23 +291,42 @@ let split_nonempty_lines s =
          if n > 0 && l.[n - 1] = '\r' then String.sub l 0 (n - 1) else l)
   |> List.filter (fun l -> l <> "")
 
+let parse_tag_record record : raw_tag option =
+  match String.split_on_char '\x00' record with
+  | tag :: ts_raw :: sha :: subj :: body_parts -> (
+      let body = String.concat "\x00" body_parts in
+      match int_of_string_opt (String.trim ts_raw) with
+      | Some rt_ts_s when String.trim tag <> "" ->
+          Some
+            {
+              rt_tag = String.trim tag;
+              rt_ts_s;
+              rt_sha = String.trim sha;
+              rt_subject = String.trim subj;
+              rt_approver = Release.parse_approver_trailer body;
+            }
+      | _ -> None)
+  | tag :: ts_raw :: sha :: [] -> (
+      match int_of_string_opt (String.trim ts_raw) with
+      | Some rt_ts_s when String.trim tag <> "" ->
+          Some
+            {
+              rt_tag = String.trim tag;
+              rt_ts_s;
+              rt_sha = String.trim sha;
+              rt_subject = "";
+              rt_approver = None;
+            }
+      | _ -> None)
+  | _ -> None
+
 let parse_for_each_ref raw : raw_tag list =
-  split_nonempty_lines raw
-  |> List.filter_map (fun line ->
-         match String.split_on_char '\x00' line with
-         | tag :: ts_raw :: sha :: rest -> (
-             let subject = String.concat "\x00" rest in
-             match int_of_string_opt (String.trim ts_raw) with
-             | Some rt_ts_s when String.trim tag <> "" ->
-                 Some
-                   {
-                     rt_tag = String.trim tag;
-                     rt_ts_s;
-                     rt_sha = String.trim sha;
-                     rt_subject = String.trim subject;
-                   }
-             | _ -> None)
-         | _ -> None)
+  let records =
+    if String.contains raw '\x1e' then
+      String.split_on_char '\x1e' raw
+      |> List.filter (fun r -> String.trim r <> "")
+    else split_nonempty_lines raw in
+  List.filter_map parse_tag_record records
 
 let fold_numstat_lines lines =
   List.fold_left
@@ -441,7 +461,10 @@ let event_of_tag ~repo ~quest_opt (t : raw_tag) : event =
         ("tag_subject", `String t.rt_subject);
         ("quest", opt_str_json quest_opt);
         ("linked_by", opt_str_json linked_by);
-      ];
+      ]
+      @ (match t.rt_approver with
+         | Some a -> [ ("approver", `String a) ]
+         | None -> []);
   }
 
 let event_of_scoped ~repo (q : raw_scoped) : event =

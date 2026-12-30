@@ -193,14 +193,15 @@ bp3 q approve --show
    automatically run `/warden` prep (Ticket #33) AND **eagerly apply
    concrete, verified, `owns`-scoped follow-ups and proposals (Ticket #63)**:
    diligence gate, Landing IIUC + `bp3 release <quest> --dry-run`
-   (surfacing `ready_to_release`, `worktree_blockers[]`, and `preview_digest`), runnable
+   (surfacing `ready_to_release`, `worktree_blockers[]`, `auto_land`, and `preview_digest`), runnable
    `demo/demo.sh` (+ `demo.cast` when `asciinema` is installed),
    deterministic `bp3 warden <quest>` audit + `bp3 warden human-log <quest>`,
    `feedback.json`, and eager execution of concrete, verified follow-ups
    (small repo polish, deferred `[minor]` grader `FOLLOW-UPS`, and cross-repo
    items filed via `bp3 ticket add --to bp3`) rather than leaving them as
    prose-only lists — while keeping `bp3 release <quest>` strictly behind
-   explicit owner approval (either owner chat LGTM bound via
+   explicit owner approval (either up-front `auto_land: true` via `bp3 release <quest> --auto`
+   when `--dry-run` reports `auto_land.eligible == true`, owner chat LGTM bound via
    `--ack-session`/`--ack-step`/`--preview-digest`, or manual
    `BP3_DECIDER=human bp3 release <quest>`) and owner-signed stack rules
    (`context.json#chapters.rules`) strictly owner-gated. In `lifecycle: alpha`
@@ -381,7 +382,7 @@ it never words the grader's brief either.
 
 Unattended no-human rails are on by default (layer `/induct-human-in-loop` to pause for owner confirmation instead):
 
-- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`, or `human-lgtm-from-llm-session` on `human-gate`/`human-actor` `approve` strictly after explicit owner LGTM in-session). Never take `resume` or `delete`, never promote, never push unprompted. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`, which in `alpha` executes land, tag, push, and install in one shot without repeated approval prompts.
+- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`, or `human-lgtm-from-llm-session` on `human-gate`/`human-actor` `approve` strictly after explicit owner LGTM in-session). Never take `resume` or `delete`, never promote, never push unprompted. Promote only via up-front `bp3 release <quest> --auto` (when trusted `master:quest.json` has `auto_land: true` and `--dry-run` reports `auto_land.eligible: true`, recording `approver: "policy:auto_land"`), verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`), or the owner's own manual `BP3_DECIDER=human bp3 release`, which in `alpha` executes land, tag, push, and install in one shot without repeated approval prompts.
 - **Paste-safe human commands (Ticket #131)**: format every human-facing `approve`, `resume`, or manual `release` command as a short fenced `bash` block with trailing `\` (zero trailing spaces) on every non-final line, `!` strictly on line 1 for Pi (never repeated on continuation lines), and intact quoted arguments so narrow terminals paste and run it as one single command.
 - **Park, never page**: park `human-actor` (in `todo`, never `e block`), `blocked` nodes, constraints-class `needs_fix` (with `/teach` pitch), scope/acceptance-gate edits, or missing subagent tool (use pi only when named, else park at `handed_off`; never self-grade). Independent ready nodes keep moving; parking starves only dependents.
 - **Budget**: optional stated budget in grades or wall minutes; when spent, start no new author step or grade, cast finished verdicts at the next cast boundary, and stop.
@@ -393,7 +394,7 @@ Read from `bp3 q r <quest>`, `bp3 q <quest> metrics r`, the last `bp3 q <quest> 
 - nodes at `node_fin` (with rounds), parked nodes (including `human-actor` in `todo`), and `yolo_approvals` (options, rationale, reversibility);
 - eager follow-ups applied (with verified SHAs) and cross-repo tickets filed (`bp3 ticket add --to bp3`), plus any remaining owner-only proposals;
 - metrics readout (`author.wall_s`, `author.active_s`, grade wall, `grade.tool_s`, `brief_verbatim` / `brief_edited`) and desks still open;
-- `/warden` prep readout (diligence gate, Landing IIUC + `bp3 release --dry-run` `ready_to_release`/`worktree_blockers[]`/`preview_digest`, demo output, `bp3 warden` findings, `feedback.json`) and whether the quest is ready for chat-LGTM acked `bp3 release` or manual owner `BP3_DECIDER=human bp3 release <quest>`.
+- `/warden` prep readout (diligence gate, Landing IIUC + `bp3 release --dry-run` `ready_to_release`/`worktree_blockers[]`/`auto_land`/`preview_digest`, demo output, `bp3 warden` findings, `feedback.json`) and whether the quest is ready for up-front `bp3 release <quest> --auto`, chat-LGTM acked `bp3 release`, or manual owner `BP3_DECIDER=human bp3 release <quest>`.
 
 ```bash
 ! BP3_DECIDER=human bp3 release "$QUEST"

@@ -469,6 +469,7 @@ type preview_scope = {
   ps_no_deploy : bool;
   ps_remote : string;
   ps_skip_verify : bool;
+  ps_ticket_id : int option;
 }
 
 type ack_proof = {
@@ -479,7 +480,22 @@ type ack_proof = {
   ap_turn_ts : string;
 }
 
-type release_auth = Manual_human | Chat_ack of ack_proof
+type auto_land_mode = Quest_mode | Commit_mode | Map_mode
+
+type auto_land_check = {
+  al_eligible : bool;
+  al_reasons : string list;
+}
+
+type auto_land_proof = {
+  al_policy_commit : string;
+  al_ticket_id : int option;
+}
+
+type release_auth =
+  | Manual_human
+  | Chat_ack of ack_proof
+  | Auto_land of auto_land_proof
 
 let preview_scope_to_json (s : preview_scope) =
   `Assoc ([
@@ -493,7 +509,8 @@ let preview_scope_to_json (s : preview_scope) =
     ("no_gh", `Bool s.ps_no_gh);
     ("no_deploy", `Bool s.ps_no_deploy);
     ("remote", `String s.ps_remote);
-  ] @ (if s.ps_skip_verify then [ ("skip_verify", `Bool true) ] else []))
+  ] @ (if s.ps_skip_verify then [ ("skip_verify", `Bool true) ] else [])
+    @ (match s.ps_ticket_id with Some tid -> [ ("ticket_id", `Int tid) ] | None -> []))
 
 let append_skip_verify_note ~reason (notes : release_notes) =
   let r = String.trim reason in
@@ -717,3 +734,112 @@ let verify_release_consent_turn ~target_id ~tag ~preview_digest
               Error "node_approval_only"
             else if has_positive_release_ack words then Ok raw
             else Error "missing_release_consent"
+
+(* ---------- Up-front auto-land eligibility & tag trailers (#174) ---------- *)
+
+let parse_quest_auto_land raw =
+  try
+    match Yojson.Safe.from_string raw with
+    | `Assoc fs ->
+        (match List.assoc_opt "auto_land" fs with
+         | Some (`Bool b) -> Some b
+         | _ -> None)
+    | _ -> None
+  with Yojson.Json_error _ -> None
+
+let is_auto_land_blocked_path ~mode path =
+  if has_bad_segment path then true
+  else if
+    path = Layout.manifest_file
+    || path = "Makefile"
+    || path = "test/suites.tsv"
+    || path = "scripts/receipt"
+    || path = "scripts/red-first"
+    || path = "scripts/run-suites"
+    || path = "scripts/install-bp3.sh"
+    || path = "scripts/shell-files"
+    || Util.strip_prefix ~prefix:"plans/" path <> None
+    || Util.strip_prefix ~prefix:"scripts/check-" path <> None
+    || Util.strip_prefix ~prefix:"scripts/release-" path <> None
+    || Util.strip_prefix ~prefix:".github/" path <> None
+  then true
+  else
+    match mode with
+    | Commit_mode ->
+        Util.strip_prefix ~prefix:"docs/quests/" path <> None
+        && Filename.basename path = "quest.json"
+    | Quest_mode | Map_mode -> false
+
+let evaluate_auto_land
+    ~policy_auto_land
+    ~lifecycle
+    ~mode
+    ~declared_bump
+    ~effective_bump
+    ~work_item_opted_in
+    ~changed_paths
+    ~context_protected_changed
+    ~quest_header_changed
+    ~has_high_blast_node
+    ~worktree_blockers
+    ~beta_deploy_requires_human
+    ~gate_cmd_present =
+  let when_ cond r = if cond then [ r ] else [] in
+  let lifecycle_reasons =
+    match lifecycle with
+    | Some Backpack.Prod -> [ "lifecycle_prod_forbidden" ]
+    | None -> [ "lifecycle_missing" ]
+    | Some (Backpack.Alpha | Backpack.Beta) -> [] in
+  let blocked_paths =
+    changed_paths
+    |> List.filter (is_auto_land_blocked_path ~mode)
+    |> List.sort_uniq String.compare
+    |> List.map (fun p -> "protected_path:" ^ p) in
+  let reasons =
+    lifecycle_reasons
+    @ when_ (policy_auto_land = Some false) "repo_policy_disabled"
+    @ when_ (not work_item_opted_in) "work_item_not_opted_in"
+    @ when_ (mode = Map_mode) "map_mode_forbidden"
+    @ when_ (declared_bump = Major || effective_bump = Major) "major_bump_forbidden"
+    @ when_ (mode = Commit_mode && effective_bump <> Patch) "commit_mode_patch_only"
+    @ when_ has_high_blast_node "high_blast_radius_node"
+    @ when_ context_protected_changed "protected_context_chapters"
+    @ when_ quest_header_changed "quest_header_modified"
+    @ blocked_paths
+    @ when_ (worktree_blockers <> []) "worktree_blockers_present"
+    @ when_ beta_deploy_requires_human "beta_deploy_requires_human"
+    @ when_ (mode = Commit_mode && not gate_cmd_present) "missing_execution_gate" in
+  { al_eligible = (reasons = []); al_reasons = reasons }
+
+let auto_land_check_to_json (c : auto_land_check) =
+  `Assoc [
+    ("eligible", `Bool c.al_eligible);
+    ("reasons", `List (List.map (fun s -> `String s) c.al_reasons));
+  ]
+
+let append_approver_trailers ~approver ?ticket_id (notes : release_notes) =
+  let lines =
+    [ "Approver: " ^ String.trim approver ]
+    @ (match ticket_id with
+       | Some tid -> [ Printf.sprintf "Ticket: #%d" tid ]
+       | None -> []) in
+  let trailer_block = String.concat "\n" lines ^ "\n" in
+  let body = notes.body in
+  let sep =
+    if body = "" then ""
+    else if String.ends_with ~suffix:"\n\n" body then ""
+    else if String.ends_with ~suffix:"\n" body then "\n"
+    else "\n\n" in
+  { notes with body = body ^ sep ^ trailer_block }
+
+let parse_approver_trailer body =
+  String.split_on_char '\n' body
+  |> List.fold_left
+       (fun acc ln ->
+         let t = String.trim ln in
+         match Util.strip_prefix ~prefix:"Approver:" t with
+         | Some rest ->
+             let v = String.trim rest in
+             if v = "" then acc else Some v
+         | None -> acc)
+       None

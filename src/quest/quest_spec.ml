@@ -175,6 +175,7 @@ type t = {
   blast_radius : blast_radius option;
   depends_on : string list;
   closes_tickets : int list;
+  auto_land : bool;
   prerequisites : prerequisite list;
   chapters : chapters;
 }
@@ -744,12 +745,13 @@ let decode_spec : t Json_decode.t =
        and+ depends_on = decode_quest_deps
        and+ closes_tickets =
          opt_field_default "closes_tickets" [] (pos_unique_ints ~field:"closes_tickets")
+       and+ auto_land = opt_field_default "auto_land" false (bool ~field:"auto_land")
        and+ prerequisites = decode_prerequisites
        and+ () = check_no_dup_keys ~scope:""
        and+ () = check_no_top_nodes
        and+ chapters = (fun j -> Result.bind (decode_chapters j) check_placement) in
        { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
-         lifecycle; blast_radius; depends_on; closes_tickets; prerequisites; chapters }) root
+         lifecycle; blast_radius; depends_on; closes_tickets; auto_land; prerequisites; chapters }) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
 let nodes spec = spec.chapters.ch_nodes
@@ -1008,6 +1010,7 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
                && b.home_repo = a.home_repo && b.lifecycle = a.lifecycle
                && b.blast_radius = a.blast_radius && b.depends_on = a.depends_on
                && b.closes_tickets = a.closes_tickets
+               && b.auto_land = a.auto_land
                && b.prerequisites = a.prerequisites
                && chapters_without_nodes b.chapters = chapters_without_nodes a.chapters in
              if not header_same then Error [ qpath ]

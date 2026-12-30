@@ -195,15 +195,22 @@ copy, owner as gate) and settle it first.
        `docs/icebox/` via `/icebox` or frame as a follow-up quest via
        `/quest`, and record the path in `feedback.json`.
      - **Skip / defer:** mark `skipped` in `feedback.json`.
-     - **Promote / release (owner go only):** two verified paths atomically
+     - **Promote / release (owner go or up-front `auto_land` only):** three verified paths atomically
        CAS-move `master`, tag `vX.Y.Z`, publish the GitHub Release (or local
        tag), and auto-release clean quest desks and merged `quest/<slug>`
        branches (`bp3 harness desk prune [--dry-run]` sweeps any leftovers):
-       1. **Chat-LGTM acked release (Ticket #122):** after presenting the
+       1. **Up-front auto-land (`--auto`, Ticket #174):** when `--dry-run` reports
+          `auto_land.eligible: true` (trusted `master:quest.json` `auto_land: true`
+          or owner-opted ticket `--auto-land` in `alpha`/`beta`, kill-switchable via
+          `backpack.json#release.auto_land: false`), execute with `BP3_DECIDER` unset
+          via `bp3 release <quest> --auto` (or `bp3 release --commit <sha> --ticket <id> --auto`);
+          runs trusted `execution.gate` fresh and records `approver: "policy:auto_land"`
+          (projected into `bp3 log --kind release`).
+       2. **Chat-LGTM acked release (Ticket #122):** after presenting the
           `--dry-run` preview (`target`, `tag`, `preview_digest`,
           `ready_to_release: true`) and receiving an explicit owner release
           LGTM turn in chat, the agent executes with `BP3_DECIDER` unset
-          (recording separate `approver: "human"` and `executor` in SQLite v6
+          (recording separate `approver: "human"` and `executor` in SQLite v7
           `release_acks`; never `--ack-session latest`; `--publish-only`
           remains strictly manual `BP3_DECIDER=human`):
 
@@ -214,7 +221,7 @@ bp3 release "$QUEST" \
   --preview-digest "$DIGEST"
 ```
 
-       2. **Manual owner release:** present `BP3_DECIDER=human bp3 release <quest>`
+       3. **Manual owner release:** present `BP3_DECIDER=human bp3 release <quest>`
           (or `BP3_DECIDER=human ./bin/bp3 release <quest>` in self mode) as a
           short paste-safe fenced `bash` block (trailing `\` with zero trailing
           spaces, `!` strictly on line 1 for Pi):
@@ -234,8 +241,11 @@ bp3 release "$QUEST" \
   file cross-repo `bp3` tickets, but never auto-edit owner-signed stack
   rules (`context.json#chapters.rules`), governance prose
   (`AGENTS.md`/`CLAUDE.md`/skills), never set `BP3_DECIDER=human`, never
-  promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`,
-  `--preview-digest`) or manual owner `BP3_DECIDER=human bp3 release`,
+  promote without up-front `auto_land` (`bp3 release <quest> --auto` when
+  trusted `master:quest.json` has `auto_land: true` and `--dry-run` reports
+  `auto_land.eligible: true`), explicit owner chat-LGTM ack (`--ack-session`,
+  `--ack-step`, `--preview-digest`), or manual owner
+  `BP3_DECIDER=human bp3 release`,
   and never push outside an authorized `bp3 release` without explicit owner
   approval (in `alpha`, one authorized `bp3 release` lands, tags, pushes, and
   installs without repeated approval prompts).

@@ -332,6 +332,66 @@ let case_auto_close_many_dry_run_and_atomic _ =
     assert_equal "done" r_claimed.status;
     assert_equal (Some "Landed q (v1.0.0)") r_claimed.resolution_reason)
 
+let case_ticket_auto_land_owner_gate_and_toggle _ =
+  with_temp_dir (fun dir ->
+    let db_path = Filename.concat dir "bp3.sqlite" in
+    let r_bp3 = Filename.concat dir "bp3" in
+    init_git_repo r_bp3;
+    ignore (Repo_store.add ~db_path ~path:r_bp3 ~name:"bp3" ());
+    let run_cli ?(decider = "") argv =
+      let env =
+        ("BP3_DB", db_path)
+        :: (if decider = "" then [ ("BP3_DECIDER", "") ] else [ ("BP3_DECIDER", decider) ]) in
+      Bp3_cli.run_captured ~cwd:r_bp3 ~env ("ticket" :: argv) in
+    (* Default add has auto_land = false *)
+    let r0 = run_cli [ "add"; "--to"; "bp3"; "--from"; "bp3"; "--kind"; "bug"; "--title"; "plain" ] in
+    assert_equal 0 r0.exit_code;
+    let j0 = Yojson.Safe.from_string r0.stdout in
+    assert_equal false Yojson.Safe.Util.(j0 |> member "ticket" |> member "auto_land" |> to_bool);
+    let tid0 = Yojson.Safe.Util.(j0 |> member "ticket" |> member "id" |> to_int) in
+    (* Agent/yolo cannot set --auto-land or toggle auto-land *)
+    List.iter (fun dec ->
+      let ra = run_cli ~decider:dec [ "add"; "--to"; "bp3"; "--from"; "bp3"; "--title"; "sneak"; "--auto-land" ] in
+      assert_equal 1 ra.exit_code;
+      assert_equal "E_HUMAN_REQUIRED" (err_code (Yojson.Safe.from_string ra.stdout));
+      let rt = run_cli ~decider:dec [ "auto-land"; string_of_int tid0; "--on" ] in
+      assert_equal 1 rt.exit_code;
+      assert_equal "E_HUMAN_REQUIRED" (err_code (Yojson.Safe.from_string rt.stdout)))
+      [ ""; "agent"; "human-approved-llm-yolo" ];
+    (* human and human-lgtm-from-llm-session succeed *)
+    let rh = run_cli ~decider:"human" [ "add"; "--to"; "bp3"; "--from"; "bp3"; "--kind"; "bug"; "--title"; "al-yes"; "--auto-land" ] in
+    assert_equal 0 rh.exit_code;
+    let jh = Yojson.Safe.from_string rh.stdout in
+    assert_equal true Yojson.Safe.Util.(jh |> member "ticket" |> member "auto_land" |> to_bool);
+    let tid1 = Yojson.Safe.Util.(jh |> member "ticket" |> member "id" |> to_int) in
+    let roff = run_cli ~decider:"human-lgtm-from-llm-session" [ "auto-land"; string_of_int tid1; "--off" ] in
+    assert_equal 0 roff.exit_code;
+    assert_equal false Yojson.Safe.Util.(Yojson.Safe.from_string roff.stdout |> member "ticket" |> member "auto_land" |> to_bool);
+    let ron = run_cli ~decider:"human" [ "auto-land"; string_of_int tid0; "--on" ] in
+    assert_equal 0 ron.exit_code;
+    assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string ron.stdout |> member "ticket" |> member "auto_land" |> to_bool);
+    (* Table outputs include auto marker *)
+    let t_list = run_cli [ "list"; "--format"; "table" ] in
+    assert_equal 0 t_list.exit_code;
+    assert_bool "list table shows yes" (Util.contains_sub t_list.stdout "yes");
+    let t_read = run_cli [ "read"; string_of_int tid0; "--format"; "table" ] in
+    assert_equal 0 t_read.exit_code;
+    assert_bool "read table shows auto_land" (Util.contains_sub t_read.stdout "auto_land");
+    (* Usage errors on auto-land *)
+    List.iter (fun bad ->
+      let rb = run_cli ~decider:"human" bad in
+      assert_equal 2 rb.exit_code;
+      assert_equal "E_USAGE" (err_code (Yojson.Safe.from_string rb.stdout)))
+      [ [ "auto-land" ];
+        [ "auto-land"; string_of_int tid0 ];
+        [ "auto-land"; string_of_int tid0; "--on"; "--off" ];
+        [ "add"; "--to"; "bp3"; "--title"; "x"; "--auto-land"; "--auto-land" ] ];
+    (* Terminal done/dismissed ticket refuses E_ILLEGAL_EDGE *)
+    ignore (Ticket_store.mark_done ~db_path ~id:tid0 ~reason:"landed" ());
+    let rdone = run_cli ~decider:"human" [ "auto-land"; string_of_int tid0; "--off" ] in
+    assert_equal 1 rdone.exit_code;
+    assert_equal "E_ILLEGAL_EDGE" (err_code (Yojson.Safe.from_string rdone.stdout)))
+
 let () =
   run_test_tt_main
     ("ticket"
@@ -339,5 +399,6 @@ let () =
             "case_strict_to_validation_and_lifecycle" >:: case_strict_to_validation_and_lifecycle;
             "case_cli_formats_help_and_usage_errors" >:: case_cli_formats_help_and_usage_errors;
             "case_auto_close_many_dry_run_and_atomic" >:: case_auto_close_many_dry_run_and_atomic;
+            "case_ticket_auto_land_owner_gate_and_toggle" >:: case_ticket_auto_land_owner_gate_and_toggle;
             QCheck_ounit.to_ounit2_test law_state_machine_invariants;
           ])

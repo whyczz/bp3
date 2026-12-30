@@ -201,6 +201,7 @@ type t = {
   execution_graders : execution_graders;
   warden_grade_wall_s : int option;
   release_target : string option;
+  release_auto_land : bool option;
 }
 
 let has_domain d cfg = List.mem d cfg.domains
@@ -646,15 +647,19 @@ let decode_warden : int option Json_decode.t =
        | `Int _ -> Error [ "warden.grade_wall_s must be > 0" ]
        | _ -> Error [ "warden.grade_wall_s must be an integer" ]))
 
-let decode_release : string option Json_decode.t =
+let decode_release : (string option * bool option) Json_decode.t =
   let open Json_decode in
-  strict_object ~scope:"release" ~allowed:[ "target" ]
-    (opt_field "target" (function
-       | `String s ->
-           if String.trim s = "" || has_whitespace s then
-             Error [ "release.target must be a non-empty branch name" ]
-           else Ok s
-       | _ -> Error [ "release.target must be a string" ]))
+  strict_object ~scope:"release" ~allowed:[ "target"; "auto_land" ]
+    (let+ target =
+       opt_field "target" (function
+         | `String s ->
+             if String.trim s = "" || has_whitespace s then
+               Error [ "release.target must be a non-empty branch name" ]
+             else Ok s
+         | _ -> Error [ "release.target must be a string" ])
+     and+ auto_land =
+       opt_field "auto_land" (bool ~field:"release.auto_land") in
+     (target, auto_land))
 
 let check_root_keys ~allowed = function
   | `Assoc fs ->
@@ -750,11 +755,12 @@ let decode_manifest : t Json_decode.t =
     and+ (execution_gate, execution_graders) =
       opt_field_default "execution" (None, default_execution_graders) decode_execution
     and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
-    and+ release_target = opt_field_default "release" None decode_release in
+    and+ (release_target, release_auto_land) =
+      opt_field_default "release" (None, None) decode_release in
     { version; repo; lifecycle; lifecycle_note; domains; tool; uses_tools;
       provides; requires; deployment;
       planning_passes; execution_gate; execution_graders;
-      warden_grade_wall_s; release_target } in
+      warden_grade_wall_s; release_target; release_auto_land } in
   let effective_bin_base cfg tm =
     Filename.basename (Option.value ~default:cfg.repo tm.tm_bin) in
   let checked =
@@ -916,7 +922,12 @@ let render t =
       planning_line;
       execution_line;
       Option.map (fun n -> Printf.sprintf "  \"warden\": { \"grade_wall_s\": %d }" n) t.warden_grade_wall_s;
-      Option.map (fun tgt -> Printf.sprintf "  \"release\": { \"target\": %s }" (json_str tgt)) t.release_target;
+      (match t.release_target, t.release_auto_land with
+       | None, None -> None
+       | Some tgt, None -> Some (Printf.sprintf "  \"release\": { \"target\": %s }" (json_str tgt))
+       | None, Some al -> Some (Printf.sprintf "  \"release\": { \"auto_land\": %b }" al)
+       | Some tgt, Some al ->
+           Some (Printf.sprintf "  \"release\": { \"target\": %s, \"auto_land\": %b }" (json_str tgt) al));
     ]
     |> List.filter_map Fun.id in
   "{\n" ^ String.concat ",\n" lines ^ "\n}\n"
@@ -939,6 +950,7 @@ let default_config ~repo ~target ~lifecycle ?lifecycle_note ?(domains = []) ?too
     execution_graders = default_execution_graders;
     warden_grade_wall_s = None;
     release_target = Some target;
+    release_auto_land = None;
   }
 
 let render_default ~repo ~target ~lifecycle ?lifecycle_note ?(domains = []) ?tool ?(uses_tools = [])
@@ -980,7 +992,11 @@ let to_json t =
       ("planning", `Assoc [ ("passes", planning_passes_to_json t.planning_passes) ]);
       ("execution", `Assoc [ ("gate", opt_str t.execution_gate); ("graders", execution_graders_to_json t.execution_graders) ]);
       ("warden", `Assoc [ ("grade_wall_s", opt_int t.warden_grade_wall_s) ]);
-      ("release", `Assoc [ ("target", opt_str t.release_target) ]);
+      ("release",
+       `Assoc [
+         ("target", opt_str t.release_target);
+         ("auto_land", match t.release_auto_land with Some b -> `Bool b | None -> `Null);
+       ]);
     ]
   )
 

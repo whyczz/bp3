@@ -5,7 +5,8 @@ let help_text =
   {|bp3 ticket — cross-repo ticket queue in bp3.sqlite.
 
 Usage:
-  bp3 ticket add --to <repo> --title <text> [--from <repo>] [--kind bug|feature|note] [--body <text>]
+  bp3 ticket add --to <repo> --title <text> [--from <repo>] [--kind bug|feature|note] [--body <text>] [--auto-land]
+  bp3 ticket auto-land <id> (--on | --off)
   bp3 ticket list [--to <repo>] [--from <repo>] [--status open|claimed|done|dismissed|all] [--format json|table|list]
   bp3 ticket read <id> [--format json|table]
   bp3 ticket claim <id> [--by <owner>]
@@ -16,7 +17,7 @@ Usage:
 
 Exit codes:
   0  ok
-  1  state/contention/DB error (E_ALREADY_CLAIMED, E_ILLEGAL_EDGE, E_DB_ERROR)
+  1  state/contention/DB error (E_ALREADY_CLAIMED, E_HUMAN_REQUIRED, E_ILLEGAL_EDGE, E_DB_ERROR)
   2  usage or not-found error (E_USAGE, E_NOT_FOUND)
 |}
 
@@ -40,37 +41,82 @@ let default_claim_owner () =
       | Some s -> s
       | None -> "human")
 
+let require_owner_decider ~action =
+  let dec =
+    match Db.getenv_opt "BP3_DECIDER" with
+    | Some s -> String.lowercase_ascii (String.trim s)
+    | None -> "" in
+  if dec = "human" || dec = "human-lgtm-from-llm-session" then ()
+  else
+    Db.verdict_err "E_HUMAN_REQUIRED"
+      (`Assoc [
+        ("action", Db.json_str action);
+        ("decider", Db.json_str (if dec = "" then "agent" else dec));
+      ])
+      "Setting ticket auto-land requires BP3_DECIDER=human or BP3_DECIDER=human-lgtm-from-llm-session (after explicit owner LGTM)."
+      1
+
 let parse_add_flags args =
-  let rec loop to_r from_r kind title body = function
+  let rec loop to_r from_r kind title body auto_land = function
     | [] ->
         let to_repo = match to_r with Some v -> v | None -> Db.usage "--to is required" in
         let title_v = match title with Some v -> v | None -> Db.usage "--title is required" in
-        (to_repo, from_r, Option.value ~default:"note" kind, title_v, Option.value ~default:"" body)
+        (to_repo, from_r, Option.value ~default:"note" kind, title_v, Option.value ~default:"" body, auto_land)
     | "--to" :: v :: rest ->
         if to_r <> None then Db.usage "duplicate flag --to";
-        loop (Some v) from_r kind title body rest
+        loop (Some v) from_r kind title body auto_land rest
     | [ "--to" ] -> Db.usage "--to needs a value"
     | "--from" :: v :: rest ->
         if from_r <> None then Db.usage "duplicate flag --from";
-        loop to_r (Some v) kind title body rest
+        loop to_r (Some v) kind title body auto_land rest
     | [ "--from" ] -> Db.usage "--from needs a value"
     | "--kind" :: v :: rest ->
         if kind <> None then Db.usage "duplicate flag --kind";
-        loop to_r from_r (Some v) title body rest
+        loop to_r from_r (Some v) title body auto_land rest
     | [ "--kind" ] -> Db.usage "--kind needs a value"
     | "--title" :: v :: rest ->
         if title <> None then Db.usage "duplicate flag --title";
-        loop to_r from_r kind (Some v) body rest
+        loop to_r from_r kind (Some v) body auto_land rest
     | [ "--title" ] -> Db.usage "--title needs a value"
     | "--body" :: v :: rest ->
         if body <> None then Db.usage "duplicate flag --body";
-        loop to_r from_r kind title (Some v) rest
+        loop to_r from_r kind title (Some v) auto_land rest
     | [ "--body" ] -> Db.usage "--body needs a value"
+    | "--auto-land" :: rest ->
+        if auto_land then Db.usage "duplicate flag --auto-land";
+        loop to_r from_r kind title body true rest
     | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
         Db.usage ("unknown flag: " ^ f)
     | stray :: _ -> Db.usage ("stray positional: " ^ stray)
   in
-  loop None None None None None args
+  loop None None None None None false args
+
+let parse_auto_land_args args =
+  let rec loop id_opt mode_opt = function
+    | [] ->
+        let id = match id_opt with Some id -> id | None -> Db.usage "ticket auto-land needs <id>" in
+        let enabled =
+          match mode_opt with
+          | Some b -> b
+          | None -> Db.usage "ticket auto-land requires --on or --off" in
+        (id, enabled)
+    | "--on" :: rest ->
+        (match mode_opt with
+         | Some true -> Db.usage "duplicate flag --on"
+         | Some false -> Db.usage "cannot combine --on and --off"
+         | None -> loop id_opt (Some true) rest)
+    | "--off" :: rest ->
+        (match mode_opt with
+         | Some false -> Db.usage "duplicate flag --off"
+         | Some true -> Db.usage "cannot combine --on and --off"
+         | None -> loop id_opt (Some false) rest)
+    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+        Db.usage ("unknown flag: " ^ f)
+    | raw :: rest ->
+        if id_opt <> None then Db.usage ("stray positional: " ^ raw);
+        loop (Some (parse_id raw)) mode_opt rest
+  in
+  loop None None args
 
 let parse_list_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
   let rec loop to_r from_r status fmt_opt args =
@@ -181,12 +227,13 @@ let format_list_table tickets =
           t.from_repo;
           t.kind;
           t.status;
+          (if t.auto_land then "yes" else "-");
           Option.value ~default:"-" t.claimed_by;
           t.title;
         ])
       tickets
   in
-  Db.format_table [ "id"; "to"; "from"; "kind"; "status"; "claimed_by"; "title" ] rows
+  Db.format_table [ "id"; "to"; "from"; "kind"; "status"; "auto"; "claimed_by"; "title" ] rows
 
 let format_read_table (t : Ticket_store.ticket) =
   let dash = Option.value ~default:"-" in
@@ -198,6 +245,7 @@ let format_read_table (t : Ticket_store.ticket) =
         [ "from"; t.from_repo ];
         [ "kind"; t.kind ];
         [ "status"; t.status ];
+        [ "auto_land"; if t.auto_land then "true" else "false" ];
         [ "claimed_by"; dash t.claimed_by ];
         [ "claimed_at"; dash t.claimed_at ];
         [ "resolved_at"; dash t.resolved_at ];
@@ -215,17 +263,24 @@ let print_ticket_json t =
 let run_inner ?db_path = function
   | [] ->
       Db.usage
-        "ticket needs a subcommand: add, list, read, claim, unclaim, done, dismiss (see bp3 ticket -h)"
+        "ticket needs a subcommand: add, auto-land, list, read, claim, unclaim, done, dismiss (see bp3 ticket -h)"
   | h :: _ when is_help h ->
       print_string help_text;
       0
-  | ("add" | "list" | "read" | "claim" | "unclaim" | "done" | "dismiss") :: rest
+  | ("add" | "auto-land" | "list" | "read" | "claim" | "unclaim" | "done" | "dismiss") :: rest
     when List.exists is_help rest ->
       print_string help_text;
       0
   | "add" :: rest ->
-      let to_repo, from_repo, kind, title, body = parse_add_flags rest in
-      let t = Ticket_store.add ?db_path ~to_repo ?from_repo ~kind ~title ~body () in
+      let to_repo, from_repo, kind, title, body, auto_land = parse_add_flags rest in
+      if auto_land then require_owner_decider ~action:"ticket_add_auto_land";
+      let t = Ticket_store.add ?db_path ~to_repo ?from_repo ~kind ~title ~body ~auto_land () in
+      print_ticket_json t;
+      0
+  | "auto-land" :: rest ->
+      let id, enabled = parse_auto_land_args rest in
+      require_owner_decider ~action:"ticket_auto_land";
+      let t = Ticket_store.set_auto_land ?db_path ~id ~enabled () in
       print_ticket_json t;
       0
   | "list" :: rest ->
@@ -272,7 +327,7 @@ let run_inner ?db_path = function
   | sub :: _ ->
       Db.usage
         ("unknown ticket subcommand: " ^ sub
-       ^ " (expected: add, list, read, claim, unclaim, done, dismiss)")
+       ^ " (expected: add, auto-land, list, read, claim, unclaim, done, dismiss)")
 
 let run ?db_path args =
   try run_inner ?db_path args

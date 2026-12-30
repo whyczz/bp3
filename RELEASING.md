@@ -43,7 +43,7 @@ Never treat agreeing `<bin> health` and `<bin> schema` probes alone as release p
 
 ## Cutting a release
 
-All real releases require `BP3_DECIDER=human`; `--dry-run` is read-only and works without it.
+All real releases require `BP3_DECIDER=human`, verified chat-LGTM ack flags, or `--auto` on an eligible opted-in alpha/beta work item; `--dry-run` is read-only and works without it (surfacing `auto_land: {eligible, reasons}`).
 
 ### 1. Promote and release a finished quest (`goal_fin`)
 
@@ -60,8 +60,15 @@ BP3_DECIDER=human bp3 release <quest> [--bump major|minor|patch|none] [--ff-only
 ### 2. Cut a bugfix release from a commit hash (no quest required)
 
 ```sh
-# Defaults to --bump patch; supports --bump minor|major as well:
-BP3_DECIDER=human bp3 release --commit <sha> [--bump patch|minor|major] [--ff-only] [--no-gh]
+# Defaults to --bump patch; supports --bump minor|major as well (pass --ticket <id> to close post-CAS):
+BP3_DECIDER=human bp3 release --commit <sha> [--ticket <id>] [--bump patch|minor|major] [--ff-only] [--no-gh]
+
+# Up-front auto-land (#174): eligible alpha/beta opted-in quests (master:quest.json auto_land=true)
+# or owner-opted tickets (bp3 ticket add --auto-land / bp3 ticket auto-land <id> --on) ship without
+# post-build manual confirmation after fresh trusted execution.gate proof (approver="policy:auto_land",
+# kill-switchable via backpack.json#release.auto_land: false, hard-forbidden in prod):
+bp3 release <quest> --auto [--no-gh] [--no-deploy]
+bp3 release --commit <sha> --ticket <id> --auto [--no-gh] [--no-deploy]
 ```
 
 ### 3. Parallel quests and Tiered CAS (`merge-tree`)

@@ -42,9 +42,19 @@ for i in $(seq 1 10); do
 done
 [ "$ok_c" -eq 1 ] && [ "$already_c" -eq 9 ] && [ "$db_err" -eq 0 ] || fail "race counts ok=$ok_c already=$already_c db=$db_err"
 
-# 3. Cross-process read + real DB untouched + zero hidden refs
-"$repo/bin/bp3" ticket "done" 1 --reason fixed | jq -e '.ok and .ticket.status == "done"' >/dev/null || fail "done"
-"$repo/bin/bp3" ticket read 1 | jq -e '.ticket.resolution_reason == "fixed"' >/dev/null || fail "read"
+# 3. Cross-process read + auto-land owner gate + real DB untouched + zero hidden refs
+"$repo/bin/bp3" ticket "done" 1 --reason fixed | jq -e '.ok and .ticket.status == "done" and .ticket.auto_land == false' >/dev/null || fail "done"
+"$repo/bin/bp3" ticket read 1 | jq -e '.ticket.resolution_reason == "fixed" and .ticket.auto_land == false' >/dev/null || fail "read"
+rc=0; out=$("$repo/bin/bp3" ticket add --to fake-bp3 --from fake-predictor --kind bug --title "al" --auto-land 2>&1) || rc=$?
+if [ "$rc" -ne 1 ] || ! jq -e '.error.code == "E_HUMAN_REQUIRED"' <<<"$out" >/dev/null; then
+  fail "agent --auto-land should refuse: $out"
+fi
+BP3_DECIDER=human "$repo/bin/bp3" ticket add --to fake-bp3 --from fake-predictor --kind bug --title "al" --auto-land | jq -e '.ok and .ticket.auto_land == true' >/dev/null || fail "human --auto-land"
+BP3_DECIDER=human-lgtm-from-llm-session "$repo/bin/bp3" ticket auto-land 2 --off | jq -e '.ok and .ticket.auto_land == false' >/dev/null || fail "chat-lgtm --off"
+rc=0; out=$(BP3_DECIDER=human "$repo/bin/bp3" ticket auto-land 1 --on 2>&1) || rc=$?
+if [ "$rc" -ne 1 ] || ! jq -e '.error.code == "E_ILLEGAL_EDGE"' <<<"$out" >/dev/null; then
+  fail "done ticket auto-land should refuse E_ILLEGAL_EDGE: $out"
+fi
 [ -z "$(git -C "$fake_bp3" for-each-ref --format='%(refname)' 'refs/heads/bp3/')" ] || fail "hidden refs"
 real_after="absent"
 [ -e "$real_db" ] && real_after=$(stat -f '%m:%z' "$real_db" 2>/dev/null || stat -c '%Y:%s' "$real_db")

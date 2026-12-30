@@ -491,7 +491,11 @@ let case_fresh_checkout_and_doc_contracts _ =
     "./bin/bp3 log";
     "src/log/";
     "release_acks";
-    "schema v6";
+    "schema v7";
+    "--dry-run | --auto";
+    "--ticket <id>";
+    "policy:auto_land";
+    "auto-land";
     "./bin/bp3 q approve [<quest> [<node>]]";
     "--ack-session <id> --ack-step <n> --preview-digest <hex>";
     "Standardized CLI output (#123)";
@@ -506,6 +510,7 @@ let case_fresh_checkout_and_doc_contracts _ =
   let releasing = read_file (rpath "RELEASING.md") in
   List.iter (assert_has ~label:"RELEASING.md" releasing) [
     "merge-tree"; "--ff-only"; "W_PRE_PROD_MAJOR_CLAMPED"; "backpack.json";
+    "--auto"; "--ticket <id>"; "policy:auto_land";
   ];
   assert_lacks ~label:"RELEASING.md" releasing "backpack.toml";
   let map_doc = read_file (rpath "docs/designs/map-spec-v1.md") in

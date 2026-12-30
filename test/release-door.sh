@@ -1175,4 +1175,198 @@ printf '%s\n' "$prod_notes" | grep -qF "## Breaking changes" || fail "prod major
 if printf '%s\n' "$prod_notes" | grep -qF "clamped to minor"; then fail "prod major notes must not mention clamp: $prod_notes"; fi
 awk '/^## Breaking changes$/{b=NR} /^## What changed$/{w=NR} END{exit !(b>0 && w>0 && b<w)}' <<< "$prod_notes" || fail "prod Breaking changes must precede What changed: $prod_notes"; ok
 
+# --- 17. Up-front auto-land release (#174): commit+ticket --auto, quest --auto, fail-closed guards, manual --ticket ---
+r14="$work/auto-land-fx"
+make_host_repo "$r14"
+printf '{"version":1,"repo":"al-fx","lifecycle":"alpha","execution":{"gate":"test -f work-ok.txt"}}\n' > "$r14/backpack.json"
+printf '{"version":1,"repo":"al-fx","summary":"fx","chapters":{"terms":[],"rules":{"languages":["bash"],"libraries":[],"cli_surfaces":[],"signoffs":[{"date":"2026-12-29","owner_words":"ok"}]},"grading":{"gate":"test -f work-ok.txt","severity_policy":"block_critical_major","rules":[]},"craft":{"rules":[]},"claims":[]}}\n' > "$r14/context.json"
+printf 'ok\n' > "$r14/work-ok.txt"
+printf '0.0.1\n' > "$r14/VERSION"
+git -C "$r14" add backpack.json context.json work-ok.txt VERSION && git -C "$r14" commit -qm "chore: init alpha auto-land fixture"
+git -C "$r14" tag -a v0.0.1 -m "v0.0.1"
+run_bp3 "$r14" repo add "$r14" --name al-fx >/dev/null
+
+# 17a. --commit <sha> --ticket <id> --auto runs trusted target execution.gate fresh even on fast-forward (ignoring BP3_RELEASE_VERIFY_CMD)
+t1_id=$(BP3_DECIDER=human run_bp3 "$r14" ticket add --to al-fx --from al-fx --kind bug --auto-land --title "Fix parser" | jq -r '.ticket.id')
+[ "$t1_id" -ge 1 ] || fail "ticket 1 id: $t1_id"
+git -C "$r14" checkout -qb fix/t1
+printf 'fix 1\n' > "$r14/fix1.txt"
+git -C "$r14" add fix1.txt && git -C "$r14" commit -qm "fix: handle parser edge"
+fix1_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+before_m=$(git -C "$r14" rev-parse master)
+
+# Dry-run surfaces auto_land.eligible=true and ticket_id
+out_dr=$(run_bp3 "$r14" release --commit "$fix1_sha" --ticket "$t1_id" --dry-run --no-gh --no-deploy) || fail "commit ticket dry-run failed: $out_dr"
+echo "$out_dr" | jq -e --argjson tid "$t1_id" '.ok == true and .dry_run == true and .ticket_id == $tid and .auto_land.eligible == true and (.auto_land.reasons | length == 0) and (.closed_tickets == [$tid])' >/dev/null || fail "commit ticket dry-run json: $out_dr"; ok
+
+# Real --auto WITHOUT BP3_DECIDER=human and WITH poisoned BP3_RELEASE_VERIFY_CMD="false" must succeed using trusted execution.gate
+out_ca=$(BP3_RELEASE_VERIFY_CMD="false" run_bp3 "$r14" release --commit "$fix1_sha" --ticket "$t1_id" --auto --no-gh --no-deploy) || fail "commit --auto failed: $out_ca"
+echo "$out_ca" | jq -e --argjson tid "$t1_id" --arg pol "$before_m" '.ok == true and .approver == "policy:auto_land" and .verified_merged == "auto_gate" and .auto_land.policy_commit == $pol and .auto_land.ticket_id == $tid and .ticket_id == $tid and (.closed_tickets == [$tid]) and .tag == "v0.0.2"' >/dev/null || fail "commit --auto json: $out_ca"
+tag_body=$(git -C "$r14" for-each-ref --format='%(contents)' refs/tags/v0.0.2)
+printf '%s\n' "$tag_body" | grep -qF "Approver: policy:auto_land" || fail "v0.0.2 missing Approver trailer: $tag_body"
+printf '%s\n' "$tag_body" | grep -qF "Ticket: #$t1_id" || fail "v0.0.2 missing Ticket trailer: $tag_body"
+run_bp3 "$r14" ticket read "$t1_id" | jq -e '.ticket.status == "done"' >/dev/null || fail "ticket #$t1_id not closed"; ok
+
+# 17b. Unopted ticket fails closed with E_AUTO_LAND_INELIGIBLE and 0 mutations
+t2_id=$(run_bp3 "$r14" ticket add --to al-fx --from al-fx --kind bug --title "Unopted fix" | jq -r '.ticket.id')
+git -C "$r14" checkout -qb fix/t2
+printf 'fix 2\n' > "$r14/fix2.txt"
+git -C "$r14" add fix2.txt && git -C "$r14" commit -qm "fix: unopted"
+fix2_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+before_m=$(git -C "$r14" rev-parse master)
+if out_unopt=$(run_bp3 "$r14" release --commit "$fix2_sha" --ticket "$t2_id" --auto --no-gh --no-deploy 2>&1); then fail "unopted ticket auto-landed"; fi
+echo "$out_unopt" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("work_item_not_opted_in") != null)' >/dev/null || fail "unopted error: $out_unopt"
+[ "$(git -C "$r14" rev-parse master)" = "$before_m" ] || fail "unopted moved master"
+run_bp3 "$r14" ticket read "$t2_id" | jq -e '.ticket.status == "open"' >/dev/null || fail "unopted closed ticket"; ok
+
+# 17c. Manual --commit --ticket <id> (with BP3_DECIDER=human) closes the ticket and records approver=human
+out_man=$(BP3_DECIDER=human run_bp3 "$r14" release --commit "$fix2_sha" --ticket "$t2_id" --no-gh --no-deploy) || fail "manual commit --ticket failed: $out_man"
+echo "$out_man" | jq -e --argjson tid "$t2_id" '.ok == true and .approver == "human" and .ticket_id == $tid and (.closed_tickets == [$tid]) and .tag == "v0.0.3"' >/dev/null || fail "manual commit --ticket json: $out_man"
+run_bp3 "$r14" ticket read "$t2_id" | jq -e '.ticket.status == "done"' >/dev/null || fail "manual commit --ticket did not close ticket"; ok
+
+# 17d. <quest> --auto ships a cold-graded quest whose master:quest.json has auto_land=true
+mkdir -p "$r14/docs/quests/q-al-ok"
+cat > "$r14/docs/quests/q-al-ok/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-al-ok", "status": "proposed", "date": "2026-12-29",
+  "title": "Auto-landable quest", "tldr": "Low-blast-radius alpha quest.",
+  "bump": "minor", "auto_land": true,
+  "chapters": {"nodes": [{"id": "n1", "title": "work", "tldr": "Do safe work.", "kind": "direct", "intent": "do work", "output": "qwork.txt",
+    "acceptance": {"objective": "done", "prove_by": ["true"], "done_when": "green"}}]}
+}
+EOF
+git -C "$r14" add docs/quests/q-al-ok/ && git -C "$r14" commit -qm "docs: frame q-al-ok"
+run_bp3 "$r14" q c q-al-ok --file docs/quests/q-al-ok/quest.json >/dev/null
+git -C "$r14" checkout -qb quest/q-al-ok
+printf 'quest work\n' > "$r14/qwork.txt"
+git -C "$r14" add qwork.txt && git -C "$r14" commit -qm "feat: q-al-ok work"
+q_ok_sha=$(git -C "$r14" rev-parse HEAD)
+run_bp3 "$r14" q q-al-ok n n1 e handoff --commit "$q_ok_sha" --reason "done" >/dev/null
+git -C "$r14" checkout -q master
+out_qa=$(run_bp3 "$r14" release q-al-ok --auto --no-gh --no-deploy) || fail "quest --auto failed: $out_qa"
+echo "$out_qa" | jq -e '.ok == true and .approver == "policy:auto_land" and .tag == "v0.1.0" and .verified_merged == "auto_gate"' >/dev/null || fail "quest --auto json: $out_qa"
+tag_qbody=$(git -C "$r14" for-each-ref --format='%(contents)' refs/tags/v0.1.0)
+printf '%s\n' "$tag_qbody" | grep -qF "Approver: policy:auto_land" || fail "v0.1.0 missing Approver trailer: $tag_qbody"; ok
+
+# 17e. Candidate-only flip of quest.json#auto_land=true fails closed
+mkdir -p "$r14/docs/quests/q-al-spoof"
+cat > "$r14/docs/quests/q-al-spoof/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-al-spoof", "status": "proposed", "date": "2026-12-29",
+  "title": "Unopted quest", "tldr": "Quest with auto_land=false on master.",
+  "bump": "minor", "auto_land": false,
+  "chapters": {"nodes": [{"id": "n1", "title": "spoof", "tldr": "Try spoofing auto_land.", "kind": "direct", "intent": "spoof", "output": "spoof.txt",
+    "acceptance": {"objective": "done", "prove_by": ["true"], "done_when": "green"}}]}
+}
+EOF
+git -C "$r14" add docs/quests/q-al-spoof/ && git -C "$r14" commit -qm "docs: frame q-al-spoof"
+run_bp3 "$r14" q c q-al-spoof --file docs/quests/q-al-spoof/quest.json >/dev/null
+git -C "$r14" checkout -qb quest/q-al-spoof
+sed 's/"auto_land": false/"auto_land": true/' "$r14/docs/quests/q-al-spoof/quest.json" > "$r14/docs/quests/q-al-spoof/quest.json.tmp"
+mv "$r14/docs/quests/q-al-spoof/quest.json.tmp" "$r14/docs/quests/q-al-spoof/quest.json"
+printf 'spoof\n' > "$r14/spoof.txt"
+git -C "$r14" add docs/quests/q-al-spoof/quest.json spoof.txt && git -C "$r14" commit -qm "feat: spoof auto_land"
+spoof_sha=$(git -C "$r14" rev-parse HEAD)
+run_bp3 "$r14" q q-al-spoof n n1 e handoff --commit "$spoof_sha" --allow-protected --reason "spoof" >/dev/null
+git -C "$r14" checkout -q master
+before_m=$(git -C "$r14" rev-parse master)
+if out_sp=$(run_bp3 "$r14" release q-al-spoof --auto --no-gh --no-deploy 2>&1); then fail "spoofed quest auto-landed"; fi
+echo "$out_sp" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("work_item_not_opted_in") != null) and (.error.facts.reasons | index("quest_header_modified") != null)' >/dev/null || fail "spoof error: $out_sp"
+[ "$(git -C "$r14" rev-parse master)" = "$before_m" ] || fail "spoof moved master"; ok
+
+# 17f. Protected paths (backpack.json, Makefile), context.json#chapters.rules, and failing gate fail closed
+t3_id=$(BP3_DECIDER=human run_bp3 "$r14" ticket add --to al-fx --from al-fx --kind bug --auto-land --title "Policy edit test" | jq -r '.ticket.id')
+git -C "$r14" checkout -qb fix/protected
+printf 'all:\n\ttrue\n' > "$r14/Makefile"
+git -C "$r14" add Makefile && git -C "$r14" commit -qm "chore: edit Makefile"
+mk_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+if out_mk=$(run_bp3 "$r14" release --commit "$mk_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "Makefile edit auto-landed"; fi
+echo "$out_mk" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("protected_path:Makefile") != null)' >/dev/null || fail "Makefile error: $out_mk"; ok
+
+git -C "$r14" checkout -qb fix/bp-edit
+printf '{"version":1,"repo":"al-fx","lifecycle":"alpha","execution":{"gate":"true"}}\n' > "$r14/backpack.json"
+git -C "$r14" add backpack.json && git -C "$r14" commit -qm "chore: weaken gate in backpack"
+bp_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+if out_bp=$(run_bp3 "$r14" release --commit "$bp_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "backpack edit auto-landed"; fi
+echo "$out_bp" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("protected_path:backpack.json") != null)' >/dev/null || fail "backpack error: $out_bp"; ok
+
+# Renaming protected files (git mv backpack.json -> .bak) must NOT bypass protected-path guard (--no-renames)
+git -C "$r14" checkout -qb fix/rename-bp
+git -C "$r14" mv backpack.json backpack.json.bak
+git -C "$r14" commit -qm "chore: rename backpack.json"
+mv_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+before_m=$(git -C "$r14" rev-parse master)
+if out_mv=$(run_bp3 "$r14" release --commit "$mv_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "renamed backpack auto-landed"; fi
+echo "$out_mv" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("protected_path:backpack.json") != null)' >/dev/null || fail "rename guard error: $out_mv"
+[ "$(git -C "$r14" rev-parse master)" = "$before_m" ] || fail "rename guard moved master"
+run_bp3 "$r14" ticket read "$t3_id" | jq -e '.ticket.status == "open"' >/dev/null || fail "rename guard closed ticket"; ok
+
+# Declared bump: major on alpha quest (soft-clamped to minor) must still fail closed with major_bump_forbidden
+mkdir -p "$r14/docs/quests/q-al-major"
+cat > "$r14/docs/quests/q-al-major/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-al-major", "status": "proposed", "date": "2026-12-29",
+  "title": "Major alpha quest", "tldr": "Declared major must never auto-land.",
+  "bump": "major", "auto_land": true,
+  "chapters": {"nodes": [{"id": "n1", "title": "work", "tldr": "Breaking change.", "kind": "direct", "intent": "break", "output": "maj.txt",
+    "acceptance": {"objective": "done", "prove_by": ["true"], "done_when": "green"}}]}
+}
+EOF
+git -C "$r14" add docs/quests/q-al-major/ && git -C "$r14" commit -qm "docs: frame q-al-major"
+run_bp3 "$r14" q c q-al-major --file docs/quests/q-al-major/quest.json >/dev/null
+git -C "$r14" checkout -qb quest/q-al-major
+printf 'maj\n' > "$r14/maj.txt"
+git -C "$r14" add maj.txt && git -C "$r14" commit -qm "feat!: breaking"
+maj_sha=$(git -C "$r14" rev-parse HEAD)
+run_bp3 "$r14" q q-al-major n n1 e handoff --commit "$maj_sha" --reason "done" >/dev/null
+git -C "$r14" checkout -q master
+if out_mj=$(run_bp3 "$r14" release q-al-major --auto --no-gh --no-deploy 2>&1); then fail "major quest auto-landed"; fi
+echo "$out_mj" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("major_bump_forbidden") != null)' >/dev/null || fail "major quest error: $out_mj"; ok
+
+git -C "$r14" checkout -qb fix/ctx-rules
+sed 's/"languages":\["bash"\]/"languages":["bash","python"]/' "$r14/context.json" > "$r14/context.json.tmp"
+mv "$r14/context.json.tmp" "$r14/context.json"
+git -C "$r14" add context.json && git -C "$r14" commit -qm "chore: edit context rules"
+ctx_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+if out_ctx=$(run_bp3 "$r14" release --commit "$ctx_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "context rules edit auto-landed"; fi
+echo "$out_ctx" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("protected_context_chapters") != null)' >/dev/null || fail "context rules error: $out_ctx"; ok
+
+# Failing trusted execution.gate (deleting work-ok.txt) -> E_VERIFY_FAILED with 0 mutations
+git -C "$r14" checkout -qb fix/bad-gate
+git -C "$r14" rm -q work-ok.txt && git -C "$r14" commit -qm "fix: break gate"
+bad_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+before_m=$(git -C "$r14" rev-parse master)
+if out_bg=$(run_bp3 "$r14" release --commit "$bad_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "failing gate auto-landed"; fi
+echo "$out_bg" | jq -e '.error.code == "E_VERIFY_FAILED"' >/dev/null || fail "failing gate error: $out_bg"
+[ "$(git -C "$r14" rev-parse master)" = "$before_m" ] || fail "failing gate moved master"
+run_bp3 "$r14" ticket read "$t3_id" | jq -e '.ticket.status == "open"' >/dev/null || fail "failing gate closed ticket"; ok
+
+# 17g. Beta human-gated on_release deploy target & Prod lifecycle fail closed
+printf '{"version":1,"repo":"al-fx","lifecycle":"beta","execution":{"gate":"test -f work-ok.txt"},"deployment":{"targets":[{"name":"svc","kind":"local_service","trigger":"on_release","deploy_cmd":["true"],"requires_human_in_beta_prod":true}]}}\n' > "$r14/backpack.json"
+git -C "$r14" add backpack.json && git -C "$r14" commit -qm "chore: beta human-gated deploy"
+git -C "$r14" checkout -qb fix/beta-ok
+printf 'beta ok\n' > "$r14/beta-ok.txt"
+git -C "$r14" add beta-ok.txt && git -C "$r14" commit -qm "fix: beta patch"
+beta_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+if out_bd=$(run_bp3 "$r14" release --commit "$beta_sha" --ticket "$t3_id" --auto --no-gh 2>&1); then fail "beta human deploy auto-landed"; fi
+echo "$out_bd" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("beta_deploy_requires_human") != null)' >/dev/null || fail "beta deploy error: $out_bd"; ok
+
+printf '{"version":1,"repo":"al-fx","lifecycle":"prod","execution":{"gate":"test -f work-ok.txt"}}\n' > "$r14/backpack.json"
+git -C "$r14" add backpack.json && git -C "$r14" commit -qm "chore: switch to prod"
+git -C "$r14" checkout -qb fix/prod-no
+printf 'prod no\n' > "$r14/prod-no.txt"
+git -C "$r14" add prod-no.txt && git -C "$r14" commit -qm "fix: prod patch"
+prod_sha=$(git -C "$r14" rev-parse HEAD)
+git -C "$r14" checkout -q master
+if out_pr=$(run_bp3 "$r14" release --commit "$prod_sha" --ticket "$t3_id" --auto --no-gh --no-deploy 2>&1); then fail "prod commit auto-landed"; fi
+echo "$out_pr" | jq -e '.error.code == "E_AUTO_LAND_INELIGIBLE" and (.error.facts.reasons | index("lifecycle_prod_forbidden") != null)' >/dev/null || fail "prod error: $out_pr"; ok
+
 echo "release-door tests: ok ($checks checks)"

@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-29-auto-land-release",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-29",
   "title": "Up-front auto-land gating for low-blast-radius releases",
   "tldr": "Let tickets and quests opt into auto-land up front so straightforward alpha/beta work ships through bp3 release --auto after deterministic gate checks.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [174],
+  "closes_tickets": [ 174 ],
   "chapters": {
     "shape": {
       "problem": "Small, straightforward bugfixes and low-blast-radius infra quests in alpha/beta (such as Ticket #171) still require a manual dry-run preview plus explicit human LGTM or BP3_DECIDER=human before bp3 release will promote, tag, install, and close the ticket. Per-change manual rubber-stamping causes approval fatigue without improving safety on mechanically verifiable changes.",
@@ -29,20 +29,12 @@
         "mode": "full",
         "summary": "Audited bp3 release CAS/verification/auth/ticket-closure seams, SQLite schema v6 ticket storage, Backpack/Quest_spec Applicative decoders, protected-file classifiers, and bp3 log tag projection alongside industry auto-merge and Pwn-Request/Bors security literature.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/db/db.ml",
-          "src/ticket/ticket_store.ml",
-          "src/ticket/ticket_cli.ml",
-          "src/quest/backpack.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/quest/store.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/chapter.ml",
-          "src/log/log.ml",
-          "src/log/log_io.ml"
+          "backpack.json", "context.json", "src/db/db.ml",
+          "src/ticket/ticket_store.ml", "src/ticket/ticket_cli.ml",
+          "src/quest/backpack.ml", "src/quest/quest_spec.ml",
+          "src/quest/release.ml", "src/quest/release_io.ml",
+          "src/quest/store.ml", "src/quest/context_spec.ml",
+          "src/quest/chapter.ml", "src/log/log.ml", "src/log/log_io.ml"
         ],
         "sota_refs": [
           {
@@ -196,11 +188,9 @@
             "  • bump != major (patch only for --commit)         (0 refs/DB changed)",
             "  • merge-base..source_tip: 0 protected paths",
             "  • 0 high-blast nodes, 0 beta human deploy",
-            "         | (eligible)",
-            "         v",
+            "         | (eligible)", "         v",
             "  verify_merged_tree (Trusted_cmd target execution.gate, no env override)",
-            "         | (exit 0)",
-            "         v",
+            "         | (exit 0)", "         v",
             "  Atomic CAS master + tag (Approver: policy:auto_land) + publish + close ticket"
           ]
         }
@@ -374,15 +364,12 @@
               "Backpack.t with release_target : string option and release_auto_land : bool option (render/to_json roundtrip)",
               "Quest_spec.t with auto_land : bool protected by json_diff_violations"
             ],
-            "error_codes": ["E_INVALID_CONFIG", "E_INVALID_SPEC"]
+            "error_codes": [ "E_INVALID_CONFIG", "E_INVALID_SPEC" ]
           }
         },
         "acceptance": {
           "objective": "Manifest and Quest Book schemas decode, render, and diff-protect auto_land cleanly without breaking any existing callers.",
-          "prove_by": [
-            "dune test",
-            "make check"
-          ],
+          "prove_by": [ "dune test", "make check" ],
           "done_when": "Backpack.parse accepts release.auto_land bool and roundtrips within line caps; Quest_spec.parse_string parses optional auto_land (default false) and json_diff_violations flags header mutation; full make check compiles and passes."
         }
       },
@@ -406,15 +393,12 @@
               "Names.e_auto_land_ineligible = \"E_AUTO_LAND_INELIGIBLE\"",
               "Release.auto_land_mode, Release.auto_land_check, Release.auto_land_proof, Release.is_auto_land_blocked_path, Release.parse_quest_auto_land, Release.evaluate_auto_land, Release.append_approver_trailers, Release.parse_approver_trailer"
             ],
-            "error_codes": ["E_AUTO_LAND_INELIGIBLE"]
+            "error_codes": [ "E_AUTO_LAND_INELIGIBLE" ]
           }
         },
         "acceptance": {
           "objective": "Pure auto-land eligibility, path blocking, preview digest preservation, and tag trailer parsing are unit-proven with zero I/O.",
-          "prove_by": [
-            "dune test",
-            "make check"
-          ],
+          "prove_by": [ "dune test", "make check" ],
           "done_when": "test_release proves eligible alpha/beta commit & quest cases, refuses prod, kill-switch false, unopted item, map mode, major declared/effective bump (including alpha soft-clamp), non-patch commit bump, all blocked policy/build paths (backpack.json, plans/*, scripts/receipt, scripts/red-first, scripts/check-*, scripts/run-suites, scripts/install-bp3.sh, scripts/release-*, scripts/shell-files, test/suites.tsv, Makefile, .github/*, commit-mode quest.json), context protected chapter diffs, quest header diffs, high-blast-radius nodes, desk blockers, beta human deploy target, and missing gate; preview_digest is byte-identical when ps_ticket_id=None and distinct when Some; parse_approver_trailer roundtrips multi-line tag annotations."
         }
       },
@@ -438,15 +422,15 @@
               "bp3.sqlite schema v7 (tickets.auto_land INTEGER NOT NULL DEFAULT 0)",
               "Ticket JSON field auto_land (bool); compact table marker"
             ],
-            "error_codes": ["E_HUMAN_REQUIRED", "E_ILLEGAL_EDGE", "E_NOT_FOUND", "E_USAGE"]
+            "error_codes": [
+              "E_HUMAN_REQUIRED", "E_ILLEGAL_EDGE", "E_NOT_FOUND", "E_USAGE"
+            ]
           }
         },
         "acceptance": {
           "objective": "Tickets persist up-front owner-gated auto_land consent across fresh and v6-upgraded SQLite databases.",
           "prove_by": [
-            "dune test",
-            "bash test/ticket.sh",
-            "bash test/db-backup.sh",
+            "dune test", "bash test/ticket.sh", "bash test/db-backup.sh",
             "bash test/sqlite-engine-e2e.sh"
           ],
           "done_when": "Fresh and v6-migrated DBs reach schema_version 7 with existing rows defaulted to auto_land=0; bp3 ticket add --auto-land and bp3 ticket auto-land <id> --on|--off refuse E_HUMAN_REQUIRED under default agent/yolo decider, succeed under BP3_DECIDER=human and human-lgtm-from-llm-session, and refuse E_ILLEGAL_EDGE on done/dismissed tickets."
@@ -460,8 +444,7 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [
-          "node-policy-1-book-schemas",
-          "node-policy-2-auto-land-judge",
+          "node-policy-1-book-schemas", "node-policy-2-auto-land-judge",
           "node-ticket-1-sqlite-auto-land"
         ],
         "intent": "Add Auto_land to Release.release_auth and wire --auto and --ticket <id> into Release_io (and Map_release_io call sites): read backpack.json and quest.json strictly via git_show target_tip, diff merge-base(target_tip, source_tip)..source_tip, check high-blast nodes across target and source_tip, pre-check ticket and Beta on_release deploy gates, reuse verify_merged_tree with algebraic verify_mode = Skip | Drift_gate | Trusted_cmd of string (running execution.gate fresh even on fast_forward while ignoring BP3_RELEASE_VERIFY_CMD), close --ticket on both manual and --auto commit releases, emit approver=policy:auto_land + tag trailers, update completions, and cover flag-combo matrices in unit tests + real-git end-to-end smoke in test/release-door.sh.",
@@ -477,16 +460,17 @@
               "Real --auto release JSON approver: \"policy:auto_land\", auto_land: {policy_commit, ticket_id}, closed_tickets",
               "Annotated git tag body containing Approver: policy:auto_land (and Ticket: #<id>)"
             ],
-            "error_codes": ["E_USAGE", "E_AUTO_LAND_INELIGIBLE", "E_VERIFY_FAILED", "E_NOT_FOUND", "E_ILLEGAL_EDGE", "E_STALE_WORLD"]
+            "error_codes": [
+              "E_USAGE", "E_AUTO_LAND_INELIGIBLE", "E_VERIFY_FAILED",
+              "E_NOT_FOUND", "E_ILLEGAL_EDGE", "E_STALE_WORLD"
+            ]
           }
         },
         "acceptance": {
           "objective": "bp3 release --auto executes only when every trusted-target eligibility check and fresh execution.gate run passes, and fails closed with zero side effects otherwise.",
           "prove_by": [
-            "dune test",
-            "bash test/release-door.sh",
-            "bash test/completion.sh",
-            "bash test/map.sh"
+            "dune test", "bash test/release-door.sh",
+            "bash test/completion.sh", "bash test/map.sh"
           ],
           "done_when": "In-process test_release covers all illegal flag combos (E_USAGE exit 2 incl --auto + --dry-run/--map/--publish-only/--skip-verify/--bump major/--ack-* and --ticket on quest/map); test/release-door.sh proves: (1) --commit <sha> --ticket <id> --auto runs trusted target execution.gate fresh even on fast-forward (ignoring BP3_RELEASE_VERIFY_CMD), tags with Approver: policy:auto_land + Ticket: #<id>, and closes the ticket; (2) <quest> --auto ships a cold-graded quest whose master:quest.json has auto_land=true; (3) candidate-only edits to quest.json#auto_land, backpack.json, Makefile, or context.json protected chapters, prod lifecycle, major bump, beta human-gated on_release deploy, failing gate, or unopted ticket fail closed with 0 ref/ticket changes; (4) manual --commit --ticket <id> also closes the ticket; (5) completions stay synced."
         }
@@ -498,16 +482,12 @@
         "tldr": "Project approver=policy:auto_land from %x1e-framed annotated git tag trailers into bp3 log --kind release.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-release-1-auto-land-door"
-        ],
+        "depends_on": [ "node-release-1-auto-land-door" ],
         "intent": "Switch Log_io git for-each-ref tag scanning and Log.parse_for_each_ref to %x1e-delimited %(contents) so Release.parse_approver_trailer extracts Approver: trailers cleanly and projects meta.approver on Log.Release events.",
         "output": "src/log/log.ml, src/log/log_io.ml, test/unit/test_log.ml",
         "chapters": {
           "contract": {
-            "inputs": [
-              "bp3 log --kind release [--format json|table]"
-            ],
+            "inputs": [ "bp3 log --kind release [--format json|table]" ],
             "outputs": [
               "bp3 log release event meta.approver (\"policy:auto_land\" | \"human\" when tag carries Approver trailer)"
             ],
@@ -516,10 +496,7 @@
         },
         "acceptance": {
           "objective": "bp3 log --kind release surfaces policy:auto_land vs human release provenance cleanly without breaking existing tag parsing.",
-          "prove_by": [
-            "dune test",
-            "bash test/log.sh"
-          ],
+          "prove_by": [ "dune test", "bash test/log.sh" ],
           "done_when": "In-process test_log proves multi-line annotated tags with Approver: policy:auto_land project meta.approver=\"policy:auto_land\" while legacy/lightweight tags preserve existing behavior."
         }
       },
@@ -531,23 +508,24 @@
         "kind": "code",
         "lane": "micro",
         "depends_on": [
-          "node-release-1-auto-land-door",
-          "node-log-1-release-approver"
+          "node-release-1-auto-land-door", "node-log-1-release-approver"
         ],
         "intent": "Update skills and repo docs in an isolated skill-only node (zero src/ or scripts/ edits): document schema v7, bp3 ticket --auto-land / auto-land, bp3 release --auto / --ticket, default quest.json auto_land=true for low-blast-radius alpha/beta quests in skills/quest (staying <= 180 lines), /induct auto-release wiring in skills/induct-quest, sync AGENTS.md/CLAUDE.md and .agents/.claude/.pi using-bp3 mirrors, and update test/unit/test_skills.ml.",
         "output": "AGENTS.md, CLAUDE.md, RELEASING.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, skills/quest/SKILL.md, skills/induct-quest/SKILL.md, skills/warden/SKILL.md, test/unit/test_skills.ml",
         "chapters": {
           "contract": {
-            "inputs": ["bp3 skills check --frontmatter skills .pi/skills .agents/skills .claude/skills"],
-            "outputs": ["Updated AGENTS.md, CLAUDE.md, RELEASING.md, skills/* + mirrors, and test_skills.ml assertions for schema v7 and auto-land CLI/defaults"],
+            "inputs": [
+              "bp3 skills check --frontmatter skills .pi/skills .agents/skills .claude/skills"
+            ],
+            "outputs": [
+              "Updated AGENTS.md, CLAUDE.md, RELEASING.md, skills/* + mirrors, and test_skills.ml assertions for schema v7 and auto-land CLI/defaults"
+            ],
             "error_codes": []
           }
         },
         "acceptance": {
           "objective": "Skills, AGENTS.md/CLAUDE.md, mirrors, RELEASING.md, and skill tests reflect schema v7 and the auto-land workflow within line budgets.",
-          "prove_by": [
-            "make check-full"
-          ],
+          "prove_by": [ "make check-full" ],
           "done_when": "make check-full passes completely, including AGENTS/CLAUDE parity, .agents/.claude/.pi mirror checks, test_skills.ml line budgets (skills/quest/SKILL.md <= 180L), and skills check."
         }
       }
