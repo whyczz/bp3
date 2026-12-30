@@ -1,5 +1,5 @@
 (* backpack — pure OCaml parser, validator, and serializer for committed
-   per-repo backpack.json manifests (planning.passes + execution.{gate,graders}).
+   per-repo backpack.json manifests (planning.passes + execution.{gate,fast_gate,graders}).
    Uses Yojson.Safe (already in context.json#chapters.rules; zero external libs). *)
 
 type lifecycle = Alpha | Beta | Prod
@@ -198,6 +198,7 @@ type t = {
   deployment : deployment_spec option;
   planning_passes : planning_passes;
   execution_gate : string option;
+  execution_fast_gate : string option;
   execution_graders : execution_graders;
   warden_grade_wall_s : int option;
   release_target : string option;
@@ -628,16 +629,26 @@ let decode_execution_graders : execution_graders Json_decode.t =
          (decode_role_map ~lane:"mechanical_delta") in
      { eg_micro; eg_standard; eg_high_blast_radius; eg_mechanical_delta })
 
-let decode_execution : (string option * execution_graders) Json_decode.t =
+let decode_execution : (string option * string option * execution_graders) Json_decode.t =
   let open Json_decode in
-  strict_object ~scope:"execution" ~allowed:[ "gate"; "graders" ]
-    (let+ gate =
-       opt_field "gate" (function
-         | `String s ->
-             if String.trim s = "" then Error [ "execution.gate must be non-empty" ] else Ok s
-         | _ -> Error [ "execution.gate must be a string" ])
-     and+ graders = opt_field_default "graders" default_execution_graders decode_execution_graders in
-     (gate, graders))
+  let base =
+    strict_object ~scope:"execution" ~allowed:[ "gate"; "fast_gate"; "graders" ]
+      (let+ gate =
+         opt_field "gate" (function
+           | `String s ->
+               if String.trim s = "" then Error [ "execution.gate must be non-empty" ] else Ok s
+           | _ -> Error [ "execution.gate must be a string" ])
+       and+ fast_gate =
+         opt_field "fast_gate" (function
+           | `String s ->
+               if String.trim s = "" then Error [ "execution.fast_gate must be non-empty" ] else Ok s
+           | _ -> Error [ "execution.fast_gate must be a string" ])
+       and+ graders = opt_field_default "graders" default_execution_graders decode_execution_graders in
+       (gate, fast_gate, graders)) in
+  with_check
+    (fun (gate, fast_gate, _) -> fast_gate = None || gate <> None)
+    (fun _ -> "execution.fast_gate requires execution.gate")
+    base
 
 let decode_warden : int option Json_decode.t =
   let open Json_decode in
@@ -752,14 +763,14 @@ let decode_manifest : t Json_decode.t =
     and+ requires = opt_field_default "requires" [] (decode_capability_list ~field:"requires")
     and+ deployment = opt_field "deployment" decode_deployment
     and+ planning_passes = opt_field_default "planning" default_planning_passes decode_planning
-    and+ (execution_gate, execution_graders) =
-      opt_field_default "execution" (None, default_execution_graders) decode_execution
+    and+ (execution_gate, execution_fast_gate, execution_graders) =
+      opt_field_default "execution" (None, None, default_execution_graders) decode_execution
     and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
     and+ (release_target, release_auto_land) =
       opt_field_default "release" (None, None) decode_release in
     { version; repo; lifecycle; lifecycle_note; domains; tool; uses_tools;
       provides; requires; deployment;
-      planning_passes; execution_gate; execution_graders;
+      planning_passes; execution_gate; execution_fast_gate; execution_graders;
       warden_grade_wall_s; release_target; release_auto_land } in
   let effective_bin_base cfg tm =
     Filename.basename (Option.value ~default:cfg.repo tm.tm_bin) in
@@ -861,17 +872,21 @@ let render t =
               (Yojson.Safe.to_string (planning_passes_to_json t.planning_passes)))
     else None in
   let custom_graders = not (execution_graders_equal t.execution_graders default_execution_graders) in
+  let execution_fields =
+    (match t.execution_gate with
+     | Some g -> [ Printf.sprintf "\"gate\": %s" (json_str g) ]
+     | None -> [])
+    @ (match t.execution_fast_gate with
+       | Some fg -> [ Printf.sprintf "\"fast_gate\": %s" (json_str fg) ]
+       | None -> [])
+    @ (if custom_graders then
+         [ Printf.sprintf "\"graders\": %s"
+             (Yojson.Safe.to_string (execution_graders_to_json t.execution_graders)) ]
+       else []) in
   let execution_line =
-    match t.execution_gate, custom_graders with
-    | Some g, false ->
-        Some (Printf.sprintf "  \"execution\": { \"gate\": %s }" (json_str g))
-    | Some g, true ->
-        Some (Printf.sprintf "  \"execution\": { \"gate\": %s, \"graders\": %s }"
-                (json_str g) (Yojson.Safe.to_string (execution_graders_to_json t.execution_graders)))
-    | None, true ->
-        Some (Printf.sprintf "  \"execution\": { \"graders\": %s }"
-                (Yojson.Safe.to_string (execution_graders_to_json t.execution_graders)))
-    | None, false -> None in
+    match execution_fields with
+    | [] -> None
+    | fs -> Some (Printf.sprintf "  \"execution\": { %s }" (String.concat ", " fs)) in
   let tool_line =
     Option.map (fun (tm : tool_meta) ->
       let fs =
@@ -947,6 +962,7 @@ let default_config ~repo ~target ~lifecycle ?lifecycle_note ?(domains = []) ?too
     deployment;
     planning_passes = default_planning_passes;
     execution_gate = Some "make check-full";
+    execution_fast_gate = None;
     execution_graders = default_execution_graders;
     warden_grade_wall_s = None;
     release_target = Some target;
@@ -990,7 +1006,12 @@ let to_json t =
     @ (match t.deployment with None -> [] | Some dm -> [ ("deployment", deployment_spec_to_json dm) ])
     @ [
       ("planning", `Assoc [ ("passes", planning_passes_to_json t.planning_passes) ]);
-      ("execution", `Assoc [ ("gate", opt_str t.execution_gate); ("graders", execution_graders_to_json t.execution_graders) ]);
+      ("execution",
+       `Assoc [
+         ("gate", opt_str t.execution_gate);
+         ("fast_gate", opt_str t.execution_fast_gate);
+         ("graders", execution_graders_to_json t.execution_graders);
+       ]);
       ("warden", `Assoc [ ("grade_wall_s", opt_int t.warden_grade_wall_s) ]);
       ("release",
        `Assoc [

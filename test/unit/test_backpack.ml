@@ -30,6 +30,7 @@ let case_minimal_manifest _ =
   assert_equal None cfg.deployment;
   assert_equal Backpack.default_planning_passes cfg.planning_passes;
   assert_equal None cfg.execution_gate;
+  assert_equal None cfg.execution_fast_gate;
   assert_equal Backpack.default_execution_graders cfg.execution_graders;
   assert_equal None cfg.warden_grade_wall_s;
   assert_equal None cfg.release_target
@@ -597,13 +598,17 @@ let gen_cfg =
                  dt_requires_human_in_beta_prod = human } ] }) in
   let* planning_passes = gen_planning_passes in
   let* execution_gate = option gen_gate in
+  let* execution_fast_gate =
+    match execution_gate with
+    | Some _ -> option gen_gate
+    | None -> return None in
   let* execution_graders = gen_execution_graders in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
   let* release_auto_land = option bool in
   return { Backpack.version = 1; repo; lifecycle; lifecycle_note;
            domains; tool; uses_tools; provides; requires; deployment;
-           planning_passes; execution_gate; execution_graders;
+           planning_passes; execution_gate; execution_fast_gate; execution_graders;
            warden_grade_wall_s; release_target; release_auto_land }
 
 let law_render_parse_roundtrip_and_line_cap =
@@ -668,9 +673,45 @@ let case_release_auto_land_parse_render_and_refusals _ =
    | Error msg -> assert_bool ("expected boolean error: " ^ msg) (Util.contains_sub msg "release.auto_land must be a boolean")
    | Ok _ -> assert_failure "non-boolean release.auto_land should fail")
 
+let case_execution_fast_gate_parse_render_and_refusals _ =
+  let txt = {|{
+  "version": 1,
+  "repo": "bp3",
+  "lifecycle": "alpha",
+  "execution": {
+    "gate": "make check-full",
+    "fast_gate": "make check"
+  }
+}|} in
+  let cfg = expect_ok (Backpack.parse txt) in
+  assert_equal (Some "make check-full") cfg.execution_gate;
+  assert_equal (Some "make check") cfg.execution_fast_gate;
+  let j = Backpack.to_json cfg in
+  assert_equal (`String "make check") Yojson.Safe.Util.(j |> member "execution" |> member "fast_gate");
+  let rendered = Backpack.render cfg in
+  let nlines = List.length (String.split_on_char '\n' (String.trim rendered)) in
+  assert_bool ("fast_gate render <= 15 lines, got " ^ string_of_int nlines) (nlines <= 15);
+  assert_bool "fast_gate rendered on execution line" (Util.contains_sub rendered {|"fast_gate": "make check"|});
+  assert_equal cfg (expect_ok (Backpack.parse rendered));
+  (* Single-tier manifest keeps fast_gate=None and omits it from render *)
+  let single = expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"gate":"make check-full"}}|}) in
+  assert_equal None single.execution_fast_gate;
+  assert_equal `Null Yojson.Safe.Util.(Backpack.to_json single |> member "execution" |> member "fast_gate");
+  assert_bool "single-tier omits fast_gate" (not (Util.contains_sub (Backpack.render single) "fast_gate"));
+  (* Refusals: fast_gate without gate, blank, non-string, duplicate *)
+  expect_err "execution.fast_gate requires execution.gate"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"fast_gate":"make check"}}|});
+  expect_err "execution.fast_gate must be non-empty"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"gate":"make check-full","fast_gate":"   "}}|});
+  expect_err "execution.fast_gate must be a string"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"gate":"make check-full","fast_gate":42}}|});
+  expect_err "duplicate key execution.fast_gate"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"gate":"make check-full","fast_gate":"a","fast_gate":"b"}}|})
+
 let () =
   run_test_tt_main
     ("backpack" >::: [
+       "case_execution_fast_gate_parse_render_and_refusals" >:: case_execution_fast_gate_parse_render_and_refusals;
        "case_release_auto_land_parse_render_and_refusals" >:: case_release_auto_land_parse_render_and_refusals;
        "case_minimal_manifest" >:: case_minimal_manifest;
        "case_alpha_move_fast_posture_and_unchanged_beta_prod" >:: case_alpha_move_fast_posture_and_unchanged_beta_prod;

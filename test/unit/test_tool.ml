@@ -299,7 +299,7 @@ let case_version_normalization_and_check_one_parity _ =
           version = 1; repo = "fx"; lifecycle = Backpack.Alpha; lifecycle_note = None;
           domains = [ Backpack.Llm_tool ]; tool = None; uses_tools = []; provides = [];
           requires = []; deployment = None; planning_passes = Backpack.default_planning_passes;
-          execution_gate = None; execution_graders = Backpack.default_execution_graders;
+          execution_gate = None; execution_fast_gate = None; execution_graders = Backpack.default_execution_graders;
           warden_grade_wall_s = None; release_target = None; release_auto_land = None;
         } in
         { Tool_io.lt_name = "fx"; lt_root = tmp; lt_backpack = cfg; lt_bin = "fx";

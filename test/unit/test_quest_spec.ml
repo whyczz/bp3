@@ -897,9 +897,116 @@ let case_structured_prove_by_decode_and_render _ =
   assert_invalid "non-string check" (wrap {|{"checks":[123]}|}) "non-empty string";
   assert_invalid "bad type" (wrap {|"make check"|}) "object {cmds, checks} or legacy array"
 
+let case_is_tail_code_node _ =
+  let mk_spec nodes_json =
+    Result.get_ok
+      (Quest_spec.parse_string
+         (Printf.sprintf
+            {|{"version":1,"quest":"2026-12-29-tail","title":"Tail","tldr":"t","bump":"minor","chapters":{"nodes":[%s]}}|}
+            (String.concat "," nodes_json))) in
+  let mk_node ?(kind = "code") ?(node = "") id deps =
+    let node_field = if node = "" then "" else Printf.sprintf {|"node":%S,|} node in
+    let deps_json = String.concat "," (List.map (Printf.sprintf "%S") deps) in
+    Printf.sprintf
+      {|{"id":%S,%s"title":%S,"kind":%S,"depends_on":[%s],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":{"checks":["ok"]},"done_when":"d"}}|}
+      id node_field id kind deps_json in
+  (* 1. Linear: code A -> code B *)
+  let lin = mk_spec [ mk_node ~node:"a.1" "node-a-1" []; mk_node ~node:"b.1" "node-b-1" [ "node-a-1" ] ] in
+  assert_equal false (Quest_spec.is_tail_code_node lin "node-a-1");
+  assert_equal false (Quest_spec.is_tail_code_node lin "a.1");
+  assert_equal true (Quest_spec.is_tail_code_node lin "node-b-1");
+  assert_equal true (Quest_spec.is_tail_code_node lin "b.1");
+  assert_equal false (Quest_spec.is_tail_code_node lin "missing");
+  (* 2. Branching diamond + parallel tails *)
+  let diamond =
+    mk_spec [
+      mk_node "n-a" [];
+      mk_node "n-b" [ "n-a" ];
+      mk_node "n-c" [ "n-a" ];
+      mk_node "n-d" [ "n-b"; "n-c" ];
+    ] in
+  assert_equal false (Quest_spec.is_tail_code_node diamond "n-a");
+  assert_equal false (Quest_spec.is_tail_code_node diamond "n-b");
+  assert_equal false (Quest_spec.is_tail_code_node diamond "n-c");
+  assert_equal true (Quest_spec.is_tail_code_node diamond "n-d");
+  let parallel =
+    mk_spec [
+      mk_node "n-a" [];
+      mk_node "n-b" [ "n-a" ];
+      mk_node "n-c" [ "n-a" ];
+    ] in
+  assert_equal false (Quest_spec.is_tail_code_node parallel "n-a");
+  assert_equal true (Quest_spec.is_tail_code_node parallel "n-b");
+  assert_equal true (Quest_spec.is_tail_code_node parallel "n-c");
+  (* 3. Code followed only by non-code nodes remains a tail code node *)
+  let trailing_non_code =
+    mk_spec [
+      mk_node ~node:"c.1" "node-c-1" [];
+      mk_node ~node:"c.2" "node-c-2" [ "node-c-1" ];
+      mk_node ~kind:"human-actor" "node-ha-1" [ "node-c-2" ];
+      mk_node ~kind:"direct" "node-d-1" [ "node-c-2" ];
+      mk_node ~kind:"research" "node-r-1" [ "node-ha-1" ];
+    ] in
+  assert_equal false (Quest_spec.is_tail_code_node trailing_non_code "c.1");
+  assert_equal true (Quest_spec.is_tail_code_node trailing_non_code "c.2");
+  assert_equal false (Quest_spec.is_tail_code_node trailing_non_code "node-ha-1");
+  assert_equal false (Quest_spec.is_tail_code_node trailing_non_code "node-d-1");
+  assert_equal false (Quest_spec.is_tail_code_node trailing_non_code "node-r-1");
+  (* 4. Transitive code dependent across a non-code bridge makes upstream code intermediate *)
+  let bridged =
+    mk_spec [
+      mk_node "node-a" [];
+      mk_node ~kind:"human-gate" "node-gate" [ "node-a" ];
+      mk_node "node-b" [ "node-gate" ];
+    ] in
+  assert_equal false (Quest_spec.is_tail_code_node bridged "node-a");
+  assert_equal false (Quest_spec.is_tail_code_node bridged "node-gate");
+  assert_equal true (Quest_spec.is_tail_code_node bridged "node-b")
+
+let law_every_code_dag_has_tail_code_node =
+  let open QCheck2.Gen in
+  let kind_gen = oneof_list [ Store.Code; Store.Code; Store.Human_actor; Store.Human_gate; Store.Research; Store.Direct ] in
+  let mk_node id kind deps =
+    { Quest_spec.id; node = id; title = id; tldr = None; kind; lane = "standard";
+      lane_explicit = true; depends_on = deps; intent = "i"; output = "o";
+      acceptance = { objective = "o"; prove_by = { pb_cmds = []; pb_checks = ["ok"]; pb_legacy = false }; done_when = "d"; trace = [] };
+      target = None; max_iterations = None; notes = []; chapters = None } in
+  let spec_gen =
+    int_range 1 8 >>= fun n ->
+    let ids = List.init n (fun i -> Printf.sprintf "n%d" i) in
+    let node_gens = List.mapi (fun i id ->
+      let earlier = List.filteri (fun j _ -> j < i) ids in
+      let* kind = kind_gen in
+      let* ds =
+        list_size (int_range 0 (List.length earlier)) (oneof_list (if earlier = [] then [""] else earlier))
+        >|= fun xs -> List.filter (fun d -> d <> "") xs |> List.sort_uniq String.compare in
+      return (mk_node id kind ds)) ids in
+    flatten_list node_gens >|= fun ch_nodes ->
+    { Quest_spec.version = 1; quest = "q-law"; status = Some "proposed"; date = None;
+      title = "L"; tldr = "t"; goal_type = "default"; bump = "patch"; home_repo = "";
+      lifecycle = None; blast_radius = None; depends_on = []; closes_tickets = [];
+      auto_land = false; prerequisites = [];
+      chapters = { ch_nodes; ch_shape = None; ch_scope = None; ch_contract = None;
+                   ch_design = None; ch_decisions = []; ch_red_chair = None } } in
+  QCheck2.Test.make ~count:200 ~name:"law_every_code_dag_has_tail_code_node" spec_gen
+    (fun spec ->
+       let ns = Quest_spec.nodes spec in
+       let code_ns = List.filter (fun (n : Quest_spec.node_spec) -> n.kind = Store.Code) ns in
+       let non_code_false =
+         List.for_all (fun (n : Quest_spec.node_spec) ->
+           n.kind = Store.Code || not (Quest_spec.is_tail_code_node spec n.id)) ns in
+       let direct_dep_not_tail =
+         List.for_all (fun (n : Quest_spec.node_spec) ->
+           if n.kind <> Store.Code then true
+           else List.for_all (fun d -> not (Quest_spec.is_tail_code_node spec d)) n.depends_on) ns in
+       let some_tail_if_any_code =
+         code_ns = [] || List.exists (fun (n : Quest_spec.node_spec) -> Quest_spec.is_tail_code_node spec n.id) code_ns in
+       non_code_false && direct_dep_not_tail && some_tail_if_any_code)
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_is_tail_code_node" >:: case_is_tail_code_node;
        "case_structured_prove_by_decode_and_render" >:: case_structured_prove_by_decode_and_render;
        "case_review" >:: case_review;
        "case_resolve_blueprint" >:: case_resolve_blueprint;
@@ -920,4 +1027,5 @@ let () =
        "case_preflight_research_red_ink_dims_and_node_tldr" >:: case_preflight_research_red_ink_dims_and_node_tldr;
        QCheck_ounit.to_ounit2_test law_topo_sort_places_every_dep_before_dependent;
        QCheck_ounit.to_ounit2_test law_rewrite_status_preserves_extra_keys;
+       QCheck_ounit.to_ounit2_test law_every_code_dag_has_tail_code_node;
      ])
