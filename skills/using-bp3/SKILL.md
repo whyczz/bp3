@@ -356,6 +356,11 @@ General coding in this repo does not need this skill.
     - Explicit `--format json|table|list` (accepting both `--format <v>` and `--format=<v>`, fail-fast `E_USAGE` exit `2` on invalid, missing, or duplicate flags before side effects) overrides auto in either direction; `--format list` (one stable ID per line, empty stdout on empty results) is allowed strictly on collection-listing doors (`q r`, `q icebox r`, `harness desk list`, `pass list`, `repo list`, `ticket list`, `map list`/`ls`, `tool list`, `registry list|find`) and refused `E_USAGE` on scalar/single-record/mutating doors.
     - Machine-only and mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`, `llm-tool` `health`/`schema`) stay unconditionally single-JSON by default even on interactive TTYs.
     - Script & agent migration: pass explicit `--format json` on read/list/status commands when running inside an agent PTY (for example `bp3 harness desk list --format json` or `bp3 q r --format json`). External cross-repo handoff (#129): mirror this TTY-table/piped-JSON/`NO_COLOR` convention and the three-point release-version provenance checklist into `bp3-yap-skills/skills/expert-cli/SKILL.md`.
+19. Codemode-friendly CLI (`bp3 -C <dir>`) & Pi codemode bridge (`tools.bp3.*`):
+    - `./bin/bp3 -C <dir> <cmd>` (or `-C=<dir>`, repeatable left-to-right like `git -C`) runs any subcommand in `<dir>` and overrides ambient `BP3_ROOT`, eliminating shell `cd` desk wrappers (`hooks.ml` and bash/zsh completions skip/forward `-C` automatically).
+    - Inside Pi codemode scripts, prefer `tools.bp3.run({ args, cwd?, timeout_s? })` over `tools.bash` + `JSON.parse`: returns structured `{ ok, exit_code, data, stdout, stderr }` (`PI_SESSION_ID` injected, `BP3_ROOT` cleared on explicit `cwd`, shared FSM/hook/deferred-compact parity, and `Pi_tx` `data`-wrapper attribution).
+    - Prefer `tools.bp3.read_json({ path, cwd? })` to read JSON books (`quest.json`, `map.json`, `context.json`, up to 2 MiB) directly into JS objects without chunk-read loops or hoarding snapshots in `store()`.
+    - The Pi extension automatically prunes `codemode-store` on the active branch when serialized size exceeds `700K` chars (evicting oldest `>=8K` blobs down to `<=500K` while sparing small helpers).
 
 ## Rules
 

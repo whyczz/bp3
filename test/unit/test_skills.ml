@@ -961,7 +961,7 @@ let case_bp3_cli_skills_lifecycle_in_process _ =
       assert_equal ~printer:string_of_int 0 r_pi.exit_code;
       List.iter (fun f ->
           assert_bool ("pi ext " ^ f) (Sys.file_exists (Filename.concat pi_home (".pi/agent/extensions/bp3/" ^ f))))
-        [ "package.json"; "index.ts"; "fsm.ts"; "statusline.ts"; "ask.ts"; "hooks.ts"; "subagent.ts"; "tiers.ts"; "goal.ts"; "review.ts" ];
+        [ "package.json"; "index.ts"; "fsm.ts"; "statusline.ts"; "ask.ts"; "hooks.ts"; "subagent.ts"; "tiers.ts"; "goal.ts"; "review.ts"; "codemode.ts" ];
       let r_cl = Bp3_cli.run_captured ~cwd:repo
           ~env:[ ("BP3_DB", db); ("BP3_GLOBAL_HOME", cl_home); ("BP3_SELF_ROOT", repo); ("BP3_COMPLETIONS_DIR", comp) ]
           [ "skills"; "install"; "--global"; "--harness=claude" ] in

@@ -607,10 +607,58 @@ let case_cli_hooks_full_stdin_and_session_matrix _ =
     ignore (hook ~cwd:mo_real ~env:glob_env (Printf.sprintf {|{"hookEventName":"PostToolUse","conversationId":"mo-1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/maps/only-map/map.red-ink.json"}}}|} mo_real mo_real));
     assert_equal "only-map" (Yojson.Safe.from_file (Filename.concat mo_real ".git/bp3/session-to-statusline/mo-1.json") |> member "map" |> to_string))
 
+let case_hooks_leading_cwd_flag_matrix _ =
+  (* extract_bp3_action parses -C <dir>, -C=<dir>, and sequential -C identically *)
+  let check_action cmd expected =
+    match Hooks.extract_session_action ~command:cmd ~file_path:"" with
+    | Some (Hooks.Session_bind b) ->
+        assert_equal ~msg:cmd (Some expected) b.quest
+    | _ -> assert_failure ("expected Session_bind for: " ^ cmd)
+  in
+  check_action "bp3 -C /tmp/desk q r my-quest" "my-quest";
+  check_action "bp3 -C=/tmp/desk q my-quest n node-1 e handoff" "my-quest";
+  check_action "./bin/bp3 -C /tmp -C desk q c my-quest" "my-quest";
+  let check_map_action cmd expected =
+    match Hooks.extract_session_action ~command:cmd ~file_path:"" with
+    | Some (Hooks.Session_bind b) ->
+        assert_equal ~msg:cmd "map" b.target_kind;
+        assert_equal ~msg:cmd (Some expected) b.map
+    | _ -> assert_failure ("expected map Session_bind for: " ^ cmd)
+  in
+  check_map_action "bp3 -C=/tmp/desk map r my-map" "my-map";
+  check_map_action "bp3 -C /tmp/desk map wave my-map" "my-map";
+  (* extract_quest_phase parses -C prefixes across q, red-ink, warden, release *)
+  assert_equal (Some ("my-quest", "induct"))
+    (Hooks.extract_quest_phase ~command:"bp3 -C /tmp/desk q r my-quest" ~file_path:"");
+  assert_equal (Some ("my-quest", "red-ink"))
+    (Hooks.extract_quest_phase ~command:"bp3 -C=/tmp/desk red-ink tick my-quest" ~file_path:"");
+  assert_equal (Some ("my-quest", "fin"))
+    (Hooks.extract_quest_phase ~command:"bp3 -C /a -C b warden my-quest --format json" ~file_path:"");
+  (* Reentrant bp3 -C <dir> q hooks is detected as reentrant no-write *)
+  let base = Filename.temp_file "bp3-hooks-cwd-" "" in
+  Sys.remove base;
+  Unix.mkdir base 0o700;
+  Fun.protect ~finally:(fun () -> rm_rf_h base) (fun () ->
+    let repo = Filename.concat base "repo" in
+    mkdir_p_h (Filename.concat repo ".git/refs/heads");
+    write_file_h (Filename.concat repo ".git/HEAD") "ref: refs/heads/master\n";
+    write_file_h (Filename.concat repo "backpack.json")
+      {|{"version":1,"repo":"t","lifecycle":"alpha","release":{"target":"master"}}|};
+    let repo_real = Unix.realpath repo in
+    let env = [ ("BP3_DB", Filename.concat base "bp3.sqlite") ] in
+    let payload = Printf.sprintf
+      {|{"harness":"pi","event":"tool_execution_end","session_id":"s-reent","cwd":"%s","tool_name":"bash","tool_input":{"command":"bp3 -C %s q hooks"}}|}
+      repo_real repo_real in
+    let r = Bp3_cli.run_captured ~cwd:repo_real ~env ~stdin:payload [ "q"; "hooks" ] in
+    assert_equal 0 r.exit_code;
+    assert_equal "reentrant"
+      (Yojson.Safe.from_string r.stdout |> Yojson.Safe.Util.member "reason" |> Yojson.Safe.Util.to_string))
+
 let () =
   run_test_tt_main
     ("hooks" >::: [
        "case_cli_hooks_full_stdin_and_session_matrix" >:: case_cli_hooks_full_stdin_and_session_matrix;
+       "case_hooks_leading_cwd_flag_matrix" >:: case_hooks_leading_cwd_flag_matrix;
        "case_parse_edge_cycle_reads_the_edge_from_field_2_and_the_cycle_from_the_last_field" >:: case_parse_edge_cycle_reads_the_edge_from_field_2_and_the_cycle_from_the_last_field;
        "case_attempted_edge_finds_the_edge_after_the_u_or_update_verb" >:: case_attempted_edge_finds_the_edge_after_the_u_or_update_verb;
        "case_extract_preset_reads_a_key_value_up_to_a_space_or_quote" >:: case_extract_preset_reads_a_key_value_up_to_a_space_or_quote;

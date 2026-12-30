@@ -319,9 +319,14 @@ let extract_map_read_action args =
         else None in
   go args
 
+let rec strip_leading_cwd_flags = function
+  | "-C" :: _ :: rest -> strip_leading_cwd_flags rest
+  | tok :: rest when starts_with tok "-C=" -> strip_leading_cwd_flags rest
+  | rest -> rest
+
 let extract_bp3_action = function
   | cmd :: rest when is_bp3_bin cmd ->
-      (match rest with
+      (match strip_leading_cwd_flags rest with
        | "release" :: args -> extract_release_action args
        | "map" :: ("r" | "read" | "wave" | "check" | "diagram") :: args ->
            extract_map_read_action args
@@ -500,7 +505,7 @@ let extract_quest_phase_from_path file_path =
 let extract_quest_phase_from_segment_detail seg =
   match drop_env_prefix (tokenize_segment seg) with
   | cmd :: rest when is_bp3_bin cmd ->
-      (match rest with
+      (match strip_leading_cwd_flags rest with
        | "release" :: args ->
            let rec go = function
              | [] -> None
@@ -1184,7 +1189,18 @@ let handle () =
         let gate_root = resolve_gate_root raw_gate_root in
         let command = command_of payload in
         let file_path = file_path_of payload in
-        let is_reentrant = contains_sub command "bp3 q hooks" in
+        let is_reentrant_hooks_cmd cmd_str =
+          contains_sub cmd_str "bp3 q hooks"
+          || List.exists
+               (fun seg ->
+                 match drop_env_prefix (tokenize_segment seg) with
+                 | cmd :: rest when is_bp3_bin cmd ->
+                     (match strip_leading_cwd_flags rest with
+                      | "q" :: "hooks" :: _ -> true
+                      | _ -> false)
+                 | _ -> false)
+               (split_shell_segments cmd_str) in
+        let is_reentrant = is_reentrant_hooks_cmd command in
         if not is_reentrant then begin
           let is_failure = event = "PostToolUseFailure" || member_str payload "error" <> "" in
           let has_refusal = refusal_code payload <> None in
