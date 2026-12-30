@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "slug": "2026-12-30-json-tree-table-formatter",
+  "title": "Standalone JSON-to-Table/Tree Formatter (Decouple Rendering from CLI Verbs)",
+  "status": "frozen",
+  "date": "2026-12-30",
+  "promoted": null,
+  "tldr": "Extract table and recursive tree rendering into a standalone formatter over structured JSON shapes instead of duplicating custom --format renderers inside every bp3 CLI verb.",
+  "context": "Deferred during /red-ink Slice 2 (Output) of docs/quests/2026-12-30-recursive-quests/quest.json (2026-12-30). Owner noted that per-verb --format flags add surface bloat and that in general a separate formatter taking a JSON shape and rendering aligned tables or trees is cleaner and more composable across bp3 and sibling llm-tools.",
+  "sketch": [
+    "Define a small generic formatter (either a standalone Unix-pipeable CLI / llm-tool or a single shared pure module) that accepts bp3 JSON envelopes (collections, flat records, or recursive {id, state, children[]} trees) and emits aligned UTF-8 tables or indented ASCII trees.",
+    "Keep mutating CLI doors and new verbs strictly JSON-only on stdout; delegate human pretty-printing to the generic formatter (or thin TTY auto-pipe).",
+    "Support declarative column selection, status markers, and recursive indentation driven purely by the JSON shape rather than per-door OCaml boilerplate."
+  ],
+  "blockers": [
+    "Current bp3 read doors already ship custom Db.format_table and Render.tree views under #123; replacing them across all doors is out of scope for recursive quests.",
+    "Needs concrete convention for how generic trees declare label/status/children keys across bp3, dewey, esc3, and cap."
+  ],
+  "promotion_trigger": "Adding a second recursive or nested JSON read door (in bp3 or a sibling llm-tool) where writing another bespoke OCaml table/tree renderer duplicates >100 lines of layout logic."
+}
