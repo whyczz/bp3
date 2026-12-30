@@ -250,6 +250,45 @@ fixture_main() (
   jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
   [ "$before" = "$(projection claimed n task r)" ]
   BP3_DECIDER=human-approved-llm-yolo q planned approve task --reason genuine | jq -e '.state=="landed"' >/dev/null
+
+  # Structured prove_by.{cmds, checks}: actionable missing-acceptance diagnostic + gate-only cmds:[] ship.
+  cp "$root/plans/default.yaml" plans/
+  fixture_policy fx
+  mkdir -p docs/quests/structpb
+  cat > docs/quests/structpb/quest.json <<'JSON'
+{"version":1,"quest":"structpb","status":"proposed","title":"StructPB","tldr":"Structured prove_by e2e","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[
+  {"id":"cmd-node","title":"CmdNode","kind":"code","intent":"i","output":"core.txt","acceptance":{"objective":"o","prove_by":{"cmds":["test -f core.txt"],"checks":["verify prose ignored by ocaml"]},"done_when":"d"}},
+  {"id":"gate-only","title":"GateOnly","kind":"code","intent":"i","output":"doc.txt","acceptance":{"objective":"o","prove_by":{"cmds":[],"checks":["verify gate-only prose"]},"done_when":"d"}}
+]}}
+JSON
+  git add plans/default.yaml docs/quests/structpb/quest.json; git commit -qm structpb-book
+  q c --file docs/quests/structpb/quest.json >/dev/null
+  echo ok > core.txt; echo doc > doc.txt
+  git add core.txt doc.txt; git commit -qm structpb-work
+  # Missing command capture reports exact 'missing acceptance: test -f core.txt' with reason='invalid_proof'.
+  binding=$(q structpb n cmd-node e handoff --commit HEAD --prepare-grades --reason go | jq -ec .grade_prep.binding)
+  packet=$(fixture_packet "$binding" ship false "")
+  dir=$(jq -er .directory <<<"$binding")
+  jq '.runs |= map(select(.command != "test -f core.txt"))' "$dir/captures.json" > "$dir/captures.tmp"
+  mv "$dir/captures.tmp" "$dir/captures.json"
+  (cd "$dir" && shasum -a 256 dispatch.json captures.json correctness.json craft.json | \
+    jq -Rn --arg id "$(jq -r .id <<<"$binding")" \
+      '{binding:$id,files:([inputs|split("  ")|{key:.[1],value:.[0]}]|from_entries)}' > retained.json)
+  rc=0
+  q structpb n cmd-node e grade --evidence "$packet" --reason missing-cmd >"$w/error" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  jq -e '.error.code=="E_INVALID_SPEC" and .error.facts.reason=="invalid_proof" and (.error.facts.details | index("missing acceptance: test -f core.txt") != null)' "$w/error" >/dev/null
+  # Fresh attempt with test -f core.txt captured ships cleanly while ignoring prove_by.checks prose.
+  binding=$(q structpb n cmd-node prepare-grades --attempt 2 | jq -ec .grade_prep.binding)
+  packet=$(fixture_packet "$binding" ship false "")
+  q structpb n cmd-node e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason ship-cmd | \
+    jq -e '.state=="landed" and .verdict=="ship"' >/dev/null
+  # Gate-only code node (cmds: []) ships once gate + probe pass.
+  binding=$(q structpb n gate-only e handoff --commit HEAD --prepare-grades --reason go | jq -ec .grade_prep.binding)
+  packet=$(fixture_packet "$binding" ship false "")
+  q structpb n gate-only e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason ship-gate-only | \
+    jq -e '.state=="landed" and .verdict=="ship"' >/dev/null
+
   echo 'grade-evidence: aliases, frozen policy and kind, approval, retry, replay, cleanup, both verdicts and exactly one winning cast'
 )
 
