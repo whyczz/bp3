@@ -129,7 +129,8 @@ echo PRIVATE >&2
 case "$*" in
   "taste review topics")
     [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 79
-    [ "$(ps -o pgid= -p $$)" = "$(ps -o tpgid= -p $$)" ] || exit 80
+    # macOS ps pads pgid to width 5 vs tpgid width 4, so 1-4 digit PIDs fail string '='.
+    [ "$(ps -o pgid= -p $$)" -eq "$(ps -o tpgid= -p $$)" ] || exit 80
     stty -echo -onlcr
     echo $$ >"$HOME/pid"
     echo "$name" >"$HOME/foreground"
@@ -266,7 +267,7 @@ case "$mode" in
   pipe-out) "$bin" taste review "$name.topics" >redirect || rc=$?; cat redirect ;;
   *) /bin/bash -c 'echo $$ >"$HOME/router-pid"; exec "$@"' _ "$bin" taste review "$name.topics" 2>diagnostics || rc=$? ;;
 esac
-[[ $(ps -o tpgid= -p $$) == "$foreground" ]] || exit 82
+[[ $(ps -o tpgid= -p $$) -eq $foreground ]] || exit 82
 after=$(stty -g)
 [[ $after == "$before" ]] || { printf '%s\n%s\n' "$before" "$after" >modes; exit 81; }
 printf 'restored:%s\n' "$rc"
@@ -281,8 +282,8 @@ terminal() {
   {
     printf '%b' "$input"
     if [[ $mode == good ]]; then
-      for ((i=0;i<200;i++)); do [[ -s $HOME/foreground ]] && break; sleep 0.02; done
-      printf 'synthetic\n'
+      for ((i=0;i<200;i++)); do [[ -s $HOME/foreground || -e restored ]] && break; sleep 0.02; done
+      [[ -e restored ]] || printf 'synthetic\n'
     fi
     # Keep input open until the supervising shell has verified restoration.
     # A fixed delay can hang up a busy PTY before the host reaches stty.

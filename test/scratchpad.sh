@@ -25,12 +25,18 @@ bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 1. 16 concurrent parallel writers -> 16 unique SQLite rows, zero .git/bp3/scratchpad
-# Pre-initialize WAL once so parallel workers exercise BEGIN IMMEDIATE write contention
-# rather than racing cold-file PRAGMA journal_mode = WAL creation under heavy load.
-bp q q-par scratchpad read >/dev/null
+# Pre-initialize $BP3_DB + WAL once (scratchpad read is read-only and skips absent DBs)
+# so all 16 parallel workers exercise BEGIN IMMEDIATE contention rather than cold-file WAL init.
+bp repo add "$work/repo" --name sp-fx >/dev/null
+[ -f "$BP3_DB" ] || fail "db not initialized"
 pids=()
-for i in $(seq 1 16); do bp q q-par scratchpad add --kind fact --body "worker-$i" >/dev/null & pids+=("$!"); done
-for p in "${pids[@]}"; do wait "$p"; done
+for i in $(seq 1 16); do bp q q-par scratchpad add --kind fact --body "worker-$i" >"$work/worker-$i.log" 2>&1 & pids+=("$!"); done
+worker_rc=0
+for p in "${pids[@]}"; do wait "$p" || worker_rc=$?; done
+if [ "$worker_rc" -ne 0 ]; then
+  head -n 20 "$work"/worker-*.log >&2 || true
+  fail "16-way worker exit $worker_rc"
+fi
 bp q q-par scratchpad read | jq -e '.count == 16 and .active_count == 16 and (([.entries[].id] | unique | length) == 16)' >/dev/null || fail "16-way race"
 [ ! -e .git/bp3/scratchpad ] && [ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM scratchpad_entries WHERE quest='q-par';")" = "16" ] || fail "sqlite rows"
 
