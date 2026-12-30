@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "quest": "2026-12-30-init-repo-osx-layouts",
+  "status": "proposed",
+  "date": "2026-12-30",
+  "title": "Hook bp3 init-repo into osx-layouts register --dev",
+  "tldr": "Invoke osx-layouts register --dev best-effort after bp3 init-repo on main checkouts (skipping linked desks, ephemeral /tmp repos, and missing binaries) and report structured osx_layouts status.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [179],
+  "chapters": {
+    "shape": {
+      "problem": "Initializing a new bp3 repo (like kfs or depot) via bp3 init-repo registers the repo in bp3.sqlite, but leaves it unregistered in osx-layouts until the owner manually creates ~/.config/osx-layouts/layouts/<repo>.json and runs osx-layouts register. Today do_init_repo (src/cli/bp3_cli.ml:2894-2990) never invokes osx-layouts and emits no layout registration status.",
+      "goal": "After Repo_store.auto_register succeeds in bp3 init-repo, invoke osx-layouts register --dev <effective_repo> <main_root> best-effort on real main checkouts when osx-layouts is on PATH, keeping bp3 init-repo strictly exit-0 / non-fatal while emitting a structured osx_layouts status object in its JSON verdict.",
+      "demo": [
+        "$ bp3 init-repo --lifecycle alpha (in main checkout with osx-layouts on PATH) -> exit 0, stdout JSON includes \"osx_layouts\":{\"status\":\"ok\",\"name\":\"<repo>\"}.",
+        "$ bp3 init-repo --lifecycle alpha (re-run in same repo) -> exit 0, idempotent \"osx_layouts\":{\"status\":\"ok\",\"name\":\"<repo>\"}.",
+        "$ bp3 init-repo --lifecycle alpha (inside a linked git desk or .git-file submodule) -> exit 0, skips subprocess, \"osx_layouts\":{\"status\":\"skipped\",\"reason\":\"non_main_checkout\"}.",
+        "$ bp3 init-repo --lifecycle alpha (with osx-layouts absent from PATH, or returning 409 E_CONFLICT) -> exit 0, \"osx_layouts\":{\"status\":\"skipped\",\"reason\":\"binary_not_found\"} or {\"status\":\"failed\",\"http_status\":409,\"error_code\":\"E_CONFLICT\",\"detail\":\"...\"}."
+      ],
+      "success_picture": [
+        "R1: Running bp3 init-repo in a non-ephemeral main git checkout with osx-layouts on PATH invokes `osx-layouts register --dev <effective_repo> <main_root>` with a bounded 5s timeout (zero shell) and reports `osx_layouts: {status: \"ok\", name: ...}` on HTTP 200.",
+        "R2: Running bp3 init-repo in a linked git desk, `.git`-file submodule, bare/non-git directory, un-overridden ephemeral `/tmp` or `/var/folders` path (without explicit non-empty `OSX_LAYOUTS_CONFIG`), or environment without `osx-layouts` on PATH skips the subprocess cleanly with `osx_layouts: {status: \"skipped\", reason: ...}` and never pollutes live `~/.config/osx-layouts/`.",
+        "R3: Any failure from `osx-layouts` (400/409/422/500 Dewey error envelope, non-JSON stdout, non-zero exit, spawn failure, or timeout) is strictly non-fatal (`bp3 init-repo` still exits 0 with `ok: true`) and reported cleanly under `osx_layouts: {status: \"failed\", ...}` without leaking raw binary paths.",
+        "R4: Existing bp3 unit and shell tests (`make check-full`, including `test_cli_control.ml`, `test/tool.sh`, and `test/install.sh`) stay isolated from host `PATH`/`OSX_LAYOUTS_CONFIG`/`XDG_*` and sub-second unit + fake-binary tests prove every outcome path."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited bp3 master (src/cli/bp3_cli.ml, src/db/git_discover.ml, src/repo/repo_store.ml, src/tool/tool.ml, src/tool/tool_io.ml, src/quest/gitx.ml, test/unit/test_cli_control.ml) plus the companion osx-layouts Quest Book 2026-12-29-register-dev (#178), and ran three parallel entry passes (codebase-spirit, external-sota, simplifier). bp3_cli already links bp3_quest (Gitx.run_argv_timeout), bp3_tool (Tool.validate_http_envelope, Tool_io.is_executable), bp3_db (Git_discover.discover, Db.getenv_opt, Db.non_empty), and bp3_repo (Repo_store.is_ephemeral_path). Upstream #178 returns uniform 200 {\"ok\":true,\"status\":200,\"data\":{\"name\":\"<NAME>\"}} on both fresh and idempotent runs. Entry and exit passes caught two critical isolation requirements: (1) ephemeral /tmp repos must require explicit non-empty OSX_LAYOUTS_CONFIG (not XDG_CONFIG_HOME) so host shells exporting XDG_CONFIG_HOME=~/.config never leak /tmp tests into live ~/.config/osx-layouts/; (2) Db.with_env overrides must be partitioned into both ~overrides and ~unset_keys for Gitx.run_argv_timeout so cleared env vars are stripped instead of inherited or passed as empty strings.",
+        "files_read": [
+          "backpack.json",
+          "src/cli/bp3_cli.ml",
+          "src/db/git_discover.ml",
+          "src/repo/repo_store.ml",
+          "src/tool/tool.ml",
+          "src/tool/tool_io.ml",
+          "src/registry/prerequisite_io.ml",
+          "src/quest/worktree.ml",
+          "test/unit/test_cli_control.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Keep stdout strictly valid single-object JSON with an explicit structured status field for optional hooks, preserving exit 0 on non-fatal degradation."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-rev-parse",
+            "takeaway": "Main working trees have a .git directory (S_DIR), whereas linked desks and submodules have a .git regular file (S_REG). Git_discover.discover + Git_discover.is_dir detects this in pure OCaml without spawning git."
+          },
+          {
+            "source": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/",
+            "takeaway": "Enforce a tight bounded timeout (5s via Gitx.run_argv_timeout with SIGKILL cleanup) and zero blind retries so an optional local sidecar cannot hang init-repo."
+          },
+          {
+            "source": "https://martinfowler.com/bliki/TolerantReader.html",
+            "takeaway": "Decode the callee's Dewey JSON envelope tolerantly via Tool.validate_http_envelope, degrading malformed or unexpected responses to structured failed metadata rather than throwing."
+          }
+        ],
+        "constraints_challenged": [
+          "Separate registered vs already_registered status in bp3 init-repo: upstream osx-layouts #178 intentionally returns uniform 200 {name} without already_registered, so bp3 reports a single coarse status=\"ok\" (aligned with release_io.ml's ok|skipped|failed vocabulary) instead of guessing whether the layout pre-existed.",
+          "New flags/env vars (--no-osx-layouts, BP3_OSX_LAYOUTS_BIN) or new src/osx_layouts/ library: cut completely; bp3_cli already links bp3_quest, bp3_tool, bp3_db, and bp3_repo, and PATH lookup via Tool_io.resolve_in_path + Db.getenv_opt keeps tests deterministic without CLI surface or completions churn.",
+          "Treating XDG_CONFIG_HOME as an ephemeral /tmp opt-in: challenged during exit pass because developer shells often export XDG_CONFIG_HOME=~/.config; narrowed ephemeral opt-in strictly to non-empty OSX_LAYOUTS_CONFIG (mirroring Repo_store.should_skip_ephemeral checking only BP3_DB)."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Best-effort osx-layouts register --dev <effective_repo> <main_root> hook inside do_init_repo (src/cli/bp3_cli.ml) plus brief mention in help_init_repo.",
+        "Shared Tool_io.resolve_in_path helper in src/tool/tool_io.ml (reused by Tool_io.resolve_binary and bp3_cli.ml), pure checkout/ephemeral eligibility classifier, partitioned ~overrides/~unset_keys env forwarding into Gitx.run_argv_timeout (default 5s, optional ?timeout_s for sub-second unit tests, zero shell, 64 KiB cap), and Dewey envelope decoder via Tool.validate_http_envelope.",
+        "Structured osx_layouts field always emitted in bp3 init-repo JSON verdict.",
+        "Host env isolation in test/unit/test_cli_control.ml, test/tool.sh, and test/install.sh plus in-process unit and fake-osx-layouts subprocess tests covering every ok/skipped/failed/timeout/linked-desk/ephemeral branch."
+      ],
+      "out": [
+        "Implementation of osx-layouts register --dev itself (tracked in osx-layouts #178 / quest 2026-12-29-register-dev).",
+        "New CLI flags (--no-osx-layouts, --osx-layouts-name), custom env vars (BP3_OSX_LAYOUTS_BIN), backpack.json keys, completions changes, or direct writes to ~/.config/osx-layouts/.",
+        "Calling osx-layouts from bp3 init, bp3 repo add, or Repo_store.auto_register (keep bp3_repo acyclic and focused on bp3.sqlite)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Existing bp3 init-repo arguments unchanged: bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation|rich-web-ui>]...",
+        "Environment read via Db.non_empty (Db.getenv_opt k): PATH (for locating executable \"osx-layouts\" via Tool_io.resolve_in_path), OSX_LAYOUTS_CONFIG (sole opt-in override for ephemeral /tmp paths), plus HOME, XDG_CONFIG_HOME, and XDG_DATA_HOME — all 5 keys partitioned into ~overrides (Some v) and ~unset_keys (None) for Gitx.run_argv_timeout.",
+        "Checkout metadata from Git_discover.discover r (canonical toplevel, main_root) + Git_discover.is_dir (toplevel / \".git\") and effective_repo already resolved by do_init_repo.",
+        "External callee contract (#178): `osx-layouts register --dev <effective_repo> <main_root>` returning Dewey 4-class HTTP JSON envelope on stdout (`200 {\"ok\":true,\"status\":200,\"data\":{\"name\":\"<NAME>\"}}` on success, or `{\"ok\":false,\"status\":4xx|5xx,\"error\":{\"code\":\"E_*\",\"facts\":{...},\"guidance\":\"...\"}}` on refusal)."
+      ],
+      "outputs": [
+        "bp3 init-repo stdout remains a single valid JSON object with exit code 0 on all existing fields plus a new \"osx_layouts\" object:",
+        "  - Success: {\"status\":\"ok\",\"name\":\"<registered_name>\"}",
+        "  - Skipped: {\"status\":\"skipped\",\"reason\":\"not_git_repo\"|\"non_main_checkout\"|\"ephemeral_path\"|\"binary_not_found\"}",
+        "  - Failed (non-fatal): {\"status\":\"failed\",\"detail\":\"<bounded single-line message>\"[,\"http_status\":<int>,\"error_code\":\"E_*\"]}",
+        "Never leaks raw binary paths or private osx-layouts config paths in stdout JSON, and never fails bp3 init-repo (exit remains 0, ok remains true) when osx-layouts is absent, misconfigured, conflicted, or times out."
+      ],
+      "error_codes": [
+        "No new fatal bp3 error codes: existing E_USAGE, E_INVALID_CONFIG, E_EXISTS, and DB errors in do_init_repo are unchanged.",
+        "Upstream osx-layouts error codes (E_USAGE, E_INVALID_ARGUMENT, E_CONFIG_ERROR, E_CONFLICT, E_IO_ERROR) decoded from Tool.Envelope_err are surfaced non-fatally in osx_layouts.error_code alongside osx_layouts.http_status and osx_layouts.detail.",
+        "Transport/parse failures (timeout, stdout >64 KiB, malformed JSON, non-zero exit with ok=true, spawn/signal error) surface non-fatally as osx_layouts.status=\"failed\" with bounded osx_layouts.detail."
+      ]
+    },
+    "design": {
+      "summary": "Keep the hook small, cohesive, and acyclic inside src/cli/bp3_cli.ml (sharing Tool_io.resolve_in_path from src/tool/tool_io.ml) by reusing existing bp3 primitives: Git_discover.discover + Git_discover.is_dir for zero-fork main-checkout detection, Repo_store.is_ephemeral_path + explicit OSX_LAYOUTS_CONFIG for /tmp test-safety, Gitx.run_argv_timeout with partitioned ~overrides/~unset_keys for zero-shell bounded execution, and Tool.validate_http_envelope for tolerant Dewey JSON decoding.",
+      "data_models": [
+        "type osx_layouts_skip = Not_git_repo | Non_main_checkout | Ephemeral_path | Binary_not_found",
+        "type osx_layouts_outcome = Ol_ok of { name : string } | Ol_skipped of osx_layouts_skip | Ol_failed of { http_status : int option; error_code : string option; detail : string }",
+        "Closed JSON projection osx_layouts_outcome_to_json : osx_layouts_outcome -> Yojson.Safe.t matching release_io.ml's ok|skipped|failed status vocabulary."
+      ],
+      "state_machine": [
+        "CLASSIFY_CHECKOUT: inspect Git_discover.discover r -> None => Ol_skipped Not_git_repo; Some info when not (Git_discover.is_dir (Filename.concat info.toplevel \".git\")) => Ol_skipped Non_main_checkout; Some info when Repo_store.is_ephemeral_path info.main_root && Db.non_empty (Db.getenv_opt \"OSX_LAYOUTS_CONFIG\") = None => Ol_skipped Ephemeral_path.",
+        "RESOLVE_BIN: call Tool_io.resolve_in_path \"osx-layouts\" (scanning Db.getenv_opt \"PATH\" segments with Tool_io.is_executable) -> None => Ol_skipped Binary_not_found.",
+        "EXEC_AND_DECODE: partition [\"PATH\"; \"HOME\"; \"XDG_CONFIG_HOME\"; \"XDG_DATA_HOME\"; \"OSX_LAYOUTS_CONFIG\"] via Db.non_empty (Db.getenv_opt k) into ~overrides (Some v) and ~unset_keys (None), run Gitx.run_argv_timeout ~timeout_s ~stderr_mode:`Discard ~cap_mode:(`Abort 65536) ~overrides ~unset_keys [bin; \"register\"; \"--dev\"; effective_repo; info.main_root] (default timeout_s = 5.0), and decode exit code + stdout via Tool.validate_http_envelope into Ol_ok or Ol_failed (never raising or failing do_init_repo)."
+      ],
+      "functions": [
+        "Tool_io.resolve_in_path bin : string option — shared PATH scanner extracted from Tool_io.resolve_binary using Db.getenv_opt \"PATH\" and Tool_io.is_executable.",
+        "classify_osx_layouts_target ~has_config_override ~is_dot_git_dir discover_opt : (string, osx_layouts_skip) result — pure function deciding whether to run on info.main_root or skip (not_git_repo, non_main_checkout, ephemeral_path).",
+        "decode_osx_layouts_result ~fallback_name exec_result : osx_layouts_outcome — pure function mapping Gitx.run_argv_timeout variants + Tool.validate_http_envelope output to Ol_ok or Ol_failed (requiring exit 0 + Envelope_ok 2xx for Ol_ok; extracting error_code/http_status/guidance on Envelope_err; degrading mismatches/timeouts/overflows cleanly).",
+        "partition_osx_layouts_env () : (string * string) list * string list — partitions [PATH; HOME; XDG_CONFIG_HOME; XDG_DATA_HOME; OSX_LAYOUTS_CONFIG] via Db.non_empty (Db.getenv_opt k) into (~overrides, ~unset_keys).",
+        "hook_osx_layouts ?(timeout_s = 5.0) ~repo_name ~root : osx_layouts_outcome — thin I/O wrapper composing classify_osx_layouts_target, Tool_io.resolve_in_path, partition_osx_layouts_env, Gitx.run_argv_timeout, and decode_osx_layouts_result.",
+        "osx_layouts_outcome_to_json : osx_layouts_outcome -> Yojson.Safe.t — serializes the closed status object attached to do_init_repo's JSON verdict."
+      ],
+      "layout": [
+        "src/tool/tool_io.ml: extract Tool_io.resolve_in_path from resolve_binary.",
+        "src/cli/bp3_cli.ml: pure classifier/decoder/env-partition/JSON helpers, thin hook_osx_layouts runner, wiring inside do_init_repo after Repo_store.auto_register, and concise note in help_init_repo.",
+        "test/unit/test_cli_control.ml, test/tool.sh, and test/install.sh: isolate host PATH/OSX_LAYOUTS_CONFIG/XDG_* in existing tests and add focused in-process + fake-binary tests (including ~timeout_s:0.1 sub-second timeout proof)."
+      ],
+      "names": [
+        "osx_layouts: top-level JSON field in bp3 init-repo verdict carrying the hook result.",
+        "status: closed enum \"ok\" | \"skipped\" | \"failed\" matching src/quest/release_io.ml's post-deploy status vocabulary.",
+        "reason: closed skip enum \"not_git_repo\" | \"non_main_checkout\" | \"ephemeral_path\" | \"binary_not_found\"."
+      ],
+      "concepts": [
+        "Best-effort optional sidecar: bp3 init-repo owns backpack.json, plans/, context.json, and bp3.sqlite; osx-layouts registration is strictly additive and non-fatal so bp3 stays portable on headless or non-macOS setups.",
+        "Ephemeral path isolation: matching Repo_store.should_skip_ephemeral, /tmp and /var/folders repos skip live ~/.config/osx-layouts unless OSX_LAYOUTS_CONFIG is explicitly non-empty."
+      ],
+      "pseudocode": [
+        "def hook_osx_layouts(repo_name: str, root: str, timeout_s: float = 5.0) -> OsxLayoutsOutcome:",
+        "  match classify_osx_layouts_target(discover(root), is_dot_git_dir, has_config_override=non_empty(getenv('OSX_LAYOUTS_CONFIG'))):",
+        "    case Err(skip): return Ol_skipped(skip)",
+        "    case Ok(main_root):",
+        "      bin = Tool_io.resolve_in_path('osx-layouts') or return Ol_skipped(Binary_not_found)",
+        "      overrides, unset_keys = partition_osx_layouts_env()",
+        "      res = run_argv_timeout(timeout_s, discard_stderr, cap=65536, overrides=overrides, unset_keys=unset_keys, [bin, 'register', '--dev', repo_name, main_root])",
+        "      return decode_osx_layouts_result(fallback_name=repo_name, res)"
+      ],
+      "diagrams": [
+        {
+          "title": "bp3 init-repo best-effort osx-layouts hook",
+          "format": "ascii",
+          "lines": [
+            "bp3 init-repo --lifecycle ...",
+            "   |",
+            "   +-> scaffold backpack.json / plans/ / context.json",
+            "   +-> Repo_store.auto_register ~path:r ()",
+            "   |",
+            "   v  [hook_osx_layouts ~repo_name:effective_repo ~root:r]",
+            "Git_discover.discover r",
+            "  +- None / bare                      -> skipped (not_git_repo)",
+            "  +- not is_dir(toplevel/.git)        -> skipped (non_main_checkout)",
+            "  +- /tmp without OSX_LAYOUTS_CONFIG  -> skipped (ephemeral_path)",
+            "  +- osx-layouts not on PATH          -> skipped (binary_not_found)",
+            "  +- main checkout + bin found        -> run_argv_timeout(5s, overrides+unset_keys): osx-layouts register --dev <repo> <main_root>",
+            "       +- rc=0 + Envelope_ok 2xx      -> ok {name}",
+            "       +- Envelope_err/timeout/bad    -> failed {http_status?, error_code?, detail} (exit 0!)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a dedicated src/osx_layouts/ library or wire the hook inside Repo_store.auto_register",
+          "why_rejected": "bp3_repo intentionally depends only on bp3_db/yojson/unix (no Gitx or bp3_tool) and auto_register also runs on bp3 init and other paths; keeping ~80 lines in bp3_cli reuses bp3_quest + bp3_tool with zero new library or dependency edges."
+        },
+        {
+          "option": "Discover osx-layouts exclusively via bp3 registry / Tool_io.lookup_registered_tool",
+          "why_rejected": "Requires bp3.sqlite to already have osx-layouts registered (and fails in isolated/fresh DB setups); scanning PATH via Tool_io.resolve_in_path matches ~/.local/bin/osx-layouts installs and makes fake-binary testing trivial without DB fixtures."
+        },
+        {
+          "option": "Split pure classifier/decoder and do_init_repo wiring into two separate nodes",
+          "why_rejected": "Total authored footprint is ~80-110 lines across 3 tiny edits; splitting would either leave dead unreferenced code in node 1 or force throwaway scaffolding for zero safety gain."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "bp3 test suites (test/tool.sh, test/install.sh, test_cli_control.ml) run bp3 init-repo in /tmp while host shell exports PATH, XDG_CONFIG_HOME, or OSX_LAYOUTS_CONFIG",
+          "mitigation": "Require explicit non-empty OSX_LAYOUTS_CONFIG (not XDG_CONFIG_HOME) for ephemeral /tmp paths, clear PATH/OSX_LAYOUTS_CONFIG/XDG_* in test_cli_control.ml envs, and unset OSX_LAYOUTS_CONFIG in test/tool.sh and test/install.sh."
+        },
+        {
+          "scenario": "In-process unit tests clear or override PATH/OSX_LAYOUTS_CONFIG/XDG_* via Db.with_env, which does not mutate Unix.environment ()",
+          "mitigation": "Partition [PATH; HOME; XDG_CONFIG_HOME; XDG_DATA_HOME; OSX_LAYOUTS_CONFIG] via Db.non_empty (Db.getenv_opt k) into both ~overrides and ~unset_keys passed to Gitx.run_argv_timeout so cleared keys are stripped instead of inherited or passed as empty strings."
+        },
+        {
+          "scenario": "osx-layouts binary hangs, crashes, prints garbage, or returns 409 E_CONFLICT / 422 E_CONFIG_ERROR",
+          "mitigation": "Enforce bounded timeout (5s default, ?timeout_s:0.1 in unit test) + 64 KiB cap in Gitx.run_argv_timeout, parse stdout tolerantly with Tool.validate_http_envelope, and always map failures to non-fatal osx_layouts.status=\"failed\" while bp3 init-repo exits 0."
+        },
+        {
+          "scenario": "Linked git desk or submodule checkout has a .git regular file",
+          "mitigation": "Require Git_discover.is_dir (Filename.concat info.toplevel \".git\") so both linked desks and .git-file submodules are skipped as non_main_checkout."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Clean CLI boundary with osx-layouts #178",
+        "before": "Either write ~/.config/osx-layouts/layouts/<repo>.json directly from bp3 init-repo or invoke osx-layouts register --dev.",
+        "after": "Invoke osx-layouts register --dev <effective_repo> <main_root> best-effort; zero direct reads/writes to ~/.config/osx-layouts/.",
+        "owner_words": "(Recommended) Split cleanly: add `osx-layouts register --dev NAME ABS_DIR`, call it best-effort from `bp3 init-repo`",
+        "date": "2026-12-29"
+      },
+      {
+        "topic": "Single cohesive node vs two-node split",
+        "before": "Consider splitting pure classifier/decoder into node 1 and do_init_repo wiring into node 2.",
+        "after": "Keep as one cohesive ~90-line node (src/tool/tool_io.ml, src/cli/bp3_cli.ml, test/unit/test_cli_control.ml, plus 1-line unset guards in test/tool.sh and test/install.sh) so node 1 never lands dead unreferenced code and behavioral proof lands in one atomic commit.",
+        "owner_words": "Framed per simplifier entry/exit pass recommendation and Readable nodes policy.",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "constraints.signoff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Verify whether hooking bp3 init-repo into osx-layouts adds a language, library, or top-level CLI surface requiring context.json signoff.",
+          "evidence": "context.json#chapters.rules; bp3 init-repo is an existing signed CLI door and no new flags, libraries, or languages are added.",
+          "disposition": "settled",
+          "resolution": "Reuses existing OCaml libraries already linked into bp3_cli (bp3_quest, bp3_tool, bp3_db, bp3_repo); no new top-level door or flag."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Another team might watch repos with a background daemon or write ~/.config/osx-layouts/layouts/<repo>.json directly from bp3.",
+          "evidence": "context.json#chapters.claims (daemons-that-sync-state, exact-work-lives-in); osx-layouts private-store-public-handles invariant.",
+          "disposition": "settled",
+          "resolution": "Direct zero-shell subprocess call to osx-layouts register --dev keeps ownership clean and avoids background daemons."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Treating global XDG_CONFIG_HOME as an ephemeral /tmp opt-in leaks test/tool.sh and test/install.sh into live ~/.config/osx-layouts/ on shells exporting XDG_CONFIG_HOME=~/.config.",
+          "evidence": "test/tool.sh:9-11,40, test/install.sh:8,62, src/repo/repo_store.ml:151-152.",
+          "disposition": "settled",
+          "resolution": "Cut XDG_CONFIG_HOME from ephemeral opt-in; check Db.non_empty (Db.getenv_opt \"OSX_LAYOUTS_CONFIG\") <> None alone, and unset OSX_LAYOUTS_CONFIG in test/tool.sh and test/install.sh."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.unset-env-leak-and-empty-override",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Forwarding only Some Db.getenv_opt values via ~overrides without ~unset_keys leaks host env vars when tests clear them via Db.with_env, and raw None treats empty strings as active.",
+          "evidence": "src/cli/bp3_cli.ml:3123-3125, src/db/db.ml:93,107-117, src/quest/gitx.ml:169-181.",
+          "disposition": "settled",
+          "resolution": "Partition [PATH; HOME; XDG_CONFIG_HOME; XDG_DATA_HOME; OSX_LAYOUTS_CONFIG] via Db.non_empty (Db.getenv_opt k) into both ~overrides and ~unset_keys passed to Gitx.run_argv_timeout, and clear all four isolation vars in test_cli_control.ml default envs."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Duplicating PATH scanning in bp3_cli.ml repeats Tool_io.resolve_binary, and checking info.git_dir <> info.common_dir alongside not (is_dir toplevel/.git) is redundant.",
+          "evidence": "src/tool/tool_io.ml:49-55, src/db/git_discover.ml:96-117.",
+          "disposition": "settled",
+          "resolution": "Extract Tool_io.resolve_in_path in src/tool/tool_io.ml and check only Git_discover.is_dir (Filename.concat info.toplevel \".git\") for main-checkout eligibility."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.unit-timeout-wall-clock",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Hardcoding 5s timeout in hook_osx_layouts would stall dune test for >5s on every inner-loop run.",
+          "evidence": "test/unit/dune:1-2, src/tool/tool_io.ml:59.",
+          "disposition": "settled",
+          "resolution": "Add optional ?(timeout_s = 5.0) to hook_osx_layouts so test_cli_control.ml proves real timeout with ~timeout_s:0.1 (plus pure decode_osx_layouts_result `Timeout coverage) in <200ms."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.grading",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-hook-1-init-repo-osx-layouts-hook",
+        "node": "hook.1",
+        "title": "init-repo-osx-layouts-hook",
+        "tldr": "Invoke osx-layouts register --dev best-effort from bp3 init-repo on main checkouts and report structured osx_layouts JSON status.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extract Tool_io.resolve_in_path, add pure checkout/ephemeral eligibility classification, partitioned ~overrides/~unset_keys env forwarding, bounded zero-shell execution via Gitx.run_argv_timeout (default 5s, optional ?timeout_s), tolerant Dewey JSON decoding via Tool.validate_http_envelope, and non-fatal osx_layouts status projection in do_init_repo (src/cli/bp3_cli.ml), plus host-env isolation across test/unit/test_cli_control.ml, test/tool.sh, and test/install.sh.",
+        "output": "src/tool/tool_io.ml, src/cli/bp3_cli.ml, test/unit/test_cli_control.ml, test/tool.sh, and test/install.sh: shared PATH helper, best-effort osx-layouts register --dev hook in do_init_repo, concise help_init_repo update, shell test isolation, and sub-second unit + fake-binary test matrix.",
+        "acceptance": {
+          "objective": "Prove bp3 init-repo invokes osx-layouts register --dev on eligible main checkouts with bounded timeout and structured non-fatal JSON reporting while skipping linked desks, ephemeral /tmp repos, and missing binaries cleanly without leaking host env.",
+          "prove_by": [
+            "Run make check-full (executing test/unit/test_cli_control.ml via dune test plus full suite including test/tool.sh and test/install.sh). Today bp3 init-repo emits no osx_layouts field and never invokes osx-layouts on PATH, so the new assertions fail before implementation.",
+            "With a fake executable osx-layouts script on temp PATH and explicit OSX_LAYOUTS_CONFIG set in test_cli_control.ml, prove bp3 init-repo --lifecycle alpha invokes `register --dev <effective_repo> <canonical_main_root>` (verified via recorded argv), exits 0, and emits osx_layouts=={status:\"ok\",name:\"<effective_repo>\"}. Re-running bp3 init-repo stays idempotent with exit 0 and status:\"ok\".",
+            "Prove linked git desk (.git gitdir: + commondir stub) and .git-file submodule both exit 0 without invoking osx-layouts and emit osx_layouts=={status:\"skipped\",reason:\"non_main_checkout\"}; prove un-overridden /tmp repo (even with XDG_CONFIG_HOME set, OSX_LAYOUTS_CONFIG empty/unset) exits 0 without invoking osx-layouts and emits reason:\"ephemeral_path\"; prove empty PATH emits reason:\"binary_not_found\".",
+            "Prove fake osx-layouts returning 409 E_CONFLICT (exit 2), 422 E_CONFIG_ERROR (exit 2), malformed non-JSON stdout (exit 0), or non-zero exit with ok=true all leave bp3 init-repo exit 0 with ok:true and emit osx_layouts.status==\"failed\" with decoded http_status/error_code/detail (and zero binary-path leakage); prove real timeout via hook_osx_layouts ~timeout_s:0.1 against a short sleep plus pure decode_osx_layouts_result `Timeout without stalling make check.",
+            "Prove partition_osx_layouts_env strips cleared env keys via ~unset_keys (no host leak), test_cli_control.ml default envs clear PATH/OSX_LAYOUTS_CONFIG/XDG_*, test/tool.sh and test/install.sh unset OSX_LAYOUTS_CONFIG, and make check-full passes with zero writes to host ~/.config/osx-layouts/."
+          ],
+          "done_when": "make check-full passes in normal time with full ok/skipped/failed/timeout/isolation coverage and bp3 init-repo stays strictly non-fatal on all osx-layouts outcomes.",
+          "trace": [
+            "R1, R2, R3, R4",
+            "src/tool/tool_io.ml",
+            "src/cli/bp3_cli.ml",
+            "test/unit/test_cli_control.ml",
+            "test/tool.sh",
+            "test/install.sh"
+          ]
+        }
+      }
+    ]
+  }
+}
