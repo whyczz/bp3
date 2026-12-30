@@ -656,6 +656,7 @@ module Review = struct
     `Assoc ["gate_command",json_str gate_command; "repo",json_str q.repo; "revision",json_str q.revision;
       "executable_sha256",json_str q.executable_digest; "executable",json_str (executable ());
       "contract_digest",json_str r.contract_digest; "gate",json_str r.gate;
+      "is_tail",`Bool r.is_tail;
       "lane",json_str r.review_lane; "differences",strings r.differences;
       "roles",`Assoc (List.map (fun (role,tier) ->
         Backpack.grade_role_to_string role,json_str (Backpack.model_tier_to_string tier)) r.roles);
@@ -844,7 +845,9 @@ module Review = struct
     let* candidate = read request.commit Layout.manifest_file in
     let* manifest = require Layout.manifest_file (bytes candidate) in
     let* cfg = Backpack.parse manifest |> Result.map_error (fun m -> [m]) in
-    if cfg.execution_gate <> Some r.gate then park "gate changed" else
+    if cfg.execution_gate <> Some r.full_gate
+       || Grade_evidence.Basis.resolve_tier_gate cfg ~is_tail:r.is_tail <> Some r.gate
+    then park "gate changed" else
     let one (path,executable) =
       let* () = if safe_path path then Ok () else park path in
       let* original = read request.revision path in

@@ -667,9 +667,67 @@ let case_structured_prove_by_renders_cmds_and_checks_verbatim _ =
   assert_bool "renders checks" (has b "- **prove by (checks):** verify empty cmds gate-only");
   assert_bool "verbatim" (Brief.is_verbatim b inp)
 
+let case_two_tier_fast_gate_brief_omits_receipt_and_tail_keeps_receipt _ =
+  let bp3_ctx = {|{
+    "version": 1, "repo": "bp3", "summary": "Repo book",
+    "chapters": {
+      "terms": {"terms": [{"name": "chapter", "definition": "Section"}]},
+      "rules": {
+        "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+        "data": {"ext": [".json"], "files": []},
+        "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+        "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+      },
+      "grading": {
+        "title": "Grading bp3",
+        "gate": {
+          "command": "./scripts/receipt",
+          "notes": "Run from the desk alone (runs make check-full, scripts/red-first, and the test/ line delta). A grade that ran only make check has not run the gate."
+        },
+        "severity_policy": {
+          "needs_fix_on": ["critical", "major"],
+          "ship_with_followups_on": ["minor"],
+          "deterministic_first": "scripts/red-first proves changed tests fail on parent code."
+        },
+        "rules": [{"id": "no-rm-rf-var", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Never rm -rf a var."}]
+      }
+    }
+  }|} in
+  let fast_i = { base with
+    context_json = Some bp3_ctx;
+    gate = Some "make check";
+    has_receipt = true;
+    has_red_first = true;
+  } in
+  let b_fast = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" fast_i in
+  assert_bool "fast brief renders Repo gate make check" (has b_fast "Repo gate (backpack.json): make check");
+  assert_bool "fast brief renders ## Gate Command make check" (has b_fast "- Command: `make check`");
+  assert_bool "fast brief omits ./scripts/receipt" (not (has b_fast "scripts/receipt"));
+  assert_bool "fast brief omits scripts/red-first" (not (has b_fast "scripts/red-first"));
+  assert_bool "fast brief omits check-full-only warning note" (not (has b_fast "A grade that ran only make check has not run the gate"));
+  assert_bool "fast brief is_verbatim" (Brief.is_verbatim b_fast fast_i);
+  let fast_c2 = { fast_i with cycle = 2; prev = Some "1111111aaaa" } in
+  let b_fast_c2 = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" fast_c2 in
+  assert_bool "fast c2 delta uses make check" (has b_fast_c2 "Delta re-grade: run `make check`");
+  assert_bool "fast c2 omits ./scripts/receipt" (not (has b_fast_c2 "scripts/receipt"));
+  assert_bool "fast c2 is_verbatim" (Brief.is_verbatim b_fast_c2 fast_c2);
+  let prep_fast = Brief.{ basis_commit = "approved"; trusted_bp3 = "/trusted/bp3";
+    mandatory = []; gate_command = "make check" } in
+  let b_prep_fast = Brief.render ~prepared:prep_fast ~role:Backpack.Correctness ~desk:"/d/g" fast_i in
+  assert_bool "prepared fast brief runs make check" (has b_prep_fast "Run the approved gate once: make check");
+  assert_bool "prepared fast brief omits ./scripts/receipt" (not (has b_prep_fast "scripts/receipt"));
+  assert_bool "prepared fast brief is_verbatim" (Brief.is_verbatim ~prepared:prep_fast b_prep_fast fast_i);
+  (* Tail node with make check-full keeps ./scripts/receipt and scripts/red-first *)
+  let tail_i = { fast_i with gate = Some "make check-full" } in
+  let b_tail = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" tail_i in
+  assert_bool "tail brief keeps ./scripts/receipt" (has b_tail "- Command: `./scripts/receipt`");
+  assert_bool "tail brief keeps scripts/red-first" (has b_tail "scripts/red-first");
+  assert_bool "tail brief is_verbatim" (Brief.is_verbatim b_tail tail_i)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
+       "case_two_tier_fast_gate_brief_omits_receipt_and_tail_keeps_receipt" >:: case_two_tier_fast_gate_brief_omits_receipt_and_tail_keeps_receipt;
        "case_structured_prove_by_renders_cmds_and_checks_verbatim" >:: case_structured_prove_by_renders_cmds_and_checks_verbatim;
        "prepared_challenges" >:: case_prepared_challenges;
        "case_cycle_one_brief_holds_every_part_in_order" >:: case_cycle_one_brief_holds_every_part_in_order;

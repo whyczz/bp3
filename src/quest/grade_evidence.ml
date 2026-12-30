@@ -140,7 +140,8 @@ module Basis = struct
 
   type review = {
     policy:rule_policy;
-    request:request; gate:string; review_lane:string; roles:Backpack.role_map;
+    request:request; gate:string; full_gate:string; is_tail:bool;
+    review_lane:string; roles:Backpack.role_map;
     acceptance:string list; approved:Blueprint.binding; required:Workload.obligation list;
     contract_digest:string; differences:string list;
   }
@@ -193,6 +194,24 @@ module Basis = struct
         | Some (mode,hash) -> `List [`String mode;`String hash]) inputs)] in
     Blueprint.sha256 (Yojson.Safe.to_string json)
 
+  (* Pure tier gate resolution shared across Basis.resolve, Review.producers,
+     and Brief.inputs. Bookless quests and non-intermediate nodes stay on full
+     execution.gate; intermediate Code nodes use execution.fast_gate when set. *)
+  let resolve_tier_gate (cfg : Backpack.t) ~is_tail =
+    match cfg.execution_gate with
+    | None -> None
+    | Some full_gate ->
+        if is_tail then Some full_gate
+        else Some (Option.value ~default:full_gate cfg.execution_fast_gate)
+
+  let resolve_node_gate (cfg : Backpack.t) declaration =
+    let is_tail =
+      match declaration with
+      | Some (spec, (n : Quest_spec.node_spec)) when n.kind = Store.Code ->
+          Quest_spec.is_tail_code_node spec n.id
+      | _ -> true in
+    Option.map (fun gate -> (gate, is_tail)) (resolve_tier_gate cfg ~is_tail)
+
   let resolve ~read r =
     if not (Code_lookup_io.object_id r.revision && Code_lookup_io.object_id r.commit &&
             Blueprint.valid_digest r.executable_digest) || r.repo = "" || r.cycle < 1
@@ -217,7 +236,8 @@ module Basis = struct
     let* manifest = approved_file Layout.manifest_file in
     let* raw = require Layout.manifest_file (bytes manifest) in
     let* cfg = Backpack.parse raw |> Result.map_error (fun e -> [e]) in
-    let* gate = require "gate" cfg.execution_gate in
+    let* full_gate = require "gate" cfg.execution_gate in
+    let* gate, is_tail = require "gate" (resolve_node_gate cfg declaration) in
     let* context = approved_file Layout.repo_context_file in
     let* policy = match bytes context with
       | None -> Ok (rule_policy None)
@@ -239,7 +259,7 @@ module Basis = struct
                         Option.map (fun (b:Blueprint.blob) -> b.mode,b.bytes) original
       | Error _ -> true in
     let differences = List.filter changed files |> List.map fst in
-    Ok (Review (knobs,{request=r;policy;gate;review_lane;roles;acceptance;approved;required;
+    Ok (Review (knobs,{request=r;policy;gate;full_gate;is_tail;review_lane;roles;acceptance;approved;required;
                        contract_digest=fingerprint r files;differences}))
 end
 

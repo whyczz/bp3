@@ -20,7 +20,7 @@ fixture_packet() (
   git -C "$desk" rev-parse HEAD > revision.txt
   head -n 1 "$desk/backpack.json" > excerpt
   gate=$(jq -er .gate_command <<<"$binding")
-  case "$gate" in ./fixture-gate|true) ;; *) echo "unexpected fixture gate: $gate" >&2; exit 1;; esac
+  case "$gate" in ./fixture-gate|./fixture-fast-gate|true) ;; *) echo "unexpected fixture gate: $gate" >&2; exit 1;; esac
   rc=0
   (cd "$desk" && "$gate") > out 2>&1 || rc=$?
   jq --arg gate "$gate" --argjson rc "$rc" --rawfile head revision.txt --rawfile output out --slurpfile dispatch dispatch.json '
@@ -287,6 +287,95 @@ JSON
   binding=$(q structpb n gate-only e handoff --commit HEAD --prepare-grades --reason go | jq -ec .grade_prep.binding)
   packet=$(fixture_packet "$binding" ship false "")
   q structpb n gate-only e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason ship-gate-only | \
+    jq -e '.state=="landed" and .verdict=="ship"' >/dev/null
+
+  # Two-tier gate: intermediate Code node uses fast_gate, tail Code node (even before human-actor) uses full gate;
+  # candidate cannot weaken execution.gate, weaken fast_gate, or add a dummy downstream Code node;
+  # mechanical_delta preserves tail full gate; tail node can enable fast_gate without self-parking.
+  cp "$root/plans/default.yaml" plans/
+  fixture_policy fx
+  printf '%s\n' '#!/bin/sh' 'grep -qx fast fast.input' > fixture-fast-gate
+  chmod +x fixture-fast-gate
+  echo fast > fast.input
+  printf '{"version":1,"repo":"fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate","fast_gate":"./fixture-fast-gate"}}\n' > backpack.json
+  mkdir -p docs/quests/twotier
+  cat > docs/quests/twotier/quest.json <<'JSON'
+{"version":1,"quest":"twotier","status":"proposed","title":"TwoTier","tldr":"Two-tier gate e2e","bump":"minor","lifecycle":"alpha","chapters":{"nodes":[
+  {"id":"mid","node":"m.1","title":"Mid","kind":"code","depends_on":[],"intent":"i","output":"core.txt","acceptance":{"objective":"o","prove_by":{"cmds":[],"checks":["fast ok"]},"done_when":"d"}},
+  {"id":"tail","node":"t.1","title":"Tail","kind":"code","depends_on":["mid"],"intent":"i","output":"doc.txt","acceptance":{"objective":"o","prove_by":{"cmds":[],"checks":["full ok"]},"done_when":"d"}},
+  {"id":"ack","node":"a.1","title":"Ack","kind":"human-actor","depends_on":["tail"],"intent":"i","output":"ack","acceptance":{"objective":"o","prove_by":{"checks":["owner ack"]},"done_when":"d"}}
+]}}
+JSON
+  git add plans/default.yaml backpack.json fixture-gate fixture-fast-gate gate.input fast.input docs/quests/twotier/quest.json
+  git commit -qm twotier-book
+  q c --file docs/quests/twotier/quest.json >/dev/null
+  # Tamper 1: intermediate node weakens execution.gate -> refused untrusted_policy (gate changed)
+  printf '{"version":1,"repo":"fx","lifecycle":"alpha","execution":{"gate":"true","fast_gate":"./fixture-fast-gate"}}\n' > backpack.json
+  git commit -qam tamper-full-gate
+  q twotier n mid e handoff --commit HEAD --allow-protected --reason tamper-full >/dev/null
+  rc=0
+  q twotier n mid prepare-grades --attempt 1 >"$w/error" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
+  BP3_DECIDER=human q twotier n mid e block --reason reset-tamper >/dev/null
+  BP3_DECIDER=human q twotier n mid e resume --reason reset-tamper >/dev/null
+  git reset -q --hard HEAD~1
+  # Tamper 2: intermediate node weakens fast_gate -> refused untrusted_policy (gate changed)
+  printf '{"version":1,"repo":"fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate","fast_gate":"true"}}\n' > backpack.json
+  git commit -qam tamper-fast-gate
+  q twotier n mid e handoff --commit HEAD --allow-protected --reason tamper-fast >/dev/null
+  rc=0
+  q twotier n mid prepare-grades --attempt 1 >"$w/error" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.reason=="untrusted_policy"' "$w/error" >/dev/null
+  BP3_DECIDER=human q twotier n mid e block --reason reset-fast >/dev/null
+  BP3_DECIDER=human q twotier n mid e resume --reason reset-fast >/dev/null
+  git reset -q --hard HEAD~1
+  # Legitimate intermediate mid runs fast_gate (./fixture-fast-gate, is_tail=false) and ships
+  echo mid-work >> core.txt
+  git commit -qam mid-work
+  binding=$(q twotier n mid e handoff --commit HEAD --prepare-grades --reason mid-go | jq -ec .grade_prep.binding)
+  jq -e '.gate_command=="./fixture-fast-gate" and .basis.gate=="./fixture-fast-gate" and .basis.is_tail==false' <<<"$binding" >/dev/null
+  packet=$(fixture_packet "$binding" ship false "")
+  q twotier n mid e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason mid-ship | \
+    jq -e '.state=="landed" and .verdict=="ship"' >/dev/null
+  # Tail node (before human-actor) runs full gate (./fixture-gate, is_tail=true);
+  # even if candidate tries adding a dummy downstream Code node in quest.json, approved is_tail stays true!
+  jq '.chapters.nodes += [{"id":"dummy","node":"z.1","title":"Dummy","kind":"code","depends_on":["tail"],"intent":"i","output":"z.txt","acceptance":{"objective":"o","prove_by":{"cmds":[],"checks":["z"]},"done_when":"d"}}]' docs/quests/twotier/quest.json > "$w/q.tmp"
+  mv "$w/q.tmp" docs/quests/twotier/quest.json
+  echo tail-work >> doc.txt
+  git commit -qam tail-dummy-downgrade-attempt
+  binding=$(q twotier n tail e handoff --commit HEAD --allow-protected --prepare-grades --reason tail-c1 | jq -ec .grade_prep.binding)
+  jq -e '.gate_command=="./fixture-gate" and .basis.gate=="./fixture-gate" and .basis.is_tail==true' <<<"$binding" >/dev/null
+  # Mechanical needs_fix on tail -> cycle 2 mechanical_delta preserves tail full gate!
+  packet=$(fixture_packet "$binding" needs_fix true "fixture.mech")
+  q twotier n tail e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason tail-mech | \
+    jq -e '.state=="todo" and .cycle==2' >/dev/null
+  git restore --source=HEAD~1 -- docs/quests/twotier/quest.json
+  echo tail-fix >> doc.txt
+  git commit -qam tail-fix
+  binding=$(q twotier n tail e handoff --commit HEAD --allow-protected --prepare-grades --reason tail-c2 | jq -ec .grade_prep.binding)
+  jq -e '.gate_command=="./fixture-gate" and .basis.gate=="./fixture-gate" and .basis.lane=="mechanical_delta" and .basis.is_tail==true' <<<"$binding" >/dev/null
+  packet=$(fixture_packet "$binding" ship false "")
+  q twotier n tail e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason tail-ship | \
+    jq -e '.state=="landed" and .verdict=="ship"' >/dev/null
+  # Single-tier quest tail node adding fast_gate in backpack.json (enable.1 pattern) never self-parks!
+  printf '{"version":1,"repo":"fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate"}}\n' > backpack.json
+  mkdir -p docs/quests/enablefg
+  cat > docs/quests/enablefg/quest.json <<'JSON'
+{"version":1,"quest":"enablefg","status":"proposed","title":"EnableFG","tldr":"Tail node enables fast_gate","bump":"minor","lifecycle":"alpha","chapters":{"nodes":[
+  {"id":"enable","node":"e.1","title":"Enable","kind":"code","depends_on":[],"intent":"i","output":"backpack.json","acceptance":{"objective":"o","prove_by":{"cmds":[],"checks":["fast_gate enabled"]},"done_when":"d"}}
+]}}
+JSON
+  git add backpack.json docs/quests/enablefg/quest.json
+  git commit -qm enablefg-book
+  q c --file docs/quests/enablefg/quest.json >/dev/null
+  printf '{"version":1,"repo":"fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate","fast_gate":"./fixture-fast-gate"}}\n' > backpack.json
+  git commit -qam enablefg-work
+  binding=$(q enablefg n enable e handoff --commit HEAD --allow-protected --prepare-grades --reason enable-go | jq -ec .grade_prep.binding)
+  jq -e '.gate_command=="./fixture-gate" and .basis.gate=="./fixture-gate" and .basis.is_tail==true' <<<"$binding" >/dev/null
+  packet=$(fixture_packet "$binding" ship false "")
+  q enablefg n enable e grade --evidence "$packet" --release-desk "$(jq -er .run_id <<<"$binding")" --reason enable-ship | \
     jq -e '.state=="landed" and .verdict=="ship"' >/dev/null
 
   echo 'grade-evidence: aliases, frozen policy and kind, approval, retry, replay, cleanup, both verdicts and exactly one winning cast'

@@ -291,6 +291,14 @@ let render_body ~join_line ?preamble ?prepared ~role ?desk i =
   let parsed_gov = lazy (
     Option.bind i.context_json (fun raw -> Result.to_option (Context_spec.parse_string raw))
   ) in
+  let uses_receipt =
+    match i.gate with
+    | None -> true
+    | Some g ->
+        let g = String.trim g in
+        g = "" || g = "make check-full" || g = "./scripts/receipt" in
+  let eff_has_receipt = i.has_receipt && uses_receipt in
+  let eff_has_red_first = i.has_red_first && uses_receipt in
   let previous = match i.prev, i.resume_baseline, role with
     | None, _, _ -> []
     | Some p, Some rb, Backpack.Correctness ->
@@ -301,8 +309,8 @@ let render_body ~join_line ?preamble ?prepared ~role ?desk i =
             Option.bind g.Context_spec.grading (fun gc ->
               Context_spec.effective_gate_command
                 ?gate_override:i.gate
-                ~has_receipt:i.has_receipt
-                ~has_red_first:i.has_red_first
+                ~has_receipt:eff_has_receipt
+                ~has_red_first:eff_has_red_first
                 gc)) in
         let gate_step =
           match i.skip_verify with
@@ -323,8 +331,8 @@ let render_body ~join_line ?preamble ?prepared ~role ?desk i =
             Option.bind g.Context_spec.grading (fun gc ->
               Context_spec.effective_gate_command
                 ?gate_override:i.gate
-                ~has_receipt:i.has_receipt
-                ~has_red_first:i.has_red_first
+                ~has_receipt:eff_has_receipt
+                ~has_red_first:eff_has_red_first
                 gc)) in
         let gate_step =
           match i.skip_verify with
@@ -397,8 +405,8 @@ let render_body ~join_line ?preamble ?prepared ~role ?desk i =
               ^ (match prepared with Some _ -> prepared_grading gc
                  | None -> Context_spec.render_grading_for_brief
                   ?gate_override:i.gate
-                  ~has_receipt:i.has_receipt
-                  ~has_red_first:i.has_red_first
+                  ~has_receipt:eff_has_receipt
+                  ~has_red_first:eff_has_red_first
                   gc)
           | None when Option.is_some prepared -> "No grading chapter at " ^ approved
           | None ->
@@ -571,6 +579,24 @@ let node_edges q n = match Store.fold_node q n with
   | Some (_, _, text) -> Metrics.edges_of_text text
   | None -> []
 
+let correction_of_node q n =
+  match Store.fold_node q n with
+  | Some (_, _, text) ->
+      String.split_on_char '\n' text
+      |> List.fold_left (fun acc line ->
+           let t = String.trim line in
+           if t = "" then acc
+           else
+             try
+               let j = Yojson.Safe.from_string t in
+               if Util.get_str j "edge" "" = "create" then
+                 match Util.get_str j "correction_of" "" with
+                 | "" -> acc
+                 | orig -> Some orig
+               else acc
+             with Yojson.Json_error _ -> acc) None
+  | None -> None
+
 (* Ledger stamps share one format, so they compare as strings. *)
 let by upto (e : Metrics.edge) = match upto with Some u -> e.e_ts <= u | None -> true
 
@@ -692,11 +718,17 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     match show Layout.manifest_file with
     | Some text -> (match Backpack.parse text with Ok cfg -> Some cfg | Error _ -> None)
     | None -> None in
-  let gate = Option.bind backpack_opt (fun cfg -> cfg.Backpack.execution_gate) in
   let repo_lc = Option.map (fun cfg -> cfg.Backpack.lifecycle) backpack_opt in
   let lifecycle_note = Option.bind backpack_opt (fun cfg -> cfg.Backpack.lifecycle_note) in
   let quest_json = show (Store.quest_json_path quest) in
   let parsed_spec = Option.bind quest_json (fun raw -> Result.to_option (Quest_spec.parse_string raw)) in
+  let target_node = Option.value ~default:node (correction_of_node quest node) in
+  let decl_opt =
+    Option.bind parsed_spec (fun spec ->
+      Option.map (fun n -> (spec, n)) (Quest_spec.find_node spec target_node)) in
+  let gate =
+    Option.bind backpack_opt (fun cfg ->
+      Option.map fst (Grade_evidence.Basis.resolve_node_gate cfg decl_opt)) in
   let quest_lc = Option.bind parsed_spec (fun s -> s.Quest_spec.lifecycle) in
   let blast_radius = Option.bind parsed_spec (fun s -> s.Quest_spec.blast_radius) in
   let map_lcs = enclosing_maps_at_commit ~commit ~quest in

@@ -1266,6 +1266,41 @@ let grade_basis _ =
   assert_equal "standard" (lane None);
   assert_equal "standard" (lane (Some 1));
   assert_equal "mechanical_delta" (lane (Some 2));
+  (* Two-tier node gate resolution: intermediate gets fast_gate, tail (even with trailing human-actor) & bookless keep full execution.gate *)
+  let two_tier_manifest = {|{"version":1,"repo":"repo","lifecycle":"alpha","execution":{"gate":"make check-full","fast_gate":"make check"}}|} in
+  let two_tier_book = {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary",
+    "bump":"minor","chapters":{"nodes":[
+      {"id":"mid","node":"m.1","title":"Mid","kind":"code","depends_on":[],"intent":"build","output":"src/a.ml",
+       "acceptance":{"objective":"mid","prove_by":{"cmds":[],"checks":["mid ok"]},"done_when":"green"}},
+      {"id":"tail","node":"t.1","title":"Tail","kind":"code","depends_on":["mid"],"intent":"finish","output":"src/b.ml",
+       "acceptance":{"objective":"tail","prove_by":{"cmds":["make check-full"],"checks":["tail ok"]},"done_when":"green"}},
+      {"id":"ack","node":"a.1","title":"Ack","kind":"human-actor","depends_on":["tail"],"intent":"sign","output":"ack",
+       "acceptance":{"objective":"ack","prove_by":{"checks":["owner ack"]},"done_when":"approved"}}
+    ]}}|} in
+  let r_tt = {r with declaration_digest=Some (Blueprint.sha256 two_tier_book)} in
+  let p_mid = review (resolve_case ~config:(Some two_tier_manifest) ~spec:(Some two_tier_book) {r_tt with node="mid"}) in
+  assert_equal "make check" p_mid.gate;
+  assert_equal "make check-full" p_mid.full_gate;
+  assert_equal false p_mid.is_tail;
+  let p_tail = review (resolve_case ~config:(Some two_tier_manifest) ~spec:(Some two_tier_book) {r_tt with node="tail"}) in
+  assert_equal "make check-full" p_tail.gate;
+  assert_equal "make check-full" p_tail.full_gate;
+  assert_equal true p_tail.is_tail;
+  (* mechanical_delta on tail preserves full gate and is_tail=true *)
+  let p_tail_delta = review (resolve_case ~config:(Some two_tier_manifest) ~spec:(Some two_tier_book)
+    {r_tt with node="tail"; cycle=2; mechanical_from=Some 1}) in
+  assert_equal "mechanical_delta" p_tail_delta.review_lane;
+  assert_equal "make check-full" p_tail_delta.gate;
+  assert_equal true p_tail_delta.is_tail;
+  (* Bookless quest fails closed to full execution.gate even when fast_gate is set *)
+  let p_bookless = review (resolve_case ~config:(Some two_tier_manifest) ~spec:None adhoc) in
+  assert_equal "make check-full" p_bookless.gate;
+  assert_equal true p_bookless.is_tail;
+  (* Single-tier repo keeps full gate on intermediate node while pinning is_tail=false *)
+  let p_single_mid = review (resolve_case ~config:(Some manifest) ~spec:(Some two_tier_book) {r_tt with node="mid"}) in
+  assert_equal "./gate" p_single_mid.gate;
+  assert_equal "./gate" p_single_mid.full_gate;
+  assert_equal false p_single_mid.is_tail;
   assert_bool "approved skip needs no manifest"
     (match resolve_case ~config:None ~plan:"grade.required: false" r with Ok (Skip _) -> true | _ -> false)
 
@@ -1468,6 +1503,7 @@ let grade_observations _ =
   } in
   let mk_review acceptance : Grade_evidence.Basis.review = {
     policy={owners=[]; severities=[]}; request=req; gate="make check-full";
+    full_gate="make check-full"; is_tail=true;
     review_lane="standard"; roles=[Backpack.Correctness, Backpack.Flash];
     acceptance; approved=Blueprint.Unpinned; required=[];
     contract_digest=String.make 64 'd'; differences=[];
