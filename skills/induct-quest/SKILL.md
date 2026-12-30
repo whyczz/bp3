@@ -394,7 +394,7 @@ Read from `bp3 q r <quest>`, `bp3 q <quest> metrics r`, the last `bp3 q <quest> 
 - nodes at `node_fin` (with rounds), parked nodes (including `human-actor` in `todo`), and `yolo_approvals` (options, rationale, reversibility);
 - eager follow-ups applied (with verified SHAs) and cross-repo tickets filed (`bp3 ticket add --to bp3`), plus any remaining owner-only proposals;
 - metrics readout (`author.wall_s`, `author.active_s`, grade wall, `grade.tool_s`, `brief_verbatim` / `brief_edited`) and desks still open;
-- `/warden` prep readout (diligence gate, Landing IIUC + `bp3 release --dry-run` `ready_to_release`/`worktree_blockers[]`/`preview_digest`, demo output, `bp3 warden` findings, `feedback.json`) and whether the quest is ready for chat-LGTM acked `bp3 release` or manual owner `BP3_DECIDER=human bp3 release <quest>`.
+- `/warden` prep readout (diligence gate, Landing IIUC + `bp3 release --dry-run` `ready_to_release`/`worktree_blockers[]`/`auto_land`/`preview_digest`, demo output, `bp3 warden` findings, `feedback.json`) and whether the quest is ready for up-front `bp3 release <quest> --auto`, chat-LGTM acked `bp3 release`, or manual owner `BP3_DECIDER=human bp3 release <quest>`.
 
 ```bash
 ! BP3_DECIDER=human bp3 release "$QUEST"

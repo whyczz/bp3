@@ -241,8 +241,11 @@ bp3 release "$QUEST" \
   file cross-repo `bp3` tickets, but never auto-edit owner-signed stack
   rules (`context.json#chapters.rules`), governance prose
   (`AGENTS.md`/`CLAUDE.md`/skills), never set `BP3_DECIDER=human`, never
-  promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`,
-  `--preview-digest`) or manual owner `BP3_DECIDER=human bp3 release`,
+  promote without up-front `auto_land` (`bp3 release <quest> --auto` when
+  trusted `master:quest.json` has `auto_land: true` and `--dry-run` reports
+  `auto_land.eligible: true`), explicit owner chat-LGTM ack (`--ack-session`,
+  `--ack-step`, `--preview-digest`), or manual owner
+  `BP3_DECIDER=human bp3 release`,
   and never push outside an authorized `bp3 release` without explicit owner
   approval (in `alpha`, one authorized `bp3 release` lands, tags, pushes, and
   installs without repeated approval prompts).
