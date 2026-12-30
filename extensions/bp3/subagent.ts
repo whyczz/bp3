@@ -27,8 +27,12 @@ type WriterTask = SubagentTask & { writer: Writer };
 type Desk = { quest: string; node: string; path: string; ref: string; run_id: string;
   created_ts: number; detached: boolean; orphan: boolean; missing: boolean; dirty: boolean };
 type LiveNode = { node: string; kind: string; state: string; cycle: number };
+type ProveBy = string[] | { cmds?: string[]; checks?: string[] };
+type NormalizedProveBy =
+  | { kind: "legacy"; cmds: string[] }
+  | { kind: "structured"; cmds: string[]; checks: string[] };
 type Review = { id: string; kind: string; intent: string; output: string;
-  acceptance: { objective: string; prove_by: string[]; done_when: string; trace: string[] } };
+  acceptance: { objective: string; prove_by: ProveBy; done_when: string; trace: string[] } };
 type ScopeFacts = {
   repo: string; host: string; cwd: string; head: string; branch: string; desks: Desk[];
   rollup: { quest: string; ready: string[]; rollup: string; nodes: LiveNode[] };
@@ -43,6 +47,23 @@ const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).dige
 const literal = (p: string) => typeof p === "string" &&
   p.split("/").every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part));
 const governance = /^(?:skills\/|scripts\/(?:receipt|red-first)$|(?:context|backpack)\.json$|(?:AGENTS|CLAUDE)\.md$|(?:plans|docs\/(?:maps|quests))\/)/;
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === "string");
+}
+export function normalizeProveBy(value: unknown): NormalizedProveBy | null {
+  if (Array.isArray(value)) {
+    return isStringArray(value) && value.length > 0 ? { kind: "legacy", cmds: value } : null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (!Object.keys(record).every(k => k === "cmds" || k === "checks")) return null;
+  const cmds = record.cmds ?? [];
+  const checks = record.checks ?? [];
+  if (!isStringArray(cmds) || !isStringArray(checks) || (cmds.length === 0 && checks.length === 0)) {
+    return null;
+  }
+  return { kind: "structured", cmds, checks };
+}
 function scope(ok: unknown): asserts ok {
   if (!ok) throw new Error("writer_scope");
 }
@@ -94,9 +115,11 @@ export function bindWriter(w: Writer, f: ScopeFacts, request_id: string) {
   scope(owner.owns.filter(p => p === path).length === 1 &&
     !f.owners.some(o => o !== owner && o.owns.some(pattern=>matchesOwnership(pattern,path))));
   const a = only(f.required.acceptance);
+  const aProveBy = normalizeProveBy(a.prove_by);
+  const rProveBy = normalizeProveBy(review.acceptance.prove_by);
   scope(a.node === node && a.objective === review.acceptance.objective &&
     a.done_when === review.acceptance.done_when && Array.isArray(f.required.checks) &&
-    JSON.stringify(a.prove_by) === JSON.stringify(review.acceptance.prove_by) &&
+    aProveBy !== null && rProveBy !== null && isDeepStrictEqual(aProveBy, rProveBy) &&
     JSON.stringify(a.trace) === JSON.stringify(review.acceptance.trace));
   return { ...w, repo: f.repo, desk: f.host, run_id: desk.run_id, created_ts: desk.created_ts,
     map: f.map, quest_started: start, cycle: live.cycle, request_id, before: hash(f.source),

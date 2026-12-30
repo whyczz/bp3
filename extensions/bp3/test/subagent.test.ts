@@ -54,6 +54,63 @@ it("binds one reviewed tracked target to the current live desk and cycle", () =>
   assert.throws(() => revalidateWriter(bound, f), /writer_scope/);
 });
 
+it("verifies legacy array and structured prove_by parity in bindWriter", () => {
+  const withProveBy = (
+    bookProveBy: unknown,
+    requiredProveBy: unknown,
+  ) => {
+    const f = fixtureScope();
+    const bookAcc = { ...f.nodes[0].acceptance, prove_by: bookProveBy as never };
+    const reqAcc = { ...f.required.acceptance[0], prove_by: requiredProveBy as never };
+    return {
+      ...f,
+      nodes: [{ ...f.nodes[0], acceptance: bookAcc }],
+      required: { ...f.required, acceptance: [reqAcc] },
+    };
+  };
+  // Legacy array match
+  assert.equal(bindWriter(writer, withProveBy(["make check-full"], ["make check-full"]), "id").path, writer.path);
+  // Structured {cmds, checks} match with reordered keys
+  assert.equal(
+    bindWriter(
+      writer,
+      withProveBy({ checks: ["verify edge"], cmds: ["dune test"] }, { cmds: ["dune test"], checks: ["verify edge"] }),
+      "id",
+    ).path,
+    writer.path,
+  );
+  // Gate-only structured (omitted cmds vs explicit empty cmds: [])
+  assert.equal(
+    bindWriter(
+      writer,
+      withProveBy({ checks: ["verify behavior"] }, { cmds: [], checks: ["verify behavior"] }),
+      "id",
+    ).path,
+    writer.path,
+  );
+  // Cmds-only structured (omitted checks vs explicit empty checks: [])
+  assert.equal(
+    bindWriter(
+      writer,
+      withProveBy({ cmds: ["dune test"] }, { cmds: ["dune test"], checks: [] }),
+      "id",
+    ).path,
+    writer.path,
+  );
+  // Mismatches and representation/shape violations reject with writer_scope
+  for (const [bookPb, reqPb] of [
+    [{ cmds: ["dune test"], checks: ["a"] }, { cmds: ["dune test"], checks: ["b"] }],
+    [{ cmds: ["dune test"], checks: ["a"] }, { cmds: ["make check"], checks: ["a"] }],
+    [["dune test"], { cmds: ["dune test"], checks: [] }],
+    [{ cmds: ["dune test"] }, ["dune test"]],
+    [{}, {}],
+    [[], []],
+    [{ cmds: ["dune test"], extra: ["x"] }, { cmds: ["dune test"], extra: ["x"] }],
+  ]) {
+    assert.throws(() => bindWriter(writer, withProveBy(bookPb, reqPb), "id"), /writer_scope/);
+  }
+});
+
 
 import { replaceOnce } from "../subagent.ts";
 
