@@ -914,9 +914,73 @@ let case_blueprint_radii _ =
   assert_equal ["chapter.missing_perf_radius"] (rule_ids fs);
   assert_bool "sibling does not fill gap" (Chapter.has_blocking fs)
 
+let case_prove_by_lint _ =
+  (* 1. Legacy array on proposed quest -> Major chapter.legacy_prove_by *)
+  let legacy_n = mk_node ~id:"node-leg-1-check" ~node:"leg.1" ~prove_by:[ "make check" ] ~pb_legacy:true () in
+  let fs_leg = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ legacy_n ])) in
+  assert_bool "proposed legacy array flags chapter.legacy_prove_by"
+    (List.exists (fun (f : Chapter.finding) ->
+       f.f_rule_id = "chapter.legacy_prove_by" && f.f_severity = Chapter.Major
+       && f.f_evidence = Some "node-leg-1-check") fs_leg);
+  assert_bool "chapter.legacy_prove_by is blocking" (Chapter.has_blocking fs_leg);
+  (* 2. Landed and canceled quests are exempt *)
+  let fs_landed =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx (mk_quest ~status:(Some "landed") [ legacy_n ])) in
+  assert_equal [] (List.filter (fun (f : Chapter.finding) ->
+    f.f_rule_id = "chapter.legacy_prove_by" || f.f_rule_id = "chapter.invalid_prove_by_cmd") fs_landed);
+  let fs_canceled =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx (mk_quest ~status:(Some "canceled") [ legacy_n ])) in
+  assert_equal [] (List.filter (fun (f : Chapter.finding) ->
+    f.f_rule_id = "chapter.legacy_prove_by" || f.f_rule_id = "chapter.invalid_prove_by_cmd") fs_canceled);
+  (* 3. Code node malformed cmds: blank, LF, CR, outer whitespace, duplicates -> Major chapter.invalid_prove_by_cmd *)
+  let bad_cmds =
+    mk_node ~id:"node-cmd-1-bad" ~node:"cmd.1"
+      ~prove_by:[ "   "; "echo a\necho b"; "echo a\recho b"; " make check"; "make check "; "dune test"; "dune test" ]
+      ~pb_legacy:false () in
+  let fs_bad = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ bad_cmds ])) in
+  let inv = List.filter (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.invalid_prove_by_cmd") fs_bad in
+  assert_equal 6 (List.length inv);
+  assert_bool "all invalid_prove_by_cmd findings are Major"
+    (List.for_all (fun (f : Chapter.finding) -> f.f_severity = Chapter.Major) inv);
+  assert_bool "duplicate finding mentions dune test"
+    (List.exists (fun (f : Chapter.finding) ->
+       f.f_evidence = Some "node-cmd-1-bad:dune test" && Util.contains_sub f.f_message "duplicates") inv);
+  (* 4. Valid shell syntax with parens/quotes/periods and gate-only cmds: [] stay quiet *)
+  let valid_shell =
+    mk_node ~id:"node-cmd-2-shell" ~node:"cmd.2"
+      ~prove_by:[ "sh -c '(cd a && make)'"; {|echo "Done."|}; "dune exec test/unit/test_chapter.exe" ]
+      ~checks:[ "Verify edge cases manually." ] ~pb_legacy:false () in
+  let gate_only =
+    mk_node ~id:"node-cmd-3-gate" ~node:"cmd.3" ~prove_by:[]
+      ~checks:[ "Verify behavior under cold grade." ] ~pb_legacy:false () in
+  let fs_ok =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ valid_shell; gate_only ])) in
+  assert_equal [] (List.filter (fun (f : Chapter.finding) ->
+    f.f_rule_id = "chapter.legacy_prove_by" || f.f_rule_id = "chapter.invalid_prove_by_cmd") fs_ok);
+  (* 5. Non-code nodes are exempt from chapter.invalid_prove_by_cmd *)
+  let non_code =
+    mk_node ~id:"node-res-1-probe" ~node:"res.1" ~kind:Store.Research
+      ~prove_by:[ " line 1\nline 2 "; "dup"; "dup" ] ~pb_legacy:false () in
+  let fs_nc = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ non_code ])) in
+  assert_bool "non-code node exempt from invalid_prove_by_cmd"
+    (not (List.mem "chapter.invalid_prove_by_cmd" (rule_ids fs_nc)));
+  (* 6. mentions_skills_install also triggers via pb_checks alone *)
+  let skill_via_checks =
+    mk_node ~id:"node-skill-checks" ~node:"sk.1" ~output:"skills/foo/SKILL.md"
+      ~prove_by:[] ~checks:[ "Verify bp3 skills install updates ~/.gemini" ] ~done_when:"green" () in
+  let wire_later =
+    mk_node ~id:"node-wire-checks" ~node:"sk.2" ~output:"src/skills/skills.ml" () in
+  let fs_sk =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ skill_via_checks; wire_later ])) in
+  assert_bool "pb_checks skills install triggers chapter.split_skill_wiring"
+    (List.mem "chapter.split_skill_wiring" (rule_ids fs_sk))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_prove_by_lint" >:: case_prove_by_lint;
        "case_blueprint_radii" >:: case_blueprint_radii;
        "case_embedded_owner_signoff_lint" >:: case_embedded_owner_signoff_lint;
        "case_preflight_path_normalization_and_safety" >:: case_preflight_path_normalization_and_safety;

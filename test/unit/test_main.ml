@@ -819,7 +819,7 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
       g_write top_nodes {|{"version":1,"quest":"leg","title":"L","tldr":"t","bump":"patch","lifecycle":"alpha","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} ;
       assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "--file"; top_nodes ]).stdout);
       let good_spec = Filename.concat repo "docs/quests/qc-demo/quest.json" in
-      g_write good_spec {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Valid quest book.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"Validate canonical quest check.","kind":"human-actor","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      g_write good_spec {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Valid quest book.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"Validate canonical quest check.","kind":"human-actor","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":{"cmds":["make check"]},"done_when":"green"}}]}}|} ;
       ignore (Grade_fixture.git_commit_all repo "add qc-demo quest.json");
       assert_equal 2 (run [ "q"; "c"; "--file"; good_spec; "--scaffold" ]).exit_code;
       assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "wrong-slug"; "--file"; good_spec ]).stdout);
@@ -827,7 +827,7 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
       assert_equal ~printer:Fun.id "E_EXISTS" (g_err_code (run [ "q"; "c"; "--file"; good_spec ]).stdout);
       (* q check --file, digest, embedded_owner_signoff, rich-web-ui wireframe, cross-repo deps *)
       let broken_copy = Filename.concat repo "docs/quests/qc-demo/quest.red-ink.json" in
-      g_write broken_copy {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Broken.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"","kind":"code","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      g_write broken_copy {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Broken.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"","kind":"code","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":{"cmds":["make check"]},"done_when":"green"}}]}}|} ;
       assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--file"; "/nonexistent/quest.json" ]).exit_code;
       assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--file"; work ]).exit_code;
       assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--commit"; "abc" ]).exit_code;
@@ -841,7 +841,7 @@ let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
         (Yojson.Safe.Util.(Yojson.Safe.from_string r_canon.stdout |> member "digest")
          <> Yojson.Safe.Util.(Yojson.Safe.from_string r_copy.stdout |> member "digest"));
       let signoff_copy = Filename.concat work "signoff.json" in
-      g_write signoff_copy {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"SO","tldr":"Signoff.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro"}},"nodes":[{"id":"node-s-1","node":"s.1","title":"s-cap","tldr":"Capture after signoff.","kind":"code","lane":"micro","intent":"Before s.1, require owner agreement on retention.","output":"src/s.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      g_write signoff_copy {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"SO","tldr":"Signoff.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro"}},"nodes":[{"id":"node-s-1","node":"s.1","title":"s-cap","tldr":"Capture after signoff.","kind":"code","lane":"micro","intent":"Before s.1, require owner agreement on retention.","output":"src/s.ml","acceptance":{"objective":"ok","prove_by":{"cmds":["make check"]},"done_when":"green"}}]}}|} ;
       let r_so = run [ "q"; "check"; "qc-demo"; "--file"; signoff_copy; "--format"; "json" ] in
       assert_equal 0 r_so.exit_code;
       assert_bool "embedded_owner_signoff" (Util.contains_sub r_so.stdout "chapter.embedded_owner_signoff");
@@ -938,7 +938,7 @@ let case_q_create_binds_head_after_red_ink _ =
           argv in
       let mk_spec quest tldr kind =
         Printf.sprintf
-          {|{"version":1,"quest":%S,"status":"proposed","date":"2026-12-27","title":"T171","tldr":%S,"bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r"],"success_picture":["ok"],"preflight_research":{"mode":"full","summary":"Read old_file.ml.","files_read":["old_file.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["a"],"out":["b"]},"design":{"summary":"s","layout":["work.txt"],"names":["w.1"],"concepts":["c"],"alternatives_considered":[{"option":"a","why_rejected":"b"}]},"nodes":[{"id":"node-work-1-fix","node":"w.1","title":"fix","tldr":"Deliver work file cleanly.","kind":%S,"lane":"standard","depends_on":[],"intent":"i","output":"work.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+          {|{"version":1,"quest":%S,"status":"proposed","date":"2026-12-27","title":"T171","tldr":%S,"bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r"],"success_picture":["ok"],"preflight_research":{"mode":"full","summary":"Read old_file.ml.","files_read":["old_file.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["a"],"out":["b"]},"design":{"summary":"s","layout":["work.txt"],"names":["w.1"],"concepts":["c"],"alternatives_considered":[{"option":"a","why_rejected":"b"}]},"nodes":[{"id":"node-work-1-fix","node":"w.1","title":"fix","tldr":"Deliver work file cleanly.","kind":%S,"lane":"standard","depends_on":[],"intent":"i","output":"work.txt","acceptance":{"objective":"o","prove_by":{"cmds":["true"]},"done_when":"d"}}]}}|}
           quest tldr kind in
       (* Commit A: initial framing commit (quest_intro_commit) *)
       g_write (Filename.concat repo "old_file.ml") "let x = 1\n";
