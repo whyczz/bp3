@@ -313,8 +313,8 @@ maps, and **never** inherited by `bp3 release --map`.
 - **Wave Stage B:** skip only the full-suite `execution.gate` command and pass
   `BP3_DECIDER=human-lgtm-from-llm-session` with `--skip-verify --reason "<reason>"`
   on `bp3 map wave-pass <slug> --wave <n> --commit <head_sha>`.
-- **Mandatory checks never waived:** focused acceptance checks (`prove_by` and
-  targeted regressions), independent review (`craft`, `red-chair`, and
+- **Mandatory checks never waived:** focused acceptance checks (`prove_by.cmds`,
+  `prove_by.checks`, and targeted regressions), independent review (`craft`, `red-chair`, and
   substantive `correctness`), Stage A & Stage B Warden, integrated demos,
   dependencies, manual locks, human gates, and exact clean bound SHAs stay
   mandatory. Never override substantive `needs_fix` findings or rewrite prior

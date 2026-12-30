@@ -411,7 +411,9 @@ be reflected in that text.
    choices to decisions and findings to red_chair. Keep shared constraints
    there; place local exceptions in the node's chapters. Each flat node gets
    concrete identity, one-line tldr, kind, lane, dependencies, intent, output
-   paths and acceptance: objective, prove_by, done_when, trace. Confirm
+   paths and acceptance: objective, prove_by ({cmds, checks} — literal shell
+   commands in cmds when extra beyond execution.gate, behavioral/probe checks
+   in checks), done_when, trace. Confirm
    paths, parser and actual grader visibility against the installed version
    (bp3 sources: src/quest/layout.ml, quest_spec.ml and brief.ml). A proof
    only present in prose won't reach a grader.
