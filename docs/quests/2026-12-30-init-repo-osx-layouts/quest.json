@@ -296,13 +296,18 @@
         "output": "src/tool/tool_io.ml, src/cli/bp3_cli.ml, test/unit/test_cli_control.ml, test/tool.sh, and test/install.sh: shared PATH helper, best-effort osx-layouts register --dev hook in do_init_repo, concise help_init_repo update, shell test isolation, and sub-second unit + fake-binary test matrix.",
         "acceptance": {
           "objective": "Prove bp3 init-repo invokes osx-layouts register --dev on eligible main checkouts with bounded timeout and structured non-fatal JSON reporting while skipping linked desks, ephemeral /tmp repos, and missing binaries cleanly without leaking host env.",
-          "prove_by": [
-            "Run make check-full (executing test/unit/test_cli_control.ml via dune test plus full suite including test/tool.sh and test/install.sh). Today bp3 init-repo emits no osx_layouts field and never invokes osx-layouts on PATH, so the new assertions fail before implementation.",
-            "With a fake executable osx-layouts script on temp PATH and explicit OSX_LAYOUTS_CONFIG set in test_cli_control.ml, prove bp3 init-repo --lifecycle alpha invokes `register --dev <effective_repo> <canonical_main_root>` (verified via recorded argv), exits 0, and emits osx_layouts=={status:\"ok\",name:\"<effective_repo>\"}. Re-running bp3 init-repo stays idempotent with exit 0 and status:\"ok\".",
-            "Prove linked git desk (.git gitdir: + commondir stub) and .git-file submodule both exit 0 without invoking osx-layouts and emit osx_layouts=={status:\"skipped\",reason:\"non_main_checkout\"}; prove un-overridden /tmp repo (even with XDG_CONFIG_HOME set, OSX_LAYOUTS_CONFIG empty/unset) exits 0 without invoking osx-layouts and emits reason:\"ephemeral_path\"; prove empty PATH emits reason:\"binary_not_found\".",
-            "Prove fake osx-layouts returning 409 E_CONFLICT (exit 2), 422 E_CONFIG_ERROR (exit 2), malformed non-JSON stdout (exit 0), or non-zero exit with ok=true all leave bp3 init-repo exit 0 with ok:true and emit osx_layouts.status==\"failed\" with decoded http_status/error_code/detail (and zero binary-path leakage); prove real timeout via hook_osx_layouts ~timeout_s:0.1 against a short sleep plus pure decode_osx_layouts_result `Timeout without stalling make check.",
-            "Prove partition_osx_layouts_env strips cleared env keys via ~unset_keys (no host leak), test_cli_control.ml default envs clear PATH/OSX_LAYOUTS_CONFIG/XDG_*, test/tool.sh and test/install.sh unset OSX_LAYOUTS_CONFIG, and make check-full passes with zero writes to host ~/.config/osx-layouts/."
-          ],
+          "prove_by": {
+            "cmds": [
+              "make check-full"
+            ],
+            "checks": [
+              "Today bp3 init-repo emits no osx_layouts field and never invokes osx-layouts on PATH, so the new test/unit/test_cli_control.ml assertions fail before implementation.",
+              "With a fake executable osx-layouts script on temp PATH and explicit OSX_LAYOUTS_CONFIG set in test_cli_control.ml, prove bp3 init-repo --lifecycle alpha invokes `register --dev <effective_repo> <canonical_main_root>` (verified via recorded argv), exits 0, and emits osx_layouts=={status:\"ok\",name:\"<effective_repo>\"}. Re-running bp3 init-repo stays idempotent with exit 0 and status:\"ok\".",
+              "Prove linked git desk (.git gitdir: + commondir stub) and .git-file submodule both exit 0 without invoking osx-layouts and emit osx_layouts=={status:\"skipped\",reason:\"non_main_checkout\"}; prove un-overridden /tmp repo (even with XDG_CONFIG_HOME set, OSX_LAYOUTS_CONFIG empty/unset) exits 0 without invoking osx-layouts and emits reason:\"ephemeral_path\"; prove empty PATH emits reason:\"binary_not_found\".",
+              "Prove fake osx-layouts returning 409 E_CONFLICT (exit 2), 422 E_CONFIG_ERROR (exit 2), malformed non-JSON stdout (exit 0), or non-zero exit with ok=true all leave bp3 init-repo exit 0 with ok:true and emit osx_layouts.status==\"failed\" with decoded http_status/error_code/detail (and zero binary-path leakage); prove real timeout via hook_osx_layouts ~timeout_s:0.1 against a short sleep plus pure decode_osx_layouts_result `Timeout without stalling make check.",
+              "Prove partition_osx_layouts_env strips cleared env keys via ~unset_keys (no host leak), test_cli_control.ml default envs clear PATH/OSX_LAYOUTS_CONFIG/XDG_*, test/tool.sh and test/install.sh unset OSX_LAYOUTS_CONFIG, and make check-full passes with zero writes to host ~/.config/osx-layouts/."
+            ]
+          },
           "done_when": "make check-full passes in normal time with full ok/skipped/failed/timeout/isolation coverage and bp3 init-repo stays strictly non-fatal on all osx-layouts outcomes.",
           "trace": [
             "R1, R2, R3, R4",
