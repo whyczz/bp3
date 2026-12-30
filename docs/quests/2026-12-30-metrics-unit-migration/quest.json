@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "quest": "2026-12-30-metrics-unit-migration",
+  "status": "proposed",
+  "date": "2026-12-30",
+  "title": "Migrate metrics.sh 12-Desk Brief Matrix into test_metrics.ml (<5s Smoke)",
+  "tldr": "Move test/metrics.sh's 12 fixture_grade desk cycles (88.53s) into in-process test/unit/test_metrics.ml using Grade_fixture.seed_grade and keep test/metrics.sh as a <5s real-git smoke.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "auto_land": true,
+  "chapters": {
+    "shape": {
+      "problem": "test/metrics.sh burns 88.53s wall time (one of the slowest suites in make check-full) purely because it spawns 12 sequential `fixture_grade` detached grade-desk cycles (`git worktree` add/remove) across 9 nodes (`va..vh` + `nr`) just to land nodes before exercising `bp3 q <q> metrics scrape`.",
+      "goal": "Move the full `va..vh` verbatim/edited brief matrix (Pi + Claude + multi-round + later-handoff cut) and Ticket #134 human `resume --commit` split-brief verbatim parity checks into one in-process test in `test/unit/test_metrics.ml` (using `Grade_fixture.init_git_repo` once per test with `Fun.protect` cleanup and `Grade_fixture.seed_grade` — zero detached grade desks), and shrink `test/metrics.sh` to a `<5s` thin real-git binary-boundary smoke.",
+      "demo": [
+        "$ dune exec test/unit/test_metrics.exe -> verifies va..vh verbatim/edited/owner/Claude/Pi/later-handoff + Ticket #134 split-brief verbatim parity in <1s with zero grade-desk creation",
+        "$ ./test/metrics.sh -> runs a single-node real-git black-box smoke of `./bin/bp3 q <q> metrics scrape|r` + idempotent rescrape + zero refs/heads/bp3/* in <5s (down from 88.53s)"
+      ],
+      "success_picture": [
+        "Every assertion currently in test/metrics.sh:45-120 (va verbatim, vb edited + written=13, vc multi-round both verbatim, vd owner, ve omits later vf handoff + verbatim, vg Claude checked verbatim, vh Claude unchecked edited, and Ticket #134 split-brief Signed scope delta / Author delta + 4/4 verbatim) is covered in-process in `test/unit/test_metrics.ml` via `case_cli_brief_verbatim_and_split_resume` (using a per-test `with_real_git_metrics_env` backed by `Grade_fixture.init_git_repo` + `Grade_fixture.git_commit_all` with `Fun.protect` cleanup, monotonic timestamps, and zero detached grade desks).",
+        "test/metrics.sh shrinks to <=65 lines with at most 1 graded node (<5s quiet wall), deleting `claude_brief` and the `q4`/`q10` multi-node blocks while preserving real `./bin/bp3` CLI wiring, real `git` repo discovery, idempotent rescrape, and zero hidden `refs/heads/bp3/` refs.",
+        "Zero regression in test/unit/test_metrics.ml or ./test/metrics.sh under make check-full."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "2026-12-30-fast-test-pyramid",
+        "reason": "Inherited full preflight research and live profiling (88.53s across 12 fixture_grade cycles) from map 2026-12-30-fast-test-pyramid (commit 46e758e9)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Add `with_real_git_metrics_env` and `case_cli_brief_verbatim_and_split_resume` in `test/unit/test_metrics.ml` covering all brief.2 (`va..vh`) and Ticket #134 split-brief verbatim assertions from `test/metrics.sh:45-120` using `Grade_fixture.init_git_repo` + `Grade_fixture.seed_grade` and local `seed_handoff`/`seed_block`/`seed_resume` with monotonic timestamps (zero detached grade desks; update stale header comment at `test_metrics.ml:6-7`).",
+        "Shrink `test/metrics.sh` to a thin <=65L real-git binary smoke (<5s quiet wall), deleting `claude_brief` and the duplicated multi-node matrices."
+      ],
+      "out": [
+        "Production changes to src/quest/metrics_io.ml or src/quest/brief.ml.",
+        "Modifying `test/unit/dune` or `test/unit/grade_fixture.ml` (owned by parallel Wave 1 Quest 1.4; `metrics.1` builds 100% independently of Quest 1.4).",
+        "Modifying existing `with_metrics_cli_env` or `q1..q11` tests in `test/unit/test_metrics.ml`."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "dune exec test/unit/test_metrics.exe",
+        "./test/metrics.sh"
+      ],
+      "outputs": [
+        "test_metrics.exe passes all existing unit tests (including `case_cli_metrics_claude_guard_usage_and_default_dirs` idempotent rescrape at line 2081) plus `case_cli_brief_verbatim_and_split_resume`.",
+        "test/metrics.sh prints 'metrics tests: ok' in <5s quiet wall."
+      ],
+      "error_codes": [
+        "Zero CLI or exit-code regressions."
+      ]
+    },
+    "design": {
+      "summary": "Keep existing pure-FS `with_metrics_cli_env` untouched for `q1..q11`, add a per-test `with_real_git_metrics_env` helper in `test/unit/test_metrics.ml` backed by `Grade_fixture.init_git_repo` + `Grade_fixture.git_commit_all` (load-bearing because `Brief.inputs` and `Metrics_io.scrape_view` invoke `git show` / `rev-list` / `is_ancestor`, while `Grade_fixture.seed_grade` avoids all 12 detached grade-desk cycles), run both `q4` and `q10` in one isolated test case with monotonic timestamps, then collapse `test/metrics.sh` to a 1-node real-git smoke.",
+      "data_models": [
+        "No production data model changes; uses existing synthetic Pi/Claude JSONL transcript builders in `test_metrics.ml`, `Grade_fixture.init_git_repo`, and `Grade_fixture.seed_grade`."
+      ],
+      "state_machine": [
+        "Per-test `with_real_git_metrics_env` (`Fun.protect` cleanup) -> create q4 + q10 -> monotonic `seed_handoff ~ts` / `seed_block ~ts` / `seed_resume ~ts` / `Grade_fixture.seed_grade ~ts` -> render briefs via `Bp3_cli.run_captured` -> write Pi/Claude JSONL -> `metrics scrape` -> assert exact counts."
+      ],
+      "functions": [
+        "test_metrics.ml `with_real_git_metrics_env`: per-test temp repo initialized via `Grade_fixture.init_git_repo` + `Grade_fixture.git_commit_all` with `Fun.protect` cleanup (no global mutable repo; supports `-only-test` isolation) exposing `run`, `run_json`, and monotonic `seed_handoff ~ts` / `seed_block ~ts` / `seed_resume ~ts` / `Grade_fixture.seed_grade ~ts`.",
+        "test_metrics.ml `case_cli_brief_verbatim_and_split_resume`: covers both `q4` (`va..vh` Pi + Claude + multi-round + later-handoff cut) and `q10` (Ticket #134 `human resume --commit <rb>` Signed scope delta + Author delta + 4/4 verbatim across c1+c2) in one repo with zero detached grade desks.",
+        "test/metrics.sh: single-node real-git end-to-end smoke of `./bin/bp3 q <q> metrics scrape|r` + idempotent rescrape + zero `refs/heads/bp3/` refs (`claude_brief` and `q4`/`q10` blocks deleted)."
+      ],
+      "layout": [
+        "~ test/unit/test_metrics.ml (+ `with_real_git_metrics_env`, `case_cli_brief_verbatim_and_split_resume`, updated comment at lines 6-7)",
+        "~ test/metrics.sh (122L / 12 grade desks -> <=65L / 1-node thin real-git smoke)"
+      ],
+      "names": [
+        "with_real_git_metrics_env, case_cli_brief_verbatim_and_split_resume (matching `test_metrics.ml` `with_metrics_cli_env` and `case_` conventions)."
+      ],
+      "concepts": [
+        "Zero new concepts; follows `craft.in-process-unit-tests` (matrices in `test/unit/*.ml`, thin real-boundary smoke in `test/*.sh`)."
+      ],
+      "pseudocode": [
+        "def case_cli_brief_verbatim_and_split_resume():",
+        "    with with_real_git_metrics_env() as fx:  # 1 real git repo, Fun.protect cleanup, 0 detached desks",
+        "        # q4: commit context+quest+work, seed_handoff(va..vh, monotonic ts), render briefs, write Pi/Claude jsonl, seed_grade ship",
+        "        # assert va (1,1,0), vb (1,0,1,13), vc (2,2,0), vd (1,0,0), ve omits vf + (1,1,0), vg (1,1,0), vh (1,0,1)",
+        "        # q10 (#134): c1 -> needs_fix -> block -> edit quest -> resume --commit rb -> c2 -> assert Signed scope/Author delta + (2,4,0)"
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Use pure-FS `with_metrics_cli_env` (`.git/HEAD` stub) for `va..vh` and `#134`",
+          "why_rejected": "`Brief.inputs` (`brief.ml:554,676-690`) and `Metrics_io.scrape_view` (`metrics_io.ml:94,793,1020`) execute `git show`, `rev-list`, and `is_ancestor` to compute `Signed scope delta` / `Author delta`; one per-test `Grade_fixture.init_git_repo` with `seed_grade` gives real git history in ~0.2s while eliminating all 12 detached grade-desk cycles."
+        },
+        {
+          "option": "Delete `test/metrics.sh` completely",
+          "why_rejected": "Keeping one thin real-git `./bin/bp3 q metrics scrape|r` smoke (<5s) preserves real binary + idempotent rescrape + `refs/heads/bp3/` regression coverage on all `src/*` changes (`test/suites.tsv:40`)."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Mixing wall-clock `now_ts ()` from `Bp3_cli.run_captured` (`q c`/`block`/`resume`) with fixed `2026-11-23T...` seeded timestamps produces negative `t1 - t0` intervals in `Metrics.cycle_dwell`",
+          "mitigation": "Keep all event timestamps strictly monotonic (local `seed_handoff`/`seed_block`/`seed_resume` + `Grade_fixture.seed_grade ~ts`, normalizing `create` timestamps as in existing `test_metrics.ml` `q1`/`q5`/`q7`, with zero wall-clock `while [ date = s0 ]` sleeps)."
+        },
+        {
+          "scenario": "Deleting assertions from `test/metrics.sh` before unit tests exist",
+          "mitigation": "Land `metrics.1` before shrinking `test/metrics.sh` in `metrics.2` (`depends_on: [\"node-metrics-1-unit-matrix\"]`)."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Per-test `with_real_git_metrics_env` + one combined test case in `test_metrics.ml`, then shrink `test/metrics.sh`",
+        "before": "`test/metrics.sh` spawned 12 `fixture_grade` detached desk cycles (88.53s).",
+        "after": "`metrics.1` adds isolated `with_real_git_metrics_env` (`Grade_fixture.init_git_repo` + `seed_grade`, monotonic timestamps, zero cross-quest `seed_event` dep) running `q4`+`q10` together; `metrics.2` shrinks `test/metrics.sh` to a <=65L `<5s` smoke (deleting `claude_brief` and duplicated blocks).",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit.red-chair.missing-seed-event-and-fake-repo",
+          "rule_id": "red-chair.fake-repo-breaks-brief-git-diff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Design referenced nonexistent `seed_event` and module-level `init_single_git_repo_once()`; `with_metrics_cli_env` uses a fake `.git/HEAD` that fails `Brief.inputs` `git show`/`is_ancestor`/`rev-list`, and mixing `now_ts()` with fixed timestamps creates negative `cycle_dwell`.",
+          "evidence": "test/unit/test_metrics.ml:1910-1968, src/quest/brief.ml:554,676-690, src/quest/metrics.ml:514-516",
+          "disposition": "settled",
+          "resolution": "Specified isolated per-test `with_real_git_metrics_env` (`Grade_fixture.init_git_repo` + `Fun.protect`), local monotonic `seed_handoff`/`seed_block`/`seed_resume` + `Grade_fixture.seed_grade ~ts`, and one combined `case_cli_brief_verbatim_and_split_resume` (leaving `with_metrics_cli_env` untouched and zero cross-quest `grade_fixture.ml` dep)."
+        },
+        {
+          "id": "exit.simplifier.cut-dup-rescrape-and-claude-brief",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Idempotent rescrape is already tested at `test_metrics.ml:2081-2084` and retained in `test/metrics.sh`; `claude_brief` in `test/metrics.sh:38-43` becomes dead after migration; header comment at `test_metrics.ml:6-7` goes stale.",
+          "evidence": "test/unit/test_metrics.ml:6-7,2081-2084, test/metrics.sh:38-43",
+          "disposition": "settled",
+          "resolution": "Cut duplicate idempotent-rescrape check from `metrics.1`, required updating `test_metrics.ml:6-7` comment, and explicitly deleted `claude_brief` + `q4`/`q10` blocks in `metrics.2`."
+        },
+        {
+          "id": "map.constraints-pass",
+          "rule_id": "constraints.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Constraints pass: pure OCaml + Bash, zero new libs or CLI verbs.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "100% inside signed stack."
+        },
+        {
+          "id": "map.common-sense-pass",
+          "rule_id": "common-sense.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: 12 detached desk cycles just to test a transcript scraper is classic inverted test-pyramid waste.",
+          "evidence": "test/metrics.sh:68-118",
+          "disposition": "settled",
+          "resolution": "Zero-grade-desk in-process matrix in `test_metrics.ml` + 1-node real-git smoke in `test/metrics.sh`."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-metrics-1-unit-matrix",
+        "node": "metrics.1",
+        "title": "unit-matrix",
+        "tldr": "Add va..vh brief-verbatim and Ticket #134 split-brief matrix to test/unit/test_metrics.ml with zero detached desks",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add an isolated per-test `with_real_git_metrics_env` helper (backed by `Grade_fixture.init_git_repo` + `Grade_fixture.git_commit_all` with `Fun.protect` cleanup, leaving `with_metrics_cli_env` untouched) and one combined `case_cli_brief_verbatim_and_split_resume` test in `test/unit/test_metrics.ml` porting every assertion in `test/metrics.sh:45-120` (`va..vh` Pi/Claude verbatim/edited/owner/multi-round/later-handoff cut and Ticket #134 `resume --commit` Signed scope delta / Author delta + 4/4 split-brief verbatim parity) using local monotonic `seed_handoff`/`seed_block`/`seed_resume` + `Grade_fixture.seed_grade ~ts` (zero detached grade desks, zero wall-clock sleeps), and update the stale header comment at `test_metrics.ml:6-7`.",
+        "output": "Updated `test/unit/test_metrics.ml` with `with_real_git_metrics_env` and `case_cli_brief_verbatim_and_split_resume` passing in <1s.",
+        "acceptance": {
+          "objective": "Full brief.2 and Ticket #134 matrix coverage runs in-process inside test_metrics.exe with zero detached grade-desk creation.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_metrics.exe"
+            ],
+            "checks": [
+              "`case_cli_brief_verbatim_and_split_resume` asserts va (1,1,0), vb (1,0,1,13), vc (2,2,0), vd owner (1,0,0), ve omits later vf + (1,1,0), vg Claude checked (1,1,0), vh Claude unchecked edited (1,0,1), and q10 (#134) Signed scope delta + Author delta headers in c2 brief and (2,4,0) verbatim counts across c1+c2",
+              "Uses isolated per-test `with_real_git_metrics_env` (`Fun.protect` cleanup; supports `-only-test`), monotonic timestamps (zero negative `cycle_dwell`), zero detached grade-desk cycles, and zero wall-clock sleeps",
+              "Stale header comment at `test/unit/test_metrics.ml:6-7` updated; zero edits to `test/unit/grade_fixture.ml` or `test/unit/dune`"
+            ]
+          },
+          "done_when": "dune exec test/unit/test_metrics.exe and make check-full pass.",
+          "trace": [
+            "$ dune exec test/unit/test_metrics.exe -> all existing + va..vh + #134 tests pass in <1s"
+          ]
+        }
+      },
+      {
+        "id": "node-metrics-2-thin-smoke",
+        "node": "metrics.2",
+        "title": "thin-smoke",
+        "tldr": "Shrink test/metrics.sh from 12 fixture_grade desk cycles (88.5s) to a <=65L real-git smoke (<5s)",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-metrics-1-unit-matrix"
+        ],
+        "intent": "Delete `claude_brief` and the duplicated 12-desk `q4`/`q10` matrices from `test/metrics.sh` now proven in `test_metrics.ml`, leaving a clean <=65-line real-git smoke that runs `./bin/bp3 q <q> metrics scrape` and `metrics r` on 1 handed-off/graded node (Pi brief verbatim check), verifies idempotent rescrape (`written == 0`), and asserts zero hidden `refs/heads/bp3/` refs.",
+        "output": "Shrunk `test/metrics.sh` (<=65 lines, <=1 `fixture_grade` cycle, `claude_brief` removed, <5s quiet wall).",
+        "acceptance": {
+          "objective": "test/metrics.sh runs in <5s quiet wall while preserving real binary/git boundary coverage.",
+          "prove_by": {
+            "cmds": [
+              "./test/metrics.sh"
+            ],
+            "checks": [
+              "test/metrics.sh is <=65 lines, deletes `claude_brief` and `q4`/`q10` matrices, spawns at most 1 `fixture_grade` cycle, and verifies real `./bin/bp3 q <q> metrics scrape` + `metrics r` + idempotent rescrape + zero `refs/heads/bp3/` refs",
+              "shellcheck -x test/metrics.sh passes cleanly",
+              "Quiet-host ./test/metrics.sh wall time drops from 88.53s to <5s"
+            ]
+          },
+          "done_when": "./test/metrics.sh and make check-full pass.",
+          "trace": [
+            "$ ./test/metrics.sh -> metrics tests: ok in <5s"
+          ]
+        }
+      }
+    ]
+  }
+}

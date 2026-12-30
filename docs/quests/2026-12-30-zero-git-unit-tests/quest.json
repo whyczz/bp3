@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "quest": "2026-12-30-zero-git-unit-tests",
+  "status": "proposed",
+  "date": "2026-12-30",
+  "title": "Zero-Git Pure Unit Tests: Gitx Guard, Split test/unit/dune & Fast cli_doors",
+  "tldr": "Add scoped Gitx.with_forbid_subprocesses guard, split test/unit/dune into 32 pure vs 8 static-file tests via test_helpers lib, and make test_cli_doors.ml 100% zero-subprocess (<1s) while preserving uncovered CLI e grade checks in test/grade-evidence.sh.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "auto_land": true,
+  "chapters": {
+    "shape": {
+      "problem": "dune test burns 37.60s serial CPU across 40 binaries largely because test_cli_doors.exe alone takes 14.08s (37.4%) spawning real `git init` and `git worktree` cycles despite test/unit/dune:1 promising zero git/process tests; meanwhile test/unit/dune:7-26 binds skills/, AGENTS.md, and src/quest/*.ml to all 40 binaries so unrelated doc/skill edits invalidate every pure OCaml unit test.",
+      "goal": "Mechanically guard pure/pure-FS unit tests with scoped `Gitx.with_forbid_subprocesses`, extract `test_helpers` (`gen`, `grade_fixture`) and split `test/unit/dune` into 2 clean stanzas (32 pure binaries with zero doc/skill deps vs 8 static-repo-file binaries), and convert all 5 git-using cases in `test/unit/test_cli_doors.ml` to pure-FS stubs under `Gitx.with_forbid_subprocesses` (<1s) while relocating only the uncovered real-git CLI `e grade` boundary assertions to `test/grade-evidence.sh`.",
+      "demo": [
+        "$ dune exec test/unit/test_cli_doors.exe -> runs all 7 matrices 100% zero-subprocess under Gitx.with_forbid_subprocesses in <1s (down from 14.08s)",
+        "$ touch skills/quest/SKILL.md && dune test -> only the 8 static-repo-file binaries re-run; the 32 pure OCaml unit binaries stay cached",
+        "$ ./test/grade-evidence.sh -> covers relocated real-git CLI `bp3 q ... e grade` boundary checks (`cycle_cap`, `human_action_required`, `block_kind`, `--mechanical`, geometric `e resume` cap doubling) well within budget_s=60"
+      ],
+      "success_picture": [
+        "src/quest/gitx.ml exposes scoped `Gitx.with_forbid_subprocesses : (unit -> 'a) -> 'a` (Fun.protect checking `Gitx.run_capture` and `Gitx.run_argv_select`, zero ambient env reads) that raises Failure naming the attempted argv if a guarded pure unit test spawns a Gitx/Code_lookup_io subprocess.",
+        "test/unit/dune defines an internal `test_helpers` library (`(modules gen grade_fixture)` with `(libraries bp3_cli bp3_quest bp3_db bp3_repo sqlite3 yojson qcheck-core)`) and splits all 40 binaries into exactly 2 `(tests ...)` stanzas: 8 static-repo-file binaries (`test_cli_control`, `test_skills`, `test_concepts`, `test_context_spec`, `test_names`, `test_map`, `test_render`, `test_store`) and 32 pure binaries with zero doc/skill/src-glob deps.",
+        "All 5 git-using cases in `test/unit/test_cli_doors.ml` (`115-272`, `275-340`, `343-406`, `467-674`, `786-929`) convert to pure-FS `init_fake_repo` + local `seed_event` + `Grade_fixture.seed_grade` + direct SQLite map seeding (matching `:655-660`) + `--fast` on `q r` where `last_commit != None`, so all 7 cases in `test_cli_doors.ml` pass under `Gitx.with_forbid_subprocesses` in <1s (down from 14.08s).",
+        "Uncovered real-git CLI `e grade` boundary checks (`cycle_cap` escalation, `human_action_required`, `block_kind`, `--mechanical` bypass, geometric `e resume` cap doubling — without duplicating `ship` auto-land or basic `needs_fix` already at `test/grade-evidence.sh:130,176`) are added to `test/grade-evidence.sh` while staying well below `budget_s=60` (`test/suites.tsv:23`)."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "2026-12-30-fast-test-pyramid",
+        "reason": "Inherited full preflight research, live profiling of all 40 unit binaries, and Cold Exit Pass audit of Worktree.grade_identity + Map_store.resolve_policy + test/unit/dune from map 2026-12-30-fast-test-pyramid (commit 46e758e9)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Scoped `Gitx.with_forbid_subprocesses` guard on `Gitx.run_capture` and `Gitx.run_argv_select` in `src/quest/gitx.ml`.",
+        "Splitting `test/unit/dune` into internal `test_helpers` (`gen`, `grade_fixture`) + 2 `(tests ...)` stanzas (32 pure vs 8 static-repo-file binaries).",
+        "Converting all 5 git-using cases in `test/unit/test_cli_doors.ml` (`115-272`, `275-340`, `343-406`, `467-674`, `786-929`) to pure-FS stubs + local `seed_event` + `Grade_fixture.seed_grade` under `Gitx.with_forbid_subprocesses`.",
+        "Adding only the missing real-git CLI `e grade` boundary checks (`cycle_cap`, `human_action_required`, `block_kind`, `--mechanical`, geometric `e resume` cap doubling) to `test/grade-evidence.sh`."
+      ],
+      "out": [
+        "Modifying `test/unit/test_map.ml` (Cold Exit red-chair & simplifier proved `test_map.ml:1517-1666` invokes `map start`/`unlock`/`cancel` -> `Map_store.resolve_policy` -> `Code_lookup_io.run_git`, so relocating all real-git `test_map.ml` tests `1517-1666` + `1758-2179` to `test/map.sh` belongs cleanly in Wave 2 Quest 2.2 in one pass).",
+        "Modifying `test/unit/grade_fixture.ml` (keep `grade_fixture.ml` strictly as the real-git helper; leave local `init_fake_repo`/`seed_event` in `test_cli_doors.ml`).",
+        "Guarding direct `Unix.create_process` / `Unix.open_process_args` callers in `release_io.ml:192`, `map_release_io.ml:210`, `run_suites.ml:75`, and `taste_router_terminal.ml:33,50` (outside `Gitx`).",
+        "Changing `Worktree.grade_identity` production `.git` `S_REG` security checks."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Gitx.with_forbid_subprocesses : (unit -> 'a) -> 'a",
+        "dune test / dune exec test/unit/test_cli_doors.exe / ./test/grade-evidence.sh"
+      ],
+      "outputs": [
+        "Gitx.with_forbid_subprocesses raises Failure naming the attempted argv when `Gitx.run_capture` or `Gitx.run_argv_select` (which also backs `run_argv_timeout` and `Code_lookup_io.run_git`) is called inside its dynamic scope, and restores prior guard state via `Fun.protect`.",
+        "All 40 existing unit test targets continue running under `dune test` with zero coverage loss; the 32 pure unit binaries have zero doc/skill/src-glob dependencies in `test/unit/dune`.",
+        "All 7 cases in `test/unit/test_cli_doors.ml` pass inside `Gitx.with_forbid_subprocesses` in <1s; `test/grade-evidence.sh` verifies `cycle_cap`, `human_action_required`, `block_kind`, `--mechanical`, and geometric `e resume` cap doubling well within `budget_s=60`."
+      ],
+      "error_codes": [
+        "Zero production CLI error-code changes."
+      ]
+    },
+    "design": {
+      "summary": "Enforce zero-subprocess unit hygiene on pure tests with `Gitx.with_forbid_subprocesses`, extract `test_helpers` in `test/unit/dune` so 32 pure binaries shed global doc/skill deps while 8 static-repo-file binaries keep exact deps, convert all 5 git-using cases in `test_cli_doors.ml` to pure-FS stubs + seeded events (<1s), and relocate only the uncovered real-git CLI `e grade` boundary assertions to `test/grade-evidence.sh`.",
+      "data_models": [
+        "src/quest/gitx.ml: module-local `forbid_subprocesses : bool ref` (default false), mutated strictly inside `Fun.protect`-scoped `with_forbid_subprocesses`."
+      ],
+      "state_machine": [
+        "with_forbid_subprocesses: save prev -> set true -> run f () -> restore prev in finally. Any call to `Gitx.run_capture` or `Gitx.run_argv_select` while true raises Failure before `Unix.create_process_env`."
+      ],
+      "functions": [
+        "Gitx.with_forbid_subprocesses : (unit -> 'a) -> 'a (guards `run_capture` at `gitx.ml:101` and `run_argv_select` at `gitx.ml:207`; note direct `Unix.create_process` in `release_io`/`map_release_io`/`run_suites`/`taste_router_terminal` remain outside `Gitx`)",
+        "test/unit/dune: `(library (name test_helpers) (wrapped false) (modules gen grade_fixture) (libraries bp3_cli bp3_quest bp3_db bp3_repo sqlite3 yojson qcheck-core))` + 2 explicit `(tests ...)` stanzas: 32 pure binaries (zero repo-file deps) and 8 static-repo-file binaries (`test_cli_control`, `test_skills`, `test_concepts`, `test_context_spec`, `test_names`, `test_map`, `test_render`, `test_store`)",
+        "test/unit/test_cli_doors.ml: wrap all 7 cases (`115-272`, `275-340`, `343-406`, `467-674`, `677-783`, `786-929`, `931-1009`) in `Gitx.with_forbid_subprocesses`, replacing `init_git_repo`, `git_commit_all`, CLI `e handoff`/`e grade`/`e block`, and `map start`/`cancel` (`:574-576`) with `init_fake_repo` + local `seed_event` + `Grade_fixture.seed_grade` + direct SQLite map seeding (matching `:655-660`) and `--fast` on `q r` where `last_commit != None`",
+        "test/grade-evidence.sh: add concise real-git CLI `e grade` boundary section proving `cycle_cap`, `human_action_required`, `block_kind`, `--mechanical`, and geometric `e resume` cap doubling (reusing the suite's existing repo setup without duplicating `:130,176` `ship` auto-land / basic `needs_fix`)"
+      ],
+      "layout": [
+        "~ src/quest/gitx.ml (+ 10-line scoped `with_forbid_subprocesses` guard on `run_capture` and `run_argv_select`)",
+        "~ test/unit/dune (extract `test_helpers` lib + 2 explicit `(tests ...)` stanzas: 32 pure vs 8 static-repo-file)",
+        "~ test/unit/test_cli_doors.ml (convert all 5 git-using cases to pure-FS under `Gitx.with_forbid_subprocesses`; <1s)",
+        "~ test/grade-evidence.sh (absorb only uncovered real-git CLI `e grade` boundary assertions; stays well below `budget_s=60`)"
+      ],
+      "names": [
+        "Gitx.with_forbid_subprocesses: matches OCaml Fun.protect `with_*` convention",
+        "test_helpers: internal unwrapped helper library in `test/unit/dune`"
+      ],
+      "concepts": [
+        "Zero new domain concepts; enforces `craft.in-process-unit-tests` and `craft.explicit-over-implicit`."
+      ],
+      "pseudocode": [
+        "let forbid_subprocesses = ref false",
+        "let assert_subprocesses_allowed argv =",
+        "  if !forbid_subprocesses then failwith (\"subprocess forbidden in unit test: \" ^ String.concat \" \" argv)",
+        "let with_forbid_subprocesses f =",
+        "  let prev = !forbid_subprocesses in",
+        "  forbid_subprocesses := true;",
+        "  Fun.protect ~finally:(fun () -> forbid_subprocesses := prev) f"
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Convert `test_map.ml:1517-1666` inside Wave 1 (`unit.3`)",
+          "why_rejected": "Cold Exit red-chair & simplifier proved `map start`/`unlock`/`cancel` unconditionally spawn `git` via `Map_store.resolve_policy` -> `Code_lookup_io.run_git`, so wrapping `test_map.ml:1517-1666` in `Gitx.with_forbid_subprocesses` fails immediately. Wave 2 Quest 2.2 already owns `test/map.sh` + `test/unit/test_map.ml` and will relocate `1517-1666` + `1758-2179` cleanly in one pass."
+        },
+        {
+          "option": "Move `init_fake_repo` and `seed_event` into `test/unit/grade_fixture.ml`",
+          "why_rejected": "Cold Exit simplifier noted `seed_event` has only 1 caller (`test_cli_doors.ml:77`) and `grade_fixture.ml` is the real-git helper; keeping `grade_fixture.ml` untouched avoids complecting real-git and pure-FS fixtures."
+        },
+        {
+          "option": "Split `unit.2` (`test_cli_doors.ml` pure-FS conversion and `test/grade-evidence.sh` additions) into two nodes",
+          "why_rejected": "Keeping both in `unit.2` preserves the coverage-conservation invariant so real-git CLI `e grade` assertions are never dropped before `test/grade-evidence.sh` verifies them."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Splitting `(tests ...)` in `test/unit/dune` causes Dune `Multiple rules generated` on `gen.ml` / `grade_fixture.ml`, or omits `test_cli_control` from the static-file stanza",
+          "mitigation": "Extract `test_helpers` (`(modules gen grade_fixture)` with full `(libraries ...)`) and place all 8 repo-file readers (`test_cli_control`, `test_skills`, `test_concepts`, `test_context_spec`, `test_names`, `test_map`, `test_render`, `test_store`) in the static stanza and the remaining 32 binaries in the pure stanza."
+        },
+        {
+          "scenario": "Non-`--fast` `q r` with `last_commit != None` spawns `git diff-tree` (`render.ml:15,118`), or `case_red_ink_doors_matrix:574-576` spawns `git` via `map start`/`cancel`",
+          "mitigation": "Pass `--fast` on `q r` where `last_commit != None` (or pre-seed `commit_changes_cache`) and seed active/canceled map state directly in SQLite (matching `test_cli_doors.ml:655-660`); `Gitx.with_forbid_subprocesses` catches any stray git call immediately."
+        },
+        {
+          "scenario": "Added real-git CLI `e grade` checks push `test/grade-evidence.sh` near `budget_s=60` (`test/suites.tsv:23`)",
+          "mitigation": "Reuse existing repo setup in `test/grade-evidence.sh`, relocate ONLY the uncovered `cycle_cap`/`--mechanical`/geometric `e resume` checks (not `ship` auto-land or basic `needs_fix` already at lines 130,176), and verify quiet runtime stays well under 20s."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Cut `unit.3` (`test_map.ml:1517-1666`) from Wave 1 and cut speculative `grade_fixture.ml` helper shuffle",
+        "before": "Drafted `unit.3` to wrap `test_map.ml:1517-1666` in `Gitx.with_forbid_subprocesses` and moved `init_fake_repo`/`seed_event` into `grade_fixture.ml`.",
+        "after": "Cold Exit proved `map start`/`unlock`/`cancel` unconditionally spawn `git` via `Map_store.resolve_policy`; deferred all real-git `test_map.ml` relocation cleanly to Wave 2 Quest 2.2 in one pass, and kept `grade_fixture.ml` untouched.",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Scope `Gitx.with_forbid_subprocesses` to pure-FS tests and relocate only uncovered real-git CLI `e grade` checks to `test/grade-evidence.sh`",
+        "before": "`test_cli_doors.ml` spawned ~16 real `git worktree` cycles (14.08s) inside `dune test`.",
+        "after": "All 7 cases in `test_cli_doors.ml` run under `Gitx.with_forbid_subprocesses` (<1s) via `init_fake_repo` + local `seed_event` + `Grade_fixture.seed_grade`; `test/grade-evidence.sh` absorbs only uncovered `cycle_cap`/`--mechanical`/geometric `e resume` CLI checks.",
+        "owner_words": "okok lgtm, we move all of the process bombs into make test-e2e, and can we limit the gitx calls?  or reuse it?",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit.red-chair-and-simplifier.map-git-subprocesses",
+          "rule_id": "red-chair.map-git-subprocesses",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "`map start`/`unlock`/`cancel` unconditionally spawn `git` via `Map_store.resolve_policy` -> `Code_lookup_io.run_git`, breaking `unit.3` (`test_map.ml:1517-1666`) and `test_cli_doors.ml:574-576` under `Gitx.with_forbid_subprocesses`.",
+          "evidence": "src/map/map_store.ml:167-174,302-345,485-556, test/unit/test_map.ml:1552, test/unit/test_cli_doors.ml:574-576",
+          "disposition": "settled",
+          "resolution": "Cut `unit.3` from Wave 1 (Wave 2 Quest 2.2 relocates `test_map.ml` real-git sections `1517-1666` + `1758-2179` to `test/map.sh` in one pass), and switched `test_cli_doors.ml:574-576` to direct SQLite map seeding matching `:655-660`."
+        },
+        {
+          "id": "exit.red-chair-and-simplifier.cli-doors-inventory",
+          "rule_id": "red-chair.cli-doors-incomplete-conversion",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Drafted line ranges missed `case_blocked_doors_matrix` (`275-340`), `case_geometric_cycle_cap_cli_matrix` (`786-929`), and hidden git spawns in CLI `e handoff`/`e block`/non-`--fast` `q r`.",
+          "evidence": "test/unit/test_cli_doors.ml:115-272,275-340,343-406,467-674,786-929, src/cli/bp3_cli.ml:1360-1485,1709, src/quest/render.ml:15,118",
+          "disposition": "settled",
+          "resolution": "Fixed exact inventory to all 5 git-using cases (`115-272`, `275-340`, `343-406`, `467-674`, `786-929`), converting CLI `handoff`/`grade`/`block` to `seed_event` + `seed_grade` and using `--fast` on `q r` where `last_commit != None`."
+        },
+        {
+          "id": "exit.red-chair.dune-static-deps-and-helpers",
+          "rule_id": "red-chair.dune-static-deps-incomplete",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`test_cli_control.ml` reads live repo files (`skills/`, `context.json`, `extensions/bp3`) and `test_helpers` needs explicit `(libraries ...)`; moving `init_fake_repo`/`seed_event` to `grade_fixture.ml` was speculative.",
+          "evidence": "test/unit/test_cli_control.ml:63-72,448-504, test/unit/dune:5-27",
+          "disposition": "settled",
+          "resolution": "Enumerated exact 2-stanza split (8 static-file binaries including `test_cli_control` vs 32 pure binaries), declared `test_helpers` libraries explicitly, and cut the speculative `grade_fixture.ml` helper shuffle."
+        },
+        {
+          "id": "exit.red-chair-and-simplifier.grade-evidence-scope-and-budget",
+          "rule_id": "red-chair.grade-evidence-coverage-and-budget",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`test/grade-evidence.sh:130,176` already covers `ship` auto-land and basic `needs_fix`, and `test/suites.tsv:23` sets `budget_s=60`; `case_blocked_doors_matrix` stays fast via `seed_event` + `seed_grade`.",
+          "evidence": "test/grade-evidence.sh:130,176, test/suites.tsv:23, test/unit/test_cli_doors.ml:275-340",
+          "disposition": "settled",
+          "resolution": "Kept `case_blocked_doors_matrix` seeded in `test_cli_doors.ml` and relocated only uncovered `cycle_cap`/`human_action_required`/`block_kind`/`--mechanical`/geometric `e resume` CLI checks to `test/grade-evidence.sh` while guarding `budget_s=60`."
+        },
+        {
+          "id": "exit.simplifier.gitx-guard-scope",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Direct `Unix.create_process` / `Unix.open_process_args` callers in `release_io.ml:192`, `map_release_io.ml:210`, `run_suites.ml:75`, and `taste_router_terminal.ml:33,50` bypass `Gitx`.",
+          "evidence": "src/quest/gitx.ml:101,207, src/quest/release_io.ml:192, src/map/map_release_io.ml:210",
+          "disposition": "settled",
+          "resolution": "Documented exact guard boundary (`Gitx.run_capture` + `Gitx.run_argv_select` covering `run_argv_timeout` and `Code_lookup_io.run_git`; direct `Unix` callers explicitly out of scope)."
+        },
+        {
+          "id": "map.constraints-pass",
+          "rule_id": "constraints.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Constraints pass: pure OCaml + Bash, zero new opam packages or CLI verbs.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "100% inside signed stack."
+        },
+        {
+          "id": "map.common-sense-pass",
+          "rule_id": "common-sense.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: splitting Dune test deps and guarding pure unit tests against hidden subprocess forks is standard Google Small/Medium test hygiene.",
+          "evidence": "context.json#chapters.claims, test/unit/dune:1-27",
+          "disposition": "settled",
+          "resolution": "Matches Dune stanza best practices and prevents future regressions."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-unit-1-gitx-guard-and-dune-split",
+        "node": "unit.1",
+        "title": "gitx-guard-and-dune-split",
+        "tldr": "Add scoped Gitx.with_forbid_subprocesses guard and split test/unit/dune into 32 pure vs 8 static-file tests via test_helpers",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add `Gitx.with_forbid_subprocesses` (`Fun.protect` guarding `Gitx.run_capture` and `Gitx.run_argv_select`, zero ambient env reads) in `src/quest/gitx.ml` (plus a unit test proving it raises on `Gitx.run_capture` and restores state on exit), and refactor `test/unit/dune` into an internal `test_helpers` library (`(modules gen grade_fixture)` with `(libraries bp3_cli bp3_quest bp3_db bp3_repo sqlite3 yojson qcheck-core)`) plus exactly 2 `(tests ...)` stanzas: 8 static-repo-file binaries (`test_cli_control`, `test_skills`, `test_concepts`, `test_context_spec`, `test_names`, `test_map`, `test_render`, `test_store`) and 32 pure binaries with zero doc/skill/src-glob deps (leave `test/unit/grade_fixture.ml` untouched).",
+        "output": "Updated `src/quest/gitx.ml` and `test/unit/dune` (plus a unit test verifying `Gitx.with_forbid_subprocesses`).",
+        "acceptance": {
+          "objective": "32 pure unit binaries shed all doc/skill/src-glob deps in test/unit/dune and Gitx.with_forbid_subprocesses mechanically blocks subprocess forks.",
+          "prove_by": {
+            "cmds": [
+              "dune test"
+            ],
+            "checks": [
+              "Unit test proves `Gitx.with_forbid_subprocesses` raises Failure naming argv on `Gitx.run_capture [\"true\"]` and restores allowed state after return or exception",
+              "test/unit/dune builds cleanly with zero `Multiple rules generated` warnings via internal `test_helpers` library `(modules gen grade_fixture)`",
+              "Pure `(tests ...)` stanza (32 binaries) declares zero `(source_tree ../../skills)`, `../../AGENTS.md`, or `(glob_files ../../src/quest/*.ml)` deps, while static stanza covers all 8 repo-file readers including `test_cli_control`",
+              "All 40 existing unit test targets run and pass under `dune test`"
+            ]
+          },
+          "done_when": "dune test and make check-full pass with the guard and 2-stanza Dune split live.",
+          "trace": [
+            "$ dune test -> all 40 unit binaries pass; touching skills/quest/SKILL.md only re-runs the static stanza"
+          ]
+        }
+      },
+      {
+        "id": "node-unit-2-fast-cli-doors",
+        "node": "unit.2",
+        "title": "fast-cli-doors",
+        "tldr": "Make all 7 test_cli_doors.ml cases zero-subprocess (<1s) and relocate uncovered real-git CLI e grade checks to test/grade-evidence.sh",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-unit-1-gitx-guard-and-dune-split"
+        ],
+        "intent": "Convert all 5 git-using cases in `test/unit/test_cli_doors.ml` (`115-272`, `275-340`, `343-406`, `467-674`, `786-929`) to pure-FS `init_fake_repo` + local `seed_event` + `Grade_fixture.seed_grade` + direct SQLite map seeding (replacing `:574-576` `map start`/`cancel`, matching `:655-660`) and `--fast` on `q r` where `last_commit != None`, wrapping all 7 cases in `Gitx.with_forbid_subprocesses` (<1s), and relocate only the uncovered real-git CLI `e grade` boundary assertions (`cycle_cap` escalation, `human_action_required`, `block_kind`, `--mechanical`, geometric `e resume` cap doubling — without duplicating `ship` auto-land or basic `needs_fix` already at `test/grade-evidence.sh:130,176`) to `test/grade-evidence.sh` in the same commit to preserve coverage conservation.",
+        "output": "Zero-subprocess `test/unit/test_cli_doors.ml` (<1s) and expanded `test/grade-evidence.sh` covering uncovered real-git CLI `e grade` boundary assertions well within `budget_s=60`.",
+        "acceptance": {
+          "objective": "test_cli_doors.exe runs 100% zero-subprocess under Gitx.with_forbid_subprocesses in <1s while test/grade-evidence.sh preserves every uncovered CLI `e grade` boundary assertion.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_cli_doors.exe",
+              "./test/grade-evidence.sh"
+            ],
+            "checks": [
+              "All 7 cases in `test/unit/test_cli_doors.ml` execute inside `Gitx.with_forbid_subprocesses` with zero `Grade_fixture.init_git_repo` or `Grade_fixture.run_grade` calls, retaining `case_blocked_doors_matrix` (`275-340`) via `seed_event` + `seed_grade`",
+              "`test/grade-evidence.sh` asserts `cycle_cap` escalation, `human_action_required`, `block_kind`, `--mechanical` bypass, and geometric `e resume` cap doubling via real `./bin/bp3 q ... e grade`, staying well below `budget_s=60`",
+              "Quiet-host `dune exec test/unit/test_cli_doors.exe` drops from 14.08s to <1s"
+            ]
+          },
+          "done_when": "dune exec test/unit/test_cli_doors.exe, ./test/grade-evidence.sh, and make check-full pass.",
+          "trace": [
+            "$ dune exec test/unit/test_cli_doors.exe -> passes in <1s with zero subprocess forks",
+            "$ ./test/grade-evidence.sh -> passes well under 60s with cycle_cap/--mechanical/geometric resume checks intact"
+          ]
+        }
+      }
+    ]
+  }
+}

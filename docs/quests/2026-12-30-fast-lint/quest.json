@@ -1,0 +1,283 @@
+{
+  "version": 1,
+  "quest": "2026-12-30-fast-lint",
+  "status": "proposed",
+  "date": "2026-12-30",
+  "title": "Fast Lint: Native OCaml Repo_lint + Parallel shellcheck -x",
+  "tldr": "Replace 562L of bash+jq in scripts/check-{bump,constraints,concepts} with pure OCaml Repo_lint + repo_lint_cli.exe (~0.02s) behind 6-line exec shims and parallelize shellcheck -x via xargs -n 4 -P 4 (<4s quiet make lint).",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "auto_land": false,
+  "chapters": {
+    "shape": {
+      "problem": "make lint burns ~28s quiet (~50s+ under load) because scripts/check-bump forks jq ~290 times across 145 quest.json files (3.14s), scripts/check-constraints runs per-file sed/grep/jq loops (2.18s), scripts/check-concepts duplicates 124L of context.json jq validation, and Makefile:39 runs sequential shellcheck over 71 scripts (22.24s wall).",
+      "goal": "Compile one pure OCaml Repo_lint core (inside bp3_quest) + thin repo_lint_cli.exe (~0.02s combined) invoked via 6-line exec shims in scripts/check-{bump,constraints,concepts}, consolidate make lint to a single dune build before check-constraints, and parallelize shellcheck -x in Makefile:39 via xargs -n 4 -P 4 while updating scripts/check-gates and test/check-tiers.sh atomically.",
+      "demo": [
+        "$ ./scripts/check-bump && ./scripts/check-constraints && ./scripts/check-concepts -> all three pass in ~0.02s combined via repo_lint_cli.exe with identical stdout/stderr routing and 0/1/2 exit codes",
+        "$ make lint -> runs check-gates, single `dune build main.exe repo_lint_cli.exe`, all three check shims, parallel shellcheck -x (xargs -n 4 -P 4) in <4s quiet, and skills frontmatter check",
+        "$ ./test/check-constraints.sh && ./test/release.sh && ./test/check-tiers.sh && ./test/install.sh -> 100% behavioral parity across every planted violation and exact error message"
+      ],
+      "success_picture": [
+        "src/quest/repo_lint.ml (pure core in bp3_quest, zero bp3_map dep, zero edits to context_spec.ml) decodes context.json, quest.json, and map.json directly via Json_decode + Quest_spec.valid_date_yyyy_mm_dd + Backpack (supporting languages[].paths, chapters.terms-only context.json, exact check-constraints/check-concepts/check-bump diagnostics, lazy file reading via read_file callback, and explicit exception matching) with unit + QCheck tests in test/unit/test_context_spec.ml.",
+        "src/quest/repo_lint_cli.ml builds as an internal Dune executable excluded from bp3_quest (mirroring migrate_md_cli.ml) and is built once at the start of make lint (right after check-gates, before check-constraints) and in make ocaml so scripts/red-first and clean desks always have the binary ready.",
+        "scripts/check-bump, scripts/check-constraints, and scripts/check-concepts shrink from ~562L of bash+jq to tiny <=15-line exec shims (mirroring scripts/run-suites) while preserving 100% of stdout/stderr routing and 0/1/2 exit codes across test/release.sh, test/check-constraints.sh, test/check-tiers.sh, and test/install.sh.",
+        "Makefile:39 runs parallel shellcheck -x via xargs -n 4 -P 4 (-x preserving SC1091 across shards such as `test/worktree.sh:717` -> `test/grade-evidence.sh`), and scripts/check-gates + test/check-tiers.sh (including step-count/index assertions and plant_swap dune-root-hack) pin the exact updated plan atomically."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "2026-12-30-fast-test-pyramid",
+        "reason": "Inherited full 3-agent Entry Pass, 10-slice interactive /red-ink walk, and 2-agent Cold Exit Pass from map 2026-12-30-fast-test-pyramid (commit 46e758e9)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure OCaml Repo_lint core (src/quest/repo_lint.ml) inside bp3_quest covering bump, concepts, and constraints validation with direct Json_decode parity.",
+        "Thin OCaml CLI executable (src/quest/repo_lint_cli.ml) registered in src/quest/dune (excluded from bp3_quest).",
+        "<=15-line exec shims in scripts/check-bump, scripts/check-constraints, and scripts/check-concepts.",
+        "Unit tests (known cases + QCheck property laws) for Repo_lint inside test/unit/test_context_spec.ml (avoiding test/unit/dune overlap with parallel Wave 1 Quest 1.4).",
+        "Single dune build (main.exe + repo_lint_cli.exe) before check-constraints in Makefile lint:, repo_lint_cli.exe in Makefile ocaml:, parallel shellcheck -x via xargs -n 4 -P 4, and atomic updates to scripts/check-gates and test/check-tiers.sh."
+      ],
+      "out": [
+        "Editing src/quest/context_spec.ml or src/quest/concepts.ml (Repo_lint decodes context.json directly via Json_decode for exact parity on languages[].paths, terms-only fixtures, and diagnostic wording).",
+        "Retiring make check/check-fast/check-full/ocaml/release targets or editing test/suites.tsv (owned by Wave 4 Quest 4.1).",
+        "Adding any new top-level bp3 CLI verb or modifying context.json#chapters.rules.",
+        "Modifying test/unit/dune (owned by parallel Wave 1 Quest 1.4)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "scripts/check-bump [--root <dir>]",
+        "scripts/check-concepts [--root <dir>]",
+        "scripts/check-constraints (operates on git rev-parse --show-toplevel)",
+        "Internal executable: _build/default/src/quest/repo_lint_cli.exe <bump|constraints|concepts> [--root <dir>]"
+      ],
+      "outputs": [
+        "check-bump: stdout 'check-bump: ok' on exit 0; stderr 'check-bump: FAIL <rel>: <reason>' on exit 1 (invalid JSON per quest.json, missing/invalid bump, required status, forward-only >2026-12-02 quest>map>repo lifecycle filtering empty map lifecycles before active/other partition, beta/prod blast_radius); stderr usage on exit 2.",
+        "check-concepts: stdout 'check-concepts: ok' or 'check-concepts: ok (no context.json)' on exit 0; stderr 'check-concepts: FAIL context.json: <reason>' on exit 1; stderr usage on exit 2.",
+        "check-constraints: stdout 'check-constraints: ok (<N> languages, <M> files)' on exit 0; stdout 'check-constraints: FAIL <target>: <detail>' on exit 1 (all 4 chapters + tracked files/extensions/shebangs/languages[].paths/every-line interpreter scan/dune libs/node imports/package.json deps/Brewfile); stderr on malformed JSON, read error, or missing context.json (exit 2).",
+        "Parallel shellcheck -x lints every file emitted by scripts/shell-files across 4 bounded workers (xargs -n 4 -P 4) with zero SC1091 regressions."
+      ],
+      "error_codes": [
+        "Exit 0 on clean pass, exit 1 on any policy violation, exit 2 on usage error or missing context.json / missing built binary."
+      ]
+    },
+    "design": {
+      "summary": "Follow bp3's pure-core + thin-exe architecture (mirroring suites.ml/run_suites.ml and migrate_md.ml/migrate_md_cli.ml): implement pure Repo_lint in bp3_quest using Json_decode + lazy read_file callback (avoiding bp3_map cycles and context_spec.ml mismatches), wire repo_lint_cli.exe + parallel shellcheck -x + single make lint dune build in one atomic Makefile/check-gates/check-tiers commit.",
+      "data_models": [
+        "type mode = Bump | Constraints | Concepts",
+        "type violation = { file : string; detail : string }",
+        "Map lifecycle records decoded locally via Json_decode ({status, lifecycle, quests[].slug}), filtering out empty lifecycles before active vs other partitioning per scripts/check-bump:36-57."
+      ],
+      "state_machine": [
+        "Stateless pure validation passes over explicit inputs -> violation list; thin CLI shell formats exact stdout/stderr streams and exits 0 | 1 | 2."
+      ],
+      "functions": [
+        "Repo_lint.check_bump_tree : repo_lc:string option -> maps:(string * string option * string list) list -> quests:(string * string * string) list -> violation list",
+        "Repo_lint.check_concepts_json : expected_repo:string option -> raw_json:string -> violation list (* supports minimal chapters.terms-only context.json per test/check-tiers.sh:92 *)",
+        "Repo_lint.check_constraints_tree : expected_repo:string option -> ctx_raw:string -> files:string list -> read_file:(string -> string option) -> (int * int, violation list) result (* lazy read_file only reads extensionless files, bash/Makefile, dune, node, package.json, Brewfile; decodes languages[].paths and enforces exact check-constraints diagnostics *)",
+        "repo_lint_cli.ml: parses argv, gathers repo files / `git -c core.quotePath=false ls-files`, invokes Repo_lint, routes check-constraints violations to stdout (malformed/missing to stderr) and check-bump/check-concepts failures to stderr, exits 0|1|2."
+      ],
+      "layout": [
+        "+ src/quest/repo_lint.ml (pure core in bp3_quest)",
+        "+ src/quest/repo_lint_cli.ml (thin exe in src/quest/dune, excluded from bp3_quest)",
+        "~ src/quest/dune (exclude repo_lint_cli from bp3_quest; add executable stanza)",
+        "~ scripts/check-bump, scripts/check-constraints, scripts/check-concepts (562L -> three <=15L exec shims)",
+        "~ test/unit/test_context_spec.ml (add Repo_lint unit + QCheck tests; avoids test/unit/dune overlap with Quest 1.4)",
+        "~ Makefile, scripts/check-gates, test/check-tiers.sh (single dune build main.exe + repo_lint_cli.exe before check-constraints in lint:, add repo_lint_cli.exe to ocaml:, parallelize shellcheck -x via xargs -n 4 -P 4, update check-gates/check-tiers step indices + plant_swap dune-root-hack)"
+      ],
+      "names": [
+        "Repo_lint / repo_lint_cli: mirrors Migrate_md / migrate_md_cli in src/quest/dune",
+        "scripts/check-{bump,constraints,concepts}: preserved shim paths for zero caller breakage"
+      ],
+      "concepts": [
+        "Zero new domain vocabulary; enforces existing context.json#chapters.{terms,rules,grading,claims} and quest.json lifecycle/bump contracts."
+      ],
+      "pseudocode": [
+        "def run_constraints(root: Path) -> int:",
+        "    if not (root / 'context.json').exists(): eprint('check-constraints: no context.json found'); return 2",
+        "    files = git_ls_files_non_doc(root)",
+        "    match Repo_lint.check_constraints_tree(expected_repo, read_text(root/'context.json'), files, lazy_read):",
+        "      case Ok((n_langs, n_files)): print(f'check-constraints: ok ({n_langs} languages, {n_files} files)'); return 0",
+        "      case Error(viols): print_stdout(viols); return 1"
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Delegate Repo_lint directly to Context_spec.parse_string / Concepts.parse_json / Quest_spec.resolve_lifecycle",
+          "why_rejected": "Cold Exit red-chair verified 4 concrete behavioral mismatches (missing languages[].paths, different error strings asserted by test/check-constraints.sh:213-217, terms-only rejection on test/check-tiers.sh:92, and active-map None lifecycle shadowing). Direct Json_decode in Repo_lint keeps 100% parity without modifying out-of-scope src/quest/context_spec.ml."
+        },
+        {
+          "option": "Keep parallel shellcheck -x in a separate third node (lint.3)",
+          "why_rejected": "Cold Exit simplifier noted it is a 3-line edit to the exact 3 files already edited in lint.2 (Makefile, scripts/check-gates, test/check-tiers.sh); collapsing into lint.2 halves gate-plan churn."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "make check/check-full runs lint before ocaml on a clean desk, or scripts/red-first runs `make -C $wt ocaml` before fixture suites",
+          "mitigation": "Build `src/quest/main.exe src/quest/repo_lint_cli.exe` right after `./scripts/check-gates` in `lint:` (removing the duplicate dune build at Makefile:40) AND include `src/quest/repo_lint_cli.exe` in `ocaml:`, updating scripts/check-gates:49-58 and test/check-tiers.sh:72-85,99 atomically."
+        },
+        {
+          "scenario": "Sharding shellcheck across xargs -n 4 -P 4 breaks cross-file source resolution (SC1091 in `test/worktree.sh:717`)",
+          "mitigation": "Pass `shellcheck -x` (already verified exit 0 on current master over all 71 scripts) and pin the exact command regex in scripts/check-gates and test/check-tiers.sh."
+        },
+        {
+          "scenario": "check-constraints stdout vs stderr mismatch breaks test/check-constraints.sh",
+          "mitigation": "Route check-constraints FAIL violation lines to stdout (matching scripts/check-constraints:135,170), malformed JSON / missing context.json / read failures to stderr, and check-bump/check-concepts failures to stderr."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Native OCaml Repo_lint + repo_lint_cli.exe over bash+jq",
+        "before": "562L of bash+jq across check-bump (3.14s), check-constraints (2.18s), and check-concepts (124L).",
+        "after": "Pure Repo_lint in bp3_quest (direct Json_decode parity, lazy read_file, zero bp3_map dep) + thin repo_lint_cli.exe behind <=15L exec shims (~0.02s total).",
+        "owner_words": "Path B: Replace check-bump + check-concepts + check-constraints with native OCaml right inside Quest 1.1 (~0.02s, deletes ~560L of bash+jq, single decoder source of truth)",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Parallelize shellcheck -x with bounded xargs -n 4 -P 4 and collapse into lint.2",
+        "before": "Sequential shellcheck $$files (22.24s wall) and a redundant 3-line lint.3 touching the exact same 3 files as lint.2.",
+        "after": "Single dune build in make lint + parallel xargs -n 4 -P 4 shellcheck -x landed atomically with check-gates and check-tiers.sh in lint.2; set auto_land: false since Release.is_auto_land_blocked_path blocks Makefile and scripts/check-*.",
+        "owner_words": "we should do parallel shellcheck -x, but as a followup, walk me thru all our shell scripts",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit.red-chair.context-spec-missing-paths-and-msg-mismatch",
+          "rule_id": "red-chair.context-spec-missing-paths-and-msg-mismatch",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Context_spec omits languages[].paths, emits different error wording than test/check-constraints.sh:213-217, and rejects minimal chapters.terms-only context.json (test/check-tiers.sh:92); Concepts.parse_json rejects root chapters.",
+          "evidence": "src/quest/context_spec.ml:15-22,147,189-203,350,485, src/quest/concepts.ml:81-91,109, test/check-constraints.sh:213-238, test/check-tiers.sh:92",
+          "disposition": "settled",
+          "resolution": "Specified direct Json_decode + Quest_spec.valid_date_yyyy_mm_dd in src/quest/repo_lint.ml preserving languages[].paths, terms-only fixtures, and exact check-constraints/check-concepts diagnostics without touching out-of-scope context_spec.ml."
+        },
+        {
+          "id": "exit.red-chair.check-tiers-step-numbers-and-dune-swap",
+          "rule_id": "red-chair.check-tiers-step-numbers-and-dune-swap",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Makefile lint: runs before ocaml:, so repo_lint_cli.exe must be built before check-constraints, shifting scripts/check-gates step indices and test/check-tiers.sh:72-85,99 assertions.",
+          "evidence": "Makefile:22-40, scripts/check-gates:49-58, test/check-tiers.sh:72-85,99",
+          "disposition": "settled",
+          "resolution": "Consolidated lint: to a single `$(DUNE_BUILD) src/quest/main.exe src/quest/repo_lint_cli.exe` immediately after check-gates (removing duplicate dune build at Makefile:40), added repo_lint_cli.exe to ocaml:, and required updating scripts/check-gates and test/check-tiers.sh:72-85,99 in lint.2."
+        },
+        {
+          "id": "exit.red-chair.check-bump-map-status-and-stdout-stderr",
+          "rule_id": "red-chair.check-bump-map-status-and-stdout-stderr",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Quest_spec.resolve_lifecycle differs from scripts/check-bump:36-50 on empty map lifecycles, and check-constraints prints FAIL violations to stdout while check-bump/check-concepts print to stderr.",
+          "evidence": "src/quest/quest_spec.ml:904-930, scripts/check-bump:36-57, scripts/check-constraints:135,170",
+          "disposition": "settled",
+          "resolution": "Pinned Repo_lint map lifecycle filtering to scripts/check-bump:36-57 and specified exact per-script stdout/stderr routing in chapters.contract and design."
+        },
+        {
+          "id": "exit.simplifier.lazy-read-and-collapse-lint3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Eagerly reading all tracked files slurps unnecessary *.ml/samples files, and 3-line lint.3 edits the exact 3 files already edited by lint.2; also Release.is_auto_land_blocked_path blocks Makefile and scripts/check-*.",
+          "evidence": "Makefile:34-40, scripts/check-gates:49-58, src/quest/release.ml:754,762",
+          "disposition": "settled",
+          "resolution": "Switched check_constraints_tree to lazy `read_file:(string -> string option)`, collapsed parallel shellcheck -x into lint.2, set auto_land: false, and noted test/suites.tsv paths update for Wave 4."
+        },
+        {
+          "id": "map.constraints-pass",
+          "rule_id": "constraints.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Constraints pass: uses only signed OCaml (stdlib, unix, str, yojson) and Bash (posix, xargs, shellcheck); zero new top-level bp3 CLI surfaces.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Verified 100% inside signed stack."
+        },
+        {
+          "id": "map.common-sense-pass",
+          "rule_id": "common-sense.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: another team might keep bash+jq or adopt biome/jsonschema; bp3 differs because rules span cross-file quest>map>backpack lifecycle and OCaml dune allowlists, and bp3 already builds OCaml in make lint.",
+          "evidence": "context.json#chapters.claims, Makefile:40",
+          "disposition": "settled",
+          "resolution": "Native OCaml Repo_lint eliminates ~540L of duplicated bash+jq while staying zero-dependency."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-lint-1-pure-repo-lint",
+        "node": "lint.1",
+        "title": "pure-repo-lint",
+        "tldr": "Implement pure OCaml Repo_lint module in bp3_quest with unit and QCheck tests in test_context_spec.ml",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Create src/quest/repo_lint.ml (pure core inside bp3_quest, zero bp3_map dep, direct Json_decode parity without editing context_spec.ml, lazy read_file callback, explicit exception matching, zero mutable errs := refs) implementing exact bump, concepts, and constraints policy validation, and prove known cases + QCheck property laws in test/unit/test_context_spec.ml.",
+        "output": "src/quest/repo_lint.ml and expanded test/unit/test_context_spec.ml covering bump (malformed JSON, missing/invalid bump & required status, forward-only >2026-12-02 quest>map>repo lifecycle filtering empty map lifecycles before active/other partition, ambiguous lifecycle, beta/prod blast_radius), concepts (strict keys, dup names, repo mismatch, forbidden lifecycle, minimal terms-only context.json), and constraints (all 4 chapters with exact test/check-constraints.sh diagnostics, file extensions/shebangs/languages[].paths, every-line command-position interpreter scan, dune internal vs external libs, node imports/package.json deps, Brewfile).",
+        "acceptance": {
+          "objective": "Pure Repo_lint reproduces every violation and pass rule of check-bump, check-concepts, and check-constraints with zero subprocesses.",
+          "prove_by": {
+            "cmds": [
+              "dune exec test/unit/test_context_spec.exe"
+            ],
+            "checks": [
+              "Known-case unit tests in test_context_spec.ml fail before lint.1 and pass after: malformed quest.json, missing status, invalid bump, active/proposed map lifecycle filtering, beta/prod blast_radius, minimal terms-only context.json, interpreter in heredoc/pipe/env prefix, unsigned dune lib, languages[].paths enforcement (`ts_outside`, `ts_docs_leak`), Brewfile entry, and clean repo pass",
+              "QCheck property laws verify valid generated bump/status/lifecycle combinations return zero violations and unknown extensions/interpreters always emit a FAIL violation",
+              "check_constraints_tree uses lazy read_file (never reads unrelated *.ml/samples files), with zero mutable errs := refs and zero blind with _ -> catch-alls in src/quest/repo_lint.ml"
+            ]
+          },
+          "done_when": "dune exec test/unit/test_context_spec.exe and make check-full pass with Repo_lint fully tested.",
+          "trace": [
+            "$ dune exec test/unit/test_context_spec.exe -> Repo_lint bump/concepts/constraints known cases + QCheck laws pass in <0.1s"
+          ]
+        }
+      },
+      {
+        "id": "node-lint-2-cli-shims-and-parallel-shellcheck",
+        "node": "lint.2",
+        "title": "cli-shims-and-parallel-shellcheck",
+        "tldr": "Wire repo_lint_cli.exe, 6L check-{bump,constraints,concepts} shims, single lint build, and parallel shellcheck -x atomically",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-lint-1-pure-repo-lint"
+        ],
+        "intent": "Add thin src/quest/repo_lint_cli.ml exe (excluded from bp3_quest in src/quest/dune; exact stdout/stderr routing per script), replace the ~562L bash+jq bodies of scripts/check-{bump,constraints,concepts} with <=15-line exec shims, update Makefile to run one `$(DUNE_BUILD) src/quest/main.exe src/quest/repo_lint_cli.exe` immediately after `./scripts/check-gates` (removing the duplicate dune build at Makefile:40), add `src/quest/repo_lint_cli.exe` to `ocaml:`, parallelize shellcheck -x via `xargs -n 4 -P 4`, and update scripts/check-gates:49-58 and test/check-tiers.sh:72-85,99,109 atomically.",
+        "output": "src/quest/repo_lint_cli.ml, updated src/quest/dune, <=15-line exec shims in scripts/check-{bump,constraints,concepts}, and atomic Makefile + scripts/check-gates + test/check-tiers.sh updates.",
+        "acceptance": {
+          "objective": "All three policy lint scripts exec repo_lint_cli.exe in ~0.02s combined and make lint runs single dune build + parallel shellcheck -x with 100% fixture parity.",
+          "prove_by": {
+            "cmds": [
+              "make lint",
+              "./test/check-constraints.sh",
+              "./test/release.sh",
+              "./test/check-tiers.sh",
+              "./test/install.sh"
+            ],
+            "checks": [
+              "scripts/check-bump, scripts/check-constraints, and scripts/check-concepts are each <=15 lines delegating to _build/default/src/quest/repo_lint_cli.exe",
+              "Makefile lint: runs one dune build (main.exe + repo_lint_cli.exe) before check-constraints and parallelizes shellcheck -x via xargs -n 4 -P 4 (passing on all scripts including test/worktree.sh:717); Makefile ocaml: also builds repo_lint_cli.exe",
+              "scripts/check-gates and test/check-tiers.sh (including step-count/index checks and plant_swap dune-root-hack) pin the exact updated plan and pass every planted break",
+              "All four fixture suites (check-constraints, release, check-tiers, install) pass verbatim without weakening assertions",
+              "Quiet-host combined check-{bump,constraints,concepts} runtime is <0.2s and quiet make lint is <5s"
+            ]
+          },
+          "done_when": "make lint, all 4 fixture suites, and make check-full pass cleanly.",
+          "trace": [
+            "$ ./scripts/check-bump && ./scripts/check-constraints && ./scripts/check-concepts -> ok in ~0.02s",
+            "$ make lint -> check-gates ok, single dune build, check shims ok, parallel shellcheck -x ok, skills frontmatter ok"
+          ]
+        }
+      }
+    ]
+  }
+}

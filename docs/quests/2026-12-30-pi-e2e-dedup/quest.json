@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "quest": "2026-12-30-pi-e2e-dedup",
+  "status": "proposed",
+  "date": "2026-12-30",
+  "title": "Deduplicate pi-e2e.sh: Fast --verify-only ESM Check Without Re-Running pi-ext.sh",
+  "tldr": "Add early-exit --verify-only <dir> to test/pi-ext.sh so test/pi-e2e.sh verifies installed ESM entrypoints in ~1.5s (vs 25-47s) without re-running 93 Node tests or violating node.runs_in.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "auto_land": true,
+  "chapters": {
+    "shape": {
+      "problem": "test/pi-e2e.sh:53 invokes `env BP3_PI_EXT_VERIFY_DIR=\"$ext_dir\" bash \"$root/test/pi-ext.sh\"`, which re-runs all 93 Node tests in extensions/bp3/test/*.test.ts (25-47s wall, ~65s under load) even though pi-ext is already an independent suite in test/suites.tsv:63.",
+      "goal": "Add a `--verify-only <dir>` fast path at the very top of `test/pi-ext.sh` (before `cd \"$root\"` and `writer_bin` checks) that runs ONLY the 15-line Node ESM entrypoint import + default-function check and exits immediately (respecting `context.json#chapters.rules` where `node.runs_in` is strictly `[\"test/pi-ext.sh\"]`), invoke it from `test/pi-e2e.sh:53` (~1.5s), and delete the legacy `BP3_PI_EXT_VERIFY_DIR` block in `test/pi-ext.sh`.",
+      "demo": [
+        "$ ./test/pi-e2e.sh -> installs Pi skills + extension into isolated BP3_GLOBAL_HOME, verifies byte identity + package.json + retired skill pruning + ESM default-export imports via `test/pi-ext.sh --verify-only` + optional pi --help load in ~1.5s (41 assertions, 43 with pi on PATH)",
+        "$ ./test/pi-ext.sh -> runs all 93 extensions/bp3/test/*.test.ts cleanly with legacy BP3_PI_EXT_VERIFY_DIR removed",
+        "$ ./scripts/check-constraints -> passes with zero edits to context.json#chapters.rules (node stays strictly in test/pi-ext.sh)"
+      ],
+      "success_picture": [
+        "test/pi-ext.sh dispatches CLI args at the top of the script (before `cd \"$root\"` and `writer_bin` checks) using explicit `case`: `--verify-only <dir>` (validating `[ $# -eq 2 ] && [ -n \"$2\" ] && [ -d \"$2\" ]`, exiting 2 on missing/empty/unknown args) runs ONLY the inline 15-line Node ESM entrypoint import + default-function check and exits 0/1 without running `node --test`; legacy `BP3_PI_EXT_VERIFY_DIR` block (lines 22-39) is deleted.",
+        "test/pi-e2e.sh:52-53 updates the comment and invokes `bash \"$root/test/pi-ext.sh\" --verify-only \"$ext_dir\"`, cutting pi-e2e runtime from 25-47s to ~1.5s even when `BP3_Q_BIN` points at an installed binary without `_build/default/src/quest/main.exe`.",
+        "./scripts/check-constraints, ./test/pi-e2e.sh, ./test/pi-ext.sh, and shellcheck -x all pass cleanly with zero edits to context.json#chapters.rules."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "2026-12-30-fast-test-pyramid",
+        "reason": "Inherited full preflight research and Cold Exit Pass audit from map 2026-12-30-fast-test-pyramid (commit 46e758e9)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Add early-exit `--verify-only <dir>` arg dispatch (before `cd \"$root\"` and `writer_bin` checks) to `test/pi-ext.sh` and remove the legacy `BP3_PI_EXT_VERIFY_DIR` block.",
+        "Update `test/pi-e2e.sh:52-53` comment and invocation to `bash \"$root/test/pi-ext.sh\" --verify-only \"$ext_dir\"`."
+      ],
+      "out": [
+        "Modifying `context.json#chapters.rules` (`node.runs_in` stays strictly `[\"test/pi-ext.sh\"]`).",
+        "Editing `extensions/bp3/test/*.test.ts` (the 5 fallback `process.env.BP3_PI_EXT_VERIFY_DIR` reads in `fsm.test.ts` and `review.test.ts` safely fall back to source paths and stay untouched to strictly honor map `owns: [\"test/pi-e2e.sh\", \"test/pi-ext.sh\"]`).",
+        "Editing `test/suites.tsv` (owned by Wave 4 Quest 4.1; note adding `test/pi-ext.sh` to `pi-e2e` paths there if desired)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "./test/pi-e2e.sh (uses BP3_Q_BIN or _build/default/src/quest/main.exe)",
+        "./test/pi-ext.sh [--verify-only <dir>]"
+      ],
+      "outputs": [
+        "test/pi-ext.sh --verify-only <dir>: resolves <dir> before cd \"$root\" (supporting relative paths and running without `_build/default/src/quest/main.exe`), imports every entrypoint in <dir>/package.json#pi.extensions, asserts typeof mod.default === 'function', and exits 0 without running node --test (exits 1 on invalid dir/broken import/missing default export; exits 2 on missing/empty <dir> or unknown arg).",
+        "test/pi-e2e.sh prints 'pi-e2e tests: ok (41 assertions)' (43 when `pi` CLI is installed) in ~1.5s on exit 0.",
+        "test/pi-ext.sh (no args) runs `node --test extensions/bp3/test/*.test.ts` and exits 0."
+      ],
+      "error_codes": [
+        "Exit 0 on pass, exit 1 on failed import/missing dir/test assertion, exit 2 on invalid CLI usage (`--verify-only` missing/empty `<dir>` or any unknown/extra argument)."
+      ]
+    },
+    "design": {
+      "summary": "Keep `node` strictly inside `test/pi-ext.sh` per `context.json#chapters.rules` (`runs_in: [\"test/pi-ext.sh\"]`) by placing an explicit `case` CLI dispatch for `--verify-only <dir>` at the top of `test/pi-ext.sh` (before `cd \"$root\"` and `writer_bin` checks) that executes the inline 15-line Node ESM check and exits, and calling it from `test/pi-e2e.sh:53`.",
+      "data_models": [
+        "No data model changes; reads installed `<dir>/package.json#pi.extensions` string array."
+      ],
+      "state_machine": [
+        "test/pi-ext.sh top-of-file: if $# > 0 -> match `--verify-only` with non-empty `<dir>` (check `[ -d ]`, run inline ESM import check, exit 0/1) else exit 2; if $# == 0 -> `cd \"$root\"`, check `writer_bin`, run `node --test extensions/bp3/test/*.test.ts`."
+      ],
+      "functions": [
+        "Inline `--verify-only <dir>` branch at top of `test/pi-ext.sh` (zero single-use helper wrapper; runs `PI_EXT_DIR=\"$2\" node --input-type=module -e ...` and exits 0).",
+        "test/pi-e2e.sh step 4: `assert bash \"$root/test/pi-ext.sh\" --verify-only \"$ext_dir\" >/dev/null`."
+      ],
+      "layout": [
+        "~ test/pi-ext.sh (top-of-file `--verify-only <dir>` dispatch; delete legacy `BP3_PI_EXT_VERIFY_DIR` block at lines 22-39)",
+        "~ test/pi-e2e.sh (update step 4 comment + call `test/pi-ext.sh --verify-only \"$ext_dir\"` at lines 52-53)"
+      ],
+      "names": [
+        "`--verify-only <dir>`: explicit flag replacing ambient `BP3_PI_EXT_VERIFY_DIR` env var (`craft.explicit-over-implicit`)."
+      ],
+      "concepts": [
+        "Zero new concepts; cleanly separates `pi-ext` (unit tests) from `pi-e2e` (installed delivery smoke) while honoring `context.json#chapters.rules`."
+      ],
+      "pseudocode": [
+        "# top of test/pi-ext.sh (BEFORE cd \"$root\" and writer_bin checks)",
+        "if [ $# -gt 0 ]; then",
+        "  case \"$1\" in",
+        "    --verify-only)",
+        "      [ $# -eq 2 ] && [ -n \"$2\" ] || { echo 'pi-ext: usage: test/pi-ext.sh [--verify-only <dir>]' >&2; exit 2; }",
+        "      [ -d \"$2\" ] || { echo \"pi-ext: directory not found: $2\" >&2; exit 1; }",
+        "      PI_EXT_DIR=\"$2\" node --input-type=module -e '...'",
+        "      exit 0 ;;",
+        "    *) echo \"pi-ext: unknown argument: $1\" >&2; exit 2 ;;",
+        "  esac",
+        "fi"
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Invoke `node --input-type=module` directly inside `test/pi-e2e.sh`",
+          "why_rejected": "Fails `scripts/check-constraints` because `context.json#chapters.rules` (`lines 292-294`) restricts `node` strictly to `runs_in: [\"test/pi-ext.sh\"]`."
+        },
+        {
+          "option": "Also edit `extensions/bp3/test/{fsm,review}.test.ts` to delete the 5 fallback `process.env.BP3_PI_EXT_VERIFY_DIR` reads in this quest",
+          "why_rejected": "Outside map `owns: [\"test/pi-e2e.sh\", \"test/pi-ext.sh\"]`; all 5 calls safely fall back to source paths with zero test failure."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Running `--verify-only` after `cd \"$root\"` or `writer_bin` check breaks relative `<dir>` paths and `BP3_Q_BIN=/installed/bp3 ./test/pi-e2e.sh`",
+          "mitigation": "Dispatch and execute `--verify-only <dir>` at the top of `test/pi-ext.sh` before `cd \"$root\"` and `writer_bin` checks."
+        },
+        {
+          "scenario": "Unknown args or empty `--verify-only \"\"` silently fall through to `node --test` or probe `./package.json`",
+          "mitigation": "Explicit `case \"$1\"` guard checking `[ $# -eq 2 ] && [ -n \"$2\" ]` (exit 2) and `[ -d \"$2\" ]` (exit 1)."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Use top-of-file `test/pi-ext.sh --verify-only <dir>` and honor strict 2-file map ownership",
+        "before": "test/pi-e2e.sh ran all 93 Node tests via BP3_PI_EXT_VERIFY_DIR (25-47s duplicate work).",
+        "after": "Verified `context.json:293` pins `node` to `runs_in: [\"test/pi-ext.sh\"]`; early-exit `--verify-only <dir>` before `cd \"$root\"`/`writer_bin` cuts `pi-e2e.sh` to ~1.5s, exits 2 on invalid args, and leaves the 5 harmless fallback reads in `extensions/bp3/test/{fsm,review}.test.ts` untouched to strictly honor map `owns`.",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit.red-chair.pi-ext-cli-dispatch-and-ordering",
+          "rule_id": "red-chair.pi-ext-verify-ordering",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Pseudocode fell through on unknown args / empty `$2`, and did not require `--verify-only` to run before `cd \"$root\"` and `writer_bin` checks (breaking relative paths and `BP3_Q_BIN` without `_build/`).",
+          "evidence": "test/pi-ext.sh:6-20, test/pi-e2e.sh:13",
+          "disposition": "settled",
+          "resolution": "Placed explicit `case` dispatch (`[ $# -eq 2 ] && [ -n \"$2\" ]` exit 2; `[ -d \"$2\" ]` exit 1) at the top of `test/pi-ext.sh` before `cd \"$root\"` and `writer_bin` checks, and cut the unused `verify_installed_entrypoints` wrapper."
+        },
+        {
+          "id": "exit.simplifier.dead-verify-dir-consumers",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "5 fallback `process.env.BP3_PI_EXT_VERIFY_DIR` reads remain in `extensions/bp3/test/{fsm,review}.test.ts`.",
+          "evidence": "extensions/bp3/test/fsm.test.ts:495-496,544, extensions/bp3/test/review.test.ts:197,365,424-426,503",
+          "disposition": "settled",
+          "resolution": "Recorded explicit decision to leave those 5 safe fallback reads untouched in this quest to strictly honor map `owns: [\"test/pi-e2e.sh\", \"test/pi-ext.sh\"]` (zero breakage; clean up in a later extensions touch)."
+        },
+        {
+          "id": "exit.red-chair.e2e-trace-count-and-comment",
+          "rule_id": "red-chair.e2e-trace-count-and-comment",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Trace predicted 32 assertions instead of actual 41 (43 with `pi`), and `test/pi-e2e.sh:52` comment still mentioned unit tests.",
+          "evidence": "test/pi-e2e.sh:29-64",
+          "disposition": "settled",
+          "resolution": "Fixed trace to 41/43 assertions and required updating `test/pi-e2e.sh:52` comment."
+        },
+        {
+          "id": "map.constraints-pass",
+          "rule_id": "constraints.pass",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Constraints pass caught `context.json:292-294` restricting `node` strictly to `runs_in: [\"test/pi-ext.sh\"]`.",
+          "evidence": "context.json:292-294, scripts/check-constraints:219-244",
+          "disposition": "settled",
+          "resolution": "Kept `node` strictly inside `test/pi-ext.sh` via `--verify-only <dir>` with zero `context.json#chapters.rules` edits."
+        },
+        {
+          "id": "map.common-sense-pass",
+          "rule_id": "common-sense.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: never re-run a 93-test unit suite inside a delivery smoke test.",
+          "evidence": "test/pi-e2e.sh:53, test/suites.tsv:63-64",
+          "disposition": "settled",
+          "resolution": "`--verify-only <dir>` executes only the 15-line ESM check (~1.5s total for `pi-e2e.sh`)."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-pi-1-verify-only-dedup",
+        "node": "pi.1",
+        "title": "verify-only-dedup",
+        "tldr": "Add top-of-file --verify-only <dir> to test/pi-ext.sh and call it from test/pi-e2e.sh to skip redundant node --test run",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Respect context.json#chapters.rules (`node.runs_in: [\"test/pi-ext.sh\"]`) while eliminating the 25-47s duplicate `node --test` run in test/pi-e2e.sh: place an explicit `case` CLI dispatch at the very top of `test/pi-ext.sh` (before `cd \"$root\"` and `writer_bin` checks) supporting `--verify-only <dir>` (validating non-empty existing `<dir>`, running ONLY the inline 15-line Node ESM entrypoint check, exiting 0/1; exiting 2 on missing/empty `<dir>` or unknown args), remove the legacy `BP3_PI_EXT_VERIFY_DIR` block (lines 22-39), and update `test/pi-e2e.sh:52-53` comment and invocation to `bash \"$root/test/pi-ext.sh\" --verify-only \"$ext_dir\"`.",
+        "output": "Updated `test/pi-ext.sh` (top-of-file `--verify-only <dir>` early exit; legacy `BP3_PI_EXT_VERIFY_DIR` deleted) and `test/pi-e2e.sh` (updated step 4 comment + calls `--verify-only \"$ext_dir\"` in ~1.5s).",
+        "acceptance": {
+          "objective": "test/pi-e2e.sh verifies installed ESM imports without executing extensions/bp3/test/*.test.ts, while keeping node strictly inside test/pi-ext.sh per check-constraints.",
+          "prove_by": {
+            "cmds": [
+              "./scripts/check-constraints",
+              "./test/pi-e2e.sh",
+              "./test/pi-ext.sh"
+            ],
+            "checks": [
+              "test/pi-e2e.sh:52-53 updates the comment and invokes `test/pi-ext.sh --verify-only \"$ext_dir\"` without running `node --test`",
+              "`./test/pi-ext.sh --verify-only` (missing arg), `--verify-only \"\"`, and `--unknown` all exit 2; `--verify-only /nonexistent` and a scratch dir missing a default export exit non-zero; relative `<dir>` works before `cd \"$root\"` and without `_build/default/src/quest/main.exe`",
+              "BP3_PI_EXT_VERIFY_DIR is removed from test/pi-ext.sh and test/pi-e2e.sh",
+              "./scripts/check-constraints passes cleanly with zero edits to context.json#chapters.rules",
+              "Quiet-host ./test/pi-e2e.sh finishes in <3s (down from 25-47s)"
+            ]
+          },
+          "done_when": "./scripts/check-constraints, ./test/pi-e2e.sh, ./test/pi-ext.sh, and make check-full pass.",
+          "trace": [
+            "$ ./test/pi-e2e.sh -> pi-e2e tests: ok (41 assertions; 43 with pi on PATH) in ~1.5s",
+            "$ ./scripts/check-constraints -> check-constraints: ok"
+          ]
+        }
+      }
+    ]
+  }
+}
