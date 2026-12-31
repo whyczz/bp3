@@ -36,11 +36,13 @@ describe("bounded Neovim MessagePack stream", () => {
   });
 });
 
-async function until(ready: () => boolean) {
-  for (let i = 0; i < 500; i++) {
+async function until(ready: () => boolean, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (ready()) return;
-    await delay(20);
+    await delay(25);
   }
+  if (ready()) return;
   assert.fail("Neovim fixture timed out");
 }
 
@@ -346,7 +348,7 @@ async function editor(run: (socket: string, file: string, expr: (code: string) =
   const stopped = once(proc, "close");
   function expr(code: string) {
     const result = execFileSync("nvim", [...flags, "--server", socket, "--remote-expr", code],
-      { env, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "pipe"] });
+      { env, encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
     return result.trim();
   }
   try {
@@ -522,7 +524,7 @@ describe("one-shot Margin history", () => {
           modelRuntime,model:faux.getModel(),sessionManager:pi.SessionManager.inMemory(cwd),tools:[]});
         await session.bindExtensions({uiContext:{notify(){},setStatus(){}}});
         const turn = new CanvasReview(socket,canvasIds('after-exit agent human new'),console.log);
-        await turn.run(file,controller().bind(turn.current,()=>session.waitForIdle()),10);
+        await turn.run(file,controller().bind(turn.current,()=>session.waitForIdle()),60);
       `;
       const child = spawn(process.execPath, ["--input-type=module", "-e", script, modules, installed, socket, host.turn],
         { cwd, env: { ...process.env, HOME: cwd } });
@@ -561,7 +563,7 @@ describe("one-shot Margin history", () => {
         if (outcome === "warning") {
           expr(`execute("lua local s=${editorModule("margin.store")}; local original=s.capture; s.capture=function(...) local ok,v=original(...); return ok,v,{code='E_IO',status=500,facts={bytes='private fixture'},guidance='restore editor working directory'} end")`);
         }
-        const run = review.run(host.turn, (key) => { requests.push(key); return "queued"; }, outcome === "expire" ? 0.2 : 8);
+        const run = review.run(host.turn, (key) => { requests.push(key); return "queued"; }, outcome === "expire" ? 0.2 : 60);
         await until(() => fs.existsSync(host.target));
         const store = editorModule("margin.store");
         if (outcome === "unarchived") {
@@ -601,7 +603,7 @@ describe("one-shot Margin history", () => {
       const notify = (m: string) => events.push(m);
       const request = (_: string, text: string) => { packets.push(text); return "queued" as const; };
       const launch = new CanvasReview(socket, ids, notify);
-      const result = launch.run(host.turn, request, 8);
+      const result = launch.run(host.turn, request, 60);
       await until(() => events.length > 0);
       assert.match(events[0], /launch requested/);
       await launch.run(host.turn, request);

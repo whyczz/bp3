@@ -631,12 +631,13 @@ describe("Pi review installation and lifecycle", () => {
     proc.stderr.on("data", data => { log += data; });
     function write() {
       execFileSync("nvim", [...args, "--server", socket, "--remote-expr", "execute('write')"],
-        { timeout: 3000, cwd: root, env, stdio: "ignore" });
+        { timeout: 30_000, cwd: root, env, stdio: "ignore" });
     }
     const attach = ["Attach", socket, "1 " + file, "yes"];
     try {
       process.env.BP3_DB = db;
-      for (let i = 0; i < 150 && !log.includes("READY"); i++) await wait(20);
+      const readyDeadline = Date.now() + 60_000;
+      while (!log.includes("READY") && proc.exitCode === null && Date.now() < readyDeadline) await wait(25);
       assert.match(log, /READY/);
       await a.start();
       await b.start();

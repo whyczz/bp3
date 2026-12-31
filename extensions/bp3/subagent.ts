@@ -602,7 +602,7 @@ function hostTools(cwd: string, parent: NodeJS.ProcessEnv) {
     fs.realpathSync(p) !== host).join(path.delimiter);
   if (!env.PATH) throw new Error("invalid_args: no trusted host PATH");
   const run = (cmd:string, args:string[], dir=host, vars=env) =>
-    execFileSync(cmd,args,{cwd:dir,env:vars,stdio:["ignore","pipe","pipe"],timeout:15000,maxBuffer:8*1024*1024});
+    execFileSync(cmd,args,{cwd:dir,env:vars,stdio:["ignore","pipe","pipe"],timeout:60000,maxBuffer:8*1024*1024});
   const git = (...args:string[]) => run("git",args).toString().replace(/\n$/,"");
   const bp3 = (...args:string[]) => {
     const data = JSON.parse(run("bp3",args).toString());

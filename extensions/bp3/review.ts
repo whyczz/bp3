@@ -7,7 +7,7 @@ import { createConnection, type Socket } from "node:net";
 import { isAbsolute } from "node:path";
 
 const FRAME_BYTES = 16 * 1024;
-const WAIT_MS = 3000;
+const WAIT_MS = 15000;
 const incomplete = Symbol("fragment");
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
