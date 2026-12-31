@@ -66,8 +66,13 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        a small python/sed script for mechanical multi-file renames);
        run the **fast inner loop** (`make check` plus touched `test/*.sh`)
        until green. Inspect any scoped proposal; the coordinator owns the
-       diff, checks, clean commit and handoff. In bp3 run `make check-full`
-       before handoff, plus `./scripts/red-first HEAD` on test fixes.
+       diff, checks, clean commit and handoff. When `backpack.json#execution.fast_gate`
+       is configured, intermediate `code` nodes (with a downstream `code`
+       dependent in `quest.json`) hand off after `fast_gate` (`make check` plus
+       touched `test/*.sh`), while tail `code` nodes (Code-subgraph sinks,
+       including those followed only by `human-actor`/`direct`/`research` nodes)
+       and single-tier repos run full `execution.gate` (`make check-full` plus
+       `./scripts/red-first HEAD` on test fixes in bp3) before handoff.
        Stop on failure. Cast the 1-shot
        `bp3 q <quest> n <node> e handoff --commit <sha> --prepare-grades --reason "..."`
        (when running as a map worker under an active owner-authorized
@@ -260,7 +265,12 @@ it never words the grader's brief either.
   in `grade_prep.roles[]` (configured in `repo_config.execution.graders.<lane>`)
   in ONE single parallel tool-call batch in the background,
   sharing the same detached read-only grade desk (safe because only
-  `correctness` runs builds/tests). Each grader reads its `brief_path`,
+  `correctness` runs builds/tests). When multiple nodes are ready in
+  parallel, serialize concurrent full-suite `correctness` gate runs
+  (`./scripts/receipt` / `make check-full`) across desks so host CPU load
+  does not spike and flake PTY or shell suites (keep each node's static
+  `craft` / `red-chair` specialists parallel with its own `correctness`
+  grader). Each grader reads its `brief_path`,
   returns its verdict as data, and makes no `bp3 q` calls (pure grade);
   one fresh grader per `(attempt, role)`, never reused across commits.
   Default `backpack.json#execution.graders` model tiers when omitted:
@@ -282,7 +292,11 @@ it never words the grader's brief either.
   Each answer's binding is the exact desk path, not the packet ID.
   Never infer results from transcripts, stderr, examples or author runs.
 - **Capture**: correctness checks clean detached HEAD, then runs the
-  approved gate once (in bp3 unset `BP3_RECEIPT_GATE`, run
+  approved node gate once: on intermediate `code` nodes when
+  `backpack.json#execution.fast_gate` is configured, run `fast_gate`
+  directly (e.g. `make check`, no `./scripts/receipt` or `red-first`);
+  on tail `code` nodes and single-tier repos, run full `execution.gate`
+  once (in bp3 unset `BP3_RECEIPT_GATE`, run
   `./scripts/receipt` once, no second make or red-first). On a busy bp3
   host, bound suite concurrency in the executing environment where
   supported (e.g. `BP3_SUITE_JOBS=2 ./scripts/receipt`). An export in

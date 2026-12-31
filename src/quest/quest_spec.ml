@@ -1003,6 +1003,46 @@ let find_node spec node_id =
         (fun n -> n.node <> "" && Store.canon_node_id n.node = want)
         spec.chapters.ch_nodes
 
+(* True iff [node_id] (or short [n.node] alias) resolves to a Code node with
+   zero transitive downstream Code dependents in [spec]. *)
+let is_tail_code_node spec node_id =
+  match find_node spec node_id with
+  | None -> false
+  | Some target when target.kind <> Store.Code -> false
+  | Some target ->
+      let ns = nodes spec in
+      let ncount = List.length ns in
+      let kind_by_id = Hashtbl.create ncount in
+      let dependents = Hashtbl.create ncount in
+      List.iter (fun (n : node_spec) ->
+        let nid = Store.canon_node_id n.id in
+        Hashtbl.replace kind_by_id nid n.kind;
+        List.iter (fun d ->
+          let dc = Store.canon_node_id d in
+          let prev = Option.value ~default:[] (Hashtbl.find_opt dependents dc) in
+          Hashtbl.replace dependents dc (nid :: prev))
+          n.depends_on)
+        ns;
+      let target_id = Store.canon_node_id target.id in
+      let visited = Hashtbl.create ncount in
+      Hashtbl.replace visited target_id ();
+      let rec has_downstream_code = function
+        | [] -> false
+        | cur :: rest ->
+            let nexts = Option.value ~default:[] (Hashtbl.find_opt dependents cur) in
+            let rec push acc = function
+              | [] -> has_downstream_code acc
+              | nxt :: tl ->
+                  if Hashtbl.mem visited nxt then push acc tl
+                  else begin
+                    Hashtbl.replace visited nxt ();
+                    match Hashtbl.find_opt kind_by_id nxt with
+                    | Some Store.Code -> true
+                    | _ -> push (nxt :: acc) tl
+                  end in
+            push rest nexts in
+      not (has_downstream_code [ target_id ])
+
 let render_acceptance n =
   let a = n.acceptance in
   let trace_part =

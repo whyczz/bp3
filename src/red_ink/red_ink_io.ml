@@ -348,6 +348,11 @@ let validate_quest_file ~root ~quest ~file_opt ~chapter_opt : (check_file_result
     rc_file_exists = Some (Store.file_exists_for_quest ~root ~quest);
     rc_map_has_preflight = Some map_has_full_preflight;
     rc_resolve_dep = Some (Quest_map_io.resolve_dep_for_chapter ~root);
+    rc_execution_gates =
+      (match repo_cfg_opt with
+       | Some { Backpack.execution_gate = Some g; execution_fast_gate; _ } ->
+           Some (g, execution_fast_gate)
+       | _ -> None);
   } in
   let findings = Chapter.check_quest ?chapter:chapter_opt ctx in
   Ok {

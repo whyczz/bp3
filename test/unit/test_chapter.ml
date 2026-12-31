@@ -127,7 +127,7 @@ let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?
 let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src))
     ?(domains = []) ?(bp3_in_bp3 = false)
     ?(context = Some sample_gctx) ?(file_exists = None) ?(map_has_preflight = None)
-    ?(resolve_dep = None) quest =
+    ?(resolve_dep = None) ?(execution_gates = None) quest =
   {
     Chapter.rc_today = today;
     rc_lifecycle = lifecycle;
@@ -140,6 +140,7 @@ let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spe
     rc_file_exists = file_exists;
     rc_map_has_preflight = map_has_preflight;
     rc_resolve_dep = resolve_dep;
+    rc_execution_gates = execution_gates;
   }
 
 let rule_ids fs = List.map (fun (f : Chapter.finding) -> f.f_rule_id) fs
@@ -978,9 +979,74 @@ let case_prove_by_lint _ =
   assert_bool "pb_checks skills install triggers chapter.split_skill_wiring"
     (List.mem "chapter.split_skill_wiring" (rule_ids fs_sk))
 
+let case_intermediate_gate_pin_lint _ =
+  let two_tier = Some ("make check-full", Some "make check") in
+  let single_tier = Some ("make check-full", None) in
+  let mid_full =
+    mk_node ~id:"node-core-1-mid" ~node:"core.1"
+      ~prove_by:[ "make check-full"; "opam exec -- make check-full"; "./scripts/receipt"; "dune test" ]
+      ~checks:[ "unit ok" ] () in
+  let tail_full =
+    mk_node ~id:"node-core-2-tail" ~node:"core.2" ~depends_on:[ "node-core-1-mid" ]
+      ~prove_by:[ "make check-full"; "./scripts/receipt" ] ~checks:[ "tail ok" ] () in
+  let trailing_actor =
+    mk_node ~id:"node-ack-1-owner" ~node:"ack.1" ~kind:Store.Human_actor
+      ~depends_on:[ "node-core-2-tail" ] ~prove_by:[ "make check-full" ] () in
+  let q = mk_quest [ mid_full; tail_full; trailing_actor ] in
+  (* 1. Two-tier repo flags intermediate pins (full gate, opam exec alias, ./scripts/receipt) as Major;
+        tail code node (even before human-actor) and non-code node stay clean *)
+  let fs =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx ~execution_gates:two_tier q) in
+  let pins =
+    List.filter (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.intermediate_pins_full_gate") fs in
+  assert_equal 3 (List.length pins);
+  assert_bool "all intermediate gate pin findings are Major"
+    (List.for_all (fun (f : Chapter.finding) -> f.f_severity = Chapter.Major) pins);
+  assert_bool "flags literal make check-full on intermediate"
+    (List.exists (fun (f : Chapter.finding) -> f.f_evidence = Some "node-core-1-mid:make check-full") pins);
+  assert_bool "flags opam exec alias on intermediate"
+    (List.exists (fun (f : Chapter.finding) -> f.f_evidence = Some "node-core-1-mid:opam exec -- make check-full") pins);
+  assert_bool "flags ./scripts/receipt on intermediate"
+    (List.exists (fun (f : Chapter.finding) -> f.f_evidence = Some "node-core-1-mid:./scripts/receipt") pins);
+  assert_bool "does not flag tail code node or non-code node"
+    (not (List.exists (fun (f : Chapter.finding) ->
+            match f.f_evidence with
+            | Some ev -> has ev "node-core-2-tail" || has ev "node-ack-1-owner"
+            | None -> false) pins));
+  (* 2. Intermediate node with gate-only cmds:[] or focused unit cmd stays clean *)
+  let mid_clean =
+    mk_node ~id:"node-core-1-mid" ~node:"core.1"
+      ~prove_by:[ "make check" ] ~checks:[ "unit ok" ] () in
+  let fs_clean =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx ~execution_gates:two_tier (mk_quest [ mid_clean; tail_full ])) in
+  assert_bool "clean intermediate + full tail emits no intermediate_pins_full_gate"
+    (not (List.mem "chapter.intermediate_pins_full_gate" (rule_ids fs_clean)));
+  (* 3. Single-tier repo (fast_gate=None) and unset rc_execution_gates are exempt *)
+  let fs_single =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx ~execution_gates:single_tier q) in
+  assert_bool "single-tier exempt"
+    (not (List.mem "chapter.intermediate_pins_full_gate" (rule_ids fs_single)));
+  let fs_none =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx ~execution_gates:None q) in
+  assert_bool "unset execution_gates exempt"
+    (not (List.mem "chapter.intermediate_pins_full_gate" (rule_ids fs_none)));
+  (* 4. Landed and canceled quests are exempt *)
+  let fs_landed =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx ~execution_gates:two_tier (mk_quest ~status:(Some "landed") [ mid_full; tail_full ])) in
+  assert_bool "landed quest exempt"
+    (not (List.mem "chapter.intermediate_pins_full_gate" (rule_ids fs_landed)));
+  let fs_canceled =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx ~execution_gates:two_tier (mk_quest ~status:(Some "canceled") [ mid_full; tail_full ])) in
+  assert_bool "canceled quest exempt"
+    (not (List.mem "chapter.intermediate_pins_full_gate" (rule_ids fs_canceled)))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_intermediate_gate_pin_lint" >:: case_intermediate_gate_pin_lint;
        "case_prove_by_lint" >:: case_prove_by_lint;
        "case_blueprint_radii" >:: case_blueprint_radii;
        "case_embedded_owner_signoff_lint" >:: case_embedded_owner_signoff_lint;

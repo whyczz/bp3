@@ -1,16 +1,14 @@
 {
   "version": 1,
   "quest": "2026-12-29-tail-node-two-tier-gate",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-29",
   "title": "Two-tier execution gate: fast gate on intermediate nodes, full gate on tail code nodes",
   "tldr": "Add optional backpack.json#execution.fast_gate for intermediate code nodes while reserving full execution.gate (./scripts/receipt) for tail code nodes.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [176],
-  "depends_on": [
-    "bp3:2026-12-29-structured-prove-by"
-  ],
+  "closes_tickets": [ 176 ],
+  "depends_on": [ "bp3:2026-12-29-structured-prove-by" ],
   "chapters": {
     "shape": {
       "problem": "backpack.json#execution has a single gate string (make check-full), so Grade_evidence forces ./scripts/receipt and all 46 shell/fixture suites to run on every intermediate code node of a quest instead of running the fast inner-loop gate (make check) on intermediate nodes and reserving the full gate for terminal code nodes.",
@@ -34,15 +32,10 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Exit Pass (red-chair, simplifier) audited Backpack, Quest_spec, Grade_evidence, Bp3_cli.Review, Context_spec, Brief, Metrics_io, Chapter, Red_ink_io, scripts/receipt, test_skills.ml, and skills. Caught grade.1 self-parking hazard when editing backpack.json in an intermediate node, preserved Context_spec.effective_gate_command (test_context_spec.ml:152-156) by gating has_receipt/has_red_first in Brief.render_body, caught Review.producers needing both execution.gate and resolved-tier checks against approved is_tail, caught dead bp3_cli.ml rc_execution_gates wiring, and caught test_skills.ml gate_grep_lines.",
         "files_read": [
-          "backpack.json",
-          "src/quest/backpack.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/grade_evidence.ml",
-          "src/quest/brief.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/chapter.ml",
-          "src/cli/bp3_cli.ml",
-          "scripts/receipt",
+          "backpack.json", "src/quest/backpack.ml",
+          "src/quest/quest_spec.ml", "src/quest/grade_evidence.ml",
+          "src/quest/brief.ml", "src/quest/context_spec.ml",
+          "src/quest/chapter.ml", "src/cli/bp3_cli.ml", "scripts/receipt",
           "scripts/check-gates"
         ],
         "sota_refs": [
@@ -265,8 +258,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "review-loops.evidence-not-done-every",
-        "scaling.merging-is-its-own"
+        "review-loops.evidence-not-done-every", "scaling.merging-is-its-own"
       ]
     },
     "nodes": [
@@ -324,9 +316,7 @@
         "tldr": "Resolve fast_gate on intermediate Code nodes and full gate on tail Code nodes across Grade_evidence, Review.producers, and Brief.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-manifest-1-fast-gate-and-tail-dag"
-        ],
+        "depends_on": [ "node-manifest-1-fast-gate-and-tail-dag" ],
         "intent": "Add shared pure Grade_evidence.Basis.resolve_node_gate returning (gate, is_tail) using Quest_spec.is_tail_code_node (fast_gate when intermediate and configured, else full execution.gate; bookless quests fail closed to full gate; correction_of inherits original's tier gate in both Review.resolve_review and Brief.inputs). Record is_tail on Basis.review and update Review.producers (bp3_cli.ml:841-858) to verify BOTH candidate execution.gate == approved execution.gate AND candidate resolved gate for approved r.is_tail == r.gate. Wire node-resolved gate into Brief.inputs (keeping metrics scrape verbatim-identical) and gate has_receipt/has_red_first inside Brief.render_body on full-tier receipt nodes without altering Context_spec.effective_gate_command. Add unit + e2e tests in test_store.ml, test_brief.ml, and test/grade-evidence.sh.",
         "output": "src/quest/grade_evidence.ml, src/quest/brief.ml, src/cli/bp3_cli.ml, test/unit/test_store.ml, test/unit/test_brief.ml, test/grade-evidence.sh",
         "chapters": {
@@ -373,9 +363,7 @@
         "tldr": "Wire execution gates into Chapter.repo_ctx via red_ink_io.ml and flag intermediate Code nodes pinning full execution.gate in prove_by.cmds.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-manifest-1-fast-gate-and-tail-dag"
-        ],
+        "depends_on": [ "node-manifest-1-fast-gate-and-tail-dag" ],
         "intent": "Add optional rc_execution_gates : (string * string option) option to Chapter.repo_ctx, wire it from backpack.json in src/red_ink/red_ink_io.ml (passing None at bp3_cli.ml:1461 pre-grade call), and add pure check_intermediate_gate_pin in chapter.ml emitting Major chapter.intermediate_pins_full_gate when fast_gate is configured and a forward-only intermediate Code node's prove_by.cmds pins full execution.gate (or opam exec -- <gate>) or ./scripts/receipt. Add unit tests in test/unit/test_chapter.ml.",
         "output": "src/quest/chapter.ml, src/red_ink/red_ink_io.ml, src/cli/bp3_cli.ml, test/unit/test_chapter.ml",
         "chapters": {
@@ -460,9 +448,7 @@
         "tldr": "Declare fast_gate: \"make check\" in bp3's backpack.json as the final tail Code node so execution.gate stays unchanged and full-verified.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-skills-1-two-tier-gate-docs"
-        ],
+        "depends_on": [ "node-skills-1-two-tier-gate-docs" ],
         "intent": "Add \"fast_gate\": \"make check\" under execution in bp3's root backpack.json as the trailing tail Code node so Review.producers sees full execution.gate (\"make check-full\") unchanged at both revision and commit, and bp3 immediately dogfoods two-tier gating for future quests.",
         "output": "backpack.json",
         "chapters": {
@@ -482,9 +468,7 @@
         "acceptance": {
           "objective": "bp3's backpack.json declares execution.fast_gate: \"make check\" alongside execution.gate: \"make check-full\" and passes full verification.",
           "prove_by": {
-            "cmds": [
-              "make check-full"
-            ],
+            "cmds": [ "make check-full" ],
             "checks": [
               "bp3 config --format json reports execution.fast_gate == \"make check\" and execution.gate == \"make check-full\"."
             ]

@@ -89,7 +89,7 @@ When framing from `docs/icebox/<date>-<slug>.json`: verify the stated trigger fi
 
 ## Nodes & kinds
 
-Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<slug>`, `"node": "<milestone>.<number>"`, concrete descriptive slug + single-line `"tldr"`). Full output, structured `acceptance: {objective, prove_by: {cmds, checks}, done_when, trace}` (literal single-line shell commands in `cmds` — optional on gate-only code nodes when `execution.gate` suffices — and behavioral/probe criteria in `checks`), and optional depth-2 `node.chapters: {contract, design, decisions}` live in `quest.json#chapters.nodes[]`.
+Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<slug>`, `"node": "<milestone>.<number>"`, concrete descriptive slug + single-line `"tldr"`). Full output, structured `acceptance: {objective, prove_by: {cmds, checks}, done_when, trace}` (literal single-line shell commands in `cmds` — omit full `execution.gate` / `./scripts/receipt` on intermediate `code` nodes when `execution.fast_gate` is configured so intermediate nodes run `fast_gate` while tail `code` nodes run full `execution.gate` — and behavioral/probe criteria in `checks`), and optional depth-2 `node.chapters: {contract, design, decisions}` live in `quest.json#chapters.nodes[]`.
 
 | Kind | Lifecycle & contract | When to use |
 |---|---|---|
@@ -166,3 +166,4 @@ At `landed`, run `warden` to record `feedback.json` and the Landing IIUC.
 | framing session edits a skill inline | stop; put it in a dedicated `skills.1` node (step 6.6) |
 | human asked to run scriptable checks | script it; keep human touchpoints irreducible (step 6.7) |
 | legacy `prove_by: [...]` array or prose in `prove_by.cmds` | use `{"cmds": [...], "checks": [...]}` (omit `cmds` when `execution.gate` suffices; `bp3 q check` rejects legacy arrays and malformed `cmds`) |
+| intermediate `code` node pins full `execution.gate` or `./scripts/receipt` under `fast_gate` | leave full gate for tail `code` nodes (`bp3 q check` flags Major `chapter.intermediate_pins_full_gate`) |
