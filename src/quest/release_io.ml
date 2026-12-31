@@ -974,6 +974,7 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~verify_mode ~attempt ~(prog
         match
           Gitx.run_argv_select
             ~overrides:[ ("BP3_ROOT", ephem) ]
+            ~unset_keys:[ "BP3_DECIDER" ]
             ~stderr_mode:`Merge
             ~cap_mode:`Unbounded
             ?heartbeat

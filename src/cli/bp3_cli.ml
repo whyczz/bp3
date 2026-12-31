@@ -3178,7 +3178,8 @@ let run_captured_fn ?cwd ?(env = []) ?stdin f =
   let orig_root = Gitx.current_root () in
   let orig_guard = !Gitx.write_guard in
   let overrides =
-    List.map (fun (k, v) -> (k, if v = "" then None else Some v)) env
+    let base = List.map (fun (k, v) -> (k, if v = "" then None else Some v)) env in
+    if List.mem_assoc "BP3_DECIDER" base then base else ("BP3_DECIDER", None) :: base
   in
   let out_ref = ref None in
   let err_ref = ref None in
