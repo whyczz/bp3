@@ -1,0 +1,422 @@
+{
+  "version": 1,
+  "id": "2026-12-30-cron-video-release",
+  "title": "Weekly rounds, a video you can watch, and a fuller auto-release path",
+  "tldr": "Three CLI quests: copy a finished chore and run it again on a Mac timer, write a short video margin can play, and make low-risk quests actually release themselves.",
+  "context": "bp3 is the CLI. A weekly list of chores is the big piece. The clock is launchd, outside bp3, and bp3 does not grow a daemon or a second scheduler. margin plays a local video and does not encode one. The auto-release quest 2026-12-29-auto-land-release has already landed. This map does not rebuild that judge. A weekly round does not release bp3.",
+  "refs": [
+    "docs/icebox/2026-12-29-maintenance-round.json",
+    "docs/quests/2026-12-29-auto-land-release/quest.json",
+    "docs/quests/2026-12-07-margin-integration/quest.json",
+    "docs/quests/2026-12-22-induct-waves/quest.json",
+    "docs/designs/bp3-control-mvp.md",
+    "https://x.com/bcherny/status/2135821781680509089"
+  ],
+  "shared_context": {
+    "prose": "One owner, one laptop, and only bp3 q writes the ledger. Each quest below owns its own module. Shared command-wiring files are listed in overlap_files so the three quests can land in one wave and the merge keeps one verb table. The weekly list records chores. It does not run them. launchd runs one command and exits. margin stays a player.",
+    "diagrams": [
+      {
+        "title": "Three quests, one wave",
+        "format": "ascii",
+        "lines": [
+          "Wave 1 (parallel):",
+          "  bp3-cronjobs       copy a landed one-node quest onto a new date",
+          "  watchable-explain   write a short local video; margin video plays it",
+          "  auto-land-path      low-risk books opt in; induct calls the landed release",
+          "        |",
+          "        v",
+          "  map/2026-12-30-cron-video-release",
+          "",
+          "Outside this map:",
+          "  launchd wakes reopen, then induct. The process exits.",
+          "  margin does not gain an encoder."
+        ]
+      }
+    ]
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Finished chores do not run again without a new book typed by hand. Explanations are JSON, and margin can only play a video that already exists. Low-risk work can auto-release only when a book already opted in, and the authoring skill does not write that opt-in, so the landed release door almost never fires.",
+      "goal": "A written weekly list, a copy command the Mac timer can call, a short video the owner can watch in margin, and low-risk quests that release themselves through the door that already landed.",
+      "success_picture": [
+        "bp3 q reopen copies one landed one-node quest to a new dated folder, rewrites the new book's id, date, status, auto_land, and closes_tickets, commits that file on quest/<new-slug>, and leaves the source quest landed.",
+        "docs/rounds/weekly.json is a list of source slugs. This quest adds one read-only one-node book and lists that slug. The check stays in the book.",
+        "bp3 q explain writes one local video outside the git repo. margin video plays it. margin is unchanged. If ffmpeg is missing, no file is written.",
+        "New low-risk alpha and beta books that land on master contain auto_land true. A goal_fin step runs bp3 release --auto only when a dry-run says eligible, prints the reasons when it refuses, and does not run for a weekly copy."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry and exit passes on 2026-12-30. There is no reopen verb. bp3 q c on an existing slug returns E_EXISTS, and a landed quest cannot be rewound. A copied file still has to rewrite quest, date, status, auto_land, and closes_tickets or the new folder is not a new quest. margin 0.7.1 plays a local file in mpv and saves a drawing only on human Send. It has no encoder. ffmpeg is not a signed tool yet. The Markdown render quest 2026-12-07-margin-integration is still proposed and does not make a video. Auto-release is landed: Release.evaluate_auto_land. induct-quest dry-runs release and does not call it. A missing auto_land key decodes false. The quest skill's example writes the key, and a sentence in that skill wrongly says an omitted key defaults true. Claims orchestration.a-scheduled-loop-stays (2026-11-20) and storage.daemons-that-sync-state (2026-11-19) are inside the 90-day window. Induct-waves settled Avoid another scheduler. The control MVP forbids model-driven cron.",
+        "files_read": [
+          "src/cli/bp3_cli.ml",
+          "src/quest/names.ml",
+          "src/quest/release.ml",
+          "src/quest/quest_spec.ml",
+          "skills/induct-quest/SKILL.md",
+          "skills/quest/SKILL.md",
+          "docs/icebox/2026-12-29-maintenance-round.json",
+          "docs/quests/2026-12-29-auto-land-release/quest.json",
+          "docs/quests/2026-12-07-margin-integration/quest.json",
+          "/Users/whycz/m/margin/docs/video.md",
+          "/Users/whycz/m/margin/context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html",
+            "takeaway": "A calendar job should start a program that exits. KeepAlive is the always-on shape, and this map does not use it."
+          },
+          {
+            "source": "https://www.freedesktop.org/software/systemd/man/systemd.timer.html",
+            "takeaway": "A timer that finds its service still active skips the tick. The round must exit. Missed ticks while asleep become one catch-up run, not one run per missed day."
+          },
+          {
+            "source": "https://www.lesswrong.com/posts/bxdwSZYxKmPBres6w",
+            "takeaway": "A scheduled coding loop stays useful at one small commit and about one fix a day. Early runs that tried features were too big to review. Do nothing when nothing qualifies."
+          },
+          {
+            "source": "https://github.com/charmbracelet/vhs",
+            "takeaway": "The common CLI demo recorder encodes with ffmpeg and also ships a server and a cloud publish step. This map calls ffmpeg only to write a local file. It does not add a server or an upload."
+          },
+          {
+            "source": "https://github.com/semantic-release/semantic-release/blob/master/README.md",
+            "takeaway": "Publish stays a later step after the build is green. The releaser does not author the change. This map keeps that split. The weekly timer does not publish."
+          }
+        ],
+        "constraints_challenged": [
+          "The icebox said a round must not call bp3 release. That still binds the weekly list. It does not bind the separate auto-release path, which uses the judge that already landed.",
+          "The icebox said no video door on the maintenance quest. The owner asked for a video as its own quest. margin does not gain an encoder.",
+          "The control-MVP cron plugin and resident runtime are not in this tree. This map does not build them. The ban on a model waking itself stays.",
+          "A needs-you flag is not a new scheduler. Stuck work is already visible as a blocked rollup. The auto-release quest surfaces a refused release in that path instead of adding a daemon."
+        ]
+      }
+    },
+    "contract": {
+      "inputs": [
+        "A landed one-node quest book.",
+        "A quest book to explain.",
+        "The landed release judge in 2026-12-29-auto-land-release."
+      ],
+      "outputs": [
+        "bp3 q reopen <landed-quest> --date YYYY-MM-DD writes a new book, sets status proposed, auto_land false, and closes_tickets empty, and commits only that file on quest/<new-slug>. The source folder and its ledger stay as they are. master stays clean.",
+        "docs/rounds/weekly.json lists source slugs. The command and the expected result stay in the landed book. reopen copies them and forces auto_land false.",
+        "bp3 q explain <quest> --out <path> writes one video outside the git repo. The path is a file margin video can open.",
+        "New low-risk alpha and beta books that land on master contain the key auto_land true. A goal_fin step calls the existing bp3 release --auto only when a dry-run says eligible."
+      ],
+      "error_codes": [
+        "E_NOT_FOUND when the source quest is missing or not landed, and when ffmpeg is not on PATH.",
+        "E_INVALID_SPEC when the source is not exactly one node, or the date is bad.",
+        "E_EXISTS when the dated slug already has a folder or a database row. The database open is read-only. reopen writes no ledger row.",
+        "E_DIRTY_TREE when the checkout reopen would commit from is already dirty.",
+        "The existing auto-land refusals stay. Prod, maps, major bumps, high-blast changes, and a missing gate still refuse."
+      ]
+    },
+    "design": {
+      "summary": "Three modules. reopen rewrites one landed one-node book onto a new branch and commits only that file. explain makes one ffmpeg call and writes one video outside the repo, or writes nothing. The auto-release quest fixes two skills. It does not edit Release.evaluate_auto_land. launchd is a sample in the rounds doc. bp3 does not install it. The sample reads weekly.json and runs reopen for each slug, then induct, then exits.",
+      "data_models": [
+        "Round row: a source quest slug. The command and the expected result live only in that quest book.",
+        "Explain output: one video path outside the git worktree."
+      ],
+      "state_machine": [
+        "reopen: landed one-node book -> new proposed book on quest/<new-slug>, auto_land false. Source status stays landed. A dirty checkout returns E_DIRTY_TREE.",
+        "explain: quest book -> one ffmpeg call -> one video file, or no file if ffmpeg is missing.",
+        "auto-land path: a low-risk book on master with auto_land true -> goal_fin -> dry-run -> existing release --auto, or a printed refusal and a stop. A weekly copy is auto_land false, so this step does not release it."
+      ],
+      "functions": [
+        "reopen_book : source path -> date -> new quest.json text",
+        "explain_video : quest book -> out path -> one ffmpeg call",
+        "The auto-land quest calls Release.evaluate_auto_land. It does not add a function beside it."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "A bp3 process that stays running and fires the weekly list itself.",
+          "why_rejected": "That is a daemon and a second scheduler. launchd already fires a program that exits."
+        },
+        {
+          "option": "Teach margin to encode video.",
+          "why_rejected": "margin is a player. Its rules say no daemon and no extra programs. The file is produced in bp3 and played by margin video."
+        },
+        {
+          "option": "Widen the landed release judge so weekly chores can tag master.",
+          "why_rejected": "A useful scheduled loop is one small commit and no publish. The weekly list sets auto_land false."
+        },
+        {
+          "option": "One quest that copies, encodes, and releases.",
+          "why_rejected": "The three jobs share no data. One module each. Shared wiring files are overlap_files."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "The laptop was asleep and launchd fires several missed days at wake.",
+          "mitigation": "The new quest id is the date. A second copy of the same date fails with E_EXISTS. One catch-up run, then stop."
+        },
+        {
+          "scenario": "The copied quest edits the check it is supposed to pass.",
+          "mitigation": "The source is exactly one node. Its command is a read-only check. That node does not own the counter or the threshold. The threshold stays in quest.json, which handoff already protects."
+        },
+        {
+          "scenario": "ffmpeg is missing, or the video tool starts a server, or the video is committed.",
+          "mitigation": "explain exits E_NOT_FOUND and writes nothing. It does not download a tool, open a port, or upload. --out must sit outside the git worktree. Tests use a temp file. ffmpeg is added to the signed tool list before any call."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Where the clock lives",
+        "before": "A weekly list would need a process inside bp3.",
+        "after": "launchd runs bp3 q reopen and then induct, then exits. bp3 does not install the plist and does not stay running.",
+        "owner_words": "the cronjob idea, e.g. a weekly (improve our skills, cross repo wardens, etc written down)",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "Who makes the video",
+        "before": "margin video would grow an encoder.",
+        "after": "bp3 q explain writes a local video with ffmpeg on PATH. margin video plays it and is not modified.",
+        "owner_words": "a margin video creator",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "What more release means",
+        "before": "Build another release implementation.",
+        "after": "Keep the landed judge. Write auto_land true only on a new low-risk book that lands on master before the work branch. An omitted key means false. Weekly copies are forced false, so the timer cannot tag a release.",
+        "owner_words": "i have an autorelease quest that landed, but imo we need to do more",
+        "date": "2026-12-30"
+      },
+      {
+        "topic": "ffmpeg",
+        "before": "Call ffmpeg and hope the constraint check does not see it.",
+        "after": "The explain quest adds ffmpeg to the signed tool list, with a dated owner line, before any call. No OCaml image library. No video file is committed.",
+        "owner_words": "a margin video creator",
+        "date": "2026-12-30"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "no-daemon",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Drop an in-repo launchd installer, a resident process, and a clock inside bp3.",
+          "evidence": "docs/icebox/2026-12-29-maintenance-round.json; context.json storage.daemons-that-sync-state; docs/quests/2026-12-22-induct-waves red chair Avoid another scheduler.",
+          "disposition": "settled",
+          "resolution": "The cron quest is a pure copy plus a written list. The sample timer stays documentation. bp3 does not install it."
+        },
+        {
+          "id": "video-not-in-margin",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Drop a video creator. margin already plays a local file.",
+          "evidence": "/Users/whycz/m/margin/docs/video.md; margin context.json forbids a daemon and extra programs; docs/quests/2026-12-07-margin-integration is a Markdown render and is still proposed.",
+          "disposition": "settled",
+          "resolution": "The owner asked for a video to watch. The cut that stands is no encoder inside margin. bp3 writes the file. margin plays it."
+        },
+        {
+          "id": "copy-is-not-release",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Do not let reopen call bp3 release or open the database.",
+          "evidence": "docs/icebox/2026-12-29-maintenance-round.json; src/quest/release.ml evaluate_auto_land; skills/induct-quest already calls release --auto at goal_fin.",
+          "disposition": "settled",
+          "resolution": "reopen stops at the new quest.json. Weekly rows set auto_land false. The third quest uses the landed judge and does not edit it."
+        },
+        {
+          "id": "three-quests",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Collapse the map to the copy door. Video and a new release path are cuts.",
+          "evidence": "Entry simplifier, 2026-12-30. The three intents share no table.",
+          "disposition": "settled",
+          "resolution": "The owner named three outcomes. Each quest owns its module. Shared wiring is overlap_files, not a fourth runtime."
+        },
+        {
+          "id": "copy-rewrites-identity",
+          "rule_id": "red-chair.reopen-copy-is-not-a-book",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "A folder copy that only flips status is not a new quest, and a file left landed still counts as landed.",
+          "evidence": "src/cli/bp3_cli.ml quest-field check; src/map/quest_map_io.ml treats a landed file as landed even when SQLite has no row.",
+          "disposition": "settled",
+          "resolution": "reopen rewrites quest, date, status proposed, auto_land false, and closes_tickets empty. The new slug is the date plus the source slug with one leading date stripped. The source must be a landed file with exactly one node."
+        },
+        {
+          "id": "commit-off-master",
+          "rule_id": "red-chair.reopen-dirties-launchd-tree",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Writing the new book and not committing it leaves a dirty tree, so the next handoff dies, and writing it on master dirties the integration branch.",
+          "evidence": "src/cli/bp3_cli.ml E_DIRTY_TREE; docs/icebox/2026-12-29-maintenance-round.json requires one clean commit on quest/<slug>.",
+          "disposition": "settled",
+          "resolution": "reopen commits only the new book on quest/<new-slug>. A dirty checkout returns E_DIRTY_TREE. It does not commit on master."
+        },
+        {
+          "id": "weekly-cannot-release",
+          "rule_id": "red-chair.weekly-round-would-release",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "A copied auto_land true would let the timer tag a release, because the judge reads the book, not weekly.json.",
+          "evidence": "src/quest/release.ml parse_quest_auto_land; the auto-land success picture calls release --auto.",
+          "disposition": "settled",
+          "resolution": "reopen forces auto_land false. The goal_fin release step runs only when a dry-run says eligible, so a weekly copy stops at goal_fin."
+        },
+        {
+          "id": "induct-does-not-release-yet",
+          "rule_id": "red-chair.induct-does-not-release",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The draft said induct already calls release --auto. The skill only dry-runs.",
+          "evidence": "skills/induct-quest/SKILL.md goal_fin section reports readiness and tells map workers not to seek a per-quest release.",
+          "disposition": "settled",
+          "resolution": "The auto-land quest adds one goal_fin step that calls bp3 release --auto only when eligible, prints reasons on refusal, and does not run for a weekly copy. The judge function stays as landed."
+        },
+        {
+          "id": "sign-ffmpeg",
+          "rule_id": "red-chair.unsigned-ffmpeg",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "ffmpeg is not a signed tool. An OCaml exec would hide it from the constraint scan, and a committed video fails the language pass.",
+          "evidence": "context.json bash libs and data.ext; scripts/check-constraints; margin docs/video.md plays a local file.",
+          "disposition": "settled",
+          "resolution": "The explain quest adds ffmpeg to the signed tool list before any call. Output stays outside the worktree. Tests use a temp file. No image library and no partial file."
+        },
+        {
+          "id": "name-the-errors",
+          "rule_id": "red-chair.unnamed-errors",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The contract used unnamed errors, and E_EXISTS today means a database row while reopen was forbidden to open the database.",
+          "evidence": "src/quest/names.ml E_NOT_FOUND, E_INVALID_SPEC, E_EXISTS.",
+          "disposition": "settled",
+          "resolution": "E_NOT_FOUND, E_INVALID_SPEC, E_EXISTS, E_DIRTY_TREE. A read-only database open may check the slug. reopen writes no ledger row. Both verbs are added to the verb list."
+        },
+        {
+          "id": "one-node-means-one",
+          "rule_id": "red-chair.bar-not-locked",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Copying the book does not stop the run from editing the thing it measures.",
+          "evidence": "docs/icebox/2026-12-29-maintenance-round.json blocker on who measures the number; handoff protects quest.json unless --allow-protected.",
+          "disposition": "settled",
+          "resolution": "The source has exactly one node. The command is a read-only check. The node does not own the counter or the threshold. The threshold stays in quest.json."
+        },
+        {
+          "id": "list-is-slugs",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "weekly.json was a second copy of the command and the expected result.",
+          "evidence": "The failure mode says those live in the landed book. Exit simplifier, 2026-12-30.",
+          "disposition": "settled",
+          "resolution": "A row is a source slug. reopen copies the book and forces auto_land false. The sample timer reads the slugs, runs reopen, then induct, then exits."
+        },
+        {
+          "id": "one-example-book",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The list named skill upkeep and cross-repo warden as programs before any such book exists.",
+          "evidence": "docs/icebox/2026-12-29-maintenance-round.json: no landed example to copy, and a round that fans out has left the small shape.",
+          "disposition": "settled",
+          "resolution": "This quest writes one read-only one-node book and lists that slug. The next chore is another landed book later."
+        },
+        {
+          "id": "no-frame-pipeline",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "explain grew a frame directory. The product is one file, and there is no signed image library.",
+          "evidence": "context.json languages; margin video opens one local file.",
+          "disposition": "settled",
+          "resolution": "One function. One ffmpeg call. One video file or no file."
+        },
+        {
+          "id": "no-twelve-post-port",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Do not turn the twelve-post thread into map chapters.",
+          "evidence": "docs/icebox/2026-12-29-maintenance-round.json already drops the cloud runtime, the second permission model, and a markdown twin of context.json.",
+          "disposition": "settled",
+          "resolution": "This map is the weekly copy, the video file, and the opt-in that makes the landed release fire."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.claims orchestration.a-scheduled-loop-stays",
+        "context.json#chapters.claims storage.daemons-that-sync-state",
+        "context.json#chapters.rules forbidden_without_signoff daemon or service"
+      ]
+    }
+  },
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "overlap_files": [
+    "src/cli/bp3_cli.ml",
+    "src/quest/names.ml",
+    "src/warden/warden.ml",
+    "completions/_bp3",
+    "completions/bp3.bash",
+    "test/completion.sh",
+    "test/unit/dune",
+    "test/unit/test_skills.ml"
+  ],
+  "tracks": [
+    {
+      "id": "rounds",
+      "title": "Weekly rounds",
+      "context": "The major quest. Copy a finished one-node chore onto a new date. The list is a file. The Mac timer is outside bp3."
+    },
+    {
+      "id": "watch",
+      "title": "A video you can watch",
+      "context": "bp3 writes a local video of a quest. margin video plays it. margin is not edited."
+    },
+    {
+      "id": "ship",
+      "title": "Auto-release, the rest of the path",
+      "context": "The judge already landed. This track makes low-risk books opt in, and shows the owner when release says no."
+    }
+  ],
+  "quests": [
+    {
+      "slug": "2026-12-30-bp3-cronjobs",
+      "label": "1.1",
+      "track": "rounds",
+      "summary": "Add bp3 q reopen. It copies one landed one-node quest, rewrites the new book's identity, forces auto_land false, and commits only that file on quest/<new-slug>. Add one read-only example book and docs/rounds/weekly.json as a list of source slugs. Document the launchd line that reads that list, runs reopen, then induct, then exits. Do not install the timer.",
+      "depends_on": [],
+      "owns": [
+        "src/quest/reopen.ml",
+        "test/unit/test_reopen.ml",
+        "docs/rounds/**",
+        "docs/quests/2026-12-30-round-read/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-watchable-explain",
+      "label": "1.2",
+      "track": "watch",
+      "summary": "Add bp3 q explain. First add ffmpeg to the signed tool list. Then one ffmpeg call writes one video outside the repo, or E_NOT_FOUND and no file. margin video opens the file. No change under the margin repo, no server, no upload, and no committed video.",
+      "depends_on": [],
+      "owns": [
+        "src/quest/explain.ml",
+        "test/unit/test_explain.ml"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-30-auto-land-path",
+      "label": "1.3",
+      "track": "ship",
+      "summary": "The landed quest 2026-12-29-auto-land-release already decides when release --auto is legal. This quest deletes the false sentence that an omitted auto_land defaults true, writes the key on new low-risk books that land on master, and adds a goal_fin step that calls bp3 release --auto only when a dry-run says eligible. A weekly copy is auto_land false, so that step does not release it. The judge function stays as landed.",
+      "depends_on": [],
+      "owns": [
+        "skills/quest/SKILL.md",
+        "skills/induct-quest/SKILL.md"
+      ],
+      "manual": false
+    }
+  ]
+}
